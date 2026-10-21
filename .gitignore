@@ -10,3 +10,7 @@ SLUS_*
 generated/
 build/
 out/
+
+# Build logs (regenerated on every build)
+notes/recomp.log
+notes/analyzer.log
