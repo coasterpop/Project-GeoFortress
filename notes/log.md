@@ -28,3 +28,11 @@
 - TODO: поставить ghidra-emotionengine-reloaded (R5900: MMI, LQ/SQ, VU0 macro), сейчас Ghidra
   разбирает код как обычный MIPS и обрывает поток на инструкциях R5900 ("Pcode error ... Program does
   not contain referenced instruction").
+
+### Первый запуск ps2EntryRunner (карта Ghidra/MIPS, очищенная)
+- Сборка раннера: OK (Linux, GCC 13, -msse4.2), бинарник ~32 МБ.
+- Запуск (xvfb, без звука): ELF загружен, сегмент 0x100000–0x4d9c80, старт с 0x100008.
+- **Блокер №1:** `[guest-branch:missing-target] kind=DirectJump source=0x10008c target=0x10008c`.
+  Ghidra (plain MIPS) оборвала `entry` на 0x10008C, следующая запись только 0x100218 — участок
+  0x10008C–0x100218 не размечен (там вызовы _InitSys 0x1001e8 и main). Ожидаем исправления от
+  анализа с ghidra-emotionengine-reloaded (r5900:LE:32:default).
