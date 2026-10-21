@@ -32,8 +32,10 @@ echo [3/4] Syncing generated code into runtime...
 del /Q "%RECOMP%\ps2xRuntime\src\runner\register_functions.cpp" 2>nul
 robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /PURGE /XF main.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
-robocopy "%PROJ%\overrides" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
-if errorlevel 8 goto :fail
+if exist "%PROJ%\overrides\*.cpp" (
+  robocopy "%PROJ%\overrides" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+  if errorlevel 8 goto :fail
+)
 robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
 
