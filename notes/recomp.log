@@ -3,7 +3,7 @@
 [recompiler] extracted 15291 functions, 0 symbols, 7 sections, 0 relocations
 [recompiler] recompiling 15291 functions
 [recompiler] synthesized 11 standalone configured guest entry point(s)
-[recompiler] collected 79761 resumable entry point(s) across 9523 owner function(s)
+[recompiler] collected 79742 resumable entry point(s) across 9522 owner function(s)
 [recompiler] recompilation pass completed
 [recompiler] generated function header file: "generated/ps2_recompiled_functions.h"
 [recompiler] wrote individual function files to generated/
@@ -13,8 +13,8 @@
 ========== PS2Recomp report ==========
 Functions discovered: 15291
 Symbols: 0, sections: 7, relocations: 0
-Functions processed: 15291, recompiled: 15106, stubs: 185, skipped: 0, decode failures: 0
-Additional entrypoints: 79772
+Functions processed: 15291, recompiled: 15105, stubs: 186, skipped: 0, decode failures: 0
+Additional entrypoints: 79753
 Generated functions: 15302
 Indirect fallback promotions: 1250 (78114 fallback entries)
 Unhandled instructions: 38
@@ -27,7 +27,6 @@ Events:
   [info] elf - ELF entry point: 0x100008
   [info] elf - No BSS found, gp=0x0
   [info] patch - Applied patch at 0x1167cc
-  [info] patch - Applied patch at 0x116cb8
   [info] patch - Applied patch at 0x1177c0
   [info] patch - Applied patch at 0x11a684
   [info] patch - Applied patch at 0x11a784

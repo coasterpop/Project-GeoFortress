@@ -45,3 +45,18 @@
 - Итог: 12 296 функций, 15 305 файлов, 164 МБ C++, **38 ошибок** (все в entry_0043ed80 — данные).
 - 0x1026A0 = FlushCache (а не «шаг к main», как думали по эвристике).
 - Обёртки syscall в stubs не добавлены: patch_syscalls=false, SYSCALL обрабатывается рантаймом.
+
+### Запуск №2 (карта R5900)
+- 0x10008C пройден. Дошли: _InitSys, CreateSema, AddIntcHandler, OSD config, [SetupHeap], [SifInitRpc].
+- **Блокер №2:** вечный цикл в FUN_00116c58: sceSifBindRpc(client, 0x80000597) → server==0 → delay → retry.
+  - SDK DB анализатора: 0x116C58 = **sceCdLayerSearchFile** (в untracked_stubs — без обработчика).
+  - SID-ы libcdvd (PS2SDK): 0x592 init, 0x593 scmd, 0x595 ncmd, **0x597 searchfile**, 0x59A diskready, 0x59C poweroff.
+  - Фикс: `sceCdSearchFile@0x00116C58` (аргументы совпадают, слой DVD в a2 игнорируется).
+- Карта RPC-клиентов игры (функция → SID):
+  0x107430 fileio 0x80000001 · 0x10a858 iopheap 0x80000003 · 0x10ada8 loadfile 0x80000006 ·
+  0x1112c0/0x1117b8/0x1138e8 → **0x80004000** (вероятно SNDF) · 0x1182d0 libsd 0x80000701 ·
+  0x1187b0 mcserv 0x80000400 · 0x11ab80–0x11bd4c dbcman 0x80001300–0x8000131d.
+- CD root рантайма = папка ELF. В облаке DIRIMAGE.DAT (1 ГБ) и sfbgm.afs (2 ГБ) не переносятся
+  (лимит 400 МБ на файл) — для отладки поставлены sparse-заглушки нужного размера (нули).
+  Полноценный запуск с данными — только на ПК владельца.
+- tools/build_runner.sh: rsync --checksum вместо cp → пересобираются только изменённые unity-блоки.

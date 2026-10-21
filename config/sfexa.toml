@@ -149,6 +149,9 @@ stubs = [
   "sceCdBreak@0x00118060",
   "sceCdMmode@0x00118118",
   "sceCdReadClock@0x00118210",
+  # sfexa: SDK DB назвал 0x116C58 sceCdLayerSearchFile (без обработчика). Аргументы те же,
+  # что у sceCdSearchFile, + слой DVD в a2 (игнорируется). Без этого вечный bind на SID 0x80000597.
+  "sceCdSearchFile@0x00116C58",
   "sceSdRemoteInit@0x001182D0",
   "sceSdTransToIOP@0x00118380",
   "sceSdRemote@0x00118428",
