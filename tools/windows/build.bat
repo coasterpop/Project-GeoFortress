@@ -16,7 +16,11 @@ rem and stop leftover nodes from a previous (closed) build window.
 set "MSBUILDDISABLENODEREUSE=1"
 taskkill /f /im MSBuild.exe >nul 2>&1
 taskkill /f /im VBCSCompiler.exe >nul 2>&1
-timeout /t 2 /nobreak >nul
+rem Orphaned compiler/linker processes of a closed build lock cmake_pch.pch and .obj files
+taskkill /f /im cl.exe >nul 2>&1
+taskkill /f /im link.exe >nul 2>&1
+taskkill /f /im mspdbsrv.exe >nul 2>&1
+timeout /t 3 /nobreak >nul
 2>nul (>>"%LOG%" echo.) || set "LOG=%WS%\build_%RANDOM%.log"
 rem Generator: CMake picks the newest installed Visual Studio (2022 = 17, 2026 = 18).
 rem VS 2026 needs CMake 4.2 or newer.
