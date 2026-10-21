@@ -12,10 +12,13 @@ Rules:
      Do NOT clamp ordinary functions by Size: Size excludes the delay slot after jr $ra.
   2. A label inside a function is dropped: ps2_recomp finds inner entry points itself and
      emits entry_ wrappers (with --keep-inner-labels: End := end of the enclosing function).
+     If the label extends past the end of its function, the part beyond the end becomes its
+     own entry (code reachable only through pointers, e.g. 0x14E9F8).
   3. A label outside any function longer than --max-label bytes is dropped (data, or code
      Ghidra could not decode).
 
 Usage: fix_ghidra_map.py in.csv out.csv [--max-label 4096] [--manual config/ghidra/manual_functions.csv]
+                         [--elf game/SLUS_215.67]
 
 Manual entries are never clamped and replace the Ghidra entry with the same start address.
 """
@@ -29,6 +32,8 @@ ap.add_argument("dst")
 ap.add_argument("--max-label", type=int, default=4096)
 ap.add_argument("--manual", default=None,
                 help="CSV of manual fixes (Name,Start,End[,Size]); overrides Ghidra entries with the same Start")
+ap.add_argument("--elf", default=None,
+                help="game ELF; used to skip nop padding at the start of tail entries")
 ap.add_argument("--keep-inner-labels", action="store_true",
                 help="keep labels inside functions (bloats output: each label = a copy of the tail)")
 a = ap.parse_args()
@@ -42,6 +47,31 @@ LABEL_PREFIXES = ("entry_", "LAB_", "caseD_", "switchD_", "default")
 
 def is_label(name):
     return name.startswith(LABEL_PREFIXES)
+
+
+def load_elf_words(path):
+    """Return a word reader for the single LOAD segment of the PS2 ELF (or None)."""
+    if not path:
+        return None
+    import struct
+    data = open(path, "rb").read()
+    phoff, = struct.unpack_from("<I", data, 0x1C)
+    phnum, = struct.unpack_from("<H", data, 0x2C)
+    segs = []
+    for k in range(phnum):
+        p_type, p_off, p_vaddr, _, p_filesz = struct.unpack_from("<5I", data, phoff + k * 32)
+        if p_type == 1 and p_filesz:
+            segs.append((p_vaddr, p_off, p_filesz))
+
+    def word(addr):
+        for vaddr, off, size in segs:
+            if vaddr <= addr < vaddr + size - 3:
+                return struct.unpack_from("<I", data, off + addr - vaddr)[0]
+        return None
+    return word
+
+
+elf_word = load_elf_words(a.elf)
 
 
 DISCONTIG_SLACK = 64  # if End-Start exceeds Size by more than this, the body is discontiguous
@@ -85,14 +115,28 @@ for i, f in enumerate(funcs):
     f["_end"] = end
 
 # 2-3. labels
-kept_labels, dropped = [], 0
+kept_labels, dropped, tails = [], 0, []
 for l in labels:
     i = bisect.bisect_right(fstarts, l["_s"]) - 1
     if i >= 0 and funcs[i]["_s"] <= l["_s"] < funcs[i]["_end"]:
+        fend = funcs[i]["_end"]
+        if l["_e"] > fend:
+            # The label runs past the end of its function into code no function covers
+            # (e.g. 0x14E9F8, a callback setter reached only through a pointer table).
+            # Keep that tail as its own entry so indirect calls have a target.
+            nxt_i = bisect.bisect_right(fstarts, fend - 1)
+            nxt = fstarts[nxt_i] if nxt_i < len(fstarts) else l["_e"]
+            tail_end = min(l["_e"], nxt)
+            start = fend
+            if elf_word:
+                while start < tail_end and elf_word(start) == 0:   # skip nop padding
+                    start += 4
+            if 0 < tail_end - start <= a.max_label:
+                tails.append({"Name": f"entry_{start:08x}", "_s": start, "_end": tail_end})
         if not a.keep_inner_labels:
             dropped += 1
             continue
-        l["_end"] = min(l["_e"], funcs[i]["_end"])
+        l["_end"] = min(l["_e"], fend)
     else:
         nxt_i = bisect.bisect_right(fstarts, l["_s"])
         nxt = fstarts[nxt_i] if nxt_i < len(fstarts) else l["_e"]
@@ -105,7 +149,7 @@ for l in labels:
     else:
         dropped += 1
 
-out = sorted(funcs + kept_labels, key=lambda r: (r["_s"], is_label(r["Name"])))
+out = sorted(funcs + kept_labels + tails, key=lambda r: (r["_s"], is_label(r["Name"])))
 seen, n = set(), 0
 with open(a.dst, "w", newline="") as fh:
     w = csv.writer(fh)
@@ -118,4 +162,4 @@ with open(a.dst, "w", newline="") as fh:
         n += 1
 
 print(f"manual={len(manual)} in={len(rows)} funcs={len(funcs)} labels={len(labels)} out={n} "
-      f"clamped_funcs={clamped} dropped_labels={dropped}")
+      f"clamped_funcs={clamped} dropped_labels={dropped} tail_entries={len(tails)}")

@@ -8,7 +8,7 @@ CFG="${2:-Release}"
 RT="$RECOMP/ps2xRuntime"
 cd "$PROJ"
 git -C "$PROJ" pull --ff-only -q || echo "[warn] git pull failed"
-python3 -I tools/fix_ghidra_map.py config/ghidra/sfexa_functions.csv config/ghidra/sfexa_functions.fixed.csv --manual config/ghidra/manual_functions.csv
+python3 -I tools/fix_ghidra_map.py config/ghidra/sfexa_functions.csv config/ghidra/sfexa_functions.fixed.csv --manual config/ghidra/manual_functions.csv --elf game/SLUS_215.67
 "$RECOMP/out/build/ps2xRecomp/ps2_recomp" config/sfexa.toml > notes/recomp.log 2>&1
 echo "recomp: $(grep -c '\[error\]' notes/recomp.log || true) errors"
 # Replace the runner sources with the generated code

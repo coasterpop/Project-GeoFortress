@@ -38,7 +38,7 @@ echo [2/4] Updating project, cleaning Ghidra map and recompiling...
 git -C "%PROJ%" checkout -- tools/windows notes/recomp.log config/ghidra/sfexa_functions.fixed.csv >>"%LOG%" 2>&1
 git -C "%PROJ%" pull --ff-only >>"%LOG%" 2>&1 || echo     [warn] git pull failed, building local version
 pushd "%PROJ%"
-python tools\fix_ghidra_map.py config\ghidra\sfexa_functions.csv config\ghidra\sfexa_functions.fixed.csv --manual config\ghidra\manual_functions.csv >>"%LOG%" 2>&1 || (popd & goto :fail)
+python tools\fix_ghidra_map.py config\ghidra\sfexa_functions.csv config\ghidra\sfexa_functions.fixed.csv --manual config\ghidra\manual_functions.csv --elf game\SLUS_215.67 >>"%LOG%" 2>&1 || (popd & goto :fail)
 "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" config\sfexa.toml > notes\recomp.log 2>&1 || (popd & goto :fail)
 popd
 

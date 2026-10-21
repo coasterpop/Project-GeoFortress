@@ -1,9 +1,9 @@
 [recompiler] parsing config
 [recompiler] parsing ELF
-[recompiler] extracted 11551 functions, 0 symbols, 7 sections, 0 relocations
-[recompiler] recompiling 11551 functions
+[recompiler] extracted 11620 functions, 0 symbols, 7 sections, 0 relocations
+[recompiler] recompiling 11620 functions
 [recompiler] synthesized 11 standalone configured guest entry point(s)
-[recompiler] collected 75215 resumable entry point(s) across 8197 owner function(s)
+[recompiler] collected 75411 resumable entry point(s) across 8213 owner function(s)
 [recompiler] recompilation pass completed
 [recompiler] generated function header file: "generated/ps2_recompiled_functions.h"
 [recompiler] wrote individual function files to generated/
@@ -11,19 +11,19 @@
 [recompiler] generated stub header file: "generated/ps2_recompiled_stubs.h"
 
 ========== PS2Recomp report ==========
-Functions discovered: 11551
+Functions discovered: 11620
 Symbols: 0, sections: 7, relocations: 0
-Functions processed: 11551, recompiled: 11365, stubs: 186, skipped: 0, decode failures: 0
-Additional entrypoints: 75226
-Generated functions: 11562
-Indirect fallback promotions: 894 (67568 fallback entries)
+Functions processed: 11620, recompiled: 11434, stubs: 186, skipped: 0, decode failures: 0
+Additional entrypoints: 75422
+Generated functions: 11631
+Indirect fallback promotions: 898 (67872 fallback entries)
 Unhandled instructions: 38
 Correctness-critical guest fallbacks: 0, failures: 0
-Warnings: 894, errors: 38
+Warnings: 898, errors: 38
 
 Events:
   [info] config - Parsing toml file: config/sfexa.toml
-  [info] ghidra-map - Loaded 11551 functions from Ghidra map
+  [info] ghidra-map - Loaded 11620 functions from Ghidra map
   [info] elf - ELF entry point: 0x100008
   [info] elf - No BSS found, gp=0x0
   [info] patch - Applied patch at 0x1167cc
@@ -154,6 +154,7 @@ Events:
   [warning] control-flow function=FUN_00144818 addr=0x1448d0 - unresolved JR/JALR at 0x1448d0; promoted 63 fallback entries
   [warning] control-flow function=FUN_00144918 addr=0x144998 - unresolved JR/JALR at 0x144998 0x144a24 0x144a40 0x144a8c; promoted 129 fallback entries
   [warning] control-flow function=FUN_00144b28 addr=0x144b8c - unresolved JR/JALR at 0x144b8c 0x144bbc; promoted 59 fallback entries
+  [warning] control-flow function=entry_00144c18 addr=0x144d20 - unresolved JR/JALR at 0x144d20; promoted 148 fallback entries
   [warning] control-flow function=FUN_001457d8 addr=0x1457f0 - unresolved JR/JALR at 0x1457f0; promoted 11 fallback entries
   [warning] control-flow function=FUN_001458b8 addr=0x145900 - unresolved JR/JALR at 0x145900; promoted 45 fallback entries
   [warning] control-flow function=FUN_00145970 addr=0x1459e0 - unresolved JR/JALR at 0x1459e0; promoted 33 fallback entries
@@ -401,6 +402,7 @@ Events:
   [warning] control-flow function=FUN_001b4330 addr=0x1b4364 - unresolved JR/JALR at 0x1b4364 0x1b441c 0x1b456c 0x1b45b8 0x1b45ec 0x1b4644 0x1b4678 0x1b46c0 0x1b470c 0x1b4740 0x1b4798 0x1b47cc 0x1b481c 0x1b4868 0x1b489c 0x1b48f4 0x1b4928 0x1b4978 0x1b49c4 0x1b49f8 0x1b4a50 0x1b4a84; promoted 495 fallback entries
   [warning] control-flow function=FUN_001b56a0 addr=0x1b56f8 - unresolved JR/JALR at 0x1b56f8 0x1b5918 0x1b5940; promoted 233 fallback entries
   [warning] control-flow function=FUN_001fd700 addr=0x1fd7bc - unresolved JR/JALR at 0x1fd7bc; promoted 262 fallback entries
+  [warning] control-flow function=entry_002071d8 addr=0x2071e0 - unresolved JR/JALR at 0x2071e0; promoted 4 fallback entries
   [warning] control-flow function=FUN_00207930 addr=0x207994 - unresolved JR/JALR at 0x207994; promoted 32 fallback entries
   [warning] control-flow function=FUN_00207d60 addr=0x207dd0 - unresolved JR/JALR at 0x207dd0; promoted 36 fallback entries
   [warning] control-flow function=FUN_0021ab50 addr=0x21ac68 - unresolved JR/JALR at 0x21ac68; promoted 97 fallback entries
@@ -601,6 +603,7 @@ Events:
   [warning] control-flow function=FUN_00144818 addr=0x1448d0 - unresolved JR/JALR at 0x1448d0; promoted 63 fallback entries
   [warning] control-flow function=FUN_00144918 addr=0x144998 - unresolved JR/JALR at 0x144998 0x144a24 0x144a40 0x144a8c; promoted 129 fallback entries
   [warning] control-flow function=FUN_00144b28 addr=0x144b8c - unresolved JR/JALR at 0x144b8c 0x144bbc; promoted 59 fallback entries
+  [warning] control-flow function=entry_00144c18 addr=0x144d20 - unresolved JR/JALR at 0x144d20; promoted 148 fallback entries
   [warning] control-flow function=FUN_001457d8 addr=0x1457f0 - unresolved JR/JALR at 0x1457f0; promoted 11 fallback entries
   [warning] control-flow function=FUN_001458b8 addr=0x145900 - unresolved JR/JALR at 0x145900; promoted 45 fallback entries
   [warning] control-flow function=FUN_00145970 addr=0x1459e0 - unresolved JR/JALR at 0x1459e0; promoted 33 fallback entries
@@ -848,6 +851,7 @@ Events:
   [warning] control-flow function=FUN_001b4330 addr=0x1b4364 - unresolved JR/JALR at 0x1b4364 0x1b441c 0x1b456c 0x1b45b8 0x1b45ec 0x1b4644 0x1b4678 0x1b46c0 0x1b470c 0x1b4740 0x1b4798 0x1b47cc 0x1b481c 0x1b4868 0x1b489c 0x1b48f4 0x1b4928 0x1b4978 0x1b49c4 0x1b49f8 0x1b4a50 0x1b4a84; promoted 495 fallback entries
   [warning] control-flow function=FUN_001b56a0 addr=0x1b56f8 - unresolved JR/JALR at 0x1b56f8 0x1b5918 0x1b5940; promoted 233 fallback entries
   [warning] control-flow function=FUN_001fd700 addr=0x1fd7bc - unresolved JR/JALR at 0x1fd7bc; promoted 262 fallback entries
+  [warning] control-flow function=entry_002071d8 addr=0x2071e0 - unresolved JR/JALR at 0x2071e0; promoted 4 fallback entries
   [warning] control-flow function=FUN_00207930 addr=0x207994 - unresolved JR/JALR at 0x207994; promoted 32 fallback entries
   [warning] control-flow function=FUN_00207d60 addr=0x207dd0 - unresolved JR/JALR at 0x207dd0; promoted 36 fallback entries
   [warning] control-flow function=FUN_0021ab50 addr=0x21ac68 - unresolved JR/JALR at 0x21ac68; promoted 97 fallback entries

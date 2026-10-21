@@ -103,3 +103,15 @@
   Log: `[sfexa:LoadModuleBuffer] iop=0x... (IOP RAM) id=N`.
 - Upstream candidate for PS2Recomp (sceSifLoadModuleBuffer should read IOP RAM).
 - Note: the recompiler strips a leading '_' from stub names (_sceSifLoadModuleBuffer → sceSifLoadModuleBuffer).
+
+### Run 5 (Windows, LoadModuleBuffer override)
+- **Blocker 4 passed.** The override works: all 10 IRX modules load and start on the emulated IOP
+  (id 1–10: sio2man, sio2d, dbcman, ds1o_d, mcman, mcserv, libsd, sdrdrv "SDR driver version 4.0.1",
+  CRI ADX "Ver.9.75" with sceSdInit(SD_INIT_COLD), SNDF). The game no longer waits for SNDF/SFSV.
+- **Blocker 5:** `[guest-branch:missing-target] kind=IndirectCall op=JALR source=0x1459e0 target=0x14e9f8`.
+  0x14E9F8 is a small callback setter (stores a0/a1 to globals) referenced only from a pointer table
+  at 0x3C1014. Ghidra covered it with the label entry_0014e9d8, which starts inside FUN_0014e9a0 and
+  runs past its end — the cleanup dropped the whole label.
+- Fix (fix_ghidra_map.py): when a label starts inside a function but extends past its end, the part
+  beyond the end becomes its own entry; with `--elf` the start skips nop padding so it matches the
+  real target. 69 such tail entries added (entry_0014e9f8 among them). Recompiler errors unchanged (38).
