@@ -81,3 +81,18 @@
 - Фикс: End из Ghidra (с обрезкой по следующей функции); Start+Size+4 — только для 33 функций
   с разорванным телом (End-Start > Size+64).
 - Экран: сиреневая заливка = рантайм не получил ни одного кадра (gif=0, gsw=0) — игра падает до рендера.
+
+### Запуск №4 (Windows, исправлен delay slot)
+- **Блокер №3 пройден.** Первые пакеты GIF/GS (PRMODECONT, FRAME, SCISSOR…), sceGsSyncVCallback=0x1a1de0
+  вызывается каждый кадр. dma=1 gif=1 vif=3. Экран пока сиреневый (кадров ещё нет).
+- **Блокер №4:** FUN_0018cf30 крутит sceSifBindRpc на SID 0x534E4446 ("SNDF"), затем 0x53465356 ("SFSV") —
+  RPC-серверы звукового драйвера SNDF_Driver.irx. Сервера нет, потому что **ни один IRX не загрузился**:
+  - FUN_001a1b90 кладёт IRX из MODULES.BIN в IOP RAM (sceSifSetDma → dst 0x120000…) и вызывает
+    _sceSifLoadModuleBuffer@0x10AF70 с IOP-адресом (как в SDK);
+  - HLE рантайма sceSifLoadModuleBuffer читает ELF из **EE**-памяти по этому адресу (там код игры) →
+    тихий отказ (-1), лога нет.
+- Фикс: overrides/sfexa_overrides.cpp — 0x10AF70: если в IOP RAM лежит ELF, копируем образ во временную
+  область EE (0x1E00000), вызываем штатный загрузчик, восстанавливаем память; *modRes = 0.
+  Лог: `[sfexa:LoadModuleBuffer] iop=0x... (IOP RAM) id=N`.
+- Кандидат на апстрим-фикс в PS2Recomp (sceSifLoadModuleBuffer должен читать IOP RAM).
+- Заметка: рекомпилятор сам снимает ведущий '_' в именах стабов (_sceSifLoadModuleBuffer → sceSifLoadModuleBuffer).
