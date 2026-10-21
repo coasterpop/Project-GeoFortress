@@ -24,7 +24,18 @@
    python tools/unpack_modules.py game/modules.bin game/irx
    ```
 
-## Сборка
+## Быстрый старт на Windows
+
+1. Установите Git, CMake (с «Add to PATH»), Python 3 (с «Add to PATH») и Visual Studio 2022
+   с нагрузкой «Desktop development with C++».
+2. Положите файлы с диска (как минимум `SLUS_215.67`, `SYSTEM.CNF`, `DIRIMAGE.DAT`, `dirinfo.bin`,
+   `sfbgm.afs`, `ioprp310.img`, `modules.bin`) в `Рабочий стол\Shining Force EXA`.
+3. `tools\windows\setup.bat` — создаёт `C:\sfexa` (PS2Recomp на зафиксированном коммите, этот репозиторий,
+   папка `disc` с жёсткими ссылками на файлы игры — без копирования 3 ГБ и без кириллицы в путях сборки).
+4. `tools\windows\build.bat` — рекомпиляция и сборка (первый раз 30–60 минут, дальше инкрементально).
+5. `tools\windows\run.bat` — запуск; логи в `C:\sfexa\run.log` и `C:\sfexa\disc\ps2_log.txt`.
+
+## Сборка (Linux / вручную)
 
 ```
 # 1. Собрать PS2Recomp (один раз)

@@ -1,0 +1,52 @@
+@echo off
+setlocal EnableExtensions
+rem ======================================================================
+rem Project GeoFortress - recompile SLUS_215.67 and build ps2EntryRunner.
+rem Incremental: only changed generated files are copied (robocopy),
+rem so only affected unity blocks are rebuilt.  Log: C:\sfexa\build.log
+rem ======================================================================
+set "WS=C:\sfexa"
+set "PROJ=%WS%\Project-GeoFortress"
+set "RECOMP=%WS%\PS2Recomp"
+set "CFG=Release"
+set "LOG=%WS%\build.log"
+> "%LOG%" echo build started %DATE% %TIME%
+
+if not exist "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" (
+  echo [1/4] Configuring and building PS2Recomp tools...
+  cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -G "Visual Studio 17 2022" -A x64 >>"%LOG%" 2>&1 || goto :fail
+  cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2_recomp ps2_analyzer -- /m >>"%LOG%" 2>&1 || goto :fail
+) else (
+  echo [1/4] PS2Recomp tools already built.
+)
+
+echo [2/4] Cleaning Ghidra map and recompiling...
+pushd "%PROJ%"
+python tools\fix_ghidra_map.py config\ghidra\sfexa_functions.csv config\ghidra\sfexa_functions.fixed.csv --manual config\ghidra\manual_functions.csv >>"%LOG%" 2>&1 || (popd & goto :fail)
+"%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" config\sfexa.toml > notes\recomp.log 2>&1 || (popd & goto :fail)
+popd
+
+echo [3/4] Syncing generated code into runtime...
+del /Q "%RECOMP%\ps2xRuntime\src\runner\register_functions.cpp" 2>nul
+robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /PURGE /XF main.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+if errorlevel 8 goto :fail
+robocopy "%PROJ%\overrides" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+if errorlevel 8 goto :fail
+robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+if errorlevel 8 goto :fail
+
+echo [4/4] Building ps2EntryRunner (first time: 30-60 min)...
+cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -G "Visual Studio 17 2022" -A x64 >>"%LOG%" 2>&1 || goto :fail
+cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2EntryRunner -- /m >>"%LOG%" 2>&1 || goto :fail
+
+echo.
+echo [OK] Built: %RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe
+echo     Now run run.bat
+pause
+exit /b 0
+
+:fail
+echo.
+echo [!] Build failed. Send me C:\sfexa\build.log
+pause
+exit /b 1
