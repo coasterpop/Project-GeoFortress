@@ -10,6 +10,14 @@ set "PROJ=%WS%\Project-GeoFortress"
 set "RECOMP=%WS%\PS2Recomp"
 set "CFG=Release"
 set "LOG=%WS%\build.log"
+rem MSBuild keeps worker nodes alive after a build; they inherit the log handle
+rem and lock build.log ("file is used by another process"). Disable node reuse
+rem and stop leftover nodes from a previous (closed) build window.
+set "MSBUILDDISABLENODEREUSE=1"
+taskkill /f /im MSBuild.exe >nul 2>&1
+taskkill /f /im VBCSCompiler.exe >nul 2>&1
+timeout /t 2 /nobreak >nul
+2>nul (>>"%LOG%" echo.) || set "LOG=%WS%\build_%RANDOM%.log"
 rem Generator: CMake picks the newest installed Visual Studio (2022 = 17, 2026 = 18).
 rem VS 2026 needs CMake 4.2 or newer.
 > "%LOG%" echo build started %DATE% %TIME%
@@ -17,7 +25,7 @@ rem VS 2026 needs CMake 4.2 or newer.
 if not exist "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" (
   echo [1/4] Configuring and building PS2Recomp tools...
   cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 >>"%LOG%" 2>&1 || goto :fail
-  cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2_recomp ps2_analyzer -- /m >>"%LOG%" 2>&1 || goto :fail
+  cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2_recomp ps2_analyzer -- /m /nodeReuse:false >>"%LOG%" 2>&1 || goto :fail
 ) else (
   echo [1/4] PS2Recomp tools already built.
 )
@@ -43,7 +51,7 @@ if errorlevel 8 goto :fail
 
 echo [4/4] Building ps2EntryRunner (first time: 30-60 min)...
 cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 >>"%LOG%" 2>&1 || goto :fail
-cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2EntryRunner -- /m >>"%LOG%" 2>&1 || goto :fail
+cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2EntryRunner -- /m /nodeReuse:false >>"%LOG%" 2>&1 || goto :fail
 
 echo.
 echo [OK] Built: %RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe
@@ -53,6 +61,6 @@ exit /b 0
 
 :fail
 echo.
-echo [!] Build failed. Send me C:\sfexa\build.log
+echo [!] Build failed. Log: %LOG%
 pause
 exit /b 1
