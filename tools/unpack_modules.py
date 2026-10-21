@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Распаковывает MODULES.BIN Shining Force EXA в отдельные IRX.
-Формат: u32 count, u32 total, 8 байт паддинга, затем count записей по 16 байт: (u32 0, u32 type, u32 offset, u32 size).
-type 1 = IRX, type 3 = служебная запись."""
+"""Unpacks Shining Force EXA MODULES.BIN into separate IRX files.
+Format: u32 count, u32 total, 8 bytes padding, then count 16-byte entries: (u32 0, u32 type, u32 offset, u32 size).
+type 1 = IRX, type 3 = service entry."""
 import struct, sys, os
 src, out = sys.argv[1], sys.argv[2]
 d = open(src, 'rb').read()
@@ -12,7 +12,7 @@ for i in range(cnt):
     if typ != 1 or d[off:off+4] != b'\x7fELF':
         print(f'#{i}: type={typ} off={off:#x} size={size:#x} (skip)'); continue
     blob = d[off:off+size]
-    # имя модуля из .iopmod: e_shoff -> секции; проще взять первую ASCII-строку после структуры iopmod
+    # module name from the .iopmod section (name string follows the iopmod header)
     name = None
     shoff, = struct.unpack_from('<I', blob, 0x20)
     shnum, shstrndx = struct.unpack_from('<HH', blob, 0x30)

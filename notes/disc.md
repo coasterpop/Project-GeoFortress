@@ -1,32 +1,33 @@
-# Содержимое диска SLUS-21567 (USA)
+# Disc contents, SLUS-21567 (USA)
 
-| Файл | Размер | Что это |
+| File | Size | What it is |
 |---|---|---|
-| SLUS_215.67 | 4 038 300 | Основной ELF EE. Stripped, одна секция `main` 0x100000–0x451080 (код+данные), heap с 0x4d9c80, entry 0x100008. SHA1 88cb9d8f5fec9a565fff6d38d10defb2b73904df |
+| SLUS_215.67 | 4,038,300 | Main EE ELF. Stripped; one `main` section 0x100000–0x451080 (code + data), LOAD segment up to 0x4d9c80 (zero-filled BSS at the end), heap from 0x4d9c80, entry 0x100008. SHA1 88cb9d8f5fec9a565fff6d38d10defb2b73904df |
 | SYSTEM.CNF | 57 | BOOT2 = cdrom0:\SLUS_215.67;1, NTSC |
-| IOPRP310.IMG | 278 353 | Замена ROM-модулей IOP (SDK 3.1.0): SYSMEM, LOADCORE, SIFCMD, CDVDMAN, CDVDFSV, FILEIO… |
-| MODULES.BIN | 375 152 | Контейнер IRX (распаковка: tools/unpack_modules.py) |
-| DIRIMAGE.DAT | 1 091 723 264 | Архив игровых данных (индекс в dirinfo.bin) |
-| dirinfo.bin | 38 576 | Индекс DIRIMAGE.DAT |
-| sfbgm.afs | 2 015 485 952 | CRI AFS — музыка/голоса (ADX) |
-| 0FLIST.DIR | 38 | Список: sfbgm.afs, DIRIMAGE.DAT, dirinfo.bin |
+| IOPRP310.IMG | 278,353 | IOP ROM module replacement (SDK 3.1.0): SYSMEM, LOADCORE, SIFCMD, CDVDMAN, CDVDFSV, FILEIO… |
+| MODULES.BIN | 375,152 | IRX container (unpack with tools/unpack_modules.py) |
+| DIRIMAGE.DAT | 1,091,723,264 | Game data archive (index in dirinfo.bin) |
+| dirinfo.bin | 38,576 | DIRIMAGE.DAT index |
+| sfbgm.afs | 2,015,485,952 | CRI AFS — music / voices (ADX) |
+| 0FLIST.DIR | 38 | List: sfbgm.afs, DIRIMAGE.DAT, dirinfo.bin |
 
-## IRX в MODULES.BIN
-| # | Модуль | Назначение | Что нужно в рантайме |
+## IRX modules in MODULES.BIN
+| # | Module | Purpose | Runtime needs |
 |---|---|---|---|
-| 0 | sio2man | SIO2 | HLE пады/MC |
-| 1 | sio2d | SIO2 драйвер (dbc) | HLE |
-| 2 | Dbc_Manager (dbcman) | Менеджер падов (libdbc, не libpad!) | HLE ввода — проверить поддержку в ps2xIOP |
-| 3 | ds1o_d | DualShock драйвер | HLE ввода |
-| 4 | mcman | Memory Card | HLE сохранений |
-| 5 | mcserv | Memory Card RPC | HLE сохранений |
-| 6 | Sound_Device_Library (libsd) | SPU2 | Аудио |
-| 7 | sdr_driver (sdrdrv) | RPC к libsd | Аудио |
-| 9 | CRI_ADX_Driver | Стриминг ADX из sfbgm.afs | Отдельная задача: декодер ADX на хосте |
-| 10 | SNDF_Driver | Собственный звуковой драйвер Neverland/Sega | Скорее всего RPC — разобрать протокол |
+| 0 | sio2man | SIO2 | HLE pads / memory card |
+| 1 | sio2d | SIO2 driver (dbc) | HLE |
+| 2 | Dbc_Manager (dbcman) | Pad manager (libdbc, not libpad!) | Input HLE — ps2xIOP has a DBCMAN service |
+| 3 | ds1o_d | DualShock driver | Input HLE |
+| 4 | mcman | Memory card | Save HLE |
+| 5 | mcserv | Memory card RPC | Save HLE |
+| 6 | Sound_Device_Library (libsd) | SPU2 | Audio |
+| 7 | sdr_driver (sdrdrv) | RPC to libsd | Audio |
+| 9 | CRI_ADX_Driver | ADX streaming from sfbgm.afs | Separate task: host-side ADX decoder |
+| 10 | SNDF_Driver | Neverland/Sega custom sound driver; RPC servers "SNDF" (0x534E4446) and "SFSV" (0x53465356) | Must run on the emulated IOP or get an HLE |
 
-Запись #8 в таблице — служебная (type=3), не модуль.
+Entry #8 in the table is a service record (type=3), not a module.
 
-## Выводы
-- Ввод идёт через **libdbc/dbcman**, а не стандартный libpad — вероятный ранний блокер.
-- Звук: SNDF + ADX. На первом этапе — заглушки, звук позже.
+## Conclusions
+- Input goes through **libdbc/dbcman**, not the standard libpad.
+- Audio: SNDF + ADX. The game blocks on the SNDF RPC servers during boot, so the SNDF driver
+  has to work (emulated or HLE) before the game can progress.

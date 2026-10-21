@@ -1,70 +1,77 @@
 # Project GeoFortress
 
-Статическая рекомпиляция **Shining Force EXA** (PS2, Neverland / Sega, 2007) в нативный PC-код
-на базе [PS2Recomp](https://github.com/ran-j/PS2Recomp).
+Static recompilation of **Shining Force EXA** (PS2, Neverland / Sega, 2007) into native PC code,
+built on [PS2Recomp](https://github.com/ran-j/PS2Recomp).
 
-> Статус: **exploring**. Игра ещё не запускается, сейчас идёт разметка ELF и первые сборки.
+> Status: **exploring**. The game boots through kernel/IOP initialisation and module loading
+> but does not render yet. See [notes/STATUS.md](notes/STATUS.md).
 
-## Что нужно
+## Requirements
 
-- Своя копия игры: **Shining Force EXA, USA, SLUS-21567**. Адреса в конфиге валидны только для этой сборки
-  (SHA1 `SLUS_215.67`: `88cb9d8f5fec9a565fff6d38d10defb2b73904df`).
-- [PS2Recomp](https://github.com/ran-j/PS2Recomp), склонированный рядом с этим репозиторием (`../PS2Recomp`).
-- CMake 3.20+, компилятор C++20 (MSVC на Windows или GCC/Clang с `-msse4.2`).
-- Ghidra 12.x + JDK 21 для точной разметки функций (необязательно, но сильно улучшает результат).
+- Your own copy of the game: **Shining Force EXA, USA, SLUS-21567**. Addresses in the config are valid
+  for this build only (SHA1 of `SLUS_215.67`: `88cb9d8f5fec9a565fff6d38d10defb2b73904df`).
+- [PS2Recomp](https://github.com/ran-j/PS2Recomp) cloned next to this repository (`../PS2Recomp`).
+- CMake 3.20+, a C++20 compiler (MSVC on Windows, or GCC/Clang with `-msse4.2`).
+- Ghidra 12.x + JDK 21 + [ghidra-emotionengine-reloaded](https://github.com/chaoticgd/ghidra-emotionengine-reloaded)
+  to regenerate the function map (optional — the cleaned map is committed).
 
-**В репозитории нет и не будет файлов игры.** Папка `game/` в `.gitignore`.
+**This repository does not and will not contain game files.** `game/` is in `.gitignore`.
 
-## Подготовка
+## Preparation
 
-1. Откройте образ диска в 7-Zip и скопируйте в `game/`:
+1. Open the disc image in 7-Zip and copy into `game/`:
    `SLUS_215.67`, `SYSTEM.CNF`, `MODULES.BIN`, `IOPRP310.IMG`.
-2. Распакуйте IRX-модули:
+2. Unpack the IRX modules:
    ```
    python tools/unpack_modules.py game/modules.bin game/irx
    ```
 
-## Быстрый старт на Windows
+## Quick start on Windows
 
-1. Установите Git, CMake (с «Add to PATH»), Python 3 (с «Add to PATH») и Visual Studio 2022 или 2026 (для 2026 нужен CMake 4.2+)
-   с нагрузкой «Desktop development with C++».
-2. Положите файлы с диска (как минимум `SLUS_215.67`, `SYSTEM.CNF`, `DIRIMAGE.DAT`, `dirinfo.bin`,
-   `sfbgm.afs`, `ioprp310.img`, `modules.bin`) в `Рабочий стол\Shining Force EXA`.
-3. `tools\windows\setup.bat` — создаёт `C:\sfexa` (PS2Recomp на зафиксированном коммите, этот репозиторий,
-   папка `disc` с жёсткими ссылками на файлы игры — без копирования 3 ГБ и без кириллицы в путях сборки).
-4. `tools\windows\build.bat` — рекомпиляция и сборка (первый раз 30–60 минут, дальше инкрементально).
-5. `tools\windows\run.bat` — запуск; логи в `C:\sfexa\run.log` и `C:\sfexa\disc\ps2_log.txt`.
+1. Install Git, CMake ("Add to PATH"), Python 3 ("Add to PATH") and Visual Studio 2022 or 2026
+   (2026 needs CMake 4.2+) with the "Desktop development with C++" workload.
+2. Put the disc files (at least `SLUS_215.67`, `SYSTEM.CNF`, `DIRIMAGE.DAT`, `dirinfo.bin`,
+   `sfbgm.afs`, `ioprp310.img`, `modules.bin`) into `Desktop\Shining Force EXA`.
+3. `tools\windows\setup.bat` — creates `C:\sfexa` (PS2Recomp at the pinned commit, this repository,
+   and a `disc` folder with hard links to the game files — no 3 GB copy and no non-ASCII build paths).
+4. `tools\windows\build.bat` — pulls this repo, recompiles and builds (first time 30–60 min, then
+   incremental) with a progress bar.
+5. `tools\windows\run.bat` — runs the game; logs go to `C:\sfexa\run.log` and `C:\sfexa\disc\ps2_log.txt`.
 
-## Сборка (Linux / вручную)
+## Build (Linux / manual)
 
 ```
-# 1. Собрать PS2Recomp (один раз)
+# 1. Build PS2Recomp (once)
 cd ../PS2Recomp
-cmake -S . -B out/build -DCMAKE_BUILD_TYPE=Release   # на Linux добавить -DCMAKE_CXX_FLAGS=-msse4.2
+cmake -S . -B out/build -DCMAKE_BUILD_TYPE=Release   # on Linux add -DCMAKE_CXX_FLAGS=-msse4.2
 cmake --build out/build --config Release
 
-# 2. Рекомпилировать игру и собрать раннер
+# 2. Recompile the game and build the runner
 cd ../Project-GeoFortress
 tools/build_runner.sh ../PS2Recomp Release
 ```
 
 ## Ghidra (Windows)
 
-`tools/ghidra/run_ghidra.bat` запускает headless-анализ `SLUS_215.67` и экспорт карты функций
-патченной версией `ExportPS2Functions.java` (пути передаются аргументами вместо диалогов).
-Результат (`sfexa_functions.csv`) указывается в `config/sfexa.toml` → `ghidra_output`.
+`tools/ghidra/run_ghidra.bat` installs ghidra-emotionengine-reloaded into Ghidra, runs a headless
+analysis of `SLUS_215.67` as `r5900:LE:32:default` and exports the function map with a patched
+`ExportPS2Functions.java` (output paths are passed as script arguments instead of dialogs).
+Copy the resulting `sfexa_functions.csv` to `config/ghidra/`; `tools/fix_ghidra_map.py` cleans it
+on every build.
 
-## Структура
+## Layout
 
-| Путь | Что |
+| Path | Contents |
 |---|---|
-| `config/sfexa.toml` | Конфиг ps2_recomp: стабы, патчи, jump-таблицы |
-| `overrides/` | Game overrides для ps2xRuntime |
-| `tools/` | Скрипты: распаковка MODULES.BIN, сборка раннера, Ghidra |
-| `notes/` | Журнал работ, разбор диска, найденные функции |
+| `config/sfexa.toml` | ps2_recomp config: stubs, patches, jump tables |
+| `config/ghidra/` | Raw Ghidra export, cleaned map, manual function fixes |
+| `overrides/` | Game overrides for ps2xRuntime |
+| `tools/` | Scripts: MODULES.BIN unpacker, map cleanup, runner build, Ghidra, Windows |
+| `notes/` | Work journal, disc layout, discovered functions, 60 fps plan |
 
-## Заметки
+## Notes
 
-Подробности: [notes/disc.md](notes/disc.md) (структура диска и IRX-модули), [notes/log.md](notes/log.md) (журнал).
+[notes/STATUS.md](notes/STATUS.md) (where we are), [notes/log.md](notes/log.md) (journal),
+[notes/disc.md](notes/disc.md) (disc layout and IRX modules), [notes/60fps.md](notes/60fps.md).
 
-Лицензия кода проекта следует PS2Recomp (GPL-3.0).
+Project code follows the PS2Recomp license (GPL-3.0).

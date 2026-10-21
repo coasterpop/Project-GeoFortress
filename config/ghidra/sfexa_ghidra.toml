@@ -7,9 +7,9 @@
 # - no SCE symbol database is used by this Ghidra script
 
 [general]
-input = "C:/Users/Алексей/Desktop/Shining Force EXA/SLUS_215.67"
-output = "C:\\Users\\Алексей\\Desktop\\Shining Force EXA\\ghidra_export\\out_r5900\\output"
-ghidra_output = "C:\\Users\\Алексей\\Desktop\\Shining Force EXA\\ghidra_export\\out_r5900\\sfexa_functions.csv"
+input = "C:/Users/<user>/Desktop/Shining Force EXA/SLUS_215.67"
+output = "C:\\Users\\<user>\\Desktop\\Shining Force EXA\\ghidra_export\\out_r5900\\output"
+ghidra_output = "C:\\Users\\<user>\\Desktop\\Shining Force EXA\\ghidra_export\\out_r5900\\sfexa_functions.csv"
 single_file_output = false
 patch_syscalls = false
 patch_cop0 = true

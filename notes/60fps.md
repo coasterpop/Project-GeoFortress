@@ -1,52 +1,51 @@
-# Этап: 60 fps в геймплее
+# Milestone: 60 fps in gameplay
 
-## Исходные данные (от владельца диска)
-- Меню: **60 fps**.
-- Обычный геймплей: **30 fps**.
-- Предположение: тайминги и физика геймплея привязаны к 30 fps. **Не подтверждено** —
-  проверяем экспериментом (вариант A ниже), прежде чем выбирать подход.
+## Input (from the disc owner)
+- Menus: **60 fps**.
+- Regular gameplay: **30 fps**.
+- Assumption: gameplay timing and physics are tied to 30 fps. **Not confirmed** — verified
+  by experiment (option A below) before choosing an approach.
 
-## Что из этого следует
-- Движок умеет работать в обеих частотах. Скорее всего, где-то есть глобальный
-  «интервал VSync» (1 в меню, 2 в геймплее), который выставляется при входе в режим.
-- Ключевой вопрос: использует ли логика геймплея этот интервал как delta-time?
-  - Если да — достаточно форсировать интервал = 1 в геймплее (почти бесплатный 60 fps).
-  - Если нет (тайминги в «тиках по 2 кадра») — игра ускорится вдвое, нужен пересчёт
-    констант или интерполяция рендера.
+## Implications
+- The engine can run at both rates. Most likely there is a global "VSync interval"
+  (1 in menus, 2 in gameplay) set when entering a mode.
+- Key question: does gameplay logic use this interval as a delta time?
+  - If yes — forcing interval = 1 in gameplay is enough (nearly free 60 fps).
+  - If no (timings in "ticks of 2 frames") — the game runs twice as fast; constants need
+    rescaling or the renderer needs interpolation.
 
-## План
-1. Довести игру до меню и геймплея на исходной частоте (обязательно до всего остального).
-2. Инструментировать рантайм: логировать вызовы ожидания VSync (sceGsSyncV / SetVSyncFlag
-   0x102790 / обработчики VBlank через AddIntcHandler) с PC вызывающего кода и счётчиком
-   ожиданий на кадр.
-3. Найти место, где переключается 1↔2 при переходе меню→геймплей: diff записи в память
-   (watchpoint в рантайме на запись по адресу счётчика) в момент перехода.
-4. Проверить, читают ли апдейты сущностей / анимаций / камеры это значение.
-5. Эксперимент A: game override, фиксирующий интервал = 1 в геймплее. Замерить скорость
-   (таймер боя, ходьба персонажа на фиксированное расстояние, длительность анимации атаки).
-6. Если скорость удваивается — решать: пересчёт таймингов или интерполяция.
-7. Кат-сцены/ADX — проверить синхронизацию звука отдельно.
+## Plan
+1. Get the game to the menu and gameplay at the original rate (prerequisite for everything else).
+2. Instrument the runtime: log VSync waits (sceGsSyncV / SetVSyncFlag 0x102790 / VBlank handlers
+   via AddIntcHandler) with the caller PC and a per-frame wait counter.
+3. Find where 1↔2 switches on the menu→gameplay transition: memory write diff (runtime
+   watchpoint on the counter address) at the moment of transition.
+4. Check whether entity / animation / camera updates read this value.
+5. Experiment A: a game override that pins the interval to 1 in gameplay. Measure speed
+   (battle timer, walking a fixed distance, attack animation length).
+6. If speed doubles — choose between rescaling timings and interpolation.
+7. Cutscenes / ADX — check audio sync separately.
 
-## Варианты — проверяем все, по порядку стоимости
+## Options — test all, in order of cost
 
-### A. Форсировать интервал VSync = 1 в геймплее (проверка гипотезы)
-- Самый дешёвый эксперимент: если логика берёт шаг из интервала (как в меню) — 60 fps бесплатно.
-- Замеры на 30 и на 60: время ходьбы персонажа по фиксированному отрезку, длительность
-  анимации атаки, скорость полёта снаряда, таймер боя/осады форта, кадры неуязвимости.
-- Результат A решает, нужны ли B/C/D. Возможен смешанный исход: часть систем масштабируется,
-  часть нет — тогда точечно чиним только их.
+### A. Force VSync interval = 1 in gameplay (hypothesis test, "just swap 2 for 1")
+- Cheapest experiment: if logic takes its step from the interval (as in menus), 60 fps is free.
+- Measure at 30 and 60: walking time over a fixed distance, attack animation length,
+  projectile speed, battle / fortress-siege timers, invincibility frames.
+- Result of A decides whether B/C/D are needed. A mixed outcome is possible: some systems scale,
+  some do not — then fix only those.
 
-### B. Интерполяция рендера (логика 30 Гц, отрисовка 60 Гц)
-- Найти в главном цикле разделение update/render; хранилище матриц объектов и камеры.
-- Override: render вызывается дважды на шаг логики, второй раз — с интерполированными
-  трансформами (prev/current, t=0.5). UI/частицы — без интерполяции или отдельно.
+### B. Render interpolation (logic at 30 Hz, rendering at 60 Hz)
+- Find the update/render split in the main loop and where object and camera matrices live.
+- Override: render is called twice per logic step, the second time with interpolated
+  transforms (prev/current, t = 0.5). UI / particles — no interpolation or handled separately.
 
-### C. Пересчёт логики на 60 Гц
-- Делить на 2 таймеры/скорости/кадры анимаций в коде и в данных (DIRIMAGE.DAT).
-- Дорого и рискованно; имеет смысл только для систем, которые не масштабируются в A.
+### C. Rescale logic to 60 Hz
+- Halve timers / speeds / animation frame counts in code and data (DIRIMAGE.DAT).
+- Expensive and risky; only for systems that do not scale in A.
 
-### D. Генерация кадров в рантайме (motion interpolation)
-- Независимо от игры, быстро, но артефакты на UI и краях. Запасной вариант / опция в настройках.
+### D. Runtime frame generation (motion interpolation)
+- Game-agnostic and fast, but artefacts on UI and edges. Fallback / settings option.
 
-## Критерий успеха
-Все замеры из A на 60 fps совпадают с 30 fps в пределах 1 кадра (33 мс), звук в кат-сценах синхронен.
+## Success criterion
+Every measurement from A at 60 fps matches 30 fps within one frame (33 ms); cutscene audio stays in sync.

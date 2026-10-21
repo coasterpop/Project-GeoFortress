@@ -1,98 +1,105 @@
-# Журнал
+# Journal
 
 ## 2026-10-21
-- Проект заведён. PS2Recomp собран под Linux. Ghidra недоступна в облачной среде — первый проход через ps2_analyzer.
+- Project created. PS2Recomp built on Linux. Ghidra is unavailable in the cloud environment —
+  first pass done with ps2_analyzer.
 
-### Первый проход анализатора и рекомпилятора
-- ps2_analyzer (эвристика + встроенная база SCE SDK): 8215 функций, 187 SDK-функций привязаны к стабам рантайма,
-  326 SDK-функций без обработчиков (`untracked_stubs`), 40 патчей, 8 jump-таблиц. Конфиг: config/sfexa.toml.
-- Цепочка старта: `_start` 0x100008 → `_InitSys` (0x1001e8) → sub_001026A0 → sub_001A3F10 (вероятно main).
-- ps2_recomp: 8233 файла C++, ~230 МБ, 43 872 `[error] unhandled-instruction`.
-- Почти все ошибки — **данные, принятые за код** (секция `main` смешивает код и данные):
-  - sub_003A7FA0 (32 118 ошибок), sub_00357E40 (7 939): начинаются с нормального пролога, но границы «перелезают» в данные.
-  - 0x3A5010–0x3A7FA0: таблицы/вероятно VU-микрокод.
-  - 0x43B700 и дальше: float-константы и строки ("DiskReady ended", "DVD-ROM", "Size=%d[sector]") — это уже секция данных.
-- Вывод: нужна Ghidra-разметка (ExportPS2Functions.java), чтобы получить точные границы функций. Эвристика годится только для первого запуска.
-- Сборка рантайма под GCC требует `-msse4.2` (иначе ошибка `_mm_extract_epi64` в ps2_memory.cpp).
+### First analyzer / recompiler pass
+- ps2_analyzer (heuristics + embedded SCE SDK database): 8215 functions, 187 SDK functions bound to
+  runtime stubs, 326 SDK functions without handlers (`untracked_stubs`), 40 patches, 8 jump tables.
+  Config: config/sfexa.toml.
+- Boot chain: `_start` 0x100008 → `_InitSys` (0x1001e8) → sub_001026A0 → sub_001A3F10 (probably main).
+- ps2_recomp: 8233 C++ files, ~230 MB, 43,872 `[error] unhandled-instruction`.
+- Almost all errors are **data mistaken for code** (the `main` section mixes code and data):
+  - sub_003A7FA0 (32,118 errors), sub_00357E40 (7,939): start with a normal prologue, but their
+    boundaries run into data.
+  - 0x3A5010–0x3A7FA0: tables / probably VU microcode.
+  - 0x43B700 onward: float constants and strings ("DiskReady ended", "DVD-ROM", "Size=%d[sector]") —
+    the data part of the section.
+- Conclusion: a Ghidra map (ExportPS2Functions.java) is needed for accurate function boundaries.
+  The heuristic is only good for a first run.
+- Building the runtime with GCC requires `-msse4.2` (otherwise `_mm_extract_epi64` fails in ps2_memory.cpp).
 
-### Карта функций из Ghidra 12.1.4 (headless, JDK 25, без R5900-расширения)
-- Экспорт: 9393 функции + 5597 меток entry_* = 14 990 записей (config/ghidra/sfexa_functions.csv).
-- Сырая карта сделала хуже: 207 860 ошибок, 2,6 ГБ C++. Причина — 969 функций с разорванным
-  телом: End указывает на самый дальний кусок (FUN_001a85a0: размер 500 байт, End = 0x4A88D4),
-  а ps2_recomp считает [Start, End) непрерывным.
-- tools/fix_ghidra_map.py: End := min(End, Start+Size, следующая запись); entry_* > 4096 байт выкидываются.
-  Результат (sfexa_functions.fixed.csv): 14 970 записей, **349 ошибок** (было 43 872 с эвристикой), 82 МБ C++.
-  Порог 2048 даёт 211 ошибок, но выкидывает больше меток — возможно, реального кода.
-- Ghidra на Windows: путь с кириллицей (C:\Users\Алексей) ломает log4j-конфиг → INFO-логи не пишутся,
-  но анализ и экспорт работают.
-- TODO: поставить ghidra-emotionengine-reloaded (R5900: MMI, LQ/SQ, VU0 macro), сейчас Ghidra
-  разбирает код как обычный MIPS и обрывает поток на инструкциях R5900 ("Pcode error ... Program does
-  not contain referenced instruction").
+### Function map from Ghidra 12.1.4 (headless, JDK 25, without the R5900 extension)
+- Export: 9393 functions + 5597 entry_* labels = 14,990 records (config/ghidra/sfexa_functions.csv).
+- The raw map made things worse: 207,860 errors, 2.6 GB of C++. Cause — 969 functions with a
+  discontiguous body: End points to the farthest chunk (FUN_001a85a0: size 500 bytes, End = 0x4A88D4),
+  while ps2_recomp treats [Start, End) as contiguous.
+- tools/fix_ghidra_map.py: End := min(End, Start+Size, next record); entry_* > 4096 bytes dropped.
+  Result (sfexa_functions.fixed.csv): 14,970 records, **349 errors** (43,872 with the heuristic), 82 MB of C++.
+  Threshold 2048 gives 211 errors but drops more labels — possibly real code.
+- Ghidra on Windows: a non-ASCII user path breaks the log4j config → INFO logs are not written,
+  but analysis and export work.
+- TODO: install ghidra-emotionengine-reloaded (R5900: MMI, LQ/SQ, VU0 macro); plain MIPS Ghidra stops
+  flow on R5900 instructions ("Pcode error ... Program does not contain referenced instruction").
 
-### Первый запуск ps2EntryRunner (карта Ghidra/MIPS, очищенная)
-- Сборка раннера: OK (Linux, GCC 13, -msse4.2), бинарник ~32 МБ.
-- Запуск (xvfb, без звука): ELF загружен, сегмент 0x100000–0x4d9c80, старт с 0x100008.
-- **Блокер №1:** `[guest-branch:missing-target] kind=DirectJump source=0x10008c target=0x10008c`.
-  Ghidra (plain MIPS) оборвала `entry` на 0x10008C, следующая запись только 0x100218 — участок
-  0x10008C–0x100218 не размечен (там вызовы _InitSys 0x1001e8 и main). Ожидаем исправления от
-  анализа с ghidra-emotionengine-reloaded (r5900:LE:32:default).
+### First ps2EntryRunner run (cleaned Ghidra/MIPS map)
+- Runner build: OK (Linux, GCC 13, -msse4.2), binary ~32 MB.
+- Run (xvfb, no audio): ELF loaded, segment 0x100000–0x4d9c80, start at 0x100008.
+- **Blocker 1:** `[guest-branch:missing-target] kind=DirectJump source=0x10008c target=0x10008c`.
+  Plain-MIPS Ghidra cut `entry` at 0x10008C; the next record is 0x100218, so 0x10008C–0x100218 was
+  unmapped (it holds the calls to _InitSys 0x1001e8 and main). Expected fix: analysis with
+  ghidra-emotionengine-reloaded (r5900:LE:32:default).
 
 ### Ghidra + ghidra-emotionengine-reloaded 12.1.4 (r5900:LE:32:default)
-- Экспорт: 10 814 функций + 36 766 меток, 53 обёртки syscall ядра опознаны по паттернам.
-- `entry` теперь 0x100008–0x100218 целиком — блокер 0x10008C закрыт на уровне карты.
-- tools/fix_ghidra_map.py переписан: функции режутся только по следующей функции; метки внутри
-  функций выбрасываются (ps2_recomp сам делает entry_-обёртки; с метками было 325 МБ дублей).
-- Итог: 12 296 функций, 15 305 файлов, 164 МБ C++, **38 ошибок** (все в entry_0043ed80 — данные).
-- 0x1026A0 = FlushCache (а не «шаг к main», как думали по эвристике).
-- Обёртки syscall в stubs не добавлены: patch_syscalls=false, SYSCALL обрабатывается рантаймом.
+- Export: 10,814 functions + 36,766 labels; 53 kernel syscall wrappers identified by patterns.
+- `entry` now spans 0x100008–0x100218 — blocker 0x10008C closed at the map level.
+- tools/fix_ghidra_map.py rewritten: functions are clamped only by the next function; labels inside
+  functions are dropped (ps2_recomp emits entry_ wrappers itself; keeping them produced 325 MB of duplicates).
+- Result: 12,296 functions, 15,305 files, 164 MB of C++, **38 errors** (all in entry_0043ed80 — data).
+- 0x1026A0 = FlushCache (not "a step towards main" as the heuristic suggested).
+- Syscall wrappers were not added to stubs: patch_syscalls=false, SYSCALL is handled by the runtime.
 
-### Запуск №2 (карта R5900)
-- 0x10008C пройден. Дошли: _InitSys, CreateSema, AddIntcHandler, OSD config, [SetupHeap], [SifInitRpc].
-- **Блокер №2:** вечный цикл в FUN_00116c58: sceSifBindRpc(client, 0x80000597) → server==0 → delay → retry.
-  - SDK DB анализатора: 0x116C58 = **sceCdLayerSearchFile** (в untracked_stubs — без обработчика).
-  - SID-ы libcdvd (PS2SDK): 0x592 init, 0x593 scmd, 0x595 ncmd, **0x597 searchfile**, 0x59A diskready, 0x59C poweroff.
-  - Фикс: `sceCdSearchFile@0x00116C58` (аргументы совпадают, слой DVD в a2 игнорируется).
-- Карта RPC-клиентов игры (функция → SID):
+### Run 2 (R5900 map)
+- 0x10008C passed. Reached: _InitSys, CreateSema, AddIntcHandler, OSD config, [SetupHeap], [SifInitRpc].
+- **Blocker 2:** endless loop in FUN_00116c58: sceSifBindRpc(client, 0x80000597) → server==0 → delay → retry.
+  - Analyzer SDK DB: 0x116C58 = **sceCdLayerSearchFile** (in untracked_stubs — no handler).
+  - libcdvd SIDs (PS2SDK): 0x592 init, 0x593 scmd, 0x595 ncmd, **0x597 searchfile**, 0x59A diskready, 0x59C poweroff.
+  - Fix: `sceCdSearchFile@0x00116C58` (same arguments; DVD layer in a2 is ignored).
+- RPC clients of the game (function → SID):
   0x107430 fileio 0x80000001 · 0x10a858 iopheap 0x80000003 · 0x10ada8 loadfile 0x80000006 ·
-  0x1112c0/0x1117b8/0x1138e8 → **0x80004000** (вероятно SNDF) · 0x1182d0 libsd 0x80000701 ·
+  0x1112c0/0x1117b8/0x1138e8 → **0x80004000** (probably SNDF) · 0x1182d0 libsd 0x80000701 ·
   0x1187b0 mcserv 0x80000400 · 0x11ab80–0x11bd4c dbcman 0x80001300–0x8000131d.
-- CD root рантайма = папка ELF. В облаке DIRIMAGE.DAT (1 ГБ) и sfbgm.afs (2 ГБ) не переносятся
-  (лимит 400 МБ на файл) — для отладки поставлены sparse-заглушки нужного размера (нули).
-  Полноценный запуск с данными — только на ПК владельца.
-- tools/build_runner.sh: rsync --checksum вместо cp → пересобираются только изменённые unity-блоки.
+- Runtime CD root = ELF directory. DIRIMAGE.DAT (1 GB) and sfbgm.afs (2 GB) cannot be moved to the cloud
+  (400 MB per-file limit) — sparse zero-filled placeholders of the right size are used for debugging.
+  Full runs with real data happen on the owner's PC.
+- tools/build_runner.sh: rsync --checksum instead of cp → only changed unity blocks are rebuilt.
 
-### Запуск №3
-- Блокер №2 пройден: `[sceCdSearchFile:ok] \MODULES.BIN;1`, модули IRX отправлены на IOP по SIF DMA.
-- Цепочка старта: entry → FlushCache → 0x1a3f10 → 0x1a21d0 → 0x1a1af0 (SifInitRpc, sceCdInit,
-  цикл sceSifRebootIop("cdrom0:\IOPRP310.IMG"), sceSifSyncIop, iopheap, fileio, sceCdInit) → 0x1a1b90 (загрузка IRX).
-- 0x1a2480 возвращает 0x481650 — глобальная структура игры в BSS (нули внутри LOAD-сегмента).
-- **Блокер №3:** scheduler прыгает на 0x481650 (pc=ra=s0). Причина — **ошибка в fix_ghidra_map.py**:
-  метки Ghidra `caseD_*` / `default*` (ветки switch) считались функциями и резали FUN_001a3fb0
-  на куски; при возобновлении потока выполнялась цепочка caseD_4→…→caseD_0 и портила ra.
-- Фикс: caseD_, switchD_, default, LAB_ — метки. Функций теперь ровно 10 814 (= Ghidra function_count).
-- build.bat / build_runner.sh теперь делают git pull перед сборкой.
+### Run 3
+- Blocker 2 passed: `[sceCdSearchFile:ok] \MODULES.BIN;1`, IRX modules sent to the IOP via SIF DMA.
+- Boot chain: entry → FlushCache → 0x1a3f10 → 0x1a21d0 → 0x1a1af0 (SifInitRpc, sceCdInit,
+  sceSifRebootIop("cdrom0:\IOPRP310.IMG") loop, sceSifSyncIop, iopheap, fileio, sceCdInit) → 0x1a1b90 (IRX loading).
+- 0x1a2480 returns 0x481650 — the global game struct in BSS (zeros inside the LOAD segment).
+- **Blocker 3:** the scheduler jumps to 0x481650 (pc=ra=s0). First cause found — **bug in fix_ghidra_map.py**:
+  Ghidra `caseD_*` / `default*` labels (switch cases) were treated as functions and split FUN_001a3fb0
+  into pieces; resuming a thread ran the caseD_4→…→caseD_0 chain and corrupted ra.
+- Fix: caseD_, switchD_, default, LAB_ are labels. Function count is now exactly 10,814 (= Ghidra function_count).
+- build.bat / build_runner.sh now run git pull before building.
 
-### Блокер №3 — настоящая причина (запуск на Windows с исправленными caseD_)
-- Прыжок на 0x481650 остался. Разбор стека: FUN_001a1b90 (загрузчик IRX) вернулась без
-  `addiu sp, 0xb0` → эпилог 0x1a1af0 прочитал ra из слота, где 0x1a1b90 сохранила s0 (=0x481650).
-- Причина — fix_ghidra_map.py резал функции по Start+Size: Size из Ghidra не включает delay slot
-  после `jr $ra` (End=0x1A1DBC, Start+Size=0x1A1DB8). Пострадали 741 функция (последняя
-  инструкция) + 296 (до 64 байт).
-- Фикс: End из Ghidra (с обрезкой по следующей функции); Start+Size+4 — только для 33 функций
-  с разорванным телом (End-Start > Size+64).
-- Экран: сиреневая заливка = рантайм не получил ни одного кадра (gif=0, gsw=0) — игра падает до рендера.
+## 2026-10-22
 
-### Запуск №4 (Windows, исправлен delay slot)
-- **Блокер №3 пройден.** Первые пакеты GIF/GS (PRMODECONT, FRAME, SCISSOR…), sceGsSyncVCallback=0x1a1de0
-  вызывается каждый кадр. dma=1 gif=1 vif=3. Экран пока сиреневый (кадров ещё нет).
-- **Блокер №4:** FUN_0018cf30 крутит sceSifBindRpc на SID 0x534E4446 ("SNDF"), затем 0x53465356 ("SFSV") —
-  RPC-серверы звукового драйвера SNDF_Driver.irx. Сервера нет, потому что **ни один IRX не загрузился**:
-  - FUN_001a1b90 кладёт IRX из MODULES.BIN в IOP RAM (sceSifSetDma → dst 0x120000…) и вызывает
-    _sceSifLoadModuleBuffer@0x10AF70 с IOP-адресом (как в SDK);
-  - HLE рантайма sceSifLoadModuleBuffer читает ELF из **EE**-памяти по этому адресу (там код игры) →
-    тихий отказ (-1), лога нет.
-- Фикс: overrides/sfexa_overrides.cpp — 0x10AF70: если в IOP RAM лежит ELF, копируем образ во временную
-  область EE (0x1E00000), вызываем штатный загрузчик, восстанавливаем память; *modRes = 0.
-  Лог: `[sfexa:LoadModuleBuffer] iop=0x... (IOP RAM) id=N`.
-- Кандидат на апстрим-фикс в PS2Recomp (sceSifLoadModuleBuffer должен читать IOP RAM).
-- Заметка: рекомпилятор сам снимает ведущий '_' в именах стабов (_sceSifLoadModuleBuffer → sceSifLoadModuleBuffer).
+### Blocker 3 — the real cause (Windows run with the caseD_ fix)
+- The jump to 0x481650 remained. Stack analysis: FUN_001a1b90 (IRX loader) returned without
+  `addiu sp, 0xb0` → the epilogue of 0x1a1af0 read ra from the slot where 0x1a1b90 had saved s0 (=0x481650).
+- Cause — fix_ghidra_map.py clamped functions to Start+Size: Ghidra's Size excludes the delay slot
+  after `jr $ra` (End=0x1A1DBC, Start+Size=0x1A1DB8). Affected: 741 functions (last instruction)
+  + 296 (up to 64 bytes).
+- Fix: use Ghidra's End (clamped by the next function); Start+Size+4 only for the 33 functions
+  with a discontiguous body (End-Start > Size+64).
+- Screen: solid purple fill = the runtime has not received a single frame (gif=0, gsw=0) — the game
+  dies before rendering.
+
+### Run 4 (Windows, delay slot fixed)
+- **Blocker 3 passed.** First GIF/GS packets (PRMODECONT, FRAME, SCISSOR…), sceGsSyncVCallback=0x1a1de0
+  called every frame. dma=1 gif=1 vif=3. Screen still purple (no frames yet).
+- **Blocker 4:** FUN_0018cf30 spins on sceSifBindRpc for SID 0x534E4446 ("SNDF"), then 0x53465356 ("SFSV") —
+  the RPC servers of the SNDF_Driver.irx sound driver. No server exists because **no IRX was loaded**:
+  - FUN_001a1b90 puts IRX images from MODULES.BIN into IOP RAM (sceSifSetDma → dst 0x120000…) and calls
+    _sceSifLoadModuleBuffer@0x10AF70 with the IOP address (as the SDK intends);
+  - the runtime HLE sceSifLoadModuleBuffer reads the ELF from **EE** memory at that address (game code
+    lives there) → silent failure (-1), no log.
+- Fix: overrides/sfexa_overrides.cpp — 0x10AF70: if IOP RAM holds an ELF, copy the image to a scratch
+  EE area (0x1E00000), call the stock loader, restore memory; *modRes = 0.
+  Log: `[sfexa:LoadModuleBuffer] iop=0x... (IOP RAM) id=N`.
+- Upstream candidate for PS2Recomp (sceSifLoadModuleBuffer should read IOP RAM).
+- Note: the recompiler strips a leading '_' from stub names (_sceSifLoadModuleBuffer → sceSifLoadModuleBuffer).

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Рекомпилирует ELF и собирает ps2EntryRunner с кодом Shining Force EXA.
-# Использование: tools/build_runner.sh [путь к PS2Recomp] [Release|Debug]
+# Recompiles the ELF and builds ps2EntryRunner with the Shining Force EXA code.
+# Usage: tools/build_runner.sh [path to PS2Recomp] [Release|Debug]
 set -euo pipefail
 PROJ="$(cd "$(dirname "$0")/.." && pwd)"
 RECOMP="${1:-$PROJ/../PS2Recomp}"
@@ -11,8 +11,8 @@ git -C "$PROJ" pull --ff-only -q || echo "[warn] git pull failed"
 python3 -I tools/fix_ghidra_map.py config/ghidra/sfexa_functions.csv config/ghidra/sfexa_functions.fixed.csv --manual config/ghidra/manual_functions.csv
 "$RECOMP/out/build/ps2xRecomp/ps2_recomp" config/sfexa.toml > notes/recomp.log 2>&1
 echo "recomp: $(grep -c '\[error\]' notes/recomp.log || true) errors"
-# Подменяем код раннера сгенерированным
-# rsync --checksum: неизменённые файлы сохраняют mtime -> пересобираются только изменённые unity-блоки
+# Replace the runner sources with the generated code
+# rsync --checksum: unchanged files keep their mtime -> only changed unity blocks are rebuilt
 STAGE="$(mktemp -d)"
 cp generated/*.cpp "$STAGE/"
 if compgen -G "overrides/*.cpp" > /dev/null; then cp overrides/*.cpp "$STAGE/"; fi

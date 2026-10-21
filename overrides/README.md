@@ -1,1 +1,1 @@
-# Game overrides для ps2xRuntime (*.cpp копируются в src/runner при сборке)
+# Game overrides for ps2xRuntime (*.cpp files are copied into src/runner at build time)

@@ -1017,7 +1017,7 @@ public class ExportPS2Functions extends GhidraScript {
 
     @Override
     public void run() throws Exception {
-        // sfexa-recomp: в headless-режиме пути берутся из -postScript аргументов: <toml> <csv>
+        // sfexa-recomp: in headless mode the output paths come from -postScript arguments: <toml> <csv>
         String[] sargs = getScriptArgs();
         File tomlFile = (sargs != null && sargs.length >= 2) ? new File(sargs[0])
             : askFile("Choose output TOML config file", "Save");
