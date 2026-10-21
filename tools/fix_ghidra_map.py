@@ -7,8 +7,9 @@
   * Метки entry_* (точки входа внутри функций и висячий код) могут тянуться в данные.
 
 Правила:
-  1. Функции (FUN_*, thunk_*, entry, именованные): End := min(End, Start + Size,
-     начало следующей ФУНКЦИИ). Метки функции не режут.
+  1. Функции (FUN_*, thunk_*, entry, именованные): End := min(End, начало следующей
+     ФУНКЦИИ). Только для разорванных тел (End-Start > Size+64) берётся Start+Size+4.
+     НЕ резать по Size у обычных функций: Size не учитывает delay slot после jr $ra.
   2. Метка внутри функции выбрасывается: ps2_recomp сам находит внутренние точки
      входа и делает entry_-обёртки (с --keep-inner-labels: End := конец функции).
   3. Метка вне функций длиннее --max-label байт выбрасывается (данные или код,
@@ -43,6 +44,8 @@ def is_label(name):
     return name.startswith(LABEL_PREFIXES)
 
 
+DISCONTIG_SLACK = 64  # End-Start больше Size на столько байт — считаем тело разорванным
+
 rows = list(csv.DictReader(open(a.src, newline="")))
 manual = []
 if a.manual:
@@ -66,7 +69,17 @@ fstarts = [f["_s"] for f in funcs]
 clamped = 0
 for i, f in enumerate(funcs):
     nxt = funcs[i + 1]["_s"] if i + 1 < len(funcs) else f["_e"]
-    end = f["_e"] if f.get("_manual") else min(f["_e"], f["_s"] + max(f["_n"], 4), nxt)
+    span = f["_e"] - f["_s"]
+    if f.get("_manual"):
+        end = f["_e"]
+    elif span - f["_n"] <= DISCONTIG_SLACK:
+        # Обычная функция: End из Ghidra точнее Size (Size часто не учитывает
+        # delay slot после jr $ra — обрезка по Size теряла `addiu sp, N` в эпилоге
+        # и ломала стек, см. FUN_001a1b90).
+        end = min(f["_e"], nxt)
+    else:
+        # Разорванное тело: основной кусок ~Size байт (+delay slot).
+        end = min(f["_e"], f["_s"] + max(f["_n"], 4) + 4, nxt)
     if end != f["_e"]:
         clamped += 1
     f["_end"] = end
