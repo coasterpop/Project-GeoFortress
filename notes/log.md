@@ -60,3 +60,14 @@
   (лимит 400 МБ на файл) — для отладки поставлены sparse-заглушки нужного размера (нули).
   Полноценный запуск с данными — только на ПК владельца.
 - tools/build_runner.sh: rsync --checksum вместо cp → пересобираются только изменённые unity-блоки.
+
+### Запуск №3
+- Блокер №2 пройден: `[sceCdSearchFile:ok] \MODULES.BIN;1`, модули IRX отправлены на IOP по SIF DMA.
+- Цепочка старта: entry → FlushCache → 0x1a3f10 → 0x1a21d0 → 0x1a1af0 (SifInitRpc, sceCdInit,
+  цикл sceSifRebootIop("cdrom0:\IOPRP310.IMG"), sceSifSyncIop, iopheap, fileio, sceCdInit) → 0x1a1b90 (загрузка IRX).
+- 0x1a2480 возвращает 0x481650 — глобальная структура игры в BSS (нули внутри LOAD-сегмента).
+- **Блокер №3:** scheduler прыгает на 0x481650 (pc=ra=s0). Причина — **ошибка в fix_ghidra_map.py**:
+  метки Ghidra `caseD_*` / `default*` (ветки switch) считались функциями и резали FUN_001a3fb0
+  на куски; при возобновлении потока выполнялась цепочка caseD_4→…→caseD_0 и портила ra.
+- Фикс: caseD_, switchD_, default, LAB_ — метки. Функций теперь ровно 10 814 (= Ghidra function_count).
+- build.bat / build_runner.sh теперь делают git pull перед сборкой.

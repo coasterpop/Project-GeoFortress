@@ -1,9 +1,9 @@
 [recompiler] parsing config
 [recompiler] parsing ELF
-[recompiler] extracted 15291 functions, 0 symbols, 7 sections, 0 relocations
-[recompiler] recompiling 15291 functions
+[recompiler] extracted 11613 functions, 0 symbols, 7 sections, 0 relocations
+[recompiler] recompiling 11613 functions
 [recompiler] synthesized 11 standalone configured guest entry point(s)
-[recompiler] collected 79742 resumable entry point(s) across 9522 owner function(s)
+[recompiler] collected 74979 resumable entry point(s) across 8197 owner function(s)
 [recompiler] recompilation pass completed
 [recompiler] generated function header file: "generated/ps2_recompiled_functions.h"
 [recompiler] wrote individual function files to generated/
@@ -11,19 +11,19 @@
 [recompiler] generated stub header file: "generated/ps2_recompiled_stubs.h"
 
 ========== PS2Recomp report ==========
-Functions discovered: 15291
+Functions discovered: 11613
 Symbols: 0, sections: 7, relocations: 0
-Functions processed: 15291, recompiled: 15105, stubs: 186, skipped: 0, decode failures: 0
-Additional entrypoints: 79753
-Generated functions: 15302
-Indirect fallback promotions: 1250 (78114 fallback entries)
+Functions processed: 11613, recompiled: 11427, stubs: 186, skipped: 0, decode failures: 0
+Additional entrypoints: 74990
+Generated functions: 11624
+Indirect fallback promotions: 894 (67106 fallback entries)
 Unhandled instructions: 38
 Correctness-critical guest fallbacks: 0, failures: 0
-Warnings: 1250, errors: 38
+Warnings: 894, errors: 38
 
 Events:
   [info] config - Parsing toml file: config/sfexa.toml
-  [info] ghidra-map - Loaded 15291 functions from Ghidra map
+  [info] ghidra-map - Loaded 11613 functions from Ghidra map
   [info] elf - ELF entry point: 0x100008
   [info] elf - No BSS found, gp=0x0
   [info] patch - Applied patch at 0x1167cc
@@ -61,26 +61,8 @@ Events:
   [info] patch - Applied patch at 0x1e11ec
   [info] patch - Applied patch at 0x2014a0
   [warning] control-flow function=FUN_00104030 addr=0x1040ac - unresolved JR/JALR at 0x1040ac; promoted 117 fallback entries
-  [warning] control-flow function=FUN_00104208 addr=0x1042bc - unresolved JR/JALR at 0x1042bc; promoted 47 fallback entries
-  [warning] control-flow function=caseD_53 addr=0x1047cc - unresolved JR/JALR at 0x1047cc 0x1047e0 0x1047f4 0x104808 0x10481c 0x104830; promoted 37 fallback entries
-  [warning] control-flow function=entry_00104a90 addr=0x104aa8 - unresolved JR/JALR at 0x104aa8; promoted 17 fallback entries
-  [warning] control-flow function=entry_00104ae8 addr=0x104af8 - unresolved JR/JALR at 0x104af8; promoted 10 fallback entries
-  [warning] control-flow function=entry_00104b18 addr=0x104b28 - unresolved JR/JALR at 0x104b28; promoted 12 fallback entries
-  [warning] control-flow function=entry_00104b50 addr=0x104b60 - unresolved JR/JALR at 0x104b60; promoted 12 fallback entries
-  [warning] control-flow function=entry_00104ba8 addr=0x104bc4 - unresolved JR/JALR at 0x104bc4; promoted 19 fallback entries
-  [warning] control-flow function=entry_00104c08 addr=0x104c20 - unresolved JR/JALR at 0x104c20; promoted 16 fallback entries
-  [warning] control-flow function=entry_00104c58 addr=0x104c70 - unresolved JR/JALR at 0x104c70; promoted 18 fallback entries
-  [warning] control-flow function=entry_00104cb8 addr=0x104cd0 - unresolved JR/JALR at 0x104cd0; promoted 15 fallback entries
-  [warning] control-flow function=entry_00104d00 addr=0x104d10 - unresolved JR/JALR at 0x104d10; promoted 10 fallback entries
-  [warning] control-flow function=entry_00104d30 addr=0x104d40 - unresolved JR/JALR at 0x104d40; promoted 13 fallback entries
-  [warning] control-flow function=entry_00104d78 addr=0x104d90 - unresolved JR/JALR at 0x104d90; promoted 18 fallback entries
-  [warning] control-flow function=entry_00104dd8 addr=0x104df0 - unresolved JR/JALR at 0x104df0; promoted 15 fallback entries
-  [warning] control-flow function=entry_00104e20 addr=0x104e30 - unresolved JR/JALR at 0x104e30; promoted 10 fallback entries
-  [warning] control-flow function=entry_00104e50 addr=0x104e60 - unresolved JR/JALR at 0x104e60; promoted 13 fallback entries
-  [warning] control-flow function=entry_00104e94 addr=0x104e98 - unresolved JR/JALR at 0x104e98; promoted 7 fallback entries
-  [warning] control-flow function=entry_00104ed8 addr=0x104ee0 - unresolved JR/JALR at 0x104ee0; promoted 17 fallback entries
+  [warning] control-flow function=FUN_00104208 addr=0x1042bc - unresolved JR/JALR at 0x1042bc 0x1047cc 0x1047e0 0x1047f4 0x104808 0x10481c 0x104830 0x104aa8 0x104af8 0x104b28 0x104b60 0x104bc4 0x104c20 0x104c70 0x104cd0 0x104d10 0x104d40 0x104d90 0x104df0 0x104e30 0x104e60 0x104e98 0x104ee0; promoted 837 fallback entries
   [warning] control-flow function=FUN_00105e68 addr=0x105ed4 - unresolved JR/JALR at 0x105ed4; promoted 51 fallback entries
-  [warning] control-flow function=FUN_00106ef8 addr=0x106fb8 - unresolved JR/JALR at 0x106fb8; promoted 50 fallback entries
   [warning] control-flow function=FUN_001073e8 addr=0x107408 - unresolved JR/JALR at 0x107408; promoted 17 fallback entries
   [warning] control-flow function=entry_0010c300 addr=0x10c40c - unresolved JR/JALR at 0x10c40c; promoted 80 fallback entries
   [warning] control-flow function=entry_0010c440 addr=0x10c650 - unresolved JR/JALR at 0x10c650; promoted 136 fallback entries
@@ -95,20 +77,14 @@ Events:
   [warning] control-flow function=FUN_00114cd8 addr=0x114d28 - unresolved JR/JALR at 0x114d28; promoted 29 fallback entries
   [warning] control-flow function=FUN_00116758 addr=0x116810 - unresolved JR/JALR at 0x116810; promoted 52 fallback entries
   [warning] control-flow function=FUN_00116b88 addr=0x116bc0 - unresolved JR/JALR at 0x116bc0; promoted 21 fallback entries
-  [warning] control-flow function=FUN_00120e80 addr=0x121204 - unresolved JR/JALR at 0x121204; promoted 227 fallback entries
   [warning] control-flow function=FUN_00122a18 addr=0x122ad4 - unresolved JR/JALR at 0x122ad4 0x122c44 0x122d90; promoted 238 fallback entries
   [warning] control-flow function=FUN_00122de0 addr=0x122e28 - unresolved JR/JALR at 0x122e28; promoted 36 fallback entries
   [warning] control-flow function=FUN_00124f88 addr=0x125024 - unresolved JR/JALR at 0x125024 0x125160 0x125170 0x125184 0x1251ac 0x1251c4 0x1251d8 0x125208 0x125218 0x12522c 0x125248 0x125258 0x12526c 0x1252d0 0x1252fc 0x1254a0 0x125800 0x125814 0x12582c 0x125840 0x12585c 0x125870 0x125888 0x12589c; promoted 584 fallback entries
   [warning] control-flow function=FUN_00125ee8 addr=0x125fcc - unresolved JR/JALR at 0x125fcc; promoted 91 fallback entries
-  [warning] control-flow function=FUN_00126f00 addr=0x126f70 - unresolved JR/JALR at 0x126f70; promoted 30 fallback entries
-  [warning] control-flow function=FUN_00128650 addr=0x128828 - unresolved JR/JALR at 0x128828; promoted 120 fallback entries
-  [warning] control-flow function=FUN_00129ee8 addr=0x129ff8 - unresolved JR/JALR at 0x129ff8; promoted 70 fallback entries
-  [warning] control-flow function=entry_0012a168 addr=0x12a184 - unresolved JR/JALR at 0x12a184; promoted 9 fallback entries
   [warning] control-flow function=entry_0012a4e8 addr=0x12a50c - unresolved JR/JALR at 0x12a50c; promoted 11 fallback entries
   [warning] control-flow function=entry_0012a5c4 addr=0x12a5e0 - unresolved JR/JALR at 0x12a5e0; promoted 18 fallback entries
   [warning] control-flow function=entry_0012a770 addr=0x12a794 - unresolved JR/JALR at 0x12a794; promoted 11 fallback entries
   [warning] control-flow function=FUN_0012f110 addr=0x12f1ac - unresolved JR/JALR at 0x12f1ac; promoted 97 fallback entries
-  [warning] control-flow function=FUN_00130180 addr=0x1301b8 - unresolved JR/JALR at 0x1301b8; promoted 16 fallback entries
   [warning] control-flow function=FUN_00130598 addr=0x13060c - unresolved JR/JALR at 0x13060c 0x130620 0x13063c 0x130664 0x1306a0 0x1306b4 0x1306d0 0x1306f8; promoted 103 fallback entries
   [warning] control-flow function=FUN_00130740 addr=0x1307c4 - unresolved JR/JALR at 0x1307c4 0x1307f4 0x13085c 0x1308b8 0x1308e4 0x13094c; promoted 162 fallback entries
   [warning] control-flow function=FUN_00130a90 addr=0x130aac - unresolved JR/JALR at 0x130aac; promoted 12 fallback entries
@@ -178,7 +154,6 @@ Events:
   [warning] control-flow function=FUN_00144818 addr=0x1448d0 - unresolved JR/JALR at 0x1448d0; promoted 62 fallback entries
   [warning] control-flow function=FUN_00144918 addr=0x144998 - unresolved JR/JALR at 0x144998 0x144a24 0x144a40 0x144a8c; promoted 129 fallback entries
   [warning] control-flow function=FUN_00144b28 addr=0x144b8c - unresolved JR/JALR at 0x144b8c 0x144bbc; promoted 59 fallback entries
-  [warning] control-flow function=FUN_00144ee8 addr=0x144f34 - unresolved JR/JALR at 0x144f34; promoted 22 fallback entries
   [warning] control-flow function=FUN_001457d8 addr=0x1457f0 - unresolved JR/JALR at 0x1457f0; promoted 11 fallback entries
   [warning] control-flow function=FUN_001458b8 addr=0x145900 - unresolved JR/JALR at 0x145900; promoted 45 fallback entries
   [warning] control-flow function=FUN_00145970 addr=0x1459e0 - unresolved JR/JALR at 0x1459e0; promoted 32 fallback entries
@@ -223,16 +198,12 @@ Events:
   [warning] control-flow function=FUN_00147868 addr=0x1478b8 - unresolved JR/JALR at 0x1478b8 0x1478d8; promoted 39 fallback entries
   [warning] control-flow function=FUN_00147908 addr=0x147974 - unresolved JR/JALR at 0x147974 0x147994; promoted 48 fallback entries
   [warning] control-flow function=FUN_001479c8 addr=0x147a08 - unresolved JR/JALR at 0x147a08; promoted 22 fallback entries
-  [warning] control-flow function=FUN_001481f0 addr=0x148238 - unresolved JR/JALR at 0x148238; promoted 20 fallback entries
-  [warning] control-flow function=FUN_001483d8 addr=0x14841c - unresolved JR/JALR at 0x14841c; promoted 20 fallback entries
   [warning] control-flow function=FUN_00148ea0 addr=0x148ef0 - unresolved JR/JALR at 0x148ef0 0x148f10 0x148f8c 0x148fb0 0x149008 0x149038 0x149194 0x1491ac; promoted 212 fallback entries
   [warning] control-flow function=FUN_00149478 addr=0x1494cc - unresolved JR/JALR at 0x1494cc 0x1494ec; promoted 44 fallback entries
   [warning] control-flow function=FUN_00149528 addr=0x1495bc - unresolved JR/JALR at 0x1495bc; promoted 43 fallback entries
   [warning] control-flow function=FUN_00149a08 addr=0x149a78 - unresolved JR/JALR at 0x149a78 0x149ad0; promoted 92 fallback entries
   [warning] control-flow function=FUN_00149e78 addr=0x149e94 - unresolved JR/JALR at 0x149e94; promoted 12 fallback entries
-  [warning] control-flow function=FUN_00149f50 addr=0x149f9c - unresolved JR/JALR at 0x149f9c; promoted 22 fallback entries
   [warning] control-flow function=FUN_0014b900 addr=0x14b91c - unresolved JR/JALR at 0x14b91c; promoted 12 fallback entries
-  [warning] control-flow function=FUN_0014ba48 addr=0x14ba94 - unresolved JR/JALR at 0x14ba94; promoted 22 fallback entries
   [warning] control-flow function=FUN_0014d480 addr=0x14d4f0 - unresolved JR/JALR at 0x14d4f0 0x14d508; promoted 66 fallback entries
   [warning] control-flow function=FUN_0014e130 addr=0x14e150 - unresolved JR/JALR at 0x14e150; promoted 13 fallback entries
   [warning] control-flow function=FUN_0014e240 addr=0x14e2b4 - unresolved JR/JALR at 0x14e2b4; promoted 35 fallback entries
@@ -297,7 +268,6 @@ Events:
   [warning] control-flow function=FUN_00157c10 addr=0x157c30 - unresolved JR/JALR at 0x157c30; promoted 13 fallback entries
   [warning] control-flow function=FUN_001582c8 addr=0x15831c - unresolved JR/JALR at 0x15831c 0x158418 0x15844c 0x158464; promoted 128 fallback entries
   [warning] control-flow function=FUN_00159168 addr=0x1591c8 - unresolved JR/JALR at 0x1591c8 0x1591f0 0x159220 0x15924c 0x159268; promoted 93 fallback entries
-  [warning] control-flow function=FUN_00159320 addr=0x159594 - unresolved JR/JALR at 0x159594; promoted 160 fallback entries
   [warning] control-flow function=FUN_0015dd28 addr=0x15dda8 - unresolved JR/JALR at 0x15dda8; promoted 42 fallback entries
   [warning] control-flow function=FUN_0015def0 addr=0x15dfd0 - unresolved JR/JALR at 0x15dfd0; promoted 64 fallback entries
   [warning] control-flow function=FUN_0015e460 addr=0x15eca4 - unresolved JR/JALR at 0x15eca4; promoted 533 fallback entries
@@ -319,10 +289,7 @@ Events:
   [warning] control-flow function=FUN_00165ec0 addr=0x165f60 - unresolved JR/JALR at 0x165f60 0x165f7c; promoted 79 fallback entries
   [warning] control-flow function=FUN_001664d0 addr=0x1664ec - unresolved JR/JALR at 0x1664ec; promoted 13 fallback entries
   [warning] control-flow function=FUN_00166560 addr=0x16657c - unresolved JR/JALR at 0x16657c; promoted 13 fallback entries
-  [warning] control-flow function=FUN_00167670 addr=0x1676b0 - unresolved JR/JALR at 0x1676b0; promoted 18 fallback entries
-  [warning] control-flow function=FUN_00167b28 addr=0x167b48 - unresolved JR/JALR at 0x167b48; promoted 10 fallback entries
   [warning] control-flow function=FUN_00169a68 addr=0x169a90 - unresolved JR/JALR at 0x169a90; promoted 16 fallback entries
-  [warning] control-flow function=FUN_0016a7a8 addr=0x16a810 - unresolved JR/JALR at 0x16a810; promoted 28 fallback entries
   [warning] control-flow function=FUN_0016c150 addr=0x16c16c - unresolved JR/JALR at 0x16c16c; promoted 12 fallback entries
   [warning] control-flow function=FUN_0016c200 addr=0x16c21c - unresolved JR/JALR at 0x16c21c; promoted 12 fallback entries
   [warning] control-flow function=FUN_0016c2d0 addr=0x16c300 - unresolved JR/JALR at 0x16c300 0x16c3a4 0x16c3bc 0x16c3cc; promoted 81 fallback entries
@@ -344,7 +311,6 @@ Events:
   [warning] control-flow function=FUN_0016e2b8 addr=0x16e31c - unresolved JR/JALR at 0x16e31c; promoted 43 fallback entries
   [warning] control-flow function=FUN_0016e9e0 addr=0x16ea40 - unresolved JR/JALR at 0x16ea40 0x16ea84; promoted 83 fallback entries
   [warning] control-flow function=FUN_0016ebb8 addr=0x16ebf8 - unresolved JR/JALR at 0x16ebf8; promoted 46 fallback entries
-  [warning] control-flow function=FUN_0016ed30 addr=0x16ed5c - unresolved JR/JALR at 0x16ed5c; promoted 14 fallback entries
   [warning] control-flow function=FUN_0016f028 addr=0x16f044 - unresolved JR/JALR at 0x16f044; promoted 12 fallback entries
   [warning] control-flow function=FUN_0016f058 addr=0x16f074 - unresolved JR/JALR at 0x16f074; promoted 12 fallback entries
   [warning] control-flow function=FUN_0016f0c0 addr=0x16f0dc - unresolved JR/JALR at 0x16f0dc; promoted 12 fallback entries
@@ -381,7 +347,6 @@ Events:
   [warning] control-flow function=FUN_00179490 addr=0x1795ec - unresolved JR/JALR at 0x1795ec 0x1796e8; promoted 200 fallback entries
   [warning] control-flow function=FUN_0017add8 addr=0x17ae48 - unresolved JR/JALR at 0x17ae48; promoted 94 fallback entries
   [warning] control-flow function=FUN_0017baa8 addr=0x17baf8 - unresolved JR/JALR at 0x17baf8 0x17bbf0; promoted 92 fallback entries
-  [warning] control-flow function=FUN_0017f1c8 addr=0x17f248 - unresolved JR/JALR at 0x17f248; promoted 34 fallback entries
   [warning] control-flow function=FUN_0017fbf8 addr=0x17fc3c - unresolved JR/JALR at 0x17fc3c; promoted 46 fallback entries
   [warning] control-flow function=FUN_0017fcb0 addr=0x17fcec - unresolved JR/JALR at 0x17fcec; promoted 32 fallback entries
   [warning] control-flow function=FUN_00180648 addr=0x180670 - unresolved JR/JALR at 0x180670; promoted 15 fallback entries
@@ -397,19 +362,14 @@ Events:
   [warning] control-flow function=FUN_00184f00 addr=0x184f50 - unresolved JR/JALR at 0x184f50; promoted 32 fallback entries
   [warning] control-flow function=FUN_001854e8 addr=0x18554c - unresolved JR/JALR at 0x18554c; promoted 38 fallback entries
   [warning] control-flow function=FUN_00185580 addr=0x1855bc - unresolved JR/JALR at 0x1855bc; promoted 20 fallback entries
-  [warning] control-flow function=FUN_00186a20 addr=0x186a40 - unresolved JR/JALR at 0x186a40; promoted 10 fallback entries
-  [warning] control-flow function=FUN_00188608 addr=0x18864c - unresolved JR/JALR at 0x18864c; promoted 20 fallback entries
-  [warning] control-flow function=FUN_001893b8 addr=0x1893f8 - unresolved JR/JALR at 0x1893f8; promoted 18 fallback entries
   [warning] control-flow function=FUN_00189bf0 addr=0x189c1c - unresolved JR/JALR at 0x189c1c; promoted 18 fallback entries
   [warning] control-flow function=FUN_00189c38 addr=0x189c5c - unresolved JR/JALR at 0x189c5c; promoted 14 fallback entries
   [warning] control-flow function=FUN_00189c70 addr=0x189c94 - unresolved JR/JALR at 0x189c94; promoted 14 fallback entries
-  [warning] control-flow function=FUN_00189ee0 addr=0x189f48 - unresolved JR/JALR at 0x189f48; promoted 28 fallback entries
   [warning] control-flow function=FUN_0018a240 addr=0x18a254 - unresolved JR/JALR at 0x18a254; promoted 10 fallback entries
   [warning] control-flow function=FUN_0018a5e0 addr=0x18a670 - unresolved JR/JALR at 0x18a670; promoted 45 fallback entries
   [warning] control-flow function=FUN_0018a7d8 addr=0x18a968 - unresolved JR/JALR at 0x18a968; promoted 106 fallback entries
   [warning] control-flow function=FUN_0018ae68 addr=0x18ae94 - unresolved JR/JALR at 0x18ae94; promoted 16 fallback entries
   [warning] control-flow function=FUN_0018ba10 addr=0x18badc - unresolved JR/JALR at 0x18badc; promoted 60 fallback entries
-  [warning] control-flow function=FUN_0018e660 addr=0x18e6dc - unresolved JR/JALR at 0x18e6dc; promoted 34 fallback entries
   [warning] control-flow function=FUN_0018ef68 addr=0x18efb4 - unresolved JR/JALR at 0x18efb4 0x18eff0; promoted 50 fallback entries
   [warning] control-flow function=FUN_0018f300 addr=0x18f634 - unresolved JR/JALR at 0x18f634; promoted 229 fallback entries
   [warning] control-flow function=FUN_00191150 addr=0x19126c - unresolved JR/JALR at 0x19126c 0x191290; promoted 95 fallback entries
@@ -418,7 +378,6 @@ Events:
   [warning] control-flow function=FUN_0019c1a0 addr=0x19c1dc - unresolved JR/JALR at 0x19c1dc; promoted 33 fallback entries
   [warning] control-flow function=FUN_001a1de0 addr=0x1a1df4 - unresolved JR/JALR at 0x1a1df4; promoted 18 fallback entries
   [warning] control-flow function=FUN_001a23a0 addr=0x1a23b4 - unresolved JR/JALR at 0x1a23b4; promoted 17 fallback entries
-  [warning] control-flow function=FUN_001a3fb0 addr=0x1a4018 - unresolved JR/JALR at 0x1a4018; promoted 28 fallback entries
   [warning] control-flow function=FUN_001a50e0 addr=0x1a51c0 - unresolved JR/JALR at 0x1a51c0 0x1a51f0; promoted 79 fallback entries
   [warning] control-flow function=FUN_001a8930 addr=0x1a8960 - unresolved JR/JALR at 0x1a8960; promoted 17 fallback entries
   [warning] control-flow function=FUN_001a8980 addr=0x1a89ec - unresolved JR/JALR at 0x1a89ec; promoted 44 fallback entries
@@ -432,11 +391,8 @@ Events:
   [warning] control-flow function=FUN_001adfa0 addr=0x1ae1b0 - unresolved JR/JALR at 0x1ae1b0; promoted 159 fallback entries
   [warning] control-flow function=FUN_001ae250 addr=0x1ae2a4 - unresolved JR/JALR at 0x1ae2a4; promoted 60 fallback entries
   [warning] control-flow function=FUN_001ae8e0 addr=0x1ae8fc - unresolved JR/JALR at 0x1ae8fc; promoted 18 fallback entries
-  [warning] control-flow function=default addr=0x1aeb2c - unresolved JR/JALR at 0x1aeb2c; promoted 18 fallback entries
-  [warning] control-flow function=FUN_001b06f0 addr=0x1b0a94 - unresolved JR/JALR at 0x1b0a94; promoted 236 fallback entries
+  [warning] control-flow function=FUN_001aea00 addr=0x1aeb2c - unresolved JR/JALR at 0x1aeb2c; promoted 803 fallback entries
   [warning] control-flow function=FUN_001b2ba0 addr=0x1b2c24 - unresolved JR/JALR at 0x1b2c24 0x1b2c60 0x1b2c9c 0x1b2cec; promoted 95 fallback entries
-  [warning] control-flow function=FUN_001b3db0 addr=0x1b3de0 - unresolved JR/JALR at 0x1b3de0; promoted 14 fallback entries
-  [warning] control-flow function=caseD_2 addr=0x1b3e18 - unresolved JR/JALR at 0x1b3e18; promoted 14 fallback entries
   [warning] control-flow function=FUN_001b3f60 addr=0x1b3f94 - unresolved JR/JALR at 0x1b3f94; promoted 18 fallback entries
   [warning] control-flow function=FUN_001b3fb0 addr=0x1b3ffc - unresolved JR/JALR at 0x1b3ffc; promoted 24 fallback entries
   [warning] control-flow function=FUN_001b4010 addr=0x1b4038 - unresolved JR/JALR at 0x1b4038; promoted 51 fallback entries
@@ -444,102 +400,16 @@ Events:
   [warning] control-flow function=FUN_001b4260 addr=0x1b4288 - unresolved JR/JALR at 0x1b4288; promoted 51 fallback entries
   [warning] control-flow function=FUN_001b4330 addr=0x1b4364 - unresolved JR/JALR at 0x1b4364 0x1b441c 0x1b456c 0x1b45b8 0x1b45ec 0x1b4644 0x1b4678 0x1b46c0 0x1b470c 0x1b4740 0x1b4798 0x1b47cc 0x1b481c 0x1b4868 0x1b489c 0x1b48f4 0x1b4928 0x1b4978 0x1b49c4 0x1b49f8 0x1b4a50 0x1b4a84; promoted 495 fallback entries
   [warning] control-flow function=FUN_001b56a0 addr=0x1b56f8 - unresolved JR/JALR at 0x1b56f8 0x1b5918 0x1b5940; promoted 231 fallback entries
-  [warning] control-flow function=FUN_001b6df0 addr=0x1b700c - unresolved JR/JALR at 0x1b700c; promoted 137 fallback entries
-  [warning] control-flow function=caseD_4 addr=0x1b70e8 - unresolved JR/JALR at 0x1b70e8; promoted 14 fallback entries
-  [warning] control-flow function=FUN_001c1d60 addr=0x1c209c - unresolved JR/JALR at 0x1c209c; promoted 209 fallback entries
-  [warning] control-flow function=FUN_001c5d30 addr=0x1c5db4 - unresolved JR/JALR at 0x1c5db4; promoted 35 fallback entries
-  [warning] control-flow function=FUN_001c6040 addr=0x1c650c - unresolved JR/JALR at 0x1c650c; promoted 309 fallback entries
-  [warning] control-flow function=FUN_001c6de0 addr=0x1c6e64 - unresolved JR/JALR at 0x1c6e64; promoted 35 fallback entries
-  [warning] control-flow function=FUN_001cad80 addr=0x1cb544 - unresolved JR/JALR at 0x1cb544; promoted 499 fallback entries
-  [warning] control-flow function=entry_001cb718 addr=0x1cb760 - unresolved JR/JALR at 0x1cb760; promoted 20 fallback entries
-  [warning] control-flow function=FUN_001cccd0 addr=0x1ccd74 - unresolved JR/JALR at 0x1ccd74; promoted 43 fallback entries
-  [warning] control-flow function=default addr=0x1ce660 - unresolved JR/JALR at 0x1ce660; promoted 9 fallback entries
-  [warning] control-flow function=entry_001ce6ac addr=0x1ce72c - unresolved JR/JALR at 0x1ce72c; promoted 34 fallback entries
-  [warning] control-flow function=FUN_001cfa50 addr=0x1d0060 - unresolved JR/JALR at 0x1d0060; promoted 390 fallback entries
-  [warning] control-flow function=FUN_001d1430 addr=0x1d15a0 - unresolved JR/JALR at 0x1d15a0; promoted 94 fallback entries
-  [warning] control-flow function=FUN_001d1fd0 addr=0x1d20a0 - unresolved JR/JALR at 0x1d20a0; promoted 54 fallback entries
-  [warning] control-flow function=FUN_001d30a0 addr=0x1d3368 - unresolved JR/JALR at 0x1d3368; promoted 180 fallback entries
-  [warning] control-flow function=FUN_001d49e0 addr=0x1d4a10 - unresolved JR/JALR at 0x1d4a10; promoted 14 fallback entries
-  [warning] control-flow function=FUN_001d4a90 addr=0x1d4abc - unresolved JR/JALR at 0x1d4abc; promoted 13 fallback entries
-  [warning] control-flow function=FUN_001d9da0 addr=0x1d9de8 - unresolved JR/JALR at 0x1d9de8; promoted 20 fallback entries
-  [warning] control-flow function=FUN_001e1b70 addr=0x1e1c58 - unresolved JR/JALR at 0x1e1c58; promoted 60 fallback entries
-  [warning] control-flow function=FUN_001e2030 addr=0x1e2054 - unresolved JR/JALR at 0x1e2054; promoted 11 fallback entries
-  [warning] control-flow function=FUN_001f9750 addr=0x1f9790 - unresolved JR/JALR at 0x1f9790; promoted 18 fallback entries
-  [warning] control-flow function=FUN_001fb8a0 addr=0x1fb968 - unresolved JR/JALR at 0x1fb968; promoted 52 fallback entries
-  [warning] control-flow function=FUN_001fba00 addr=0x1fba38 - unresolved JR/JALR at 0x1fba38; promoted 16 fallback entries
-  [warning] control-flow function=FUN_001fbb90 addr=0x1fbbd4 - unresolved JR/JALR at 0x1fbbd4; promoted 19 fallback entries
-  [warning] control-flow function=FUN_001fbed0 addr=0x1fbf40 - unresolved JR/JALR at 0x1fbf40; promoted 30 fallback entries
   [warning] control-flow function=FUN_001fd700 addr=0x1fd7bc - unresolved JR/JALR at 0x1fd7bc; promoted 262 fallback entries
-  [warning] control-flow function=FUN_001ffbb0 addr=0x1ffbec - unresolved JR/JALR at 0x1ffbec; promoted 17 fallback entries
-  [warning] control-flow function=entry_001ffc20 addr=0x1ffc3c - unresolved JR/JALR at 0x1ffc3c; promoted 9 fallback entries
-  [warning] control-flow function=FUN_001ffd90 addr=0x1ffdd4 - unresolved JR/JALR at 0x1ffdd4; promoted 19 fallback entries
-  [warning] control-flow function=FUN_00200820 addr=0x200894 - unresolved JR/JALR at 0x200894; promoted 32 fallback entries
-  [warning] control-flow function=FUN_00205470 addr=0x2055e0 - unresolved JR/JALR at 0x2055e0; promoted 94 fallback entries
-  [warning] control-flow function=caseD_b addr=0x205adc - unresolved JR/JALR at 0x205adc; promoted 24 fallback entries
-  [warning] control-flow function=entry_00205be0 addr=0x205c10 - unresolved JR/JALR at 0x205c10; promoted 14 fallback entries
-  [warning] control-flow function=entry_00205e00 addr=0x205e48 - unresolved JR/JALR at 0x205e48; promoted 20 fallback entries
-  [warning] control-flow function=entry_00205f88 addr=0x205fb8 - unresolved JR/JALR at 0x205fb8; promoted 14 fallback entries
-  [warning] control-flow function=caseD_d addr=0x206194 - unresolved JR/JALR at 0x206194; promoted 24 fallback entries
-  [warning] control-flow function=entry_002062b8 addr=0x2062e8 - unresolved JR/JALR at 0x2062e8; promoted 14 fallback entries
-  [warning] control-flow function=entry_00206580 addr=0x2065c8 - unresolved JR/JALR at 0x2065c8; promoted 20 fallback entries
-  [warning] control-flow function=entry_002066c8 addr=0x2066f8 - unresolved JR/JALR at 0x2066f8; promoted 14 fallback entries
-  [warning] control-flow function=caseD_27 addr=0x2069c0 - unresolved JR/JALR at 0x2069c0; promoted 18 fallback entries
-  [warning] control-flow function=entry_00206b60 addr=0x206b98 - unresolved JR/JALR at 0x206b98; promoted 16 fallback entries
-  [warning] control-flow function=caseD_30 addr=0x207060 - unresolved JR/JALR at 0x207060; promoted 18 fallback entries
-  [warning] control-flow function=entry_002071a8 addr=0x2071e0 - unresolved JR/JALR at 0x2071e0; promoted 16 fallback entries
   [warning] control-flow function=FUN_00207930 addr=0x207994 - unresolved JR/JALR at 0x207994; promoted 32 fallback entries
-  [warning] control-flow function=FUN_00207a50 addr=0x207ab8 - unresolved JR/JALR at 0x207ab8; promoted 28 fallback entries
   [warning] control-flow function=FUN_00207d60 addr=0x207dd0 - unresolved JR/JALR at 0x207dd0; promoted 36 fallback entries
-  [warning] control-flow function=FUN_002146a0 addr=0x2146d8 - unresolved JR/JALR at 0x2146d8; promoted 16 fallback entries
-  [warning] control-flow function=FUN_00216270 addr=0x2162b8 - unresolved JR/JALR at 0x2162b8; promoted 20 fallback entries
-  [warning] control-flow function=caseD_e addr=0x216354 - unresolved JR/JALR at 0x216354; promoted 11 fallback entries
-  [warning] control-flow function=FUN_002163b0 addr=0x2163fc - unresolved JR/JALR at 0x2163fc; promoted 21 fallback entries
-  [warning] control-flow function=caseD_e addr=0x216494 - unresolved JR/JALR at 0x216494; promoted 10 fallback entries
   [warning] control-flow function=FUN_0021ab50 addr=0x21ac68 - unresolved JR/JALR at 0x21ac68; promoted 97 fallback entries
   [warning] control-flow function=FUN_00223290 addr=0x2232a8 - unresolved JR/JALR at 0x2232a8; promoted 8 fallback entries
-  [warning] control-flow function=FUN_00225220 addr=0x225254 - unresolved JR/JALR at 0x225254; promoted 15 fallback entries
-  [warning] control-flow function=FUN_002260f0 addr=0x226168 - unresolved JR/JALR at 0x226168; promoted 32 fallback entries
-  [warning] control-flow function=FUN_002273c0 addr=0x227440 - unresolved JR/JALR at 0x227440; promoted 34 fallback entries
-  [warning] control-flow function=FUN_00235300 addr=0x2357f4 - unresolved JR/JALR at 0x2357f4; promoted 319 fallback entries
-  [warning] control-flow function=FUN_002381d0 addr=0x2383c0 - unresolved JR/JALR at 0x2383c0; promoted 126 fallback entries
-  [warning] control-flow function=FUN_002387f0 addr=0x238908 - unresolved JR/JALR at 0x238908; promoted 72 fallback entries
-  [warning] control-flow function=FUN_00239180 addr=0x239208 - unresolved JR/JALR at 0x239208; promoted 36 fallback entries
-  [warning] control-flow function=FUN_002394f0 addr=0x23954c - unresolved JR/JALR at 0x23954c; promoted 25 fallback entries
-  [warning] control-flow function=entry_00239a10 addr=0x239a38 - unresolved JR/JALR at 0x239a38; promoted 12 fallback entries
-  [warning] control-flow function=FUN_0023a610 addr=0x23afa4 - unresolved JR/JALR at 0x23afa4; promoted 615 fallback entries
-  [warning] control-flow function=FUN_0023b190 addr=0x23b1e0 - unresolved JR/JALR at 0x23b1e0; promoted 22 fallback entries
-  [warning] control-flow function=FUN_0023bb10 addr=0x23bb44 - unresolved JR/JALR at 0x23bb44; promoted 15 fallback entries
-  [warning] control-flow function=FUN_0023bf20 addr=0x23bf6c - unresolved JR/JALR at 0x23bf6c; promoted 21 fallback entries
-  [warning] control-flow function=FUN_0023c380 addr=0x23c4a8 - unresolved JR/JALR at 0x23c4a8; promoted 76 fallback entries
-  [warning] control-flow function=FUN_00240580 addr=0x240650 - unresolved JR/JALR at 0x240650; promoted 54 fallback entries
-  [warning] control-flow function=entry_002406a0 addr=0x2406bc - unresolved JR/JALR at 0x2406bc; promoted 9 fallback entries
-  [warning] control-flow function=FUN_00240ed0 addr=0x240f5c - unresolved JR/JALR at 0x240f5c; promoted 37 fallback entries
-  [warning] control-flow function=entry_00240f94 addr=0x240fbc - unresolved JR/JALR at 0x240fbc; promoted 12 fallback entries
-  [warning] control-flow function=FUN_00242220 addr=0x2423d4 - unresolved JR/JALR at 0x2423d4; promoted 111 fallback entries
-  [warning] control-flow function=default addr=0x242430 - unresolved JR/JALR at 0x242430; promoted 11 fallback entries
-  [warning] control-flow function=FUN_00242b90 addr=0x242c1c - unresolved JR/JALR at 0x242c1c; promoted 37 fallback entries
-  [warning] control-flow function=FUN_00248470 addr=0x248630 - unresolved JR/JALR at 0x248630; promoted 114 fallback entries
-  [warning] control-flow function=entry_002487a4 addr=0x2487e0 - unresolved JR/JALR at 0x2487e0; promoted 17 fallback entries
-  [warning] control-flow function=FUN_002577f0 addr=0x257838 - unresolved JR/JALR at 0x257838; promoted 20 fallback entries
-  [warning] control-flow function=FUN_00257ae0 addr=0x257b38 - unresolved JR/JALR at 0x257b38; promoted 24 fallback entries
-  [warning] control-flow function=entry_00257dfc addr=0x257e1c - unresolved JR/JALR at 0x257e1c; promoted 14 fallback entries
+  [warning] control-flow function=FUN_002381d0 addr=0x2383c0 - unresolved JR/JALR at 0x2383c0; promoted 392 fallback entries
+  [warning] control-flow function=FUN_00240580 addr=0x240650 - unresolved JR/JALR at 0x240650 0x2406bc; promoted 594 fallback entries
+  [warning] control-flow function=FUN_00257ae0 addr=0x257b38 - unresolved JR/JALR at 0x257b38 0x257e1c; promoted 423 fallback entries
   [warning] control-flow function=FUN_00258850 addr=0x258940 - unresolved JR/JALR at 0x258940; promoted 79 fallback entries
-  [warning] control-flow function=FUN_0025b770 addr=0x25b8ec - unresolved JR/JALR at 0x25b8ec; promoted 97 fallback entries
-  [warning] control-flow function=FUN_0025c760 addr=0x25c830 - unresolved JR/JALR at 0x25c830; promoted 54 fallback entries
-  [warning] control-flow function=entry_0025d604 addr=0x25d660 - unresolved JR/JALR at 0x25d660; promoted 25 fallback entries
-  [warning] control-flow function=entry_0025e4e0 addr=0x25e50c - unresolved JR/JALR at 0x25e50c; promoted 13 fallback entries
-  [warning] control-flow function=entry_0025ea30 addr=0x25ea5c - unresolved JR/JALR at 0x25ea5c; promoted 13 fallback entries
-  [warning] control-flow function=entry_0025fa6c addr=0x25fab0 - unresolved JR/JALR at 0x25fab0; promoted 19 fallback entries
-  [warning] control-flow function=caseD_2f addr=0x25fbfc - unresolved JR/JALR at 0x25fbfc; promoted 12 fallback entries
-  [warning] control-flow function=caseD_30 addr=0x25fe38 - unresolved JR/JALR at 0x25fe38; promoted 12 fallback entries
-  [warning] control-flow function=FUN_00260a10 addr=0x26139c - unresolved JR/JALR at 0x26139c; promoted 613 fallback entries
-  [warning] control-flow function=entry_00261b20 addr=0x261b50 - unresolved JR/JALR at 0x261b50; promoted 14 fallback entries
-  [warning] control-flow function=entry_00261bd0 addr=0x261c34 - unresolved JR/JALR at 0x261c34; promoted 27 fallback entries
   [warning] control-flow function=FUN_00264870 addr=0x264b8c - unresolved JR/JALR at 0x264b8c 0x264ba4; promoted 736 fallback entries
-  [warning] control-flow function=FUN_0026e6d0 addr=0x26e704 - unresolved JR/JALR at 0x26e704; promoted 15 fallback entries
-  [warning] control-flow function=FUN_0026e750 addr=0x26e784 - unresolved JR/JALR at 0x26e784; promoted 15 fallback entries
-  [warning] control-flow function=FUN_0026e840 addr=0x26e87c - unresolved JR/JALR at 0x26e87c; promoted 17 fallback entries
-  [warning] control-flow function=FUN_0026e910 addr=0x26e94c - unresolved JR/JALR at 0x26e94c; promoted 17 fallback entries
   [warning] control-flow function=FUN_00274910 addr=0x27493c - unresolved JR/JALR at 0x27493c; promoted 41 fallback entries
   [warning] control-flow function=FUN_002749c0 addr=0x274a2c - unresolved JR/JALR at 0x274a2c; promoted 50 fallback entries
   [warning] control-flow function=FUN_00274af0 addr=0x274b48 - unresolved JR/JALR at 0x274b48 0x274ba0; promoted 84 fallback entries
@@ -567,11 +437,7 @@ Events:
   [warning] control-flow function=FUN_0027e990 addr=0x27ea6c - unresolved JR/JALR at 0x27ea6c; promoted 71 fallback entries
   [warning] control-flow function=FUN_00280920 addr=0x280954 - unresolved JR/JALR at 0x280954 0x280998; promoted 53 fallback entries
   [warning] control-flow function=FUN_00280f10 addr=0x280fb0 - unresolved JR/JALR at 0x280fb0; promoted 49 fallback entries
-  [warning] control-flow function=FUN_002823b0 addr=0x28244c - unresolved JR/JALR at 0x28244c 0x282518; promoted 92 fallback entries
-  [warning] control-flow function=FUN_00282990 addr=0x282a28 - unresolved JR/JALR at 0x282a28; promoted 40 fallback entries
-  [warning] control-flow function=FUN_00282e50 addr=0x282e80 - unresolved JR/JALR at 0x282e80; promoted 14 fallback entries
-  [warning] control-flow function=FUN_00282f50 addr=0x282f94 - unresolved JR/JALR at 0x282f94; promoted 19 fallback entries
-  [warning] control-flow function=FUN_00282fc0 addr=0x283014 - unresolved JR/JALR at 0x283014; promoted 23 fallback entries
+  [warning] control-flow function=FUN_002823b0 addr=0x28244c - unresolved JR/JALR at 0x28244c 0x282518; promoted 178 fallback entries
   [warning] control-flow function=FUN_002837c0 addr=0x283828 - unresolved JR/JALR at 0x283828; promoted 39 fallback entries
   [warning] control-flow function=FUN_00283cc0 addr=0x283e34 - unresolved JR/JALR at 0x283e34; promoted 122 fallback entries
   [warning] control-flow function=FUN_00285610 addr=0x285624 - unresolved JR/JALR at 0x285624; promoted 10 fallback entries
@@ -599,7 +465,6 @@ Events:
   [warning] control-flow function=FUN_002932b0 addr=0x2932e8 - unresolved JR/JALR at 0x2932e8; promoted 26 fallback entries
   [warning] control-flow function=FUN_00293610 addr=0x29361c - unresolved JR/JALR at 0x29361c; promoted 8 fallback entries
   [warning] control-flow function=FUN_00293960 addr=0x2939a8 - unresolved JR/JALR at 0x2939a8; promoted 41 fallback entries
-  [warning] control-flow function=FUN_00293a80 addr=0x293b14 - unresolved JR/JALR at 0x293b14; promoted 39 fallback entries
   [warning] control-flow function=FUN_00294270 addr=0x2942c8 - unresolved JR/JALR at 0x2942c8; promoted 41 fallback entries
   [warning] control-flow function=FUN_00294a00 addr=0x294a74 - unresolved JR/JALR at 0x294a74; promoted 38 fallback entries
   [warning] control-flow function=FUN_00294f70 addr=0x2950a0 - unresolved JR/JALR at 0x2950a0 0x2950f8; promoted 156 fallback entries
@@ -612,18 +477,10 @@ Events:
   [warning] control-flow function=FUN_00296830 addr=0x296870 - unresolved JR/JALR at 0x296870; promoted 28 fallback entries
   [warning] control-flow function=FUN_00296fa0 addr=0x29707c - unresolved JR/JALR at 0x29707c; promoted 88 fallback entries
   [warning] control-flow function=FUN_00298da0 addr=0x298e04 - unresolved JR/JALR at 0x298e04; promoted 40 fallback entries
-  [warning] control-flow function=FUN_002ad210 addr=0x2ad238 - unresolved JR/JALR at 0x2ad238; promoted 12 fallback entries
-  [warning] control-flow function=FUN_002ad2c0 addr=0x2ad2e4 - unresolved JR/JALR at 0x2ad2e4; promoted 11 fallback entries
-  [warning] control-flow function=FUN_002ae750 addr=0x2ae774 - unresolved JR/JALR at 0x2ae774; promoted 11 fallback entries
-  [warning] control-flow function=FUN_002ae790 addr=0x2ae7b8 - unresolved JR/JALR at 0x2ae7b8; promoted 12 fallback entries
-  [warning] control-flow function=FUN_002ae830 addr=0x2ae858 - unresolved JR/JALR at 0x2ae858; promoted 12 fallback entries
   [warning] control-flow function=FUN_002ae980 addr=0x2ae9a0 - unresolved JR/JALR at 0x2ae9a0 0x2ae9ec; promoted 41 fallback entries
-  [warning] control-flow function=FUN_002aef30 addr=0x2aef58 - unresolved JR/JALR at 0x2aef58; promoted 12 fallback entries
   [warning] control-flow function=FUN_002b0f70 addr=0x2b110c - unresolved JR/JALR at 0x2b110c; promoted 314 fallback entries
   [warning] control-flow function=FUN_002b16a0 addr=0x2b17d4 - unresolved JR/JALR at 0x2b17d4; promoted 198 fallback entries
   [warning] control-flow function=FUN_002b2140 addr=0x2b226c - unresolved JR/JALR at 0x2b226c; promoted 219 fallback entries
-  [warning] control-flow function=FUN_002b3940 addr=0x2b3990 - unresolved JR/JALR at 0x2b3990; promoted 22 fallback entries
-  [warning] control-flow function=FUN_002b3b60 addr=0x2b3b98 - unresolved JR/JALR at 0x2b3b98; promoted 16 fallback entries
   [warning] control-flow function=FUN_002b4670 addr=0x2b46c0 - unresolved JR/JALR at 0x2b46c0 0x2b4700; promoted 73 fallback entries
   [warning] control-flow function=FUN_002b4b40 addr=0x2b4b7c - unresolved JR/JALR at 0x2b4b7c; promoted 23 fallback entries
   [warning] control-flow function=FUN_002b8db0 addr=0x2b9010 - unresolved JR/JALR at 0x2b9010 0x2b909c; promoted 382 fallback entries
@@ -631,8 +488,6 @@ Events:
   [warning] control-flow function=FUN_002bac40 addr=0x2bad64 - unresolved JR/JALR at 0x2bad64; promoted 185 fallback entries
   [warning] control-flow function=FUN_002bf270 addr=0x2bf2ac - unresolved JR/JALR at 0x2bf2ac; promoted 118 fallback entries
   [warning] control-flow function=FUN_002c0a50 addr=0x2c0b10 - unresolved JR/JALR at 0x2c0b10; promoted 269 fallback entries
-  [warning] control-flow function=FUN_002c2ec0 addr=0x2c2f30 - unresolved JR/JALR at 0x2c2f30; promoted 30 fallback entries
-  [warning] control-flow function=FUN_002c3100 addr=0x2c3160 - unresolved JR/JALR at 0x2c3160; promoted 26 fallback entries
   [warning] control-flow function=FUN_002c6460 addr=0x2c64c8 - unresolved JR/JALR at 0x2c64c8; promoted 80 fallback entries
   [warning] control-flow function=FUN_002c6c00 addr=0x2c6c3c - unresolved JR/JALR at 0x2c6c3c; promoted 89 fallback entries
   [warning] control-flow function=FUN_002c7100 addr=0x2c7168 - unresolved JR/JALR at 0x2c7168; promoted 71 fallback entries
@@ -645,67 +500,16 @@ Events:
   [warning] control-flow function=FUN_002dc870 addr=0x2dc9bc - unresolved JR/JALR at 0x2dc9bc; promoted 92 fallback entries
   [warning] control-flow function=FUN_002dcd50 addr=0x2dcf34 - unresolved JR/JALR at 0x2dcf34; promoted 989 fallback entries
   [warning] control-flow function=FUN_002de210 addr=0x2de3f8 - unresolved JR/JALR at 0x2de3f8; promoted 139 fallback entries
-  [warning] control-flow function=FUN_002e62d0 addr=0x2e6304 - unresolved JR/JALR at 0x2e6304; promoted 15 fallback entries
-  [warning] control-flow function=FUN_002e68f0 addr=0x2e6930 - unresolved JR/JALR at 0x2e6930; promoted 18 fallback entries
-  [warning] control-flow function=FUN_002e6b30 addr=0x2e6b64 - unresolved JR/JALR at 0x2e6b64; promoted 15 fallback entries
-  [warning] control-flow function=FUN_002e6e90 addr=0x2e6ec0 - unresolved JR/JALR at 0x2e6ec0; promoted 14 fallback entries
-  [warning] control-flow function=FUN_002e71a0 addr=0x2e71dc - unresolved JR/JALR at 0x2e71dc; promoted 17 fallback entries
-  [warning] control-flow function=FUN_002e7750 addr=0x2e7784 - unresolved JR/JALR at 0x2e7784; promoted 15 fallback entries
-  [warning] control-flow function=FUN_002e7a20 addr=0x2e7a50 - unresolved JR/JALR at 0x2e7a50; promoted 14 fallback entries
-  [warning] control-flow function=FUN_002e7f10 addr=0x2e7f3c - unresolved JR/JALR at 0x2e7f3c; promoted 13 fallback entries
-  [warning] control-flow function=FUN_0031dc60 addr=0x31de24 - unresolved JR/JALR at 0x31de24; promoted 115 fallback entries
-  [warning] control-flow function=FUN_0031e080 addr=0x31e0c8 - unresolved JR/JALR at 0x31e0c8; promoted 20 fallback entries
-  [warning] control-flow function=FUN_00327210 addr=0x327338 - unresolved JR/JALR at 0x327338; promoted 76 fallback entries
-  [warning] control-flow function=FUN_0032c7b0 addr=0x32c838 - unresolved JR/JALR at 0x32c838; promoted 36 fallback entries
-  [warning] control-flow function=FUN_0032cd70 addr=0x32cdf8 - unresolved JR/JALR at 0x32cdf8; promoted 36 fallback entries
-  [warning] control-flow function=FUN_0032f790 addr=0x32f7b4 - unresolved JR/JALR at 0x32f7b4; promoted 11 fallback entries
-  [warning] control-flow function=FUN_0032f7e0 addr=0x32f804 - unresolved JR/JALR at 0x32f804; promoted 11 fallback entries
-  [warning] control-flow function=FUN_00332230 addr=0x332510 - unresolved JR/JALR at 0x332510; promoted 186 fallback entries
-  [warning] control-flow function=FUN_00333070 addr=0x33309c - unresolved JR/JALR at 0x33309c; promoted 13 fallback entries
-  [warning] control-flow function=FUN_0033aa20 addr=0x33aaa4 - unresolved JR/JALR at 0x33aaa4; promoted 35 fallback entries
-  [warning] control-flow function=entry_0033ab64 addr=0x33ab7c - unresolved JR/JALR at 0x33ab7c; promoted 8 fallback entries
-  [warning] control-flow function=entry_0033ab84 addr=0x33abdc - unresolved JR/JALR at 0x33abdc; promoted 24 fallback entries
-  [warning] control-flow function=FUN_0033d150 addr=0x33d1fc - unresolved JR/JALR at 0x33d1fc; promoted 46 fallback entries
-  [warning] control-flow function=FUN_0033e2f0 addr=0x33e3a0 - unresolved JR/JALR at 0x33e3a0; promoted 46 fallback entries
-  [warning] control-flow function=FUN_0033e5b0 addr=0x33e6dc - unresolved JR/JALR at 0x33e6dc; promoted 78 fallback entries
-  [warning] control-flow function=FUN_0033f030 addr=0x33f07c - unresolved JR/JALR at 0x33f07c; promoted 21 fallback entries
-  [warning] control-flow function=FUN_00340050 addr=0x340094 - unresolved JR/JALR at 0x340094; promoted 19 fallback entries
-  [warning] control-flow function=FUN_00340290 addr=0x3402b8 - unresolved JR/JALR at 0x3402b8; promoted 12 fallback entries
-  [warning] control-flow function=FUN_00340450 addr=0x3406a4 - unresolved JR/JALR at 0x3406a4; promoted 151 fallback entries
-  [warning] control-flow function=FUN_003415c0 addr=0x341654 - unresolved JR/JALR at 0x341654; promoted 39 fallback entries
-  [warning] control-flow function=FUN_00342270 addr=0x3422ec - unresolved JR/JALR at 0x3422ec; promoted 33 fallback entries
-  [warning] control-flow function=FUN_003425d0 addr=0x3426a4 - unresolved JR/JALR at 0x3426a4; promoted 55 fallback entries
-  [warning] control-flow function=entry_00342990 addr=0x3429dc - unresolved JR/JALR at 0x3429dc; promoted 21 fallback entries
-  [warning] control-flow function=FUN_00342ed0 addr=0x342f50 - unresolved JR/JALR at 0x342f50; promoted 34 fallback entries
-  [warning] control-flow function=entry_0034320c addr=0x343230 - unresolved JR/JALR at 0x343230; promoted 11 fallback entries
+  [warning] control-flow function=FUN_0033aa20 addr=0x33aaa4 - unresolved JR/JALR at 0x33aaa4 0x33ab7c 0x33abdc; promoted 146 fallback entries
   [warning] control-flow function=FUN_00347360 addr=0x3473a8 - unresolved JR/JALR at 0x3473a8; promoted 164 fallback entries
-  [warning] control-flow function=FUN_00347600 addr=0x347624 - unresolved JR/JALR at 0x347624; promoted 11 fallback entries
-  [warning] control-flow function=FUN_003477a0 addr=0x347990 - unresolved JR/JALR at 0x347990 0x347b2c; promoted 229 fallback entries
+  [warning] control-flow function=FUN_003477a0 addr=0x347990 - unresolved JR/JALR at 0x347990 0x347b2c; promoted 277 fallback entries
   [warning] control-flow function=FUN_00347eb0 addr=0x347fb4 - unresolved JR/JALR at 0x347fb4 0x348098; promoted 203 fallback entries
   [warning] control-flow function=FUN_003a7ba0 addr=0x3a7bf4 - unresolved JR/JALR at 0x3a7bf4 0x3a7c0c 0x3a7c1c 0x3a7c2c 0x3a7c3c 0x3a7c4c 0x3a7c5c; promoted 52 fallback entries
   [warning] control-flow function=FUN_003a7c70 addr=0x3a7cd8 - unresolved JR/JALR at 0x3a7cd8 0x3a7cec 0x3a7d20 0x3a7d30 0x3a7d3c 0x3a7d5c 0x3a7d6c 0x3a7da8 0x3a7e08 0x3a7e18; promoted 121 fallback entries
   [warning] control-flow function=entry_0043ed80 addr=0x43ed80 - unresolved JR/JALR at 0x43ed80; promoted 100 fallback entries
   [warning] control-flow function=FUN_00104030 addr=0x1040ac - unresolved JR/JALR at 0x1040ac; promoted 117 fallback entries
-  [warning] control-flow function=FUN_00104208 addr=0x1042bc - unresolved JR/JALR at 0x1042bc; promoted 47 fallback entries
-  [warning] control-flow function=caseD_53 addr=0x1047cc - unresolved JR/JALR at 0x1047cc 0x1047e0 0x1047f4 0x104808 0x10481c 0x104830; promoted 37 fallback entries
-  [warning] control-flow function=entry_00104a90 addr=0x104aa8 - unresolved JR/JALR at 0x104aa8; promoted 17 fallback entries
-  [warning] control-flow function=entry_00104ae8 addr=0x104af8 - unresolved JR/JALR at 0x104af8; promoted 10 fallback entries
-  [warning] control-flow function=entry_00104b18 addr=0x104b28 - unresolved JR/JALR at 0x104b28; promoted 12 fallback entries
-  [warning] control-flow function=entry_00104b50 addr=0x104b60 - unresolved JR/JALR at 0x104b60; promoted 12 fallback entries
-  [warning] control-flow function=entry_00104ba8 addr=0x104bc4 - unresolved JR/JALR at 0x104bc4; promoted 19 fallback entries
-  [warning] control-flow function=entry_00104c08 addr=0x104c20 - unresolved JR/JALR at 0x104c20; promoted 16 fallback entries
-  [warning] control-flow function=entry_00104c58 addr=0x104c70 - unresolved JR/JALR at 0x104c70; promoted 18 fallback entries
-  [warning] control-flow function=entry_00104cb8 addr=0x104cd0 - unresolved JR/JALR at 0x104cd0; promoted 15 fallback entries
-  [warning] control-flow function=entry_00104d00 addr=0x104d10 - unresolved JR/JALR at 0x104d10; promoted 10 fallback entries
-  [warning] control-flow function=entry_00104d30 addr=0x104d40 - unresolved JR/JALR at 0x104d40; promoted 13 fallback entries
-  [warning] control-flow function=entry_00104d78 addr=0x104d90 - unresolved JR/JALR at 0x104d90; promoted 18 fallback entries
-  [warning] control-flow function=entry_00104dd8 addr=0x104df0 - unresolved JR/JALR at 0x104df0; promoted 15 fallback entries
-  [warning] control-flow function=entry_00104e20 addr=0x104e30 - unresolved JR/JALR at 0x104e30; promoted 10 fallback entries
-  [warning] control-flow function=entry_00104e50 addr=0x104e60 - unresolved JR/JALR at 0x104e60; promoted 13 fallback entries
-  [warning] control-flow function=entry_00104e94 addr=0x104e98 - unresolved JR/JALR at 0x104e98; promoted 7 fallback entries
-  [warning] control-flow function=entry_00104ed8 addr=0x104ee0 - unresolved JR/JALR at 0x104ee0; promoted 17 fallback entries
+  [warning] control-flow function=FUN_00104208 addr=0x1042bc - unresolved JR/JALR at 0x1042bc 0x1047cc 0x1047e0 0x1047f4 0x104808 0x10481c 0x104830 0x104aa8 0x104af8 0x104b28 0x104b60 0x104bc4 0x104c20 0x104c70 0x104cd0 0x104d10 0x104d40 0x104d90 0x104df0 0x104e30 0x104e60 0x104e98 0x104ee0; promoted 837 fallback entries
   [warning] control-flow function=FUN_00105e68 addr=0x105ed4 - unresolved JR/JALR at 0x105ed4; promoted 51 fallback entries
-  [warning] control-flow function=FUN_00106ef8 addr=0x106fb8 - unresolved JR/JALR at 0x106fb8; promoted 50 fallback entries
   [warning] control-flow function=FUN_001073e8 addr=0x107408 - unresolved JR/JALR at 0x107408; promoted 17 fallback entries
   [warning] control-flow function=entry_0010c300 addr=0x10c40c - unresolved JR/JALR at 0x10c40c; promoted 80 fallback entries
   [warning] control-flow function=entry_0010c440 addr=0x10c650 - unresolved JR/JALR at 0x10c650; promoted 136 fallback entries
@@ -720,20 +524,14 @@ Events:
   [warning] control-flow function=FUN_00114cd8 addr=0x114d28 - unresolved JR/JALR at 0x114d28; promoted 29 fallback entries
   [warning] control-flow function=FUN_00116758 addr=0x116810 - unresolved JR/JALR at 0x116810; promoted 52 fallback entries
   [warning] control-flow function=FUN_00116b88 addr=0x116bc0 - unresolved JR/JALR at 0x116bc0; promoted 21 fallback entries
-  [warning] control-flow function=FUN_00120e80 addr=0x121204 - unresolved JR/JALR at 0x121204; promoted 227 fallback entries
   [warning] control-flow function=FUN_00122a18 addr=0x122ad4 - unresolved JR/JALR at 0x122ad4 0x122c44 0x122d90; promoted 238 fallback entries
   [warning] control-flow function=FUN_00122de0 addr=0x122e28 - unresolved JR/JALR at 0x122e28; promoted 36 fallback entries
   [warning] control-flow function=FUN_00124f88 addr=0x125024 - unresolved JR/JALR at 0x125024 0x125160 0x125170 0x125184 0x1251ac 0x1251c4 0x1251d8 0x125208 0x125218 0x12522c 0x125248 0x125258 0x12526c 0x1252d0 0x1252fc 0x1254a0 0x125800 0x125814 0x12582c 0x125840 0x12585c 0x125870 0x125888 0x12589c; promoted 584 fallback entries
   [warning] control-flow function=FUN_00125ee8 addr=0x125fcc - unresolved JR/JALR at 0x125fcc; promoted 91 fallback entries
-  [warning] control-flow function=FUN_00126f00 addr=0x126f70 - unresolved JR/JALR at 0x126f70; promoted 30 fallback entries
-  [warning] control-flow function=FUN_00128650 addr=0x128828 - unresolved JR/JALR at 0x128828; promoted 120 fallback entries
-  [warning] control-flow function=FUN_00129ee8 addr=0x129ff8 - unresolved JR/JALR at 0x129ff8; promoted 70 fallback entries
-  [warning] control-flow function=entry_0012a168 addr=0x12a184 - unresolved JR/JALR at 0x12a184; promoted 9 fallback entries
   [warning] control-flow function=entry_0012a4e8 addr=0x12a50c - unresolved JR/JALR at 0x12a50c; promoted 11 fallback entries
   [warning] control-flow function=entry_0012a5c4 addr=0x12a5e0 - unresolved JR/JALR at 0x12a5e0; promoted 18 fallback entries
   [warning] control-flow function=entry_0012a770 addr=0x12a794 - unresolved JR/JALR at 0x12a794; promoted 11 fallback entries
   [warning] control-flow function=FUN_0012f110 addr=0x12f1ac - unresolved JR/JALR at 0x12f1ac; promoted 97 fallback entries
-  [warning] control-flow function=FUN_00130180 addr=0x1301b8 - unresolved JR/JALR at 0x1301b8; promoted 16 fallback entries
   [warning] control-flow function=FUN_00130598 addr=0x13060c - unresolved JR/JALR at 0x13060c 0x130620 0x13063c 0x130664 0x1306a0 0x1306b4 0x1306d0 0x1306f8; promoted 103 fallback entries
   [warning] control-flow function=FUN_00130740 addr=0x1307c4 - unresolved JR/JALR at 0x1307c4 0x1307f4 0x13085c 0x1308b8 0x1308e4 0x13094c; promoted 162 fallback entries
   [warning] control-flow function=FUN_00130a90 addr=0x130aac - unresolved JR/JALR at 0x130aac; promoted 12 fallback entries
@@ -803,7 +601,6 @@ Events:
   [warning] control-flow function=FUN_00144818 addr=0x1448d0 - unresolved JR/JALR at 0x1448d0; promoted 62 fallback entries
   [warning] control-flow function=FUN_00144918 addr=0x144998 - unresolved JR/JALR at 0x144998 0x144a24 0x144a40 0x144a8c; promoted 129 fallback entries
   [warning] control-flow function=FUN_00144b28 addr=0x144b8c - unresolved JR/JALR at 0x144b8c 0x144bbc; promoted 59 fallback entries
-  [warning] control-flow function=FUN_00144ee8 addr=0x144f34 - unresolved JR/JALR at 0x144f34; promoted 22 fallback entries
   [warning] control-flow function=FUN_001457d8 addr=0x1457f0 - unresolved JR/JALR at 0x1457f0; promoted 11 fallback entries
   [warning] control-flow function=FUN_001458b8 addr=0x145900 - unresolved JR/JALR at 0x145900; promoted 45 fallback entries
   [warning] control-flow function=FUN_00145970 addr=0x1459e0 - unresolved JR/JALR at 0x1459e0; promoted 32 fallback entries
@@ -848,16 +645,12 @@ Events:
   [warning] control-flow function=FUN_00147868 addr=0x1478b8 - unresolved JR/JALR at 0x1478b8 0x1478d8; promoted 39 fallback entries
   [warning] control-flow function=FUN_00147908 addr=0x147974 - unresolved JR/JALR at 0x147974 0x147994; promoted 48 fallback entries
   [warning] control-flow function=FUN_001479c8 addr=0x147a08 - unresolved JR/JALR at 0x147a08; promoted 22 fallback entries
-  [warning] control-flow function=FUN_001481f0 addr=0x148238 - unresolved JR/JALR at 0x148238; promoted 20 fallback entries
-  [warning] control-flow function=FUN_001483d8 addr=0x14841c - unresolved JR/JALR at 0x14841c; promoted 20 fallback entries
   [warning] control-flow function=FUN_00148ea0 addr=0x148ef0 - unresolved JR/JALR at 0x148ef0 0x148f10 0x148f8c 0x148fb0 0x149008 0x149038 0x149194 0x1491ac; promoted 212 fallback entries
   [warning] control-flow function=FUN_00149478 addr=0x1494cc - unresolved JR/JALR at 0x1494cc 0x1494ec; promoted 44 fallback entries
   [warning] control-flow function=FUN_00149528 addr=0x1495bc - unresolved JR/JALR at 0x1495bc; promoted 43 fallback entries
   [warning] control-flow function=FUN_00149a08 addr=0x149a78 - unresolved JR/JALR at 0x149a78 0x149ad0; promoted 92 fallback entries
   [warning] control-flow function=FUN_00149e78 addr=0x149e94 - unresolved JR/JALR at 0x149e94; promoted 12 fallback entries
-  [warning] control-flow function=FUN_00149f50 addr=0x149f9c - unresolved JR/JALR at 0x149f9c; promoted 22 fallback entries
   [warning] control-flow function=FUN_0014b900 addr=0x14b91c - unresolved JR/JALR at 0x14b91c; promoted 12 fallback entries
-  [warning] control-flow function=FUN_0014ba48 addr=0x14ba94 - unresolved JR/JALR at 0x14ba94; promoted 22 fallback entries
   [warning] control-flow function=FUN_0014d480 addr=0x14d4f0 - unresolved JR/JALR at 0x14d4f0 0x14d508; promoted 66 fallback entries
   [warning] control-flow function=FUN_0014e130 addr=0x14e150 - unresolved JR/JALR at 0x14e150; promoted 13 fallback entries
   [warning] control-flow function=FUN_0014e240 addr=0x14e2b4 - unresolved JR/JALR at 0x14e2b4; promoted 35 fallback entries
@@ -922,7 +715,6 @@ Events:
   [warning] control-flow function=FUN_00157c10 addr=0x157c30 - unresolved JR/JALR at 0x157c30; promoted 13 fallback entries
   [warning] control-flow function=FUN_001582c8 addr=0x15831c - unresolved JR/JALR at 0x15831c 0x158418 0x15844c 0x158464; promoted 128 fallback entries
   [warning] control-flow function=FUN_00159168 addr=0x1591c8 - unresolved JR/JALR at 0x1591c8 0x1591f0 0x159220 0x15924c 0x159268; promoted 93 fallback entries
-  [warning] control-flow function=FUN_00159320 addr=0x159594 - unresolved JR/JALR at 0x159594; promoted 160 fallback entries
   [warning] control-flow function=FUN_0015dd28 addr=0x15dda8 - unresolved JR/JALR at 0x15dda8; promoted 42 fallback entries
   [warning] control-flow function=FUN_0015def0 addr=0x15dfd0 - unresolved JR/JALR at 0x15dfd0; promoted 64 fallback entries
   [warning] control-flow function=FUN_0015e460 addr=0x15eca4 - unresolved JR/JALR at 0x15eca4; promoted 533 fallback entries
@@ -944,10 +736,7 @@ Events:
   [warning] control-flow function=FUN_00165ec0 addr=0x165f60 - unresolved JR/JALR at 0x165f60 0x165f7c; promoted 79 fallback entries
   [warning] control-flow function=FUN_001664d0 addr=0x1664ec - unresolved JR/JALR at 0x1664ec; promoted 13 fallback entries
   [warning] control-flow function=FUN_00166560 addr=0x16657c - unresolved JR/JALR at 0x16657c; promoted 13 fallback entries
-  [warning] control-flow function=FUN_00167670 addr=0x1676b0 - unresolved JR/JALR at 0x1676b0; promoted 18 fallback entries
-  [warning] control-flow function=FUN_00167b28 addr=0x167b48 - unresolved JR/JALR at 0x167b48; promoted 10 fallback entries
   [warning] control-flow function=FUN_00169a68 addr=0x169a90 - unresolved JR/JALR at 0x169a90; promoted 16 fallback entries
-  [warning] control-flow function=FUN_0016a7a8 addr=0x16a810 - unresolved JR/JALR at 0x16a810; promoted 28 fallback entries
   [warning] control-flow function=FUN_0016c150 addr=0x16c16c - unresolved JR/JALR at 0x16c16c; promoted 12 fallback entries
   [warning] control-flow function=FUN_0016c200 addr=0x16c21c - unresolved JR/JALR at 0x16c21c; promoted 12 fallback entries
   [warning] control-flow function=FUN_0016c2d0 addr=0x16c300 - unresolved JR/JALR at 0x16c300 0x16c3a4 0x16c3bc 0x16c3cc; promoted 81 fallback entries
@@ -969,7 +758,6 @@ Events:
   [warning] control-flow function=FUN_0016e2b8 addr=0x16e31c - unresolved JR/JALR at 0x16e31c; promoted 43 fallback entries
   [warning] control-flow function=FUN_0016e9e0 addr=0x16ea40 - unresolved JR/JALR at 0x16ea40 0x16ea84; promoted 83 fallback entries
   [warning] control-flow function=FUN_0016ebb8 addr=0x16ebf8 - unresolved JR/JALR at 0x16ebf8; promoted 46 fallback entries
-  [warning] control-flow function=FUN_0016ed30 addr=0x16ed5c - unresolved JR/JALR at 0x16ed5c; promoted 14 fallback entries
   [warning] control-flow function=FUN_0016f028 addr=0x16f044 - unresolved JR/JALR at 0x16f044; promoted 12 fallback entries
   [warning] control-flow function=FUN_0016f058 addr=0x16f074 - unresolved JR/JALR at 0x16f074; promoted 12 fallback entries
   [warning] control-flow function=FUN_0016f0c0 addr=0x16f0dc - unresolved JR/JALR at 0x16f0dc; promoted 12 fallback entries
@@ -1006,7 +794,6 @@ Events:
   [warning] control-flow function=FUN_00179490 addr=0x1795ec - unresolved JR/JALR at 0x1795ec 0x1796e8; promoted 200 fallback entries
   [warning] control-flow function=FUN_0017add8 addr=0x17ae48 - unresolved JR/JALR at 0x17ae48; promoted 94 fallback entries
   [warning] control-flow function=FUN_0017baa8 addr=0x17baf8 - unresolved JR/JALR at 0x17baf8 0x17bbf0; promoted 92 fallback entries
-  [warning] control-flow function=FUN_0017f1c8 addr=0x17f248 - unresolved JR/JALR at 0x17f248; promoted 34 fallback entries
   [warning] control-flow function=FUN_0017fbf8 addr=0x17fc3c - unresolved JR/JALR at 0x17fc3c; promoted 46 fallback entries
   [warning] control-flow function=FUN_0017fcb0 addr=0x17fcec - unresolved JR/JALR at 0x17fcec; promoted 32 fallback entries
   [warning] control-flow function=FUN_00180648 addr=0x180670 - unresolved JR/JALR at 0x180670; promoted 15 fallback entries
@@ -1022,19 +809,14 @@ Events:
   [warning] control-flow function=FUN_00184f00 addr=0x184f50 - unresolved JR/JALR at 0x184f50; promoted 32 fallback entries
   [warning] control-flow function=FUN_001854e8 addr=0x18554c - unresolved JR/JALR at 0x18554c; promoted 38 fallback entries
   [warning] control-flow function=FUN_00185580 addr=0x1855bc - unresolved JR/JALR at 0x1855bc; promoted 20 fallback entries
-  [warning] control-flow function=FUN_00186a20 addr=0x186a40 - unresolved JR/JALR at 0x186a40; promoted 10 fallback entries
-  [warning] control-flow function=FUN_00188608 addr=0x18864c - unresolved JR/JALR at 0x18864c; promoted 20 fallback entries
-  [warning] control-flow function=FUN_001893b8 addr=0x1893f8 - unresolved JR/JALR at 0x1893f8; promoted 18 fallback entries
   [warning] control-flow function=FUN_00189bf0 addr=0x189c1c - unresolved JR/JALR at 0x189c1c; promoted 18 fallback entries
   [warning] control-flow function=FUN_00189c38 addr=0x189c5c - unresolved JR/JALR at 0x189c5c; promoted 14 fallback entries
   [warning] control-flow function=FUN_00189c70 addr=0x189c94 - unresolved JR/JALR at 0x189c94; promoted 14 fallback entries
-  [warning] control-flow function=FUN_00189ee0 addr=0x189f48 - unresolved JR/JALR at 0x189f48; promoted 28 fallback entries
   [warning] control-flow function=FUN_0018a240 addr=0x18a254 - unresolved JR/JALR at 0x18a254; promoted 10 fallback entries
   [warning] control-flow function=FUN_0018a5e0 addr=0x18a670 - unresolved JR/JALR at 0x18a670; promoted 45 fallback entries
   [warning] control-flow function=FUN_0018a7d8 addr=0x18a968 - unresolved JR/JALR at 0x18a968; promoted 106 fallback entries
   [warning] control-flow function=FUN_0018ae68 addr=0x18ae94 - unresolved JR/JALR at 0x18ae94; promoted 16 fallback entries
   [warning] control-flow function=FUN_0018ba10 addr=0x18badc - unresolved JR/JALR at 0x18badc; promoted 60 fallback entries
-  [warning] control-flow function=FUN_0018e660 addr=0x18e6dc - unresolved JR/JALR at 0x18e6dc; promoted 34 fallback entries
   [warning] control-flow function=FUN_0018ef68 addr=0x18efb4 - unresolved JR/JALR at 0x18efb4 0x18eff0; promoted 50 fallback entries
   [warning] control-flow function=FUN_0018f300 addr=0x18f634 - unresolved JR/JALR at 0x18f634; promoted 229 fallback entries
   [warning] control-flow function=FUN_00191150 addr=0x19126c - unresolved JR/JALR at 0x19126c 0x191290; promoted 95 fallback entries
@@ -1043,7 +825,6 @@ Events:
   [warning] control-flow function=FUN_0019c1a0 addr=0x19c1dc - unresolved JR/JALR at 0x19c1dc; promoted 33 fallback entries
   [warning] control-flow function=FUN_001a1de0 addr=0x1a1df4 - unresolved JR/JALR at 0x1a1df4; promoted 18 fallback entries
   [warning] control-flow function=FUN_001a23a0 addr=0x1a23b4 - unresolved JR/JALR at 0x1a23b4; promoted 17 fallback entries
-  [warning] control-flow function=FUN_001a3fb0 addr=0x1a4018 - unresolved JR/JALR at 0x1a4018; promoted 28 fallback entries
   [warning] control-flow function=FUN_001a50e0 addr=0x1a51c0 - unresolved JR/JALR at 0x1a51c0 0x1a51f0; promoted 79 fallback entries
   [warning] control-flow function=FUN_001a8930 addr=0x1a8960 - unresolved JR/JALR at 0x1a8960; promoted 17 fallback entries
   [warning] control-flow function=FUN_001a8980 addr=0x1a89ec - unresolved JR/JALR at 0x1a89ec; promoted 44 fallback entries
@@ -1057,11 +838,8 @@ Events:
   [warning] control-flow function=FUN_001adfa0 addr=0x1ae1b0 - unresolved JR/JALR at 0x1ae1b0; promoted 159 fallback entries
   [warning] control-flow function=FUN_001ae250 addr=0x1ae2a4 - unresolved JR/JALR at 0x1ae2a4; promoted 60 fallback entries
   [warning] control-flow function=FUN_001ae8e0 addr=0x1ae8fc - unresolved JR/JALR at 0x1ae8fc; promoted 18 fallback entries
-  [warning] control-flow function=default addr=0x1aeb2c - unresolved JR/JALR at 0x1aeb2c; promoted 18 fallback entries
-  [warning] control-flow function=FUN_001b06f0 addr=0x1b0a94 - unresolved JR/JALR at 0x1b0a94; promoted 236 fallback entries
+  [warning] control-flow function=FUN_001aea00 addr=0x1aeb2c - unresolved JR/JALR at 0x1aeb2c; promoted 803 fallback entries
   [warning] control-flow function=FUN_001b2ba0 addr=0x1b2c24 - unresolved JR/JALR at 0x1b2c24 0x1b2c60 0x1b2c9c 0x1b2cec; promoted 95 fallback entries
-  [warning] control-flow function=FUN_001b3db0 addr=0x1b3de0 - unresolved JR/JALR at 0x1b3de0; promoted 14 fallback entries
-  [warning] control-flow function=caseD_2 addr=0x1b3e18 - unresolved JR/JALR at 0x1b3e18; promoted 14 fallback entries
   [warning] control-flow function=FUN_001b3f60 addr=0x1b3f94 - unresolved JR/JALR at 0x1b3f94; promoted 18 fallback entries
   [warning] control-flow function=FUN_001b3fb0 addr=0x1b3ffc - unresolved JR/JALR at 0x1b3ffc; promoted 24 fallback entries
   [warning] control-flow function=FUN_001b4010 addr=0x1b4038 - unresolved JR/JALR at 0x1b4038; promoted 51 fallback entries
@@ -1069,102 +847,16 @@ Events:
   [warning] control-flow function=FUN_001b4260 addr=0x1b4288 - unresolved JR/JALR at 0x1b4288; promoted 51 fallback entries
   [warning] control-flow function=FUN_001b4330 addr=0x1b4364 - unresolved JR/JALR at 0x1b4364 0x1b441c 0x1b456c 0x1b45b8 0x1b45ec 0x1b4644 0x1b4678 0x1b46c0 0x1b470c 0x1b4740 0x1b4798 0x1b47cc 0x1b481c 0x1b4868 0x1b489c 0x1b48f4 0x1b4928 0x1b4978 0x1b49c4 0x1b49f8 0x1b4a50 0x1b4a84; promoted 495 fallback entries
   [warning] control-flow function=FUN_001b56a0 addr=0x1b56f8 - unresolved JR/JALR at 0x1b56f8 0x1b5918 0x1b5940; promoted 231 fallback entries
-  [warning] control-flow function=FUN_001b6df0 addr=0x1b700c - unresolved JR/JALR at 0x1b700c; promoted 137 fallback entries
-  [warning] control-flow function=caseD_4 addr=0x1b70e8 - unresolved JR/JALR at 0x1b70e8; promoted 14 fallback entries
-  [warning] control-flow function=FUN_001c1d60 addr=0x1c209c - unresolved JR/JALR at 0x1c209c; promoted 209 fallback entries
-  [warning] control-flow function=FUN_001c5d30 addr=0x1c5db4 - unresolved JR/JALR at 0x1c5db4; promoted 35 fallback entries
-  [warning] control-flow function=FUN_001c6040 addr=0x1c650c - unresolved JR/JALR at 0x1c650c; promoted 309 fallback entries
-  [warning] control-flow function=FUN_001c6de0 addr=0x1c6e64 - unresolved JR/JALR at 0x1c6e64; promoted 35 fallback entries
-  [warning] control-flow function=FUN_001cad80 addr=0x1cb544 - unresolved JR/JALR at 0x1cb544; promoted 499 fallback entries
-  [warning] control-flow function=entry_001cb718 addr=0x1cb760 - unresolved JR/JALR at 0x1cb760; promoted 20 fallback entries
-  [warning] control-flow function=FUN_001cccd0 addr=0x1ccd74 - unresolved JR/JALR at 0x1ccd74; promoted 43 fallback entries
-  [warning] control-flow function=default addr=0x1ce660 - unresolved JR/JALR at 0x1ce660; promoted 9 fallback entries
-  [warning] control-flow function=entry_001ce6ac addr=0x1ce72c - unresolved JR/JALR at 0x1ce72c; promoted 34 fallback entries
-  [warning] control-flow function=FUN_001cfa50 addr=0x1d0060 - unresolved JR/JALR at 0x1d0060; promoted 390 fallback entries
-  [warning] control-flow function=FUN_001d1430 addr=0x1d15a0 - unresolved JR/JALR at 0x1d15a0; promoted 94 fallback entries
-  [warning] control-flow function=FUN_001d1fd0 addr=0x1d20a0 - unresolved JR/JALR at 0x1d20a0; promoted 54 fallback entries
-  [warning] control-flow function=FUN_001d30a0 addr=0x1d3368 - unresolved JR/JALR at 0x1d3368; promoted 180 fallback entries
-  [warning] control-flow function=FUN_001d49e0 addr=0x1d4a10 - unresolved JR/JALR at 0x1d4a10; promoted 14 fallback entries
-  [warning] control-flow function=FUN_001d4a90 addr=0x1d4abc - unresolved JR/JALR at 0x1d4abc; promoted 13 fallback entries
-  [warning] control-flow function=FUN_001d9da0 addr=0x1d9de8 - unresolved JR/JALR at 0x1d9de8; promoted 20 fallback entries
-  [warning] control-flow function=FUN_001e1b70 addr=0x1e1c58 - unresolved JR/JALR at 0x1e1c58; promoted 60 fallback entries
-  [warning] control-flow function=FUN_001e2030 addr=0x1e2054 - unresolved JR/JALR at 0x1e2054; promoted 11 fallback entries
-  [warning] control-flow function=FUN_001f9750 addr=0x1f9790 - unresolved JR/JALR at 0x1f9790; promoted 18 fallback entries
-  [warning] control-flow function=FUN_001fb8a0 addr=0x1fb968 - unresolved JR/JALR at 0x1fb968; promoted 52 fallback entries
-  [warning] control-flow function=FUN_001fba00 addr=0x1fba38 - unresolved JR/JALR at 0x1fba38; promoted 16 fallback entries
-  [warning] control-flow function=FUN_001fbb90 addr=0x1fbbd4 - unresolved JR/JALR at 0x1fbbd4; promoted 19 fallback entries
-  [warning] control-flow function=FUN_001fbed0 addr=0x1fbf40 - unresolved JR/JALR at 0x1fbf40; promoted 30 fallback entries
   [warning] control-flow function=FUN_001fd700 addr=0x1fd7bc - unresolved JR/JALR at 0x1fd7bc; promoted 262 fallback entries
-  [warning] control-flow function=FUN_001ffbb0 addr=0x1ffbec - unresolved JR/JALR at 0x1ffbec; promoted 17 fallback entries
-  [warning] control-flow function=entry_001ffc20 addr=0x1ffc3c - unresolved JR/JALR at 0x1ffc3c; promoted 9 fallback entries
-  [warning] control-flow function=FUN_001ffd90 addr=0x1ffdd4 - unresolved JR/JALR at 0x1ffdd4; promoted 19 fallback entries
-  [warning] control-flow function=FUN_00200820 addr=0x200894 - unresolved JR/JALR at 0x200894; promoted 32 fallback entries
-  [warning] control-flow function=FUN_00205470 addr=0x2055e0 - unresolved JR/JALR at 0x2055e0; promoted 94 fallback entries
-  [warning] control-flow function=caseD_b addr=0x205adc - unresolved JR/JALR at 0x205adc; promoted 24 fallback entries
-  [warning] control-flow function=entry_00205be0 addr=0x205c10 - unresolved JR/JALR at 0x205c10; promoted 14 fallback entries
-  [warning] control-flow function=entry_00205e00 addr=0x205e48 - unresolved JR/JALR at 0x205e48; promoted 20 fallback entries
-  [warning] control-flow function=entry_00205f88 addr=0x205fb8 - unresolved JR/JALR at 0x205fb8; promoted 14 fallback entries
-  [warning] control-flow function=caseD_d addr=0x206194 - unresolved JR/JALR at 0x206194; promoted 24 fallback entries
-  [warning] control-flow function=entry_002062b8 addr=0x2062e8 - unresolved JR/JALR at 0x2062e8; promoted 14 fallback entries
-  [warning] control-flow function=entry_00206580 addr=0x2065c8 - unresolved JR/JALR at 0x2065c8; promoted 20 fallback entries
-  [warning] control-flow function=entry_002066c8 addr=0x2066f8 - unresolved JR/JALR at 0x2066f8; promoted 14 fallback entries
-  [warning] control-flow function=caseD_27 addr=0x2069c0 - unresolved JR/JALR at 0x2069c0; promoted 18 fallback entries
-  [warning] control-flow function=entry_00206b60 addr=0x206b98 - unresolved JR/JALR at 0x206b98; promoted 16 fallback entries
-  [warning] control-flow function=caseD_30 addr=0x207060 - unresolved JR/JALR at 0x207060; promoted 18 fallback entries
-  [warning] control-flow function=entry_002071a8 addr=0x2071e0 - unresolved JR/JALR at 0x2071e0; promoted 16 fallback entries
   [warning] control-flow function=FUN_00207930 addr=0x207994 - unresolved JR/JALR at 0x207994; promoted 32 fallback entries
-  [warning] control-flow function=FUN_00207a50 addr=0x207ab8 - unresolved JR/JALR at 0x207ab8; promoted 28 fallback entries
   [warning] control-flow function=FUN_00207d60 addr=0x207dd0 - unresolved JR/JALR at 0x207dd0; promoted 36 fallback entries
-  [warning] control-flow function=FUN_002146a0 addr=0x2146d8 - unresolved JR/JALR at 0x2146d8; promoted 16 fallback entries
-  [warning] control-flow function=FUN_00216270 addr=0x2162b8 - unresolved JR/JALR at 0x2162b8; promoted 20 fallback entries
-  [warning] control-flow function=caseD_e addr=0x216354 - unresolved JR/JALR at 0x216354; promoted 11 fallback entries
-  [warning] control-flow function=FUN_002163b0 addr=0x2163fc - unresolved JR/JALR at 0x2163fc; promoted 21 fallback entries
-  [warning] control-flow function=caseD_e addr=0x216494 - unresolved JR/JALR at 0x216494; promoted 10 fallback entries
   [warning] control-flow function=FUN_0021ab50 addr=0x21ac68 - unresolved JR/JALR at 0x21ac68; promoted 97 fallback entries
   [warning] control-flow function=FUN_00223290 addr=0x2232a8 - unresolved JR/JALR at 0x2232a8; promoted 8 fallback entries
-  [warning] control-flow function=FUN_00225220 addr=0x225254 - unresolved JR/JALR at 0x225254; promoted 15 fallback entries
-  [warning] control-flow function=FUN_002260f0 addr=0x226168 - unresolved JR/JALR at 0x226168; promoted 32 fallback entries
-  [warning] control-flow function=FUN_002273c0 addr=0x227440 - unresolved JR/JALR at 0x227440; promoted 34 fallback entries
-  [warning] control-flow function=FUN_00235300 addr=0x2357f4 - unresolved JR/JALR at 0x2357f4; promoted 319 fallback entries
-  [warning] control-flow function=FUN_002381d0 addr=0x2383c0 - unresolved JR/JALR at 0x2383c0; promoted 126 fallback entries
-  [warning] control-flow function=FUN_002387f0 addr=0x238908 - unresolved JR/JALR at 0x238908; promoted 72 fallback entries
-  [warning] control-flow function=FUN_00239180 addr=0x239208 - unresolved JR/JALR at 0x239208; promoted 36 fallback entries
-  [warning] control-flow function=FUN_002394f0 addr=0x23954c - unresolved JR/JALR at 0x23954c; promoted 25 fallback entries
-  [warning] control-flow function=entry_00239a10 addr=0x239a38 - unresolved JR/JALR at 0x239a38; promoted 12 fallback entries
-  [warning] control-flow function=FUN_0023a610 addr=0x23afa4 - unresolved JR/JALR at 0x23afa4; promoted 615 fallback entries
-  [warning] control-flow function=FUN_0023b190 addr=0x23b1e0 - unresolved JR/JALR at 0x23b1e0; promoted 22 fallback entries
-  [warning] control-flow function=FUN_0023bb10 addr=0x23bb44 - unresolved JR/JALR at 0x23bb44; promoted 15 fallback entries
-  [warning] control-flow function=FUN_0023bf20 addr=0x23bf6c - unresolved JR/JALR at 0x23bf6c; promoted 21 fallback entries
-  [warning] control-flow function=FUN_0023c380 addr=0x23c4a8 - unresolved JR/JALR at 0x23c4a8; promoted 76 fallback entries
-  [warning] control-flow function=FUN_00240580 addr=0x240650 - unresolved JR/JALR at 0x240650; promoted 54 fallback entries
-  [warning] control-flow function=entry_002406a0 addr=0x2406bc - unresolved JR/JALR at 0x2406bc; promoted 9 fallback entries
-  [warning] control-flow function=FUN_00240ed0 addr=0x240f5c - unresolved JR/JALR at 0x240f5c; promoted 37 fallback entries
-  [warning] control-flow function=entry_00240f94 addr=0x240fbc - unresolved JR/JALR at 0x240fbc; promoted 12 fallback entries
-  [warning] control-flow function=FUN_00242220 addr=0x2423d4 - unresolved JR/JALR at 0x2423d4; promoted 111 fallback entries
-  [warning] control-flow function=default addr=0x242430 - unresolved JR/JALR at 0x242430; promoted 11 fallback entries
-  [warning] control-flow function=FUN_00242b90 addr=0x242c1c - unresolved JR/JALR at 0x242c1c; promoted 37 fallback entries
-  [warning] control-flow function=FUN_00248470 addr=0x248630 - unresolved JR/JALR at 0x248630; promoted 114 fallback entries
-  [warning] control-flow function=entry_002487a4 addr=0x2487e0 - unresolved JR/JALR at 0x2487e0; promoted 17 fallback entries
-  [warning] control-flow function=FUN_002577f0 addr=0x257838 - unresolved JR/JALR at 0x257838; promoted 20 fallback entries
-  [warning] control-flow function=FUN_00257ae0 addr=0x257b38 - unresolved JR/JALR at 0x257b38; promoted 24 fallback entries
-  [warning] control-flow function=entry_00257dfc addr=0x257e1c - unresolved JR/JALR at 0x257e1c; promoted 14 fallback entries
+  [warning] control-flow function=FUN_002381d0 addr=0x2383c0 - unresolved JR/JALR at 0x2383c0; promoted 392 fallback entries
+  [warning] control-flow function=FUN_00240580 addr=0x240650 - unresolved JR/JALR at 0x240650 0x2406bc; promoted 594 fallback entries
+  [warning] control-flow function=FUN_00257ae0 addr=0x257b38 - unresolved JR/JALR at 0x257b38 0x257e1c; promoted 423 fallback entries
   [warning] control-flow function=FUN_00258850 addr=0x258940 - unresolved JR/JALR at 0x258940; promoted 79 fallback entries
-  [warning] control-flow function=FUN_0025b770 addr=0x25b8ec - unresolved JR/JALR at 0x25b8ec; promoted 97 fallback entries
-  [warning] control-flow function=FUN_0025c760 addr=0x25c830 - unresolved JR/JALR at 0x25c830; promoted 54 fallback entries
-  [warning] control-flow function=entry_0025d604 addr=0x25d660 - unresolved JR/JALR at 0x25d660; promoted 25 fallback entries
-  [warning] control-flow function=entry_0025e4e0 addr=0x25e50c - unresolved JR/JALR at 0x25e50c; promoted 13 fallback entries
-  [warning] control-flow function=entry_0025ea30 addr=0x25ea5c - unresolved JR/JALR at 0x25ea5c; promoted 13 fallback entries
-  [warning] control-flow function=entry_0025fa6c addr=0x25fab0 - unresolved JR/JALR at 0x25fab0; promoted 19 fallback entries
-  [warning] control-flow function=caseD_2f addr=0x25fbfc - unresolved JR/JALR at 0x25fbfc; promoted 12 fallback entries
-  [warning] control-flow function=caseD_30 addr=0x25fe38 - unresolved JR/JALR at 0x25fe38; promoted 12 fallback entries
-  [warning] control-flow function=FUN_00260a10 addr=0x26139c - unresolved JR/JALR at 0x26139c; promoted 613 fallback entries
-  [warning] control-flow function=entry_00261b20 addr=0x261b50 - unresolved JR/JALR at 0x261b50; promoted 14 fallback entries
-  [warning] control-flow function=entry_00261bd0 addr=0x261c34 - unresolved JR/JALR at 0x261c34; promoted 27 fallback entries
   [warning] control-flow function=FUN_00264870 addr=0x264b8c - unresolved JR/JALR at 0x264b8c 0x264ba4; promoted 736 fallback entries
-  [warning] control-flow function=FUN_0026e6d0 addr=0x26e704 - unresolved JR/JALR at 0x26e704; promoted 15 fallback entries
-  [warning] control-flow function=FUN_0026e750 addr=0x26e784 - unresolved JR/JALR at 0x26e784; promoted 15 fallback entries
-  [warning] control-flow function=FUN_0026e840 addr=0x26e87c - unresolved JR/JALR at 0x26e87c; promoted 17 fallback entries
-  [warning] control-flow function=FUN_0026e910 addr=0x26e94c - unresolved JR/JALR at 0x26e94c; promoted 17 fallback entries
   [warning] control-flow function=FUN_00274910 addr=0x27493c - unresolved JR/JALR at 0x27493c; promoted 41 fallback entries
   [warning] control-flow function=FUN_002749c0 addr=0x274a2c - unresolved JR/JALR at 0x274a2c; promoted 50 fallback entries
   [warning] control-flow function=FUN_00274af0 addr=0x274b48 - unresolved JR/JALR at 0x274b48 0x274ba0; promoted 84 fallback entries
@@ -1192,11 +884,7 @@ Events:
   [warning] control-flow function=FUN_0027e990 addr=0x27ea6c - unresolved JR/JALR at 0x27ea6c; promoted 71 fallback entries
   [warning] control-flow function=FUN_00280920 addr=0x280954 - unresolved JR/JALR at 0x280954 0x280998; promoted 53 fallback entries
   [warning] control-flow function=FUN_00280f10 addr=0x280fb0 - unresolved JR/JALR at 0x280fb0; promoted 49 fallback entries
-  [warning] control-flow function=FUN_002823b0 addr=0x28244c - unresolved JR/JALR at 0x28244c 0x282518; promoted 92 fallback entries
-  [warning] control-flow function=FUN_00282990 addr=0x282a28 - unresolved JR/JALR at 0x282a28; promoted 40 fallback entries
-  [warning] control-flow function=FUN_00282e50 addr=0x282e80 - unresolved JR/JALR at 0x282e80; promoted 14 fallback entries
-  [warning] control-flow function=FUN_00282f50 addr=0x282f94 - unresolved JR/JALR at 0x282f94; promoted 19 fallback entries
-  [warning] control-flow function=FUN_00282fc0 addr=0x283014 - unresolved JR/JALR at 0x283014; promoted 23 fallback entries
+  [warning] control-flow function=FUN_002823b0 addr=0x28244c - unresolved JR/JALR at 0x28244c 0x282518; promoted 178 fallback entries
   [warning] control-flow function=FUN_002837c0 addr=0x283828 - unresolved JR/JALR at 0x283828; promoted 39 fallback entries
   [warning] control-flow function=FUN_00283cc0 addr=0x283e34 - unresolved JR/JALR at 0x283e34; promoted 122 fallback entries
   [warning] control-flow function=FUN_00285610 addr=0x285624 - unresolved JR/JALR at 0x285624; promoted 10 fallback entries
@@ -1224,7 +912,6 @@ Events:
   [warning] control-flow function=FUN_002932b0 addr=0x2932e8 - unresolved JR/JALR at 0x2932e8; promoted 26 fallback entries
   [warning] control-flow function=FUN_00293610 addr=0x29361c - unresolved JR/JALR at 0x29361c; promoted 8 fallback entries
   [warning] control-flow function=FUN_00293960 addr=0x2939a8 - unresolved JR/JALR at 0x2939a8; promoted 41 fallback entries
-  [warning] control-flow function=FUN_00293a80 addr=0x293b14 - unresolved JR/JALR at 0x293b14; promoted 39 fallback entries
   [warning] control-flow function=FUN_00294270 addr=0x2942c8 - unresolved JR/JALR at 0x2942c8; promoted 41 fallback entries
   [warning] control-flow function=FUN_00294a00 addr=0x294a74 - unresolved JR/JALR at 0x294a74; promoted 38 fallback entries
   [warning] control-flow function=FUN_00294f70 addr=0x2950a0 - unresolved JR/JALR at 0x2950a0 0x2950f8; promoted 156 fallback entries
@@ -1237,18 +924,10 @@ Events:
   [warning] control-flow function=FUN_00296830 addr=0x296870 - unresolved JR/JALR at 0x296870; promoted 28 fallback entries
   [warning] control-flow function=FUN_00296fa0 addr=0x29707c - unresolved JR/JALR at 0x29707c; promoted 88 fallback entries
   [warning] control-flow function=FUN_00298da0 addr=0x298e04 - unresolved JR/JALR at 0x298e04; promoted 40 fallback entries
-  [warning] control-flow function=FUN_002ad210 addr=0x2ad238 - unresolved JR/JALR at 0x2ad238; promoted 12 fallback entries
-  [warning] control-flow function=FUN_002ad2c0 addr=0x2ad2e4 - unresolved JR/JALR at 0x2ad2e4; promoted 11 fallback entries
-  [warning] control-flow function=FUN_002ae750 addr=0x2ae774 - unresolved JR/JALR at 0x2ae774; promoted 11 fallback entries
-  [warning] control-flow function=FUN_002ae790 addr=0x2ae7b8 - unresolved JR/JALR at 0x2ae7b8; promoted 12 fallback entries
-  [warning] control-flow function=FUN_002ae830 addr=0x2ae858 - unresolved JR/JALR at 0x2ae858; promoted 12 fallback entries
   [warning] control-flow function=FUN_002ae980 addr=0x2ae9a0 - unresolved JR/JALR at 0x2ae9a0 0x2ae9ec; promoted 41 fallback entries
-  [warning] control-flow function=FUN_002aef30 addr=0x2aef58 - unresolved JR/JALR at 0x2aef58; promoted 12 fallback entries
   [warning] control-flow function=FUN_002b0f70 addr=0x2b110c - unresolved JR/JALR at 0x2b110c; promoted 314 fallback entries
   [warning] control-flow function=FUN_002b16a0 addr=0x2b17d4 - unresolved JR/JALR at 0x2b17d4; promoted 198 fallback entries
   [warning] control-flow function=FUN_002b2140 addr=0x2b226c - unresolved JR/JALR at 0x2b226c; promoted 219 fallback entries
-  [warning] control-flow function=FUN_002b3940 addr=0x2b3990 - unresolved JR/JALR at 0x2b3990; promoted 22 fallback entries
-  [warning] control-flow function=FUN_002b3b60 addr=0x2b3b98 - unresolved JR/JALR at 0x2b3b98; promoted 16 fallback entries
   [warning] control-flow function=FUN_002b4670 addr=0x2b46c0 - unresolved JR/JALR at 0x2b46c0 0x2b4700; promoted 73 fallback entries
   [warning] control-flow function=FUN_002b4b40 addr=0x2b4b7c - unresolved JR/JALR at 0x2b4b7c; promoted 23 fallback entries
   [warning] control-flow function=FUN_002b8db0 addr=0x2b9010 - unresolved JR/JALR at 0x2b9010 0x2b909c; promoted 382 fallback entries
@@ -1256,8 +935,6 @@ Events:
   [warning] control-flow function=FUN_002bac40 addr=0x2bad64 - unresolved JR/JALR at 0x2bad64; promoted 185 fallback entries
   [warning] control-flow function=FUN_002bf270 addr=0x2bf2ac - unresolved JR/JALR at 0x2bf2ac; promoted 118 fallback entries
   [warning] control-flow function=FUN_002c0a50 addr=0x2c0b10 - unresolved JR/JALR at 0x2c0b10; promoted 269 fallback entries
-  [warning] control-flow function=FUN_002c2ec0 addr=0x2c2f30 - unresolved JR/JALR at 0x2c2f30; promoted 30 fallback entries
-  [warning] control-flow function=FUN_002c3100 addr=0x2c3160 - unresolved JR/JALR at 0x2c3160; promoted 26 fallback entries
   [warning] control-flow function=FUN_002c6460 addr=0x2c64c8 - unresolved JR/JALR at 0x2c64c8; promoted 80 fallback entries
   [warning] control-flow function=FUN_002c6c00 addr=0x2c6c3c - unresolved JR/JALR at 0x2c6c3c; promoted 89 fallback entries
   [warning] control-flow function=FUN_002c7100 addr=0x2c7168 - unresolved JR/JALR at 0x2c7168; promoted 71 fallback entries
@@ -1270,42 +947,9 @@ Events:
   [warning] control-flow function=FUN_002dc870 addr=0x2dc9bc - unresolved JR/JALR at 0x2dc9bc; promoted 92 fallback entries
   [warning] control-flow function=FUN_002dcd50 addr=0x2dcf34 - unresolved JR/JALR at 0x2dcf34; promoted 989 fallback entries
   [warning] control-flow function=FUN_002de210 addr=0x2de3f8 - unresolved JR/JALR at 0x2de3f8; promoted 139 fallback entries
-  [warning] control-flow function=FUN_002e62d0 addr=0x2e6304 - unresolved JR/JALR at 0x2e6304; promoted 15 fallback entries
-  [warning] control-flow function=FUN_002e68f0 addr=0x2e6930 - unresolved JR/JALR at 0x2e6930; promoted 18 fallback entries
-  [warning] control-flow function=FUN_002e6b30 addr=0x2e6b64 - unresolved JR/JALR at 0x2e6b64; promoted 15 fallback entries
-  [warning] control-flow function=FUN_002e6e90 addr=0x2e6ec0 - unresolved JR/JALR at 0x2e6ec0; promoted 14 fallback entries
-  [warning] control-flow function=FUN_002e71a0 addr=0x2e71dc - unresolved JR/JALR at 0x2e71dc; promoted 17 fallback entries
-  [warning] control-flow function=FUN_002e7750 addr=0x2e7784 - unresolved JR/JALR at 0x2e7784; promoted 15 fallback entries
-  [warning] control-flow function=FUN_002e7a20 addr=0x2e7a50 - unresolved JR/JALR at 0x2e7a50; promoted 14 fallback entries
-  [warning] control-flow function=FUN_002e7f10 addr=0x2e7f3c - unresolved JR/JALR at 0x2e7f3c; promoted 13 fallback entries
-  [warning] control-flow function=FUN_0031dc60 addr=0x31de24 - unresolved JR/JALR at 0x31de24; promoted 115 fallback entries
-  [warning] control-flow function=FUN_0031e080 addr=0x31e0c8 - unresolved JR/JALR at 0x31e0c8; promoted 20 fallback entries
-  [warning] control-flow function=FUN_00327210 addr=0x327338 - unresolved JR/JALR at 0x327338; promoted 76 fallback entries
-  [warning] control-flow function=FUN_0032c7b0 addr=0x32c838 - unresolved JR/JALR at 0x32c838; promoted 36 fallback entries
-  [warning] control-flow function=FUN_0032cd70 addr=0x32cdf8 - unresolved JR/JALR at 0x32cdf8; promoted 36 fallback entries
-  [warning] control-flow function=FUN_0032f790 addr=0x32f7b4 - unresolved JR/JALR at 0x32f7b4; promoted 11 fallback entries
-  [warning] control-flow function=FUN_0032f7e0 addr=0x32f804 - unresolved JR/JALR at 0x32f804; promoted 11 fallback entries
-  [warning] control-flow function=FUN_00332230 addr=0x332510 - unresolved JR/JALR at 0x332510; promoted 186 fallback entries
-  [warning] control-flow function=FUN_00333070 addr=0x33309c - unresolved JR/JALR at 0x33309c; promoted 13 fallback entries
-  [warning] control-flow function=FUN_0033aa20 addr=0x33aaa4 - unresolved JR/JALR at 0x33aaa4; promoted 35 fallback entries
-  [warning] control-flow function=entry_0033ab64 addr=0x33ab7c - unresolved JR/JALR at 0x33ab7c; promoted 8 fallback entries
-  [warning] control-flow function=entry_0033ab84 addr=0x33abdc - unresolved JR/JALR at 0x33abdc; promoted 24 fallback entries
-  [warning] control-flow function=FUN_0033d150 addr=0x33d1fc - unresolved JR/JALR at 0x33d1fc; promoted 46 fallback entries
-  [warning] control-flow function=FUN_0033e2f0 addr=0x33e3a0 - unresolved JR/JALR at 0x33e3a0; promoted 46 fallback entries
-  [warning] control-flow function=FUN_0033e5b0 addr=0x33e6dc - unresolved JR/JALR at 0x33e6dc; promoted 78 fallback entries
-  [warning] control-flow function=FUN_0033f030 addr=0x33f07c - unresolved JR/JALR at 0x33f07c; promoted 21 fallback entries
-  [warning] control-flow function=FUN_00340050 addr=0x340094 - unresolved JR/JALR at 0x340094; promoted 19 fallback entries
-  [warning] control-flow function=FUN_00340290 addr=0x3402b8 - unresolved JR/JALR at 0x3402b8; promoted 12 fallback entries
-  [warning] control-flow function=FUN_00340450 addr=0x3406a4 - unresolved JR/JALR at 0x3406a4; promoted 151 fallback entries
-  [warning] control-flow function=FUN_003415c0 addr=0x341654 - unresolved JR/JALR at 0x341654; promoted 39 fallback entries
-  [warning] control-flow function=FUN_00342270 addr=0x3422ec - unresolved JR/JALR at 0x3422ec; promoted 33 fallback entries
-  [warning] control-flow function=FUN_003425d0 addr=0x3426a4 - unresolved JR/JALR at 0x3426a4; promoted 55 fallback entries
-  [warning] control-flow function=entry_00342990 addr=0x3429dc - unresolved JR/JALR at 0x3429dc; promoted 21 fallback entries
-  [warning] control-flow function=FUN_00342ed0 addr=0x342f50 - unresolved JR/JALR at 0x342f50; promoted 34 fallback entries
-  [warning] control-flow function=entry_0034320c addr=0x343230 - unresolved JR/JALR at 0x343230; promoted 11 fallback entries
+  [warning] control-flow function=FUN_0033aa20 addr=0x33aaa4 - unresolved JR/JALR at 0x33aaa4 0x33ab7c 0x33abdc; promoted 146 fallback entries
   [warning] control-flow function=FUN_00347360 addr=0x3473a8 - unresolved JR/JALR at 0x3473a8; promoted 164 fallback entries
-  [warning] control-flow function=FUN_00347600 addr=0x347624 - unresolved JR/JALR at 0x347624; promoted 11 fallback entries
-  [warning] control-flow function=FUN_003477a0 addr=0x347990 - unresolved JR/JALR at 0x347990 0x347b2c; promoted 229 fallback entries
+  [warning] control-flow function=FUN_003477a0 addr=0x347990 - unresolved JR/JALR at 0x347990 0x347b2c; promoted 277 fallback entries
   [warning] control-flow function=FUN_00347eb0 addr=0x347fb4 - unresolved JR/JALR at 0x347fb4 0x348098; promoted 203 fallback entries
   [warning] control-flow function=FUN_003a7ba0 addr=0x3a7bf4 - unresolved JR/JALR at 0x3a7bf4 0x3a7c0c 0x3a7c1c 0x3a7c2c 0x3a7c3c 0x3a7c4c 0x3a7c5c; promoted 52 fallback entries
   [warning] control-flow function=FUN_003a7c70 addr=0x3a7cd8 - unresolved JR/JALR at 0x3a7cd8 0x3a7cec 0x3a7d20 0x3a7d30 0x3a7d3c 0x3a7d5c 0x3a7d6c 0x3a7da8 0x3a7e08 0x3a7e18; promoted 121 fallback entries

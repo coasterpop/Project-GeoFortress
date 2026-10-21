@@ -33,8 +33,14 @@ ap.add_argument("--keep-inner-labels", action="store_true",
 a = ap.parse_args()
 
 
+# Метки Ghidra (не начала функций): точки входа entry_*, LAB_*, ветки switch
+# (caseD_*, default*, switchD_*). Если считать caseD_* функциями, они режут
+# функцию со switch на куски, и поток управления ломается (см. 0x1a3fb0).
+LABEL_PREFIXES = ("entry_", "LAB_", "caseD_", "switchD_", "default")
+
+
 def is_label(name):
-    return name.startswith("entry_") or name.startswith("LAB_")
+    return name.startswith(LABEL_PREFIXES)
 
 
 rows = list(csv.DictReader(open(a.src, newline="")))
