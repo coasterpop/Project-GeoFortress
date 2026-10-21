@@ -55,7 +55,12 @@ if errorlevel 8 goto :fail
 
 echo [4/4] Building ps2EntryRunner (first time: 30-60 min)...
 cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 >>"%LOG%" 2>&1 || goto :fail
-cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2EntryRunner -- /m /nodeReuse:false >>"%LOG%" 2>&1 || goto :fail
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\build_progress.ps1" -Recomp "%RECOMP%" -Cfg %CFG% -Log "%LOG%"
+if errorlevel 1 (
+  rem Fallback without progress bar: also catches a broken progress script.
+  echo     re-checking build without progress bar...
+  cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2EntryRunner -- /m /nodeReuse:false >>"%LOG%" 2>&1 || goto :fail
+)
 
 echo.
 echo [OK] Built: %RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe
