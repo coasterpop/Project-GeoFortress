@@ -14,7 +14,9 @@
   3. Метка вне функций длиннее --max-label байт выбрасывается (данные или код,
      который Ghidra не смогла декодировать).
 
-Использование: fix_ghidra_map.py in.csv out.csv [--max-label 4096]
+Использование: fix_ghidra_map.py in.csv out.csv [--max-label 4096] [--manual config/ghidra/manual_functions.csv]
+
+Ручные записи не обрезаются и заменяют запись Ghidra с тем же адресом начала.
 """
 import argparse
 import bisect
@@ -24,6 +26,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("src")
 ap.add_argument("dst")
 ap.add_argument("--max-label", type=int, default=4096)
+ap.add_argument("--manual", default=None,
+                help="CSV ручных правок (Name,Start,End[,Size]); перекрывает записи Ghidra с тем же Start")
 ap.add_argument("--keep-inner-labels", action="store_true",
                 help="оставлять метки внутри функций (раздувает вывод: каждая метка = копия хвоста)")
 a = ap.parse_args()
@@ -34,6 +38,15 @@ def is_label(name):
 
 
 rows = list(csv.DictReader(open(a.src, newline="")))
+manual = []
+if a.manual:
+    manual = [m for m in csv.DictReader(open(a.manual, newline="")) if m.get("Name")]
+    mstarts = {int(m["Start"], 16) for m in manual}
+    rows = [r for r in rows if int(r["Start"], 16) not in mstarts]
+    for m in manual:
+        m["Size"] = m.get("Size") or str(int(m["End"], 16) - int(m["Start"], 16))
+        m["_manual"] = True
+    rows += manual
 for r in rows:
     r["_s"] = int(r["Start"], 16)
     r["_e"] = int(r["End"], 16)
@@ -47,7 +60,7 @@ fstarts = [f["_s"] for f in funcs]
 clamped = 0
 for i, f in enumerate(funcs):
     nxt = funcs[i + 1]["_s"] if i + 1 < len(funcs) else f["_e"]
-    end = min(f["_e"], f["_s"] + max(f["_n"], 4), nxt)
+    end = f["_e"] if f.get("_manual") else min(f["_e"], f["_s"] + max(f["_n"], 4), nxt)
     if end != f["_e"]:
         clamped += 1
     f["_end"] = end
@@ -85,5 +98,5 @@ with open(a.dst, "w", newline="") as fh:
         w.writerow([r["Name"], f"0x{r['_s']:08X}", f"0x{r['_end']:08X}", r["_end"] - r["_s"]])
         n += 1
 
-print(f"in={len(rows)} funcs={len(funcs)} labels={len(labels)} out={n} "
+print(f"manual={len(manual)} in={len(rows)} funcs={len(funcs)} labels={len(labels)} out={n} "
       f"clamped_funcs={clamped} dropped_labels={dropped}")
