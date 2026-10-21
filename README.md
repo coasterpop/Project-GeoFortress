@@ -26,7 +26,7 @@
 
 ## Быстрый старт на Windows
 
-1. Установите Git, CMake (с «Add to PATH»), Python 3 (с «Add to PATH») и Visual Studio 2022
+1. Установите Git, CMake (с «Add to PATH»), Python 3 (с «Add to PATH») и Visual Studio 2022 или 2026 (для 2026 нужен CMake 4.2+)
    с нагрузкой «Desktop development with C++».
 2. Положите файлы с диска (как минимум `SLUS_215.67`, `SYSTEM.CNF`, `DIRIMAGE.DAT`, `dirinfo.bin`,
    `sfbgm.afs`, `ioprp310.img`, `modules.bin`) в `Рабочий стол\Shining Force EXA`.

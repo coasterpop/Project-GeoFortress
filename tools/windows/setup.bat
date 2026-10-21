@@ -4,7 +4,7 @@ rem ======================================================================
 rem Project GeoFortress - one-time setup on Windows (ASCII-only file).
 rem Creates C:\sfexa with PS2Recomp, this repo and a disc folder that
 rem hard-links your game files (no 3 GB copy, no Cyrillic in build paths).
-rem Requirements: Git, CMake 3.20+, Python 3, Visual Studio 2022 with
+rem Requirements: Git, CMake 3.20+ (4.2+ for VS 2026), Python 3, Visual Studio 2022/2026 with
 rem "Desktop development with C++".
 rem ======================================================================
 set "WS=C:\sfexa"
@@ -24,7 +24,7 @@ if defined MISSING (
   echo     Git:    https://git-scm.com/download/win
   echo     CMake:  https://cmake.org/download/  ^(check "Add to PATH"^)
   echo     Python: https://www.python.org/downloads/ ^(check "Add to PATH"^)
-  echo     VS2022: https://visualstudio.microsoft.com/ ^(workload "Desktop development with C++"^)
+  echo     VS2022/2026: https://visualstudio.microsoft.com/ ^(workload "Desktop development with C++"^)
   pause
   exit /b 1
 )
@@ -35,6 +35,8 @@ if not defined VSPATH (
   exit /b 1
 )
 echo     OK: %VSPATH%
+for /f "tokens=3" %%v in ('cmake --version ^| findstr /b "cmake version"') do set "CMAKEVER=%%v"
+echo     CMake %CMAKEVER%  ^(VS 2026 needs CMake 4.2+^)
 
 echo [2/5] Workspace %WS%
 if not exist "%WS%" mkdir "%WS%" || (echo [!] Cannot create %WS% & pause & exit /b 1)

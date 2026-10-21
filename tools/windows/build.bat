@@ -10,11 +10,13 @@ set "PROJ=%WS%\Project-GeoFortress"
 set "RECOMP=%WS%\PS2Recomp"
 set "CFG=Release"
 set "LOG=%WS%\build.log"
+rem Generator: CMake picks the newest installed Visual Studio (2022 = 17, 2026 = 18).
+rem VS 2026 needs CMake 4.2 or newer.
 > "%LOG%" echo build started %DATE% %TIME%
 
 if not exist "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" (
   echo [1/4] Configuring and building PS2Recomp tools...
-  cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -G "Visual Studio 17 2022" -A x64 >>"%LOG%" 2>&1 || goto :fail
+  cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 >>"%LOG%" 2>&1 || goto :fail
   cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2_recomp ps2_analyzer -- /m >>"%LOG%" 2>&1 || goto :fail
 ) else (
   echo [1/4] PS2Recomp tools already built.
@@ -36,7 +38,7 @@ robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /N
 if errorlevel 8 goto :fail
 
 echo [4/4] Building ps2EntryRunner (first time: 30-60 min)...
-cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -G "Visual Studio 17 2022" -A x64 >>"%LOG%" 2>&1 || goto :fail
+cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 >>"%LOG%" 2>&1 || goto :fail
 cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2EntryRunner -- /m >>"%LOG%" 2>&1 || goto :fail
 
 echo.
