@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Рекомпилирует ELF и собирает ps2EntryRunner с кодом Shining Force EXA.
+# Использование: tools/build_runner.sh [путь к PS2Recomp] [Release|Debug]
+set -euo pipefail
+PROJ="$(cd "$(dirname "$0")/.." && pwd)"
+RECOMP="${1:-$PROJ/../PS2Recomp}"
+CFG="${2:-Release}"
+RT="$RECOMP/ps2xRuntime"
+cd "$PROJ"
+"$RECOMP/out/build/ps2xRecomp/ps2_recomp" config/sfexa.toml > notes/recomp.log 2>&1
+echo "recomp: $(grep -c '\[error\]' notes/recomp.log || true) errors"
+# Подменяем код раннера сгенерированным
+find "$RT/src/runner" -maxdepth 1 -name '*.cpp' ! -name main.cpp -delete
+cp generated/*.cpp "$RT/src/runner/"
+cp generated/*.h "$RT/include/"
+# game overrides проекта
+if compgen -G "overrides/*.cpp" > /dev/null; then cp overrides/*.cpp "$RT/src/runner/"; fi
+EXTRA=""
+case "$(uname -s)" in Linux*|Darwin*) EXTRA="-DCMAKE_CXX_FLAGS=-msse4.2 -DCMAKE_C_FLAGS=-msse4.2";; esac
+cmake -S "$RECOMP" -B "$RECOMP/out/build" -DCMAKE_BUILD_TYPE="$CFG" \
+  -DPS2X_ENABLE_RUNNER_UNITY_BUILD=ON -DPS2X_RUNNER_UNITY_BUILD_BATCH_SIZE=64 $EXTRA > /dev/null
+cmake --build "$RECOMP/out/build" --config "$CFG" --target ps2EntryRunner -j"$(nproc)"
