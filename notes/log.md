@@ -212,3 +212,29 @@
   runs (pc 0x1A3F74), dma=17668 gif=11882 after 2 min. No missing targets, no rpc-stuck.
 - Not verified: whether anything is visible. PrintWindow captures of the window are plain white (it may
   not capture the GL surface). `gsw=0` in `[run:tick]` — no direct GS privileged-register writes yet.
+
+## Run 9 (2026-10-22): black screen → heap overwritten by the sceGsExecLoadImage stub
+
+#### 9a. Where the frame loop waited
+- Trace build (`build.bat trace`, 25 s): every frame the scene task 0x1B2BA0 → 0x1B6960 (state 1) →
+  0x1FBA00 → 0x1DEE40 waits for the game file loader (record 0x493A00, status 3 = done). The loader
+  step 0x1ADFA0 stayed in state 1: 0x1ADF10 (ADXF_Seek 0x138408 + ADXF_ReadNw 0x137FF8) failed each
+  frame with "'adxf' is NULL" — the archive's ADXF handle (archive struct +0x130) read as 0.
+- `PS2X_PEEK` showed why: the dirinfo.bin buffer (0x4DA400) and the game heap root (0x4D9D20, heap
+  starts at _end+0x60 = 0x4D9D00) held texture/CLUT bytes from DIRIMAGE.DAT entry 2400.
+
+#### 9b. The writer
+- `PS2X_WATCH=4d9d20` (hardware write breakpoint): after the heap init (0x1ACBE8, magic 0x6E6D0008)
+  the word was rewritten byte by byte from host code with EE pc 0x19CEB4 — the return address of
+  `jal sceGsExecLoadImage` (0x1018F8, a runtime stub) in 0x19CE60.
+- The stub copied header + image into a `runtime->guestMalloc` block. guestMalloc's arena is the
+  title's RAM after the ELF (SetupHeap), which this game manages with its own allocator (0x1AC9B0).
+  sceGsExecStoreImage and sceGsResetGraph did the same. Fix (sfexa-runtime.patch): build the packets
+  in host memory and submit them with `memory().processGIFPacket()`. No open upstream PR covers it
+  (#347/#298 move other kernel records out of title RAM).
+
+#### Result
+- The heap stays intact (only the three init writes hit 0x4D9D20); the loader finishes: 8 more
+  DIRIMAGE.DAT reads (lbn 0x1F5C0A.., 0x1F7478 × 0x134 sectors), SFBGM.AFS header, SPU2 voice uploads
+  (core 1, 0x98000..0xFFF80). The frame loop now runs scene code (0x1A8780, 0x1DC790, 0x2E3DE0).
+- Still black: GS gets only a sprite clear to FBP 0x0 and the textured copy to FBP 0x68 per frame.

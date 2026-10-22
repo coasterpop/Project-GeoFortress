@@ -84,9 +84,22 @@
 | 0x001A21D0 | — | early system init (calls 0x1a2480, 0x1a1af0, GS/DMA reset) | game code |
 | 0x001A2480 | — | returns pointer to the global game state struct 0x481650 (BSS) | game code |
 | 0x001A3F10 | — | called from entry after FlushCache; likely main | game code |
-| 0x001ADCF0 | — | loads dirinfo.bin via ADXF (open 0x1372c8, size 0x138600, read 0x137ff8, wait status 3) | game code |
+| 0x001ADCF0 | — | loads dirinfo.bin via ADXF (open 0x1372c8, size 0x138600, read 0x137ff8, wait status 3); table pointer at gp-0x6D64 | game code |
 | 0x001ADDD0 | — | game CD layer init; registers sceCdCallback(0x1ae480) | game code |
 | 0x001AE480 | — | game CD completion callback (state at 0x493A00) | game code |
+| 0x001018F8 | sceGsExecLoadImage | libgraph; runtime stub (built its packet in title RAM, fixed in run 9) | runtime stub |
+| 0x0019CE60 | — | texture upload helper: 0x19CC20 sets the GS image, then sceGsExecLoadImage | game code |
+| 0x001AC840 | — | heap bounds from crt0 vars (_end 0x3CFB98, _heap_size, _stack_size); base = _end+0x60 | game code |
+| 0x001AC930 | — | game heap init: roots at gp-0x6D8C (0x4D9D20) and gp-0x6D90 (base+0x7780A0) | game code |
+| 0x001AC9B0 | — | game heap alloc + zero (blocks have 0x6E6Dxxxx magic) | game code |
+| 0x001ADE40 | — | opens each dirinfo archive with ADXF_Open; handle at archive struct +0x130 | game code |
+| 0x001ADF10 | — | starts one file read (ADXF_Seek 0x138408 + ADXF_ReadNw 0x137FF8) | game code |
+| 0x001ADFA0 | — | file loader step (record 0x493A00: 1 = start read, 2 = poll ADXF_GetStat, 3 = done, 4 = error) | game code |
+| 0x001AE250 | — | loader: start next list entry | game code |
+| 0x001AE3B0 | — | loader: begin a list of 0x24-byte requests | game code |
+| 0x001AE470 | — | loader busy check (status != 3) | game code |
+| 0x001DEE40 | — | scene: wait for the file loader / advance the load list | game code |
+| 0x001B6960 | — | scene task state machine (state at [gp-0x6D3C]+0x18) | game code |
 
 ## IOP modules (MODULES.BIN, load addresses in this runtime)
 

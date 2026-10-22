@@ -17,18 +17,25 @@ plus the tail of notes/log.md.
      ChangeThreadPriority return value, 40 bogus SMC nops removed from sfexa.toml, 62 code-built
      callbacks added to the map.
 - The game reaches: IOP bring-up → all 10 IRX → CRI file system → dirinfo.bin → DIRIMAGE.DAT reads,
-  ADX streaming to the IOP, main loop running with DMA/GIF traffic. Whether a picture appears is
-  NOT verified yet (window capture via PrintWindow is plain white).
+  ADX streaming to the IOP, main loop, startup file list loaded (run 9: the sceGsExecLoadImage stub no
+  longer overwrites the game heap), SFBGM.AFS header, SPU2 voice uploads, scene code running per frame.
+- Screen still black (verified with PS2X_FRAME_DUMP): the GS gets only a sprite clear to FBP 0x0 and a
+  textured copy to the display buffer FBP 0x68 each frame.
 - PS2Recomp now = pin eb8688b + patches/ps2recomp-upstream-prs.patch (66 open upstream PRs + #359 vfprintf
   commit) + patches/sfexa-runtime.patch (our fixes + env-gated diagnostics).
 
 ## Debug switches (sfexa-runtime.patch)
 - `set PS2X_RUN_TICK=1` before run.bat: EE position, EE threads and CRI state every 120 frames.
 - `set PS2X_IOP_DUMP=1`: IOP threads / semaphores / event flags every 5 s.
+- `PS2X_FRAME_DUMP`, `PS2X_GS_STATS`, `PS2X_PC_PROFILE`, `PS2X_PEEK`, `PS2X_WATCH` (hardware write
+  breakpoint on an EE word) — see patches/README.md.
 
 ## Next steps
-1. Look at the game window: is anything drawn? If not, find where the frame path stops
-   (gsw=0: no GS privileged-register writes; check sceGsPutDispEnv / DISPFB, GIF packet contents).
+1. Black screen, part 2: the scene code now runs (0x1A8780, 0x1DC790, 0x2E3DE0) but nothing reaches
+   the GS except the clear/copy. Check whether it builds VIF1/VU1 (path 1/2) lists and where they go
+   (PS2X_RUN_TICK dma/vif counters), or whether the scene still waits on something (sound, pad).
+1a. Other runtime stubs that stage data in guestMalloc memory (Font.cpp, MPEG.cpp, Thread.cpp stacks)
+   can hit the same title-heap overlap; upstream candidate together with the GS stub fix.
 2. Upstream candidates from sfexa-runtime.patch: SPU2 AutoDMA pacing, EE priority 0,
    ChangeThreadPriority return value (check open PRs first).
 3. Throttle the per-frame `[sceDmaSend]` log lines (thousands per minute).

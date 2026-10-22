@@ -17,6 +17,10 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
 - **EE thread priority 0 is legal** (`EeScheduler.cpp`): CreateThread / ChangeThreadPriority accept 0..127.
 - **ChangeThreadPriority returns the old priority** (`Syscalls/Thread.cpp`), as the EE kernel does
   (CRI ADXM_Lock/Unlock depend on it).
+- **libgraph GS stubs build their packets host-side** (`Kernel/Stubs/GS.cpp`): sceGsExecLoadImage,
+  sceGsExecStoreImage and sceGsResetGraph staged GIF packets in `guestMalloc` memory, which is title
+  RAM; SLUS_215.67 runs its own heap from the end of the ELF there, so every texture upload overwrote
+  its heap root and the dirinfo.bin table. They now go to `memory().processGIFPacket(host buffer)`.
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
@@ -29,6 +33,11 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_GS_STATS=1` — every 2 s: GS register writes, draws per FBP/prim type/texturing, written pixels
   per FBP (black or not), image transfers per DBP.
 - `PS2X_PC_PROFILE=1` — samples the running EE pc/ra once per host frame; top 30 every 10 s.
+- `PS2X_PEEK=493a00:40,*45120c+10:20` — dumps EE words every 120 host frames (`*addr` = through the
+  pointer stored at addr, `+off` and `:len` in hex).
+- `PS2X_WATCH=4d9d20` (or `4d9d20=6e6d0008` to arm once the word holds that value) — x86 hardware write
+  breakpoint on that EE word in every host thread (`Kernel/DebugWatch.cpp`, Windows); the first 40
+  writes print the new value, host RIP and EE pc/ra on stderr.
 
 ## Why these PRs
 Most of them are small, test-backed correctness fixes by other people porting their own games:
