@@ -76,6 +76,12 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   register (BEQ/BNE already compare 64 bits). libmpeg's `_sceMpegWaitIpuIdle64` loads IPU_CMD with `ld` and
   branches on its sign (BUSY = bit 63): any FDEC result with bit 31 set read as busy forever. Same fix as the
   closed, unmerged upstream PRs #114/#208.
+- **IOP interrupts respect CpuSuspendIntr** (`ps2xIOP/src/emulator/iop_emulator.cpp`): DMA-completion handlers,
+  SIF DMA callbacks and timer callbacks ran after any IOP instruction even inside a CpuSuspendIntr critical
+  section. CRI ADX's SJ chunk lists (IOP side of the movie audio DTX link) were reordered by the libsd transfer
+  callback under the thread holding them; every chunk got lost and the movie clock never started. Handlers now
+  wait while I_CTRL is off, and the interrupt enable is part of each IOP thread's context (saved/restored when
+  the thread changes; enabled for new threads and when idle), as the COP0 status is on hardware.
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
