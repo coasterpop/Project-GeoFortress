@@ -13,18 +13,25 @@ plus the tail of notes/log.md.
      after `jr $ra` dropped from 741 functions (fixed in 196e384).
   4. SNDF RPC wait — IRX images loaded from IOP RAM (override, now also upstream PR #355).
   5./6. Indirect calls into unmapped code — tail entries + 478 pointer functions.
-- Blocker 7 (fix pending verification): CRI ADXF read of dirinfo.bin never completes because
-  sceCdCallback is a no-op in the runtime — fixed by upstream PR #354 in patches/.
-- The game reaches: IOP bring-up → all 10 IRX running → CRI file system init (0FLIST.DIR,
-  SFBGM.AFS, DIRIMAGE.DAT, DIRINFO.BIN found) → ADXF read of dirinfo.bin.
+  7. dirinfo.bin via CRI ADXF (run 8, notes/log.md 8a–8e): SPU2 AutoDMA pacing, EE priority 0,
+     ChangeThreadPriority return value, 40 bogus SMC nops removed from sfexa.toml, 62 code-built
+     callbacks added to the map.
+- The game reaches: IOP bring-up → all 10 IRX → CRI file system → dirinfo.bin → DIRIMAGE.DAT reads,
+  ADX streaming to the IOP, main loop running with DMA/GIF traffic. Whether a picture appears is
+  NOT verified yet (window capture via PrintWindow is plain white).
 - PS2Recomp now = pin eb8688b + patches/ps2recomp-upstream-prs.patch (66 open upstream PRs + #359 vfprintf
-  commit; 570/570 PS2Recomp tests pass). The LoadModuleBuffer override was removed (PR #355 does it).
+  commit) + patches/sfexa-runtime.patch (our fixes + env-gated diagnostics).
+
+## Debug switches (sfexa-runtime.patch)
+- `set PS2X_RUN_TICK=1` before run.bat: EE position, EE threads and CRI state every 120 frames.
+- `set PS2X_IOP_DUMP=1`: IOP threads / semaphores / event flags every 5 s.
 
 ## Next steps
-1. Run build.bat (applies the PR patch set, rebuilds tools + runtime) → run.bat; check that the
-   dirinfo.bin read completes.
-2. Throttle the call-trace logging (ps2_log.txt grew to 918 MB).
-3. Expected next: DIRIMAGE.DAT reads, ADX streaming from SFBGM.AFS, first rendered frame.
+1. Look at the game window: is anything drawn? If not, find where the frame path stops
+   (gsw=0: no GS privileged-register writes; check sceGsPutDispEnv / DISPFB, GIF packet contents).
+2. Upstream candidates from sfexa-runtime.patch: SPU2 AutoDMA pacing, EE priority 0,
+   ChangeThreadPriority return value (check open PRs first).
+3. Throttle the per-frame `[sceDmaSend]` log lines (thousands per minute).
 3a. Revisit conflicting upstream PRs (#359 vfprintf first). Check upstream PRs before writing new fixes.
 4. 60 fps — plan in notes/60fps.md (start after reaching gameplay).
 4b. Accuracy metrics — plan in notes/accuracy.md; track tools/coverage.py after each map change.

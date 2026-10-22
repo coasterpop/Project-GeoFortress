@@ -197,3 +197,18 @@
   0x154e8c ("Potential self-modifying code"). All 40 entries are ordinary `sw` stores to globals
   (code and data share one LOAD segment), incl. libcdvd state, the ADXM thread id (0x13a370) and the
   ADX transfer buffer. Removed all of them (32c01ce).
+
+#### 8e. Callbacks registered by address built in code
+- Then `[guest-branch:missing-target] IndirectCall source=0x149a78 target=0x150248`: the done-callback of
+  the second ADX SIF transfer handle, registered as `lui a1,0x15; addiu a1,a1,0x248` (never stored in
+  data, so find_code_pointers.py missed it; its NULL-check loop also hides an early `jr $ra`).
+- tools/find_code_pointers.py --code-refs: lui+addiu/ori address pairs in code that land on a function
+  boundary → 62 entries, config/ghidra/code_ref_functions.csv (merged by the build). 123 `entry_*`
+  fragments are now covered by real functions; recompiler errors unchanged (38).
+
+#### Result: blocker 7 passed
+- dirinfo.bin read completes; the game then reads DIRIMAGE.DAT (lbn 0x271B6E.., 0x200-sector blocks),
+  ADX streams to the IOP (both SIF handles past 11,000 acknowledged transfers in 2 min), the main loop
+  runs (pc 0x1A3F74), dma=17668 gif=11882 after 2 min. No missing targets, no rpc-stuck.
+- Not verified: whether anything is visible. PrintWindow captures of the window are plain white (it may
+  not capture the GL surface). `gsw=0` in `[run:tick]` — no direct GS privileged-register writes yet.
