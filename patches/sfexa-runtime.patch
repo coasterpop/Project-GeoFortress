@@ -11,10 +11,10 @@ index 6a99d34..00e5038 100644
      src/emulator/services/iop_rpc.cpp
      src/emulator/imports/iop_cdvd.cpp
 diff --git a/ps2xIOP/include/ps2x/iop/iop_host.h b/ps2xIOP/include/ps2x/iop/iop_host.h
-index 7c233c2..4236124 100644
+index 7c233c2..4614050 100644
 --- a/ps2xIOP/include/ps2x/iop/iop_host.h
 +++ b/ps2xIOP/include/ps2x/iop/iop_host.h
-@@ -64,6 +64,16 @@ namespace ps2x::iop
+@@ -64,6 +64,24 @@ namespace ps2x::iop
          virtual bool normalizeGuestAddress(uint32_t address, uint32_t &normalized) const = 0;
  
          // IOP RAM is a distinct address space from the EE guest. TODO remove this later
@@ -26,6 +26,14 @@ index 7c233c2..4236124 100644
 +            (void)data;
 +            (void)size;
 +            return false;
++        }
++
++        // Vibration requested by the title for a pad port: small motor on/off, large motor 0..255.
++        virtual void setPadRumble(int port, bool small, uint8_t large)
++        {
++            (void)port;
++            (void)small;
++            (void)large;
 +        }
 +
          virtual bool readIopMemory(uint32_t address, void *destination, size_t size) const
@@ -289,10 +297,10 @@ index cb1914f..6a6ff07 100644
  }
 diff --git a/ps2xIOP/src/emulator/core/iop_sio2.cpp b/ps2xIOP/src/emulator/core/iop_sio2.cpp
 new file mode 100644
-index 0000000..312c86e
+index 0000000..ef2e060
 --- /dev/null
 +++ b/ps2xIOP/src/emulator/core/iop_sio2.cpp
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,400 @@
 +#include "iop_sio2.h"
 +
 +#include <algorithm>
@@ -361,7 +369,12 @@ index 0000000..312c86e
 +        out.push_back(input.ly);
 +        if (m_config || !m_pressure)
 +            return;
-+        // Pressure bytes in the order the pad sends them; host input is digital, so full or none.
++        // Pressure bytes in the order the pad sends them; a host without pressure gives full or none.
++        if (input.hasPressure)
++        {
++            out.insert(out.end(), input.pressure.begin(), input.pressure.end());
++            return;
++        }
 +        for (const uint16_t mask : {kRight, kLeft, kUp, kDown, kTriangle, kCircle, kCross, kSquare, kL1, kR1, kL2, kR2})
 +            out.push_back((input.buttons & mask) == 0u ? 0xFFu : 0x00u);
 +    }
@@ -383,6 +396,21 @@ index 0000000..312c86e
 +        {
 +            out.insert(out.end(), bytes);
 +        };
++
++        if (command == 0x42u)
++        {
++            // The poll's argument bytes drive the motors as 0x4D mapped them: 0x00 = small motor
++            // (on/off), 0x01 = large motor (strength), 0xFF = unused.
++            m_smallMotor = false;
++            m_largeMotor = 0u;
++            for (size_t i = 0; i < m_motorMap.size(); ++i)
++            {
++                if (m_motorMap[i] == 0x00u)
++                    m_smallMotor = arg(i) != 0u;
++                else if (m_motorMap[i] == 0x01u)
++                    m_largeMotor = arg(i);
++            }
++        }
 +
 +        if (command == 0x42u || (command == 0x43u && !m_config))
 +        {
@@ -469,6 +497,8 @@ index 0000000..312c86e
 +        m_recvFifo.clear();
 +        for (DualShock2 &pad : m_pads)
 +            pad.reset();
++        m_lastSmall.fill(false);
++        m_lastLarge.fill(0u);
 +    }
 +
 +    uint32_t IopSio2::read32(uint32_t phys)
@@ -580,7 +610,16 @@ index 0000000..312c86e
 +            PadInput input;
 +            if (m_padSource)
 +                (void)m_padSource(port, input);
-+            return m_pads[0].transact(tx, input, rx);
++            const bool answered = m_pads[0].transact(tx, input, rx);
++            const bool small = m_pads[0].smallMotor();
++            const uint8_t large = m_pads[0].largeMotor();
++            if (m_rumbleSink && (small != m_lastSmall[0] || large != m_lastLarge[0]))
++            {
++                m_lastSmall[0] = small;
++                m_lastLarge[0] = large;
++                m_rumbleSink(port, small, large);
++            }
++            return answered;
 +        }
 +        rx.assign(tx.size(), 0xFFu);
 +        return false;
@@ -664,10 +703,10 @@ index 0000000..312c86e
 +}
 diff --git a/ps2xIOP/src/emulator/core/iop_sio2.h b/ps2xIOP/src/emulator/core/iop_sio2.h
 new file mode 100644
-index 0000000..e3f5e6f
+index 0000000..c34edaf
 --- /dev/null
 +++ b/ps2xIOP/src/emulator/core/iop_sio2.h
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,118 @@
 +#pragma once
 +
 +#include <array>
@@ -688,6 +727,10 @@ index 0000000..e3f5e6f
 +        uint8_t ry = 0x80u;
 +        uint8_t lx = 0x80u;
 +        uint8_t ly = 0x80u;
++        // Pressure in DualShock 2 order (right, left, up, down, triangle, circle, cross, square,
++        // L1, R1, L2, R2); without it pressed buttons report full pressure.
++        std::array<uint8_t, 12> pressure{};
++        bool hasPressure = false;
 +    };
 +
 +    // A DualShock 2 on a SIO2 controller port. One transaction is one SIO2 command: the bytes the
@@ -702,6 +745,9 @@ index 0000000..e3f5e6f
 +        bool transact(const std::vector<uint8_t> &tx, const PadInput &input, std::vector<uint8_t> &response);
 +
 +        [[nodiscard]] uint8_t modeId() const noexcept;
++        // Motor state from the last poll, through the 0x4D mapping: small on/off, large 0..255.
++        [[nodiscard]] bool smallMotor() const noexcept { return m_smallMotor; }
++        [[nodiscard]] uint8_t largeMotor() const noexcept { return m_largeMotor; }
 +
 +    private:
 +        void appendPollData(std::vector<uint8_t> &out, const PadInput &input) const;
@@ -711,6 +757,8 @@ index 0000000..e3f5e6f
 +        bool m_config = false;     // escape / config mode (0x43)
 +        bool m_pressure = false;   // 0x79 mode enabled by 0x4F
 +        std::array<uint8_t, 6> m_motorMap{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
++        bool m_smallMotor = false;
++        uint8_t m_largeMotor = 0u;
 +    };
 +
 +    // SIO2 controller (IOP 0x1F808200..0x1F808284): ports 0/1 are controller ports, 2/3 memory
@@ -725,6 +773,7 @@ index 0000000..e3f5e6f
 +        static constexpr int Irq = 17;
 +
 +        using PadSource = std::function<bool(int port, PadInput &input)>;
++        using RumbleSink = std::function<void(int port, bool small, uint8_t large)>;
 +
 +        // A DMA channel prepared with dmac_request/dmac_transfer: blockBytes x blocks at address.
 +        struct DmaBlocks
@@ -737,6 +786,7 @@ index 0000000..e3f5e6f
 +
 +        void reset();
 +        void setPadSource(PadSource source) { m_padSource = std::move(source); }
++        void setRumbleSink(RumbleSink sink) { m_rumbleSink = std::move(sink); }
 +        void setLogging(bool enabled) noexcept { m_logging = enabled; }
 +
 +        [[nodiscard]] static bool contains(uint32_t phys) noexcept { return phys >= Base && phys < End; }
@@ -770,6 +820,9 @@ index 0000000..e3f5e6f
 +        std::deque<uint8_t> m_recvFifo;
 +        std::array<DualShock2, 2> m_pads{};
 +        PadSource m_padSource;
++        RumbleSink m_rumbleSink;
++        std::array<bool, 2> m_lastSmall{};
++        std::array<uint8_t, 2> m_lastLarge{};
 +    };
 +}
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
@@ -787,10 +840,10 @@ index ff51b9f..a8790bb 100644
          enum class Phase : uint8_t
          {
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
-index 97de9f0..76ccfee 100644
+index 97de9f0..c5e44bc 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
-@@ -118,6 +118,18 @@ namespace ps2x::iop::detail
+@@ -118,6 +118,22 @@ namespace ps2x::iop::detail
                loadcore(memory, imports)
          {
              reset();
@@ -805,11 +858,15 @@ index 97de9f0..76ccfee 100644
 +                                           input.ry = status[5];
 +                                           input.lx = status[6];
 +                                           input.ly = status[7];
++                                           std::copy_n(status + 8, input.pressure.size(), input.pressure.begin());
++                                           input.hasPressure = true;
 +                                           return true; });
++            memory.sio2().setRumbleSink([this](int port, bool small, uint8_t large)
++                                        { host.setPadRumble(port, small, large); });
          }
  
          void reset()
-@@ -333,9 +345,15 @@ namespace ps2x::iop::detail
+@@ -333,9 +349,15 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "sifman"))
              {
@@ -828,7 +885,7 @@ index 97de9f0..76ccfee 100644
              }
              if (iequals(call.library, "vblank") && vblank.dispatchImport(call.ordinal, cpu, totalCycles))
                  return ImportDisposition::Handled;
-@@ -343,7 +361,7 @@ namespace ps2x::iop::detail
+@@ -343,7 +365,7 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "dmacman"))
              {
@@ -837,7 +894,7 @@ index 97de9f0..76ccfee 100644
                  return ImportDisposition::Handled;
              }
              if (iequals(call.library, "stdio") && stdio.dispatchImport(call.ordinal, cpu))
-@@ -375,6 +393,48 @@ namespace ps2x::iop::detail
+@@ -375,6 +397,48 @@ namespace ps2x::iop::detail
              return ImportDisposition::Missing;
          }
  
@@ -886,7 +943,7 @@ index 97de9f0..76ccfee 100644
          bool step(CpuState &cpu)
          {
              if (cpu.stopped)
-@@ -565,7 +625,9 @@ namespace ps2x::iop::detail
+@@ -565,7 +629,9 @@ namespace ps2x::iop::detail
                  std::ostringstream out;
                  out << "[IOP:rpc-stuck] server 0x" << std::hex << address << " rpc=0x" << a0
                      << " thread=" << std::dec << loopThreadId << " did not return within "
@@ -897,7 +954,7 @@ index 97de9f0..76ccfee 100644
                  log(LogLevel::Error, out.str());
                  return 0u;
              }
-@@ -953,6 +1015,20 @@ namespace ps2x::iop::detail
+@@ -953,6 +1019,20 @@ namespace ps2x::iop::detail
          iopCycles += m_impl->realtimeCatchUp(iopCycles);
          if (iopCycles)
              m_impl->runCycles(iopCycles);
@@ -1049,6 +1106,58 @@ index 1ef0862..96661e5 100644
          bool m_sifInitialized = false;
          // SIF software registers: written by the EE's SIF_CMD_SET_SREG,
          // read by sceSifGetSreg.
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index bbfce20..5589d80 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -83,6 +83,28 @@ else()
+     )
+     FetchContent_MakeAvailable(raylib)
+ 
++    # Gamepads through SDL3 (DualShock 4 / DualSense over USB and Bluetooth, XInput, and the
++    # SDL controller database); only its gamepad subsystem is used, raylib keeps the window.
++    if(NOT PS2X_IS_ANDROID)
++        option(PS2X_ENABLE_SDL_GAMEPAD "Read gamepads through SDL3" ON)
++    endif()
++    if(PS2X_ENABLE_SDL_GAMEPAD AND NOT PS2X_IS_ANDROID)
++        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
++        set(SDL_STATIC ON CACHE BOOL "" FORCE)
++        set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
++        set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
++        set(SDL_TESTS OFF CACHE BOOL "" FORCE)
++        set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
++        FetchContent_Declare(
++            SDL3
++            GIT_REPOSITORY "https://github.com/libsdl-org/SDL.git"
++            GIT_TAG "release-3.2.10"
++            GIT_SHALLOW TRUE
++            GIT_PROGRESS TRUE
++        )
++        FetchContent_MakeAvailable(SDL3)
++    endif()
++
+     if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_ANDROID)
+         FetchContent_Declare(
+             imgui
+@@ -387,6 +409,7 @@ add_library(ps2_runtime STATIC
+     src/lib/ps2_iop_host.cpp
+     src/lib/ps2_memory.cpp
+     src/lib/ps2_pad.cpp
++    src/lib/ps2_pad_sdl.cpp
+     src/lib/ps2_rom_device.cpp
+     src/lib/ps2_vfs.cpp
+     src/lib/ps2_runtime.cpp
+@@ -508,6 +531,10 @@ target_include_directories(ps2_runtime PUBLIC
+ )
+ 
+ target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
++if(PS2X_ENABLE_SDL_GAMEPAD AND TARGET SDL3::SDL3-static)
++    target_link_libraries(ps2_runtime PRIVATE SDL3::SDL3-static)
++    target_compile_definitions(ps2_runtime PRIVATE PS2X_HAS_SDL_GAMEPAD=1)
++endif()
+ target_link_libraries(ps2EntryRunner
+     PRIVATE
+     ps2_runtime
 diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
 index d893aff..5f1877b 100644
 --- a/ps2xRuntime/include/ps2_runtime.h
@@ -1099,6 +1208,46 @@ index a2b22be..eb7e597 100644
      void completeDmacChannel(uint32_t channelBase, uint32_t cause);
      void transferVif1ToMemory();
      void queueCompletedDmacCause(uint32_t cause);
+diff --git a/ps2xRuntime/include/runtime/ps2_pad_sdl.h b/ps2xRuntime/include/runtime/ps2_pad_sdl.h
+new file mode 100644
+index 0000000..8bc8486
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_pad_sdl.h
+@@ -0,0 +1,34 @@
++#ifndef PS2_PAD_SDL_H
++#define PS2_PAD_SDL_H
++
++#include <array>
++#include <cstdint>
++#include <string>
++
++// Host gamepads through SDL3 (DualShock 4 / DualSense over USB or Bluetooth, XInput pads and
++// everything in SDL's controller database). SDL runs on its own thread, started on first use;
++// without SDL (PS2X_HAS_SDL_GAMEPAD unset) every call reports no gamepad.
++namespace ps2_sdl_pad
++{
++    struct State
++    {
++        bool connected = false;
++        uint16_t buttons = 0xFFFFu; // libpad bit order, active-low
++        uint8_t rx = 0x80u;
++        uint8_t ry = 0x80u;
++        uint8_t lx = 0x80u;
++        uint8_t ly = 0x80u;
++        // Pressure in the order a DualShock 2 sends it: right, left, up, down, triangle,
++        // circle, cross, square, L1, R1, L2, R2 (L2/R2 follow the analog triggers).
++        std::array<uint8_t, 12> pressure{};
++        std::string name;
++    };
++
++    // State of the gamepad assigned to controller port `port` (0 = the first one connected).
++    bool read(int port, State &state);
++
++    // Vibration for `port`: small motor on/off, large motor strength 0..255.
++    void setRumble(int port, bool small, uint8_t large);
++}
++
++#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
 new file mode 100644
 index 0000000..8cef2fc
@@ -1552,10 +1701,16 @@ index abeef51..d9f5fc1 100644
          regAddr == GS_REG_PRIM ||
          regAddr == GS_REG_RGBAQ ||
 diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
-index bbba44b..70b61f9 100644
+index bbba44b..219d0d3 100644
 --- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
 +++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
-@@ -404,6 +404,11 @@ void PS2IopHostAdapter::closeHostFile(uint64_t handle)
+@@ -1,4 +1,5 @@
+ #include "ps2_iop_host.h"
++#include "runtime/ps2_pad_sdl.h"
+ 
+ #include "ps2_runtime.h"
+ #include "ps2_stubs.h"
+@@ -404,6 +405,16 @@ void PS2IopHostAdapter::closeHostFile(uint64_t handle)
      }
  }
  
@@ -1564,18 +1719,24 @@ index bbba44b..70b61f9 100644
 +    return m_runtime.padBackend().readState(port, 0, data, size);
 +}
 +
++void PS2IopHostAdapter::setPadRumble(int port, bool small, uint8_t large)
++{
++    ps2_sdl_pad::setRumble(port, small, large);
++}
++
  int32_t PS2IopHostAdapter::memoryCard(const ps2x::iop::MemoryCardRequest &request)
  {
      using Handler = void (*)(uint8_t *, R5900Context *, PS2Runtime *);
 diff --git a/ps2xRuntime/src/lib/ps2_iop_host.h b/ps2xRuntime/src/lib/ps2_iop_host.h
-index 85e1b9d..b602c39 100644
+index 85e1b9d..e6c4e32 100644
 --- a/ps2xRuntime/src/lib/ps2_iop_host.h
 +++ b/ps2xRuntime/src/lib/ps2_iop_host.h
-@@ -74,6 +74,7 @@ public:
+@@ -74,6 +74,8 @@ public:
      void closeHostFile(uint64_t handle) override;
  
      int32_t memoryCard(const ps2x::iop::MemoryCardRequest &request) override;
 +    bool readPadInput(int port, uint8_t *data, size_t size) override;
++    void setPadRumble(int port, bool small, uint8_t large) override;
  
      bool hasGuestFunction(uint32_t address) const override;
      bool invokeGuestFunction(uint64_t callToken,
@@ -1813,11 +1974,12 @@ index 4678fef..25d709f 100644
      if (pathId == GifPathId::Path3)
      {
 diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
-index 8590f14..8461d34 100644
+index 8590f14..3ad4e79 100644
 --- a/ps2xRuntime/src/lib/ps2_pad.cpp
 +++ b/ps2xRuntime/src/lib/ps2_pad.cpp
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,10 @@
  #include "runtime/ps2_pad.h"
++#include "runtime/ps2_pad_sdl.h"
  #include "ps2_host_backend.h"
 +#include <cstdio>
 +#include <cstdlib>
@@ -1826,7 +1988,42 @@ index 8590f14..8461d34 100644
  
  namespace
  {
-@@ -87,7 +90,7 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+@@ -25,7 +29,7 @@ namespace
+     constexpr uint16_t PAD_L2 = 0x0100u;
+ }
+ 
+-bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t size)
++bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
+ {
+     if (!data || size < 32)
+         return false;
+@@ -39,11 +43,23 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+ 
+     uint16_t btns = 0xFFFFu;
+     constexpr int kGamepad = 0;
+-    const bool useGamepad = IsGamepadAvailable(kGamepad);
++    // SDL3 reads DualShock 4 / DualSense (also over Bluetooth) and XInput pads; raylib's own
++    // gamepad support stays as the fallback when SDL has no pad for this port.
++    ps2_sdl_pad::State sdlPad;
++    const bool useSdl = ps2_sdl_pad::read(port, sdlPad);
++    const bool useGamepad = !useSdl && port == 0 && IsGamepadAvailable(kGamepad);
+     auto clearBit = [&btns](uint16_t mask)
+     { btns &= ~mask; };
+ 
+-    if (useGamepad)
++    if (useSdl)
++    {
++        btns = sdlPad.buttons;
++        data[4] = sdlPad.rx;
++        data[5] = sdlPad.ry;
++        data[6] = sdlPad.lx;
++        data[7] = sdlPad.ly;
++    }
++    else if (useGamepad)
+     {
+         if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_UP))
+             clearBit(PAD_UP);
+@@ -87,7 +103,7 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
          data[4] = static_cast<uint8_t>(128 + rx * 127);
          data[5] = static_cast<uint8_t>(128 + ry * 127);
      }
@@ -1835,10 +2032,21 @@ index 8590f14..8461d34 100644
      {
          if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
              clearBit(PAD_UP);
-@@ -121,5 +124,46 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+@@ -121,5 +137,58 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
  
      data[2] = static_cast<uint8_t>(btns & 0xFF);
      data[3] = static_cast<uint8_t>(btns >> 8);
++
++    // Pressure bytes 8..19 (right, left, up, down, triangle, circle, cross, square, L1, R1, L2, R2):
++    // the SDL triggers give real L2/R2 travel, anything else pressed counts as full pressure.
++    const uint16_t pressureOrder[12] = {PAD_RIGHT, PAD_LEFT, PAD_UP, PAD_DOWN, PAD_TRIANGLE, PAD_CIRCLE,
++                                        PAD_CROSS, PAD_SQUARE, PAD_L1, PAD_R1, PAD_L2, PAD_R2};
++    for (size_t i = 0; i < 12; ++i)
++    {
++        const uint8_t digital = (btns & pressureOrder[i]) == 0u ? 0xFFu : 0x00u;
++        const uint8_t analog = useSdl ? sdlPad.pressure[i] : 0u;
++        data[8 + i] = digital > analog ? digital : analog;
++    }
 +
 +    // sfexa debug: PS2X_SIO2_LOG=1 also reports the input source and every button change.
 +    static const bool logInput = std::getenv("PS2X_SIO2_LOG") != nullptr;
@@ -1848,8 +2056,9 @@ index 8590f14..8461d34 100644
 +    {
 +        lastButtons = btns;
 +        lastGamepad = useGamepad ? 1 : 0;
-+        std::fprintf(stderr, "[pad:input] gamepad0=%d name=\"%s\" buttons=%04x\n", lastGamepad,
-+                     useGamepad ? GetGamepadName(kGamepad) : "", btns);
++        std::fprintf(stderr, "[pad:input] port=%d sdl=%d raylib=%d name=\"%s\" buttons=%04x\n", port,
++                     useSdl ? 1 : 0, lastGamepad, useSdl ? sdlPad.name.c_str() : (useGamepad ? GetGamepadName(kGamepad) : ""),
++                     btns);
 +    }
 +    // Raw raylib view of every gamepad slot: which of its buttons 1..17 are down and the axes.
 +    static std::string lastRaw;
@@ -1882,6 +2091,295 @@ index 8590f14..8461d34 100644
 +    }
      return true;
  }
+diff --git a/ps2xRuntime/src/lib/ps2_pad_sdl.cpp b/ps2xRuntime/src/lib/ps2_pad_sdl.cpp
+new file mode 100644
+index 0000000..7eb2713
+--- /dev/null
++++ b/ps2xRuntime/src/lib/ps2_pad_sdl.cpp
+@@ -0,0 +1,283 @@
++#include "runtime/ps2_pad_sdl.h"
++
++#if defined(PS2X_HAS_SDL_GAMEPAD)
++
++#include <SDL3/SDL.h>
++
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <mutex>
++#include <thread>
++
++namespace ps2_sdl_pad
++{
++    namespace
++    {
++        constexpr int kPorts = 2;
++
++        // libpad button bits (active-low in the status block).
++        constexpr uint16_t kSelect = 1u << 0, kL3 = 1u << 1, kR3 = 1u << 2, kStart = 1u << 3;
++        constexpr uint16_t kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7;
++        constexpr uint16_t kL2 = 1u << 8, kR2 = 1u << 9, kL1 = 1u << 10, kR1 = 1u << 11;
++        constexpr uint16_t kTriangle = 1u << 12, kCircle = 1u << 13, kCross = 1u << 14, kSquare = 1u << 15;
++
++        // A trigger counts as a pressed L2/R2 beyond a quarter of its travel.
++        constexpr int kTriggerPressThreshold = 8192;
++        constexpr auto kRumbleRefresh = std::chrono::milliseconds(100);
++        constexpr uint32_t kRumbleDurationMs = 250u;
++
++        struct Rumble
++        {
++            bool small = false;
++            uint8_t large = 0u;
++        };
++
++        class SdlPads
++        {
++        public:
++            static SdlPads &instance()
++            {
++                static SdlPads pads;
++                return pads;
++            }
++
++            bool read(int port, State &state)
++            {
++                ensureStarted();
++                if (port < 0 || port >= kPorts)
++                    return false;
++                std::lock_guard<std::mutex> lock(m_mutex);
++                state = m_states[port];
++                return state.connected;
++            }
++
++            void setRumble(int port, bool small, uint8_t large)
++            {
++                if (port < 0 || port >= kPorts)
++                    return;
++                std::lock_guard<std::mutex> lock(m_mutex);
++                m_rumble[port] = Rumble{small, large};
++            }
++
++            ~SdlPads()
++            {
++                m_running = false;
++                if (m_thread.joinable())
++                    m_thread.join();
++            }
++
++        private:
++            void ensureStarted()
++            {
++                std::call_once(m_startOnce, [this]
++                               {
++                                   m_running = true;
++                                   m_thread = std::thread([this]
++                                                          { run(); }); });
++            }
++
++            static uint8_t stickByte(int16_t value)
++            {
++                return static_cast<uint8_t>((static_cast<int32_t>(value) + 32768) >> 8);
++            }
++
++            static uint8_t triggerByte(int16_t value)
++            {
++                return static_cast<uint8_t>(value <= 0 ? 0 : (static_cast<int32_t>(value) * 255) / 32767);
++            }
++
++            static State sample(SDL_Gamepad *gamepad)
++            {
++                State state;
++                state.connected = true;
++                const char *name = SDL_GetGamepadName(gamepad);
++                state.name = name ? name : "";
++
++                uint16_t pressed = 0u;
++                auto button = [&](SDL_GamepadButton sdlButton, uint16_t bit)
++                {
++                    if (SDL_GetGamepadButton(gamepad, sdlButton))
++                        pressed |= bit;
++                };
++                button(SDL_GAMEPAD_BUTTON_SOUTH, kCross);
++                button(SDL_GAMEPAD_BUTTON_EAST, kCircle);
++                button(SDL_GAMEPAD_BUTTON_WEST, kSquare);
++                button(SDL_GAMEPAD_BUTTON_NORTH, kTriangle);
++                button(SDL_GAMEPAD_BUTTON_BACK, kSelect);
++                button(SDL_GAMEPAD_BUTTON_START, kStart);
++                button(SDL_GAMEPAD_BUTTON_LEFT_STICK, kL3);
++                button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, kR3);
++                button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, kL1);
++                button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, kR1);
++                button(SDL_GAMEPAD_BUTTON_DPAD_UP, kUp);
++                button(SDL_GAMEPAD_BUTTON_DPAD_DOWN, kDown);
++                button(SDL_GAMEPAD_BUTTON_DPAD_LEFT, kLeft);
++                button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, kRight);
++                // The DualShock 4 / DualSense touchpad click stands in for SELECT as well.
++                button(SDL_GAMEPAD_BUTTON_TOUCHPAD, kSelect);
++
++                const int16_t leftTrigger = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
++                const int16_t rightTrigger = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
++                if (leftTrigger > kTriggerPressThreshold)
++                    pressed |= kL2;
++                if (rightTrigger > kTriggerPressThreshold)
++                    pressed |= kR2;
++
++                state.buttons = static_cast<uint16_t>(~pressed);
++                state.lx = stickByte(SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX));
++                state.ly = stickByte(SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY));
++                state.rx = stickByte(SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTX));
++                state.ry = stickByte(SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTY));
++
++                const uint16_t digitalOrder[10] = {kRight, kLeft, kUp, kDown, kTriangle, kCircle, kCross, kSquare, kL1, kR1};
++                for (size_t i = 0; i < 10; ++i)
++                    state.pressure[i] = (pressed & digitalOrder[i]) ? 0xFFu : 0x00u;
++                state.pressure[10] = triggerByte(leftTrigger);
++                state.pressure[11] = triggerByte(rightTrigger);
++                return state;
++            }
++
++            void openAvailable(SDL_Gamepad *(&open)[kPorts])
++            {
++                int count = 0;
++                SDL_JoystickID *ids = SDL_GetGamepads(&count);
++                for (int i = 0; ids && i < count; ++i)
++                {
++                    bool used = false;
++                    for (SDL_Gamepad *gamepad : open)
++                        used = used || (gamepad && SDL_GetGamepadID(gamepad) == ids[i]);
++                    if (used)
++                        continue;
++                    for (SDL_Gamepad *&slot : open)
++                    {
++                        if (slot)
++                            continue;
++                        slot = SDL_OpenGamepad(ids[i]);
++                        if (slot)
++                            std::fprintf(stderr, "[pad:sdl] opened \"%s\"\n", SDL_GetGamepadName(slot));
++                        break;
++                    }
++                }
++                SDL_free(ids);
++            }
++
++            void run()
++            {
++                // The game window belongs to raylib; SDL must read pads while it is not focused.
++                SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++                if (!SDL_Init(SDL_INIT_GAMEPAD))
++                {
++                    std::fprintf(stderr, "[pad:sdl] SDL_Init failed: %s\n", SDL_GetError());
++                    return;
++                }
++
++                SDL_Gamepad *open[kPorts]{};
++                Rumble applied[kPorts]{};
++                std::chrono::steady_clock::time_point rumbleSent[kPorts]{};
++                openAvailable(open);
++
++                while (m_running)
++                {
++                    SDL_Event event;
++                    bool devicesChanged = false;
++                    while (SDL_PollEvent(&event))
++                    {
++                        if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)
++                            devicesChanged = true;
++                    }
++                    if (devicesChanged)
++                    {
++                        for (SDL_Gamepad *&gamepad : open)
++                        {
++                            if (gamepad && !SDL_GamepadConnected(gamepad))
++                            {
++                                std::fprintf(stderr, "[pad:sdl] disconnected \"%s\"\n", SDL_GetGamepadName(gamepad));
++                                SDL_CloseGamepad(gamepad);
++                                gamepad = nullptr;
++                            }
++                        }
++                        openAvailable(open);
++                    }
++
++                    State states[kPorts];
++                    Rumble wanted[kPorts];
++                    for (int port = 0; port < kPorts; ++port)
++                    {
++                        if (open[port])
++                            states[port] = sample(open[port]);
++                    }
++                    {
++                        std::lock_guard<std::mutex> lock(m_mutex);
++                        for (int port = 0; port < kPorts; ++port)
++                        {
++                            m_states[port] = states[port];
++                            wanted[port] = m_rumble[port];
++                        }
++                    }
++
++                    const auto now = std::chrono::steady_clock::now();
++                    for (int port = 0; port < kPorts; ++port)
++                    {
++                        if (!open[port])
++                            continue;
++                        const bool active = wanted[port].small || wanted[port].large != 0u;
++                        const bool changed = wanted[port].small != applied[port].small || wanted[port].large != applied[port].large;
++                        if (changed || (active && now - rumbleSent[port] >= kRumbleRefresh))
++                        {
++                            // Large motor = low-frequency rumble, small motor = high-frequency.
++                            SDL_RumbleGamepad(open[port], static_cast<Uint16>(wanted[port].large * 257u),
++                                              wanted[port].small ? 0xFFFFu : 0u, active ? kRumbleDurationMs : 0u);
++                            applied[port] = wanted[port];
++                            rumbleSent[port] = now;
++                        }
++                    }
++
++                    std::this_thread::sleep_for(std::chrono::milliseconds(4));
++                }
++
++                for (SDL_Gamepad *gamepad : open)
++                {
++                    if (gamepad)
++                        SDL_CloseGamepad(gamepad);
++                }
++                SDL_Quit();
++            }
++
++            std::once_flag m_startOnce;
++            std::atomic<bool> m_running{false};
++            std::thread m_thread;
++            std::mutex m_mutex;
++            State m_states[kPorts];
++            Rumble m_rumble[kPorts];
++        };
++    }
++
++    bool read(int port, State &state)
++    {
++        return SdlPads::instance().read(port, state);
++    }
++
++    void setRumble(int port, bool small, uint8_t large)
++    {
++        SdlPads::instance().setRumble(port, small, large);
++    }
++}
++
++#else
++
++namespace ps2_sdl_pad
++{
++    bool read(int, State &state)
++    {
++        state = State{};
++        return false;
++    }
++
++    void setRumble(int, bool, uint8_t)
++    {
++    }
++}
++
++#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 index 4eaf802..7fbc02a 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp

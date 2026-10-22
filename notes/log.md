@@ -278,3 +278,6 @@
   faild" every frame; implemented. (2) PSPadBackend skipped the keyboard because raylib reports gamepad 0
   ("Wireless Controller" is connected on this PC); keyboard and gamepad are merged now. Synthetic key
   presses (SendKeys) do not reach the window from a background session, so verification is by hand.
+- Hand test 2: keyboard works, the Bluetooth DualShock 4 does not: raylib (GLFW) lists "Wireless Controller"
+  but its state never changes ([pad:raw] all axes 0.0 while buttons are pressed). Added an SDL3 gamepad
+  backend (see patches/README.md): SDL opens it as "PS4 Controller" and the pad input switches to SDL.

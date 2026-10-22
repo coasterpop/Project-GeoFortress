@@ -39,6 +39,13 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   as sceSifSetDma, with the completion callback run as a scheduled IOP guest callback.
 - **Keyboard and gamepad together** (`ps2_pad.cpp`): PSPadBackend ignored the keyboard whenever raylib saw
   gamepad 0 (here a "Wireless Controller"); both are merged now.
+- **Gamepads through SDL3** (`ps2xRuntime/CMakeLists.txt` FetchContent SDL `release-3.2.10`, static, gamepad
+  subsystem only; `ps2_pad_sdl.*`, `ps2_pad.cpp`): raylib/GLFW saw the Bluetooth DualShock 4 but got no data.
+  SDL runs on its own thread (background events allowed, hot-plug), first pad = port 0. Sticks, triggers as
+  L2/R2 with analog pressure (status bytes 8-19 → DualShock 2 0x79 mode), touchpad click = SELECT. Rumble:
+  the DualShock 2 model turns the 0x42 poll's motor bytes (through the 0x4D mapping) into small on/off +
+  large 0..255 → `IopHost::setPadRumble` → SDL_RumbleGamepad. raylib's gamepad stays as fallback, the
+  keyboard always works. Option `PS2X_ENABLE_SDL_GAMEPAD` (ON).
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
