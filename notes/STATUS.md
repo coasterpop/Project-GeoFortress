@@ -19,8 +19,8 @@ plus the tail of notes/log.md.
 - The game reaches: IOP bring-up → all 10 IRX → CRI file system → dirinfo.bin → DIRIMAGE.DAT reads,
   ADX streaming to the IOP, main loop, startup file list loaded (run 9: the sceGsExecLoadImage stub no
   longer overwrites the game heap), SFBGM.AFS header, SPU2 voice uploads, scene code running per frame.
-- Screen still black (verified with PS2X_FRAME_DUMP): the GS gets only a sprite clear to FBP 0x0 and a
-  textured copy to the display buffer FBP 0x68 each frame.
+- First picture (run 10): the "DUALSHOCK 2 not detected" dialog, drawn via VIF1 DIRECTHL (upstream PR #373
+  merged by hand). PCSX2 shows the memory card check dialog first.
 - PS2Recomp now = pin eb8688b + patches/ps2recomp-upstream-prs.patch (66 open upstream PRs + #359 vfprintf
   commit) + patches/sfexa-runtime.patch (our fixes + env-gated diagnostics).
 
@@ -31,9 +31,9 @@ plus the tail of notes/log.md.
   breakpoint on an EE word) — see patches/README.md.
 
 ## Next steps
-1. Black screen, part 2: the scene code now runs (0x1A8780, 0x1DC790, 0x2E3DE0) but nothing reaches
-   the GS except the clear/copy. Check whether it builds VIF1/VU1 (path 1/2) lists and where they go
-   (PS2X_RUN_TICK dma/vif counters), or whether the scene still waits on something (sound, pad).
+1. Pad: the game reports no DualShock 2 in port 1 — check the libpad stubs / SIO2 emulation (scePadInfoMode,
+   scePadSetMainMode, analog mode) and how the runner maps host input; PCSX2 over PINE (tools/pine.py) and
+   GS dumps (tools/gsdump_stats.py) are the reference.
 1a. Other runtime stubs that stage data in guestMalloc memory (Font.cpp, MPEG.cpp, Thread.cpp stacks)
    can hit the same title-heap overlap; upstream candidate together with the GS stub fix.
 2. Upstream candidates from sfexa-runtime.patch: SPU2 AutoDMA pacing, EE priority 0,

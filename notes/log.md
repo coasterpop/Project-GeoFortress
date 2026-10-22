@@ -238,3 +238,21 @@
   DIRIMAGE.DAT reads (lbn 0x1F5C0A.., 0x1F7478 × 0x134 sectors), SFBGM.AFS header, SPU2 voice uploads
   (core 1, 0x98000..0xFFF80). The frame loop now runs scene code (0x1A8780, 0x1DC790, 0x2E3DE0).
 - Still black: GS gets only a sprite clear to FBP 0x0 and the textured copy to FBP 0x68 per frame.
+
+## Run 10 (2026-10-22): first picture — VIF1 PATH2 stream fixed (upstream PR #373)
+
+- Compared with PCSX2 over PINE (tools/pine.py, read-only): same addresses, loader done (0x493A00 = 3),
+  the frame's VIF1 chain at 0x4E3E00 (CALL + REF tags, CHCR 0x145 with TTE, VIFcodes DIRECTHL/FLUSH in the
+  tag halves). Ours built the same chain. GS dumps (tools/gsdump_stats.py): the first screen is the memory
+  card check dialog; the frames just before it are clear + copy only, like ours.
+- New counters (PS2X_GS_STATS): VIF1 DMA started every frame, but after the first seconds no VIFcode was
+  parsed and no PATH2 packet sent. `[sfexa:vif1-ibit] cmd=80f1f1f1`: CLUT bytes parsed as a VIFcode with
+  the i-bit → VIF1 stalled forever (no INTC 5 handler in the game; it only has VBlank, a timer and the
+  DMAC ch1 handler 0x1A1DC0).
+- Cause: texture uploads are DIRECTHL 6 (BITBLT + IMAGE tag, NLOOP = N) followed by DIRECTHL N with the
+  pixels. The runtime took the bytes after the first DIRECT as raw image data — including the next
+  DIRECTHL code — and lost VIFcode alignment. Upstream PR #373 fixes exactly this (PATH2 packets split
+  across DIRECTs); merged by hand into sfexa-runtime.patch (it conflicts with #295).
+- Result: VIF1 runs (7752 DIRECTHL/2 s, ~14,600 sprites), no i-bit stalls. First visible frame:
+  "The DUALSHOCK®2 analog controller is not detected. Please attach ... and press X to continue."
+  Next blocker: pad emulation must report a DualShock 2 in port 1.

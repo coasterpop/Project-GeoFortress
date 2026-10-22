@@ -21,6 +21,11 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   sceGsExecStoreImage and sceGsResetGraph staged GIF packets in `guestMalloc` memory, which is title
   RAM; SLUS_215.67 runs its own heap from the end of the ELF there, so every texture upload overwrote
   its heap root and the dirinfo.bin table. They now go to `memory().processGIFPacket(host buffer)`.
+- **Upstream PR #373 merged by hand** (conflicts with #295 in the PR set): PATH2 GIF packets cut across
+  DIRECTs. The old code read an IMAGE continuation from the raw qwords after a DIRECT, so the next
+  DIRECTHL's VIFcodes became pixels; SLUS_215.67's texture uploads (header DIRECTHL + data DIRECTHL)
+  desynced the VIF1 stream until CLUT bytes looked like a VIFcode with the i-bit and VIF1 stalled for
+  good (the game has no VIF1 INTC handler). Also brings #373's toSPR chain and empty-chain fixes and tests.
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
@@ -38,6 +43,8 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_WATCH=4d9d20` (or `4d9d20=6e6d0008` to arm once the word holds that value) — x86 hardware write
   breakpoint on that EE word in every host thread (`Kernel/DebugWatch.cpp`, Windows); the first 40
   writes print the new value, host RIP and EE pc/ra on stderr.
+- With `PS2X_GS_STATS=1` also: DMA starts per channel/CHCR (`dma.<chan>.chcr=`), VIF1 opcodes (`vif1.op=`),
+  GIF packets/bytes per path, and `[sfexa:vif1-ibit]` (first 8 VIFcodes with the interrupt bit, with context).
 
 ## Why these PRs
 Most of them are small, test-backed correctness fixes by other people porting their own games:
