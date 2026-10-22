@@ -2030,7 +2030,7 @@ index 0000000..8cef2fc
 +void sfexaArmWriteWatch(uint8_t *, uint32_t) {}
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index da6316f..785b39c 100644
+index da6316f..89b752d 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -6,6 +6,7 @@
@@ -2041,7 +2041,7 @@ index da6316f..785b39c 100644
  #include <limits>
  #include <stdexcept>
  
-@@ -310,6 +311,23 @@ void EeScheduler::run()
+@@ -310,6 +311,22 @@ void EeScheduler::run()
                  }
                  continue;
              }
@@ -2059,13 +2059,12 @@ index da6316f..785b39c 100644
 +                    if (word >= 0x100000u && word < 0x300000u)
 +                        std::fprintf(stderr, " +%x:%x", offset, word);
 +                }
-+                std::fprintf(stderr, "
-+");
++                std::fprintf(stderr, "\n");
 +            }
              makeDormant(*running);
              m_currentThreadId = 0;
              copyMainContextToRuntime();
-@@ -508,7 +526,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+@@ -508,7 +525,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
  int EeScheduler::createThread(const EeThreadCreateParams &params)
  {
      assertExecutor();
@@ -2075,7 +2074,7 @@ index da6316f..785b39c 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -794,7 +813,7 @@ int EeScheduler::cancelWakeup(int id)
+@@ -794,7 +812,7 @@ int EeScheduler::cancelWakeup(int id)
  int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
  {
      assertExecutor();
@@ -2084,7 +2083,7 @@ index da6316f..785b39c 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -2233,6 +2252,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
+@@ -2233,6 +2251,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
      m_runtime.m_debugRa.store(getRegU32(&context, 31), std::memory_order_relaxed);
      m_runtime.m_debugSp.store(getRegU32(&context, 29), std::memory_order_relaxed);
      m_runtime.m_debugGp.store(getRegU32(&context, 28), std::memory_order_relaxed);
