@@ -115,3 +115,15 @@
 - Fix (fix_ghidra_map.py): when a label starts inside a function but extends past its end, the part
   beyond the end becomes its own entry; with `--elf` the start skips nop padding so it matches the
   real target. 69 such tail entries added (entry_0014e9f8 among them). Recompiler errors unchanged (38).
+
+### Run 6 (Windows, tail entries)
+- **Blocker 5 passed.** File system init: \0FLIST.DIR, \SFBGM.AFS (2 GB), \DIRIMAGE.DAT (1 GB),
+  \DIRINFO.BIN found; "EE Work Size 2624 / IOP Work Size 12416" printed (probably CRI ADX init).
+- Side issue: many `vfprintf error: Invalid file handle` lines — a stubbed vfprintf receives a stack
+  buffer as the handle (likely the game's vsprintf). Not blocking yet.
+- **Blocker 6:** IndirectCall from 0x145f58 to 0x14A2C0 with a0 = "dirinfo.bin" — a file-system driver
+  callback from a function table at 0x3BB3F8. Same class as blocker 5.
+- Systemic fix: tools/find_code_pointers.py scans the data part of the ELF for words that point into
+  code, sit on a function boundary and look like a function (prologue or short leaf). 478 targets →
+  config/ghidra/pointer_functions.csv, merged via fix_ghidra_map.py --manual (now repeatable).
+  Recompiler errors unchanged (38) — none of the new entries decode data.

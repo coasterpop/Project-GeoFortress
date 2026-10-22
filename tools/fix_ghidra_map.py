@@ -30,8 +30,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("src")
 ap.add_argument("dst")
 ap.add_argument("--max-label", type=int, default=4096)
-ap.add_argument("--manual", default=None,
-                help="CSV of manual fixes (Name,Start,End[,Size]); overrides Ghidra entries with the same Start")
+ap.add_argument("--manual", action="append", default=[],
+                help="CSV of manual fixes (Name,Start,End[,Size]); overrides Ghidra entries with the same Start; repeatable")
 ap.add_argument("--elf", default=None,
                 help="game ELF; used to skip nop padding at the start of tail entries")
 ap.add_argument("--keep-inner-labels", action="store_true",
@@ -79,7 +79,8 @@ DISCONTIG_SLACK = 64  # if End-Start exceeds Size by more than this, the body is
 rows = list(csv.DictReader(open(a.src, newline="")))
 manual = []
 if a.manual:
-    manual = [m for m in csv.DictReader(open(a.manual, newline="")) if m.get("Name")]
+    for path in a.manual:
+        manual += [m for m in csv.DictReader(open(path, newline="")) if m.get("Name")]
     mstarts = {int(m["Start"], 16) for m in manual}
     rows = [r for r in rows if int(r["Start"], 16) not in mstarts]
     for m in manual:
