@@ -1220,10 +1220,15 @@ index 654f7fe..e311031 100644
      private:
          [[nodiscard]] static bool readElf(const ElfReader &read, uint32_t address, std::vector<uint8_t> &bytes);
 diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
-index 1cc5c6e..e5af841 100644
+index 1cc5c6e..2365522 100644
 --- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
 +++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
-@@ -9,6 +9,7 @@
+@@ -1,3 +1,4 @@
++#include <cstdio>
+ #include "iop_rpc.h"
+ 
+ #include "../core/iop_cpu.h"
+@@ -9,6 +10,7 @@
  #include <array>
  #include <cstring>
  #include <limits>
@@ -1231,7 +1236,7 @@ index 1cc5c6e..e5af841 100644
  #include <vector>
  
  namespace ps2x::iop::detail
-@@ -27,6 +28,17 @@ namespace ps2x::iop::detail
+@@ -27,6 +29,17 @@ namespace ps2x::iop::detail
          m_sregs.fill(0u);
      }
  
@@ -1249,7 +1254,7 @@ index 1cc5c6e..e5af841 100644
      bool IopRpcBridge::dispatchSifManImport(uint16_t ordinal, IopCpuState &cpu)
      {
          const auto setV0 = [&](uint32_t value)
-@@ -40,7 +52,8 @@ namespace ps2x::iop::detail
+@@ -40,7 +53,8 @@ namespace ps2x::iop::detail
              m_sifInitialized = true;
              setV0(0u);
              return true;
@@ -1259,7 +1264,7 @@ index 1cc5c6e..e5af841 100644
          {
              constexpr uint32_t kDescriptorSize = 16u;
              constexpr uint32_t kMaxDescriptors = 32u;
-@@ -48,6 +61,7 @@ namespace ps2x::iop::detail
+@@ -48,6 +62,7 @@ namespace ps2x::iop::detail
              const uint32_t descriptorCount = cpu.gpr[5];
              if (descriptorAddress == 0u || descriptorCount == 0u || descriptorCount > kMaxDescriptors)
              {
@@ -1267,7 +1272,7 @@ index 1cc5c6e..e5af841 100644
                  setV0(0u);
                  return true;
              }
-@@ -63,6 +77,7 @@ namespace ps2x::iop::detail
+@@ -63,6 +78,7 @@ namespace ps2x::iop::detail
              const size_t descriptorBytes = static_cast<size_t>(descriptorCount) * kDescriptorSize;
              if (!m_memory.readRam(descriptorAddress, descriptorWords.data(), descriptorBytes))
              {
@@ -1275,7 +1280,7 @@ index 1cc5c6e..e5af841 100644
                  setV0(0u);
                  return true;
              }
-@@ -81,6 +96,7 @@ namespace ps2x::iop::detail
+@@ -81,6 +97,7 @@ namespace ps2x::iop::detail
                  const uint32_t size = static_cast<uint32_t>(signedSize);
                  if (!m_memory.ownsRamRange(source, size))
                  {
@@ -1283,7 +1288,7 @@ index 1cc5c6e..e5af841 100644
                      setV0(0u);
                      return true;
                  }
-@@ -98,6 +114,7 @@ namespace ps2x::iop::detail
+@@ -98,6 +115,7 @@ namespace ps2x::iop::detail
                  const PendingTransfer &transfer = pending[i];
                  if (!m_host.readGuest(transfer.destination, scratch.data(), transfer.size))
                  {
@@ -1291,7 +1296,7 @@ index 1cc5c6e..e5af841 100644
                      setV0(0u);
                      return true;
                  }
-@@ -108,6 +125,7 @@ namespace ps2x::iop::detail
+@@ -108,6 +126,7 @@ namespace ps2x::iop::detail
                  const PendingTransfer &transfer = pending[i];
                  if (!m_memory.readRam(transfer.source, scratch.data(), transfer.size) || !m_host.writeGuest(transfer.destination, scratch.data(), transfer.size))
                  {
@@ -1299,7 +1304,7 @@ index 1cc5c6e..e5af841 100644
                      setV0(0u);
                      return true;
                  }
-@@ -118,6 +136,8 @@ namespace ps2x::iop::detail
+@@ -118,6 +137,8 @@ namespace ps2x::iop::detail
              {
                  m_nextDmaId = 1u;
              }
@@ -1308,6 +1313,57 @@ index 1cc5c6e..e5af841 100644
              setV0(dmaId);
              return true;
          }
+@@ -149,10 +170,28 @@ namespace ps2x::iop::detail
+         case 10:
+         case 11:
+         case 14: // InitRpc
+-        case 15:
+-        case 16:
+             setV0(0);
+             return true;
++        case 15: // sceSifBindRpc(client, sid, mode)
++        case 16: // sceSifCallRpc(client, fno, mode, send, ssize, recv, rsize, endfunc, efarg)
++        {
++            // sfexa: IOP -> EE RPC is not implemented; log the calls that are dropped.
++            static uint32_t logged = 0;
++            if (logged < 64u)
++            {
++                ++logged;
++                const uint32_t sp = cpu.gpr[29];
++                char text[200];
++                std::snprintf(text, sizeof(text),
++                              "[IOP:sifcmd] %s a0=0x%x a1=0x%x a2=0x%x a3=0x%x s16=0x%x s20=0x%x s24=0x%x ra=0x%x",
++                              ordinal == 15 ? "BindRpc" : "CallRpc", cpu.gpr[4], cpu.gpr[5], cpu.gpr[6], cpu.gpr[7],
++                              m_memory.read32(sp + 16u), m_memory.read32(sp + 20u), m_memory.read32(sp + 24u),
++                              cpu.gpr[31]);
++                std::fprintf(stderr, "%s\n", text);
++            }
++            setV0(0);
++            return true;
++        }
+         case 6: // sceSifGetSreg(index)
+             setV0(cpu.gpr[4] < m_sregs.size() ? m_sregs[cpu.gpr[4]] : 0u);
+             return true;
+@@ -249,9 +288,18 @@ namespace ps2x::iop::detail
+             m_kernel.sleepCurrent(cpu);
+             setV0(0);
+             return true;
+-        case 23:
++        case 23: // sceSifGetOtherData(rdata, src, dest, size, mode)
++        {
++            static uint32_t logged = 0;
++            if (logged < 64u)
++            {
++                ++logged;
++                std::fprintf(stderr, "[IOP:sifcmd] GetOtherData a0=0x%x src=0x%x dest=0x%x size=0x%x ra=0x%x\n",
++                             cpu.gpr[4], cpu.gpr[5], cpu.gpr[6], cpu.gpr[7], cpu.gpr[31]);
++            }
+             setV0(0);
+             return true;
++        }
+         case 24: // RemoveRpc
+         {
+             const uint32_t serverData = cpu.gpr[4];
 diff --git a/ps2xIOP/src/emulator/services/iop_rpc.h b/ps2xIOP/src/emulator/services/iop_rpc.h
 index 1ef0862..96661e5 100644
 --- a/ps2xIOP/src/emulator/services/iop_rpc.h
