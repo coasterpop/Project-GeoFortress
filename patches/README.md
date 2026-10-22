@@ -21,6 +21,11 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   sceGsExecStoreImage and sceGsResetGraph staged GIF packets in `guestMalloc` memory, which is title
   RAM; SLUS_215.67 runs its own heap from the end of the ELF there, so every texture upload overwrote
   its heap root and the dirinfo.bin table. They now go to `memory().processGIFPacket(host buffer)`.
+- **Upstream PR #270 merged by hand** (context differs after the PR set): `dispatchGuestBranch` counts
+  unwinds to the scheduler (due checkpoint, J it cannot follow in place, non-local return) instead of
+  treating `ctx->pc == entry` as a return. Sofdec's frame fetch recurses through a tail call
+  (0x185580 -> 0x186888 -> 0x173000 -> `j 0x185580`); the old test dropped the tail call, the caller ran on
+  with its callee's stack frame and returned to 0, and the main thread went dormant at the movie start.
 - **Upstream PR #373 merged by hand** (conflicts with #295 in the PR set): PATH2 GIF packets cut across
   DIRECTs. The old code read an IMAGE continuation from the raw qwords after a DIRECT, so the next
   DIRECTHL's VIFcodes became pixels; SLUS_215.67's texture uploads (header DIRECTHL + data DIRECTHL)
