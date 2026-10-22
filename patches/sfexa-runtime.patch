@@ -5022,7 +5022,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..11c0b4d 100644
+index 4eaf802..f3e3520 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -14,9 +14,14 @@
@@ -5080,7 +5080,7 @@ index 4eaf802..11c0b4d 100644
  
      setIoPaths(paths);
  }
-@@ -2621,6 +2645,191 @@ void PS2Runtime::run()
+@@ -2621,6 +2645,199 @@ void PS2Runtime::run()
  
              }
          });
@@ -5210,11 +5210,19 @@ index 4eaf802..11c0b4d 100644
 +        }
 +        // sfexa debug: PS2X_WATCH="4d9d20=6e6d0008" arms a host write breakpoint on that EE word once
 +        // it holds the given value (immediately without "="), re-armed every 120 host frames.
++        // "@N" (e.g. "494fa0@90") waits N seconds of host time before arming.
 +        {
 +            static const char *watchSpec = std::getenv("PS2X_WATCH");
 +            static uint64_t watchCount = 0;
 +            static bool watchArmed = false;
-+            if (watchSpec && (!watchArmed || (++watchCount % 120) == 0))
++            static const auto watchStart = std::chrono::steady_clock::now();
++            static const long watchDelay = [] {
++                const char *spec = std::getenv("PS2X_WATCH");
++                const char *at = spec ? std::strchr(spec, '@') : nullptr;
++                return at ? std::strtol(at + 1, nullptr, 10) : 0L;
++            }();
++            const bool watchDue = std::chrono::steady_clock::now() - watchStart >= std::chrono::seconds(watchDelay);
++            if (watchSpec && watchDue && (!watchArmed || (++watchCount % 120) == 0))
 +            {
 +                const uint32_t address = static_cast<uint32_t>(std::strtoul(watchSpec, nullptr, 16)) & 0x01FFFFFCu;
 +                const char *equals = std::strchr(watchSpec, '=');
@@ -5272,7 +5280,7 @@ index 4eaf802..11c0b4d 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2641,6 +2850,78 @@ void PS2Runtime::run()
+@@ -2641,6 +2858,78 @@ void PS2Runtime::run()
              dstWidth,
              dstHeight};
          DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
