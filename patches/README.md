@@ -1,27 +1,119 @@
 # PS2Recomp patch set
 
-`ps2recomp-upstream-prs.patch` = open upstream PS2Recomp pull requests merged on top of the pinned
-commit `eb8688b2fd191129f103a39543002c005b33409c`. Applied automatically by `tools/windows/build.bat`
-and `tools/build_runner.sh` (only when the patch file changes).
+`ps2recomp-upstream-prs.patch` = **66 open upstream PS2Recomp pull requests** (plus the vfprintf commit of
+#359) merged on top of the pinned commit `eb8688b2fd191129f103a39543002c005b33409c`
+(107 files, +9871 / −1209). Applied automatically by `tools/windows/build.bat` and
+`tools/build_runner.sh`, only when the patch file changes.
 
-| PR | Author | What it fixes for SFEXA |
+Verified on Linux/GCC 13: tools, runtime and the full PS2Recomp test suite build; **570/570 tests pass**.
+The patch also applies on a CRLF (`core.autocrlf=true`) checkout, as on Windows.
+
+## Why these PRs
+Most of them are small, test-backed correctness fixes by other people porting their own games:
+- **Directly fixing our blockers**: #354 sceCdCallback (blocker 7, CRI ADXF read never completes),
+  #355 IRX from IOP RAM (blocker 4), #304 delay slot past a function's end (blocker 3), #359 vfprintf
+  (`vfprintf error: Invalid file handle` spam).
+- **EE FPU / VU0 accuracy** (non-IEEE PS2 floats): #316, #317, #318, #319, #320, #321, #322, #357, #292,
+  #293, #310, #312, #291.
+- **Interrupts, DMA, VIF, GIF**: #294–#303, #343, #350, #372, #327, #328, #332.
+- **GS / libgraph**: #311, #331, #333, #334, #336, #340, #344, #364, #366.
+- **IOP**: #290, #307, #308 (SPU2 emulation — the game's own LIBSD.IRX produces sound), #315, #325, #337,
+  #338, #339, #346, #349, #356, #289.
+- **Recompiler / runtime control flow**: #323, #330, #347, #348, #352, #353, #368, #369, #371.
+
+## Included
+| PR | Author | Title |
 |---|---|---|
-| [#354](https://github.com/ran-j/PS2Recomp/pull/354) | lfsayrn | `sceCdCallback` — libcdvd completion callback (CRI DVCI waits on it; blocker 7) |
-| [#355](https://github.com/ran-j/PS2Recomp/pull/355) | lfsayrn | Load IRX module buffers from IOP RAM (blocker 4; our override did the same) |
-| [#304](https://github.com/ran-j/PS2Recomp/pull/304) | Peter J De Sousa | Decode a delay slot that lies past the function's end (recompiler side of blocker 3) |
-| [#338](https://github.com/ran-j/PS2Recomp/pull/338) | abilliontokens | Run IOP RPC servers on their sceSifRpcLoop thread under the IOP scheduler |
-| [#339](https://github.com/ran-j/PS2Recomp/pull/339) | abilliontokens | Deliver EE sceSifSendCmd to the IOP, implement SIF_CMD_SET_SREG |
-| [#346](https://github.com/ran-j/PS2Recomp/pull/346) | abilliontokens | Block AllocateFpl on an empty pool until FreeFpl/DeleteFpl |
+| [#289](https://github.com/ran-j/PS2Recomp/pull/289) | Peter J De Sousa | ps2xIOP: forward a pending load into LWL/LWR |
+| [#290](https://github.com/ran-j/PS2Recomp/pull/290) | Peter J De Sousa | ps2xIOP: warn when a guest call runs out of budget, allow raising it |
+| [#291](https://github.com/ran-j/PS2Recomp/pull/291) | Peter J De Sousa | Fix the lane order of eight MMI permutation instructions |
+| [#292](https://github.com/ran-j/PS2Recomp/pull/292) | Peter J De Sousa | Set VU0 macro-mode MAC flags and keep VF0 constant |
+| [#293](https://github.com/ran-j/PS2Recomp/pull/293) | Peter J De Sousa | Fix the VU0 macro VCLIP judgement bits and compare against \|w\| |
+| [#294](https://github.com/ran-j/PS2Recomp/pull/294) | Peter J De Sousa | Read VIF1 registers from the VIF state |
+| [#295](https://github.com/ran-j/PS2Recomp/pull/295) | Peter J De Sousa | Raise INTC VIF1 and stall VIF1 on the VIFcode interrupt bit |
+| [#296](https://github.com/ran-j/PS2Recomp/pull/296) | Peter J De Sousa | Latch INTC/DMAC causes raised while masked |
+| [#297](https://github.com/ran-j/PS2Recomp/pull/297) | Peter J De Sousa | Raise the DMA chain tag limit and warn when it is hit |
+| [#298](https://github.com/ran-j/PS2Recomp/pull/298) | Peter J De Sousa | Allocate interrupt/callback stacks below the ELF instead of from game RAM |
+| [#299](https://github.com/ran-j/PS2Recomp/pull/299) | Peter J De Sousa | Drain GIF arbiter packets in submission order |
+| [#300](https://github.com/ran-j/PS2Recomp/pull/300) | Peter J De Sousa | Fix VIF UNPACK V4-5 channel scaling and V2 z/w lanes |
+| [#301](https://github.com/ran-j/PS2Recomp/pull/301) | Peter J De Sousa | Treat GIF tags with FLG=3 as IMAGE |
+| [#302](https://github.com/ran-j/PS2Recomp/pull/302) | Peter J De Sousa | Hold interrupts while the guest has them disabled |
+| [#303](https://github.com/ran-j/PS2Recomp/pull/303) | Peter J De Sousa | Route all four VU memories through the special-address path |
+| [#304](https://github.com/ran-j/PS2Recomp/pull/304) | Peter J De Sousa | Decode a delay slot that lies past the function's end |
+| [#305](https://github.com/ran-j/PS2Recomp/pull/305) | Peter J De Sousa | VU: don't hide a VI write in a taken branch's delay slot from the target |
+| [#306](https://github.com/ran-j/PS2Recomp/pull/306) | Peter J De Sousa | VU1: skip commitReadyPipelines until the next entry is due |
+| [#307](https://github.com/ran-j/PS2Recomp/pull/307) | Peter J De Sousa | ps2xIOP: keep IOP time from falling behind the host clock |
+| [#308](https://github.com/ran-j/PS2Recomp/pull/308) | Peter J De Sousa | ps2xIOP: emulate the SPU2 so a game's own LIBSD.IRX produces sound |
+| [#310](https://github.com/ran-j/PS2Recomp/pull/310) | Yan Moura | Fix VU0 macro LQI/LQD/SQI/SQD/ILWR/ISWR field decoding and memory target |
+| [#311](https://github.com/ran-j/PS2Recomp/pull/311) | Yan Moura | Write SDK sceGsLoadImage/sceGsStoreImage packets in sceGsSetDef*Image |
+| [#312](https://github.com/ran-j/PS2Recomp/pull/312) | Yan Moura | Fix VU1 EFU sub-opcode numbering (ERSQRT/ESIN/EATAN/EEXP) |
+| [#315](https://github.com/ran-j/PS2Recomp/pull/315) | Gustavo Cruz | Reuse freed IOP heap blocks (first fit) |
+| [#316](https://github.com/ran-j/PS2Recomp/pull/316) | abilliontokens | fix(runtime): truncate and saturate FPU CVT.W.S like the EE FPU |
+| [#317](https://github.com/ran-j/PS2Recomp/pull/317) | abilliontokens | fix(recomp): give VU0 DIV/SQRT/RSQRT the hardware FDIV-unit rules |
+| [#318](https://github.com/ran-j/PS2Recomp/pull/318) | abilliontokens | fix(recomp): saturate VU0 macro-mode VFTOI conversions by sign |
+| [#319](https://github.com/ran-j/PS2Recomp/pull/319) | abilliontokens | fix(recomp): mask the low four address bits of quadword accesses |
+| [#320](https://github.com/ran-j/PS2Recomp/pull/320) | abilliontokens | fix(runtime): keep VU0 vf0 hardwired to (0, 0, 0, 1) |
+| [#321](https://github.com/ran-j/PS2Recomp/pull/321) | abilliontokens | fix(recomp): order PS2 floats as sign-magnitude for compares, MIN/MAX and VU MAX/MINI |
+| [#322](https://github.com/ran-j/PS2Recomp/pull/322) | abilliontokens | fix(recomp): give the MMI HI/LO family both pipelines' registers |
+| [#323](https://github.com/ran-j/PS2Recomp/pull/323) | abilliontokens | fix(recomp): dispatch jumps that leave a function instead of tail-calling |
+| [#324](https://github.com/ran-j/PS2Recomp/pull/324) | abilliontokens | fix(runtime): remove per-title hardcoded guest addresses from the IPU stubs |
+| [#327](https://github.com/ran-j/PS2Recomp/pull/327) | abilliontokens | fix(runtime): size a VIF packet builder's DMA tag once, at terminate |
+| [#328](https://github.com/ran-j/PS2Recomp/pull/328) | abilliontokens | perf(runtime): flush EE timers and IOP service in 4096-cycle quanta |
+| [#329](https://github.com/ran-j/PS2Recomp/pull/329) | abilliontokens | fix(runtime): progress libpad request and connect states frame by frame |
+| [#330](https://github.com/ran-j/PS2Recomp/pull/330) | abilliontokens | fix(runtime): require function starts for runtime-initiated guest entries |
+| [#331](https://github.com/ran-j/PS2Recomp/pull/331) | abilliontokens | fix(runtime): read GS stub trailing arguments from t0-t2 per the EE ABI |
+| [#332](https://github.com/ran-j/PS2Recomp/pull/332) | abilliontokens | fix(runtime): cap VBlank pacing debt so a slow phase is not repaid above real time |
+| [#333](https://github.com/ran-j/PS2Recomp/pull/333) | abilliontokens | fix(runtime): implement sceGsSetDefClear like libgraph |
+| [#334](https://github.com/ran-j/PS2Recomp/pull/334) | abilliontokens | fix(runtime): send sceGsPutDrawEnv's GIFtag packet on GIF DMA like libgraph |
+| [#336](https://github.com/ran-j/PS2Recomp/pull/336) | abilliontokens | fix(runtime): lay out sceGsSetDefDBuff, sceGsSetDefDispEnv and sceGszbufaddr like libgraph |
+| [#337](https://github.com/ran-j/PS2Recomp/pull/337) | abilliontokens | fix(runtime): give IOP-side SIF RPC servers a handle, not an EE descriptor in title RAM |
+| [#338](https://github.com/ran-j/PS2Recomp/pull/338) | abilliontokens | fix(ps2xIOP): run RPC servers on their sceSifRpcLoop thread under the IOP scheduler |
+| [#339](https://github.com/ran-j/PS2Recomp/pull/339) | abilliontokens | fix(runtime): deliver EE sceSifSendCmd to the IOP and implement SIF_CMD_SET_SREG |
+| [#340](https://github.com/ran-j/PS2Recomp/pull/340) | abilliontokens | fix(runtime): sample TEX1 mip levels at the GS level of detail |
+| [#343](https://github.com/ran-j/PS2Recomp/pull/343) | abilliontokens | fix(runtime): deliver DMAC completions after 8/16/64/128-bit stores too |
+| [#344](https://github.com/ran-j/PS2Recomp/pull/344) | abilliontokens | fix(runtime): present interlaced FRAME-mode fields at half height and FIELD-mode buffers whole |
+| [#346](https://github.com/ran-j/PS2Recomp/pull/346) | abilliontokens | fix(ps2xIOP): block AllocateFpl on an empty pool until FreeFpl or DeleteFpl |
+| [#347](https://github.com/ran-j/PS2Recomp/pull/347) | abilliontokens | fix(runtime): keep kernel records out of title RAM |
+| [#348](https://github.com/ran-j/PS2Recomp/pull/348) | abilliontokens | fix(runtime): follow J/JAL the guest rewrites at dispatched sites |
+| [#349](https://github.com/ran-j/PS2Recomp/pull/349) | abilliontokens | fix(ps2xIOP): reject AllocSysMemory requests that wrap past 4 GiB |
+| [#350](https://github.com/ran-j/PS2Recomp/pull/350) | abilliontokens | fix(runtime): store the GS download on a VIF1 DMA with CHCR.DIR=0 |
+| [#352](https://github.com/ran-j/PS2Recomp/pull/352) | u0rhs | ps2xRecomp: chunk generated function-table initializer |
+| [#353](https://github.com/ran-j/PS2Recomp/pull/353) | u0rhs | ps2xRuntime: give GameThread an explicit stack size |
+| [#354](https://github.com/ran-j/PS2Recomp/pull/354) | lfsayrn | Implement sceCdCallback |
+| [#355](https://github.com/ran-j/PS2Recomp/pull/355) | lfsayrn | Load IRX module buffers from IOP RAM |
+| [#356](https://github.com/ran-j/PS2Recomp/pull/356) | lfsayrn | Implement sceSifSearchModuleByName against loaded IOP modules |
+| [#357](https://github.com/ran-j/PS2Recomp/pull/357) | Kieran Williames | Keep zero results of ADD.S/SUB.S/MUL.S on the fast path |
+| [#363](https://github.com/ran-j/PS2Recomp/pull/363) | Daniel Freitas | Fix sceVu0MulMatrix operand order to match libvu0 |
+| [#364](https://github.com/ran-j/PS2Recomp/pull/364) | Daniel Freitas | Apply the top-left fill rule to GS CPU triangle rasterization |
+| [#366](https://github.com/ran-j/PS2Recomp/pull/366) | Daniel Freitas | Keep the sub-pixel part of XYZ and XYOFFSET for GS sprites and points |
+| [#368](https://github.com/ran-j/PS2Recomp/pull/368) | Daniel Freitas | Never start a function at a delay slot named by a data pointer table |
+| [#369](https://github.com/ran-j/PS2Recomp/pull/369) | lfsayrn | Advance COP0 Count with the EE cycle clock |
+| [#371](https://github.com/ran-j/PS2Recomp/pull/371) | lfsayrn | Skip heuristic function starts that land in a delay slot |
+| [#372](https://github.com/ran-j/PS2Recomp/pull/372) | Pablo | Implement DMAC MFIFO (fromSPR ring + VIF1/GIF drain) and D_ENABLER readback |
+| #359 (commit 8f0d5a7 only) | David Alen | Format vfprintf into guest newlib string FILEs and read va_list as doubleword slots |
 
-Not included yet (conflict with the set above, revisit): #359 (vfprintf into newlib string FILEs —
-fixes the `vfprintf error: Invalid file handle` spam), #356, #342, #266, #289.
+## Excluded, and why
+| PR | Reason |
+|---|---|
+| #314 | Perf fast path for VIF UNPACK bypasses the V2/V4-5 fixes of #300 (2 tests fail together). |
+| #341 | Perf: resume stalled VIF1 stream in place; breaks the VIF1 stall semantics of #295 (test fails). |
+| #313 | Overlaps #297 (long DMA chains) — conflicting edits of the same code. |
+| #367, #373 | Overlap #295 (VIF interrupt bit / stalls) — conflicting edits. |
+| #375 | Variant of #344 (interlaced FRAME-mode presentation). |
+| #377 | Built on another branch; overlaps #366 (sprite sub-pixel). |
+| #335, #378 | Overlap #334/#336 and #327 (same GS packet / terminate QWC fixes). |
+| #326, #266, #342 | Real conflicts in ps2xIOP (ioman host files, WaitSema, sysmem arena); not needed yet. |
+| #359 (rest) | Stacked on other branches (IOP arena, SearchModuleByAddress) that conflict with #315/#356. |
 
 ## Regenerating
 ```
 cd PS2Recomp
 git fetch origin '+refs/pull/*/head:refs/remotes/pr/*'
 git checkout -B sfexa eb8688b
-git merge --no-edit pr/354 pr/355 pr/304 pr/338 pr/339 pr/346   # one by one
-git diff --binary eb8688b sfexa > ../Project-GeoFortress/patches/ps2recomp-upstream-prs.patch
+# merge the PRs listed above in ascending order; for conflicts where both sides only insert
+# code at the same place, keep both insertions (ours, then theirs); skip real conflicts
+git cherry-pick 8f0d5a7
+git diff --binary eb8688b HEAD > ../Project-GeoFortress/patches/ps2recomp-upstream-prs.patch
 ```
-When these PRs land upstream, bump the pinned commit and drop them from the set.
+Re-run the PS2Recomp test suite (`out/build/ps2xTest/ps2x_tests`, from the repo root) after regenerating.
+When PRs land upstream, bump the pinned commit and drop them from the set.

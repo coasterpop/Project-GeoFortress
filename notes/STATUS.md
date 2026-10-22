@@ -17,7 +17,8 @@ plus the tail of notes/log.md.
   sceCdCallback is a no-op in the runtime — fixed by upstream PR #354 in patches/.
 - The game reaches: IOP bring-up → all 10 IRX running → CRI file system init (0FLIST.DIR,
   SFBGM.AFS, DIRIMAGE.DAT, DIRINFO.BIN found) → ADXF read of dirinfo.bin.
-- PS2Recomp now = pin eb8688b + patches/ps2recomp-upstream-prs.patch (6 open upstream PRs).
+- PS2Recomp now = pin eb8688b + patches/ps2recomp-upstream-prs.patch (66 open upstream PRs + #359 vfprintf
+  commit; 570/570 PS2Recomp tests pass). The LoadModuleBuffer override was removed (PR #355 does it).
 
 ## Next steps
 1. Run build.bat (applies the PR patch set, rebuilds tools + runtime) → run.bat; check that the

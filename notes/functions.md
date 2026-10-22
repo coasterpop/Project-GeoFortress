@@ -56,7 +56,7 @@
 | 0x00102880 | GetMemorySize | kernel syscall wrapper (Ghidra/emotionengine) | SYSCALL handled by the runtime directly |
 | 0x00102890 | InitTLB | kernel syscall wrapper (Ghidra/emotionengine) | SYSCALL handled by the runtime directly |
 | 0x00106310 | sceSifBindRpc | SIF RPC bind | runtime stub |
-| 0x0010AF70 | _sceSifLoadModuleBuffer | load IRX from IOP RAM | **override** (overrides/sfexa_overrides.cpp) |
+| 0x0010AF70 | _sceSifLoadModuleBuffer | load IRX from IOP RAM | upstream PR #355 (was our override) |
 | 0x0010BCD8 | sceSifRebootIop | reboot IOP with cdrom0:\IOPRP310.IMG | runtime stub |
 | 0x00116C58 | sceCdLayerSearchFile | libcdvd search file (SID 0x80000597) | bound to sceCdSearchFile |
 | 0x00116F78 | _sceCd_ncmd_prechk | libcdvd N-command bind (SID 0x80000595) | internal |

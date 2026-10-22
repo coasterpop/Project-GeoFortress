@@ -145,3 +145,13 @@
   patches/ps2recomp-upstream-prs.patch (30 files). build.bat / build_runner.sh apply it automatically
   (only when the patch changes). #359, #356, #342, #266, #289 conflict — revisit.
 - Verified the patch applies on a CRLF (core.autocrlf=true) checkout, as on Windows.
+
+### Upstream patch set expanded to 66 PRs
+- Reviewed all ~90 PRs opened since 2026-09. First pass: 48 merged cleanly; second pass: conflicts where
+  both sides only inserted code at the same place resolved as "ours then theirs" (+15); real conflicts
+  skipped. The vfprintf commit of #359 cherry-picked on its own.
+- A naive line-union resolution was tried first and rejected: it shared closing braces between two
+  inserted functions (would not compile).
+- PS2Recomp test suite: 4 failures traced to two perf PRs that undo correctness fixes (#314 vs #300,
+  #341 vs #295); both excluded → 570/570 pass. Details and the excluded list: patches/README.md.
+- overrides/sfexa_overrides.cpp removed: PR #355 loads IRX from IOP RAM (falls back to EE).
