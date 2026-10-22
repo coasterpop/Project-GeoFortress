@@ -1797,10 +1797,10 @@ index 803ac58..87f1886 100644
      X(sceMpegAddCallback)                     \
      X(sceMpegAddStrCallback)                  \
 diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
-index d893aff..d135973 100644
+index d893aff..71e7a52 100644
 --- a/ps2xRuntime/include/ps2_runtime.h
 +++ b/ps2xRuntime/include/ps2_runtime.h
-@@ -557,6 +557,11 @@ public:
+@@ -557,6 +557,29 @@ public:
      std::atomic<uint32_t> m_debugRa{0};
      std::atomic<uint32_t> m_debugSp{0};
      std::atomic<uint32_t> m_debugGp{0};
@@ -1809,6 +1809,24 @@ index d893aff..d135973 100644
 +    // sfexa debug: source of the last guest branch to address 0 (a thread that ends up at pc 0
 +    // outside an interrupt invocation goes dormant; the scheduler logs this).
 +    std::atomic<uint32_t> m_lastZeroBranchSource{0};
++    // sfexa debug: last guest control transfers on the EE executor thread (calls through
++    // dispatchGuestBranch, scheduler entries/exits), printed when a thread goes dormant at pc 0.
++    struct DebugTransfer
++    {
++        uint32_t tag; // 'C' call/jump, 'E' scheduler enters function, 'X' function returned to scheduler
++        uint32_t from;
++        uint32_t to;
++        uint32_t ra;
++        uint32_t sp;
++        int32_t thread;
++    };
++    static constexpr uint32_t kDebugTransferCount = 64u;
++    DebugTransfer m_debugTransfers[kDebugTransferCount]{};
++    uint32_t m_debugTransferNext = 0u;
++    void recordDebugTransfer(uint32_t tag, uint32_t from, uint32_t to, uint32_t ra, uint32_t sp, int32_t thread)
++    {
++        m_debugTransfers[m_debugTransferNext++ % kDebugTransferCount] = {tag, from, to, ra, sp, thread};
++    }
  
  private:
      struct LoadedModule
@@ -2056,7 +2074,7 @@ index 0000000..4b77191
 +void sfexaArmWriteWatch(uint8_t *, uint32_t) {}
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index da6316f..89b752d 100644
+index da6316f..fc4e4ed 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -6,6 +6,7 @@
@@ -2067,7 +2085,7 @@ index da6316f..89b752d 100644
  #include <limits>
  #include <stdexcept>
  
-@@ -310,6 +311,22 @@ void EeScheduler::run()
+@@ -310,6 +311,33 @@ void EeScheduler::run()
                  }
                  continue;
              }
@@ -2086,11 +2104,34 @@ index da6316f..89b752d 100644
 +                        std::fprintf(stderr, " +%x:%x", offset, word);
 +                }
 +                std::fprintf(stderr, "\n");
++                if (running->id > 0)
++                {
++                    for (uint32_t i = 0; i < PS2Runtime::kDebugTransferCount; ++i)
++                    {
++                        const auto &t = m_runtime.m_debugTransfers[(m_runtime.m_debugTransferNext + i) %
++                                                                   PS2Runtime::kDebugTransferCount];
++                        if (t.tag != 0u)
++                            std::fprintf(stderr, "[ee:dormant-at-0]   %c thr=%d from=%x to=%x ra=%x sp=%x\n",
++                                         static_cast<char>(t.tag), t.thread, t.from, t.to, t.ra, t.sp);
++                    }
++                }
 +            }
              makeDormant(*running);
              m_currentThreadId = 0;
              copyMainContextToRuntime();
-@@ -508,7 +525,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+@@ -366,7 +394,11 @@ void EeScheduler::run()
+         {
+             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+             m_guestExecuting.store(true, std::memory_order_release);
++            m_runtime.recordDebugTransfer('E', static_cast<uint32_t>(running->invocations.size()), context.pc,
++                                          getRegU32(&context, 31), getRegU32(&context, 29), running->id);
+             function(m_rdram, &context, &m_runtime);
++            m_runtime.recordDebugTransfer('X', static_cast<uint32_t>(running->invocations.size()), context.pc,
++                                          getRegU32(&context, 31), getRegU32(&context, 29), running->id);
+             m_guestExecuting.store(false, std::memory_order_release);
+             m_insideInterrupt = false;
+         }
+@@ -508,7 +540,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
  int EeScheduler::createThread(const EeThreadCreateParams &params)
  {
      assertExecutor();
@@ -2100,7 +2141,7 @@ index da6316f..89b752d 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -794,7 +812,7 @@ int EeScheduler::cancelWakeup(int id)
+@@ -794,7 +827,7 @@ int EeScheduler::cancelWakeup(int id)
  int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
  {
      assertExecutor();
@@ -2109,7 +2150,7 @@ index da6316f..89b752d 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -2233,6 +2251,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
+@@ -2233,6 +2266,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
      m_runtime.m_debugRa.store(getRegU32(&context, 31), std::memory_order_relaxed);
      m_runtime.m_debugSp.store(getRegU32(&context, 29), std::memory_order_relaxed);
      m_runtime.m_debugGp.store(getRegU32(&context, 28), std::memory_order_relaxed);
@@ -5082,7 +5123,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..968a4f2 100644
+index 4eaf802..cab78c5 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -14,9 +14,14 @@
@@ -5140,7 +5181,7 @@ index 4eaf802..968a4f2 100644
  
      setIoPaths(paths);
  }
-@@ -1450,6 +1474,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1474,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
      }
  
@@ -5148,10 +5189,11 @@ index 4eaf802..968a4f2 100644
 +    {
 +        m_lastZeroBranchSource.store(sourcePc, std::memory_order_relaxed);
 +    }
++    recordDebugTransfer('C', sourcePc, targetPc, getRegU32(ctx, 31), getRegU32(ctx, 29), -1);
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -2621,6 +2649,200 @@ void PS2Runtime::run()
+@@ -2621,6 +2650,200 @@ void PS2Runtime::run()
  
              }
          });
@@ -5352,7 +5394,7 @@ index 4eaf802..968a4f2 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2641,6 +2863,78 @@ void PS2Runtime::run()
+@@ -2641,6 +2864,78 @@ void PS2Runtime::run()
              dstWidth,
              dstHeight};
          DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
