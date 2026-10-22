@@ -9,7 +9,15 @@ source to match. Accuracy is measured by coverage and by comparison against a re
 - **PS2 FPU is not IEEE-754**: no Inf/NaN, overflow clamps to ±max, denormals flush to zero,
   different rounding in some ops. Host floats differ → physics, camera, animation drift.
   Check how ps2xRuntime implements FPU ops and add clamping where needed.
-- **VU0 / VU1, GS, SPU2** are emulated, not recompiled: rendering and audio depend on that emulation.
+- **Emulated hardware**: rendering and audio depend on how faithful these implementations are.
+  - **GS and SPU2** are fixed-function hardware with no program to recompile. They can only be
+    implemented: the GS in software (as now) or on the host GPU, the SPU2 as a software mixer.
+  - **VU0 macro mode** (COP2) is part of the EE code and is already recompiled.
+  - **VU1 (and VU0 micro mode) microprograms** are interpreted for now (`src/lib/vu/ps2_vu1_core.cpp`).
+    They can be recompiled ahead of time: collect the blocks the game uploads with VIF `MPG` (the
+    microcode lives in the ELF at 0x3A5010–0x3A7FA0) and translate each one, modelling dual issue,
+    Q/P latencies and the MAC/status/clip flags. Upstream PR #254 does this for VU1. Planned for when
+    3D starts after the menus.
 - **Timing**: interrupt order, DMA speed, IOP scheduling; games may rely on them implicitly.
 - **Our HLE stubs and overrides** (CD, module loading, …): each replaces original behaviour.
 
