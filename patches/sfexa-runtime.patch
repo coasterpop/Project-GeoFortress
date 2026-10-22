@@ -2346,10 +2346,10 @@ index abeef51..d9f5fc1 100644
          regAddr == GS_REG_RGBAQ ||
 diff --git a/ps2xRuntime/src/lib/ipu/ps2_ipu.cpp b/ps2xRuntime/src/lib/ipu/ps2_ipu.cpp
 new file mode 100644
-index 0000000..51ee32d
+index 0000000..93400ac
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ipu/ps2_ipu.cpp
-@@ -0,0 +1,1190 @@
+@@ -0,0 +1,1203 @@
 +#include "ps2_ipu.h"
 +
 +#include <algorithm>
@@ -2749,10 +2749,14 @@ index 0000000..51ee32d
 +
 +std::string Ps2Ipu::debugState() const
 +{
-+    char text[160];
-+    std::snprintf(text, sizeof(text), "cmd=%s/0x%08x busy=%d active=%d inPump=%d bits=%zu/%zu out=%zu ecd=%d scd=%d",
++    char text[400];
++    std::snprintf(text, sizeof(text),
++                  "cmd=%s/0x%08x busy=%d active=%d inPump=%d bits=%zu/%zu out=%zu ecd=%d scd=%d n: bclr=%u idec=%u "
++                  "bdec=%u vdec=%u fdec=%u setiq=%u setvq=%u csc=%u pack=%u setth=%u ecds=%u",
 +                  kCmdNames[m_cmd], m_cmdValue, m_busy ? 1 : 0, m_cmdActive ? 1 : 0, m_inPump ? 1 : 0, m_bitPos,
-+                  m_input.size() * 8u, m_output.size(), m_ecd ? 1 : 0, m_scd ? 1 : 0);
++                  m_input.size() * 8u, m_output.size(), m_ecd ? 1 : 0, m_scd ? 1 : 0, m_cmdCount[0], m_cmdCount[1],
++                  m_cmdCount[2], m_cmdCount[3], m_cmdCount[4], m_cmdCount[5], m_cmdCount[6], m_cmdCount[7],
++                  m_cmdCount[8], m_cmdCount[9], m_ecdCount);
 +    return text;
 +}
 +
@@ -2906,7 +2910,8 @@ index 0000000..51ee32d
 +    if (ipuLogEnabled())
 +    {
 +        static uint32_t logged = 0;
-+        if (logged < 4000u)
++        const bool frequent = m_cmd == FDEC || m_cmd == VDEC || m_cmd == BDEC;
++        if (!frequent || logged < 2000u)
 +        {
 +            ++logged;
 +            std::cerr << "[IPU] " << kCmdNames[m_cmd] << " 0x" << std::hex << value << " ctrl=0x" << m_ctrl
@@ -2918,6 +2923,14 @@ index 0000000..51ee32d
 +
 +void Ps2Ipu::finishCommand()
 +{
++    ++m_cmdCount[m_cmd & 15u];
++    if (m_ecd)
++    {
++        ++m_ecdCount;
++        if (ipuLogEnabled() && m_ecdCount <= 200u)
++            std::cerr << "[IPU] ECD after " << kCmdNames[m_cmd] << " 0x" << std::hex << m_cmdValue << " ctrl=0x"
++                      << m_ctrl << std::dec << " bp=" << m_bitPos << std::endl;
++    }
 +    m_busy = false;
 +    if (m_ports.raiseInterrupt)
 +        m_ports.raiseInterrupt();
@@ -3542,10 +3555,10 @@ index 0000000..51ee32d
 +}
 diff --git a/ps2xRuntime/src/lib/ipu/ps2_ipu.h b/ps2xRuntime/src/lib/ipu/ps2_ipu.h
 new file mode 100644
-index 0000000..215b32e
+index 0000000..bbb9224
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ipu/ps2_ipu.h
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,171 @@
 +#ifndef PS2_IPU_H
 +#define PS2_IPU_H
 +
@@ -3705,6 +3718,8 @@ index 0000000..215b32e
 +    bool m_idecFirst = true;
 +    uint32_t m_idecQsc = 0;
 +    bool m_inPump = false;
++    uint32_t m_cmdCount[16] = {};
++    uint32_t m_ecdCount = 0;
 +
 +    // Tables.
 +    std::array<uint8_t, 64> m_intraQ{};    // raster order
