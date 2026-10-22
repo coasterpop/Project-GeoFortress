@@ -9,7 +9,8 @@ fails with `[guest-branch:missing-target] kind=IndirectCall` (e.g. 0x14E9F8, 0x1
 A 32-bit word in the data part of the ELF is treated as a code pointer when:
   * it points into the code range, is 4-aligned and is not already a function start;
   * the preceding word is a nop or the word before that is `jr $ra` (function boundary);
-  * the target looks like a function: `addiu $sp, $sp, -N` prologue, or a leaf with
+  * the target looks like a function: `addiu $sp, $sp, -N` prologue, a tail-call thunk `j target`,
+    or a leaf with
     `jr $ra` within the first 16 instructions.
 
 With --code-refs, addresses built in code by `lui rX, hi` + `addiu/ori rY, rX, lo` (within 8
@@ -67,6 +68,12 @@ def looks_like_function(addr):
         return False
     if (first >> 16) == 0x27BD and (first & 0x8000):  # addiu sp, sp, -N
         return True
+    # Tail-call thunk `j target` (+ delay slot) into the code range, e.g. the vtable entries
+    # 0x27F360/0x27F370/0x27F380: no prologue and no jr $ra of their own.
+    if (first >> 26) == 0x02:
+        target = ((addr + 4) & 0xF0000000) | ((first & 0x03FFFFFF) << 2)
+        if seg_start <= target < a.code_end:
+            return True
     return any(word(addr + 4 * k) == JR_RA for k in range(16))
 
 
