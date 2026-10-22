@@ -410,3 +410,11 @@
   (0.58 s, the size of the audio buffer) and +0x1004 stays -5 (not started): the movie's ADX audio is
   never played out by the IOP side (CRI ADX driver -> SPU2), so frames never become due.
 - Next: the IOP audio path for streamed ADX (CRI ADX Driver 9.75 on the IOP, libsd/SPU2 progress).
+
+## Build time (2026-10-22): parallel compile
+
+- build.bat ran MSBuild with /m but cl.exe without /MP: one compiler built all 498 unity blocks of
+  ps2EntryRunner in sequence (20-60 min per full build). Now `CL=/MP%SFEXA_JOBS%` (default 16).
+- Full build from scratch (all unity .obj deleted, incl. recompile + CMake configure), i9-12900, 32 GB:
+  12 jobs 7:55 (13 cl.exe, 3.4 GB); 24 jobs 7:47 (25 cl.exe, peak 8.9 GB, 9.4 GB free). Beyond ~12 jobs
+  the compile is no longer the bottleneck; 16 stays the default.
