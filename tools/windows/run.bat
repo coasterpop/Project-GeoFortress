@@ -11,6 +11,8 @@ if not exist "%EXE%" (
   exit /b 1
 )
 cd /d "%WS%\disc"
+rem "run.bat padlog": log pad input and SIO2 traffic ([pad:raw], [pad:input], [IOP:sio2] in run.log).
+if /i "%~1"=="padlog" set "PS2X_SIO2_LOG=1"
 rem Call-trace log from a previous run (only written by "build.bat trace" builds) can be huge.
 del /q "%WS%\disc\ps2_log.txt" 2>nul
 echo Running... close the game window to stop. Log: %WS%\run.log

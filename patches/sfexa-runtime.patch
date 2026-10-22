@@ -1813,18 +1813,20 @@ index 4678fef..25d709f 100644
      if (pathId == GifPathId::Path3)
      {
 diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
-index 8590f14..c4f5a35 100644
+index 8590f14..8461d34 100644
 --- a/ps2xRuntime/src/lib/ps2_pad.cpp
 +++ b/ps2xRuntime/src/lib/ps2_pad.cpp
-@@ -1,5 +1,7 @@
+@@ -1,6 +1,9 @@
  #include "runtime/ps2_pad.h"
  #include "ps2_host_backend.h"
 +#include <cstdio>
 +#include <cstdlib>
  #include <cstring>
++#include <string>
  
  namespace
-@@ -87,7 +89,7 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+ {
+@@ -87,7 +90,7 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
          data[4] = static_cast<uint8_t>(128 + rx * 127);
          data[5] = static_cast<uint8_t>(128 + ry * 127);
      }
@@ -1833,7 +1835,7 @@ index 8590f14..c4f5a35 100644
      {
          if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
              clearBit(PAD_UP);
-@@ -121,5 +123,17 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+@@ -121,5 +124,46 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
  
      data[2] = static_cast<uint8_t>(btns & 0xFF);
      data[3] = static_cast<uint8_t>(btns >> 8);
@@ -1848,6 +1850,35 @@ index 8590f14..c4f5a35 100644
 +        lastGamepad = useGamepad ? 1 : 0;
 +        std::fprintf(stderr, "[pad:input] gamepad0=%d name=\"%s\" buttons=%04x\n", lastGamepad,
 +                     useGamepad ? GetGamepadName(kGamepad) : "", btns);
++    }
++    // Raw raylib view of every gamepad slot: which of its buttons 1..17 are down and the axes.
++    static std::string lastRaw;
++    if (logInput)
++    {
++        std::string raw;
++        char part[96];
++        for (int pad = 0; pad < 4; ++pad)
++        {
++            if (!IsGamepadAvailable(pad))
++                continue;
++            uint32_t down = 0u;
++            for (int button = 1; button <= 17; ++button)
++                if (IsGamepadButtonDown(pad, button))
++                    down |= 1u << button;
++            std::snprintf(part, sizeof(part), " pad%d=\"%s\" axes=%d down=%05x", pad, GetGamepadName(pad),
++                          GetGamepadAxisCount(pad), down);
++            raw += part;
++            for (int axis = 0; axis < GetGamepadAxisCount(pad) && axis < 6; ++axis)
++            {
++                std::snprintf(part, sizeof(part), " a%d=%+.1f", axis, GetGamepadAxisMovement(pad, axis));
++                raw += part;
++            }
++        }
++        if (raw != lastRaw)
++        {
++            lastRaw = raw;
++            std::fprintf(stderr, "[pad:raw]%s\n", raw.c_str());
++        }
 +    }
      return true;
  }
