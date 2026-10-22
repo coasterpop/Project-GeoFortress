@@ -101,6 +101,9 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_PC_PROFILE=1` — samples the running EE pc/ra once per host frame; top 30 every 10 s.
 - `PS2X_PEEK=493a00:40,*45120c+10:20` — dumps EE words every 120 host frames (`*addr` = through the
   pointer stored at addr, `+off` and `:len` in hex).
+- `[ee:dormant-at-0]` (always on, stderr) — an EE thread that branches to address 0 outside an interrupt
+  invocation (null function pointer, clobbered `$ra`) used to go dormant silently; now logs the branch
+  source, ra/sp and code addresses found on its stack.
 - `PS2X_WATCH=4d9d20` (or `4d9d20=6e6d0008` to arm once the word holds that value) — x86 hardware write
   breakpoint on that EE word in every host thread (`Kernel/DebugWatch.cpp`, Windows); the first 40
   writes print the new value, host RIP and EE pc/ra on stderr.
