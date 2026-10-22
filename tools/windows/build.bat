@@ -10,6 +10,10 @@ set "PROJ=%WS%\Project-GeoFortress"
 set "RECOMP=%WS%\PS2Recomp"
 set "CFG=Release"
 set "LOG=%WS%\build.log"
+rem Per-function call trace (ps2_log.txt, hundreds of MB, slows the game a lot): off by default.
+rem Enable for debugging with:  build.bat trace
+set "TRACE=OFF"
+if /i "%~1"=="trace" set "TRACE=ON"
 rem MSBuild keeps worker nodes alive after a build; they inherit the log handle
 rem and lock build.log ("file is used by another process"). Disable node reuse
 rem and stop leftover nodes from a previous (closed) build window.
@@ -53,7 +57,7 @@ if errorlevel 1 (
 if not exist "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" set "REBUILD_TOOLS=1"
 if defined REBUILD_TOOLS (
   echo [3/5] Configuring and building PS2Recomp tools...
-  cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 >>"%LOG%" 2>&1 || goto :fail
+  cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
   cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2_recomp ps2_analyzer -- /m /nodeReuse:false >>"%LOG%" 2>&1 || goto :fail
 ) else (
   echo [3/5] PS2Recomp tools up to date.
@@ -77,7 +81,7 @@ robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /N
 if errorlevel 8 goto :fail
 
 echo [5/5] Building ps2EntryRunner (first time: 30-60 min)...
-cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 >>"%LOG%" 2>&1 || goto :fail
+cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\build_progress.ps1" -Recomp "%RECOMP%" -Cfg %CFG% -Log "%LOG%"
 if errorlevel 1 (
   rem Fallback without progress bar: also catches a broken progress script.

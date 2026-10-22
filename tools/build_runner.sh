@@ -39,5 +39,5 @@ rm -rf "$STAGE"
 EXTRA=""
 case "$(uname -s)" in Linux*|Darwin*) EXTRA="-DCMAKE_CXX_FLAGS=-msse4.2 -DCMAKE_C_FLAGS=-msse4.2";; esac
 cmake -S "$RECOMP" -B "$RECOMP/out/build" -DCMAKE_BUILD_TYPE="$CFG" \
-  -DPS2X_ENABLE_RUNNER_UNITY_BUILD=ON -DPS2X_RUNNER_UNITY_BUILD_BATCH_SIZE=64 $EXTRA > /dev/null
+  -DPS2X_ENABLE_AGRESSIVE_LOGS="${SFEXA_TRACE:-OFF}" -DPS2X_ENABLE_RUNNER_UNITY_BUILD=ON -DPS2X_RUNNER_UNITY_BUILD_BATCH_SIZE=64 $EXTRA > /dev/null
 cmake --build "$RECOMP/out/build" --config "$CFG" --target ps2EntryRunner -j"$(nproc)"
