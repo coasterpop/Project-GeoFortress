@@ -1934,10 +1934,10 @@ index 0000000..8bc8486
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
 new file mode 100644
-index 0000000..8cef2fc
+index 0000000..f92e518
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,101 @@
 +// sfexa debug: PS2X_WATCH=<ee address> arms an x86 hardware write breakpoint on that RDRAM word
 +// in every host thread. Each hit reports the host RIP and the EE pc/ra (see ps2_runtime.cpp).
 +#if defined(_WIN32)
@@ -1950,6 +1950,8 @@ index 0000000..8cef2fc
 +#include <atomic>
 +#include <cstdint>
 +#include <cstdio>
++#include <cstdlib>
++#include <cstring>
 +#include <thread>
 +
 +void (*g_sfexaWatchReport)(uint64_t hostRip, uint32_t value) = nullptr;
@@ -1959,6 +1961,8 @@ index 0000000..8cef2fc
 +{
 +    std::atomic<uintptr_t> g_watchHost{0};
 +    std::atomic<int> g_watchHits{0};
++    // Report only writes that leave this value (-1: every write).
++    std::atomic<int64_t> g_watchFilter{-1};
 +
 +    LONG CALLBACK watchHandler(EXCEPTION_POINTERS *info)
 +    {
@@ -1969,6 +1973,9 @@ index 0000000..8cef2fc
 +        info->ContextRecord->Dr6 = 0;
 +        const uintptr_t host = g_watchHost.load();
 +        const uint32_t value = host ? *reinterpret_cast<const volatile uint32_t *>(host) : 0u;
++        const int64_t filter = g_watchFilter.load();
++        if (filter >= 0 && value != static_cast<uint32_t>(filter))
++            return EXCEPTION_CONTINUE_EXECUTION;
 +        const int hit = ++g_watchHits;
 +        if (hit <= 40 && g_sfexaWatchReport)
 +            g_sfexaWatchReport(info->ContextRecord->Rip - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr)), value);
@@ -2017,6 +2024,9 @@ index 0000000..8cef2fc
 +
 +void sfexaArmWriteWatch(uint8_t *rdram, uint32_t eeAddress)
 +{
++    if (const char *spec = std::getenv("PS2X_WATCH"))
++        if (const char *tilde = std::strchr(spec, '~'))
++            g_watchFilter.store(static_cast<int64_t>(std::strtoul(tilde + 1, nullptr, 16)));
 +    const uintptr_t host = reinterpret_cast<uintptr_t>(rdram + (eeAddress & 0x01FFFFFCu));
 +    g_watchHost.store(host);
 +    static PVOID handler = AddVectoredExceptionHandler(1, watchHandler);
@@ -5056,7 +5066,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..1a26c14 100644
+index 4eaf802..968a4f2 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -14,9 +14,14 @@
@@ -5125,7 +5135,7 @@ index 4eaf802..1a26c14 100644
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -2621,6 +2649,199 @@ void PS2Runtime::run()
+@@ -2621,6 +2649,200 @@ void PS2Runtime::run()
  
              }
          });
@@ -5256,6 +5266,7 @@ index 4eaf802..1a26c14 100644
 +        // sfexa debug: PS2X_WATCH="4d9d20=6e6d0008" arms a host write breakpoint on that EE word once
 +        // it holds the given value (immediately without "="), re-armed every 120 host frames.
 +        // "@N" (e.g. "494fa0@90") waits N seconds of host time before arming.
++        // "~V" (e.g. "1ff7c70@20~0") reports only writes that leave the value V.
 +        {
 +            static const char *watchSpec = std::getenv("PS2X_WATCH");
 +            static uint64_t watchCount = 0;
@@ -5325,7 +5336,7 @@ index 4eaf802..1a26c14 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2641,6 +2862,78 @@ void PS2Runtime::run()
+@@ -2641,6 +2863,78 @@ void PS2Runtime::run()
              dstWidth,
              dstHeight};
          DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);

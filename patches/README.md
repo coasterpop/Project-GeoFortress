@@ -107,6 +107,7 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_WATCH=4d9d20` (or `4d9d20=6e6d0008` to arm once the word holds that value) — x86 hardware write
   breakpoint on that EE word in every host thread (`Kernel/DebugWatch.cpp`, Windows); the first 40
   writes print the new value, host RIP and EE pc/ra on stderr.
+  `@N` arms after N seconds; `~V` (e.g. `PS2X_WATCH=1ff7c70@22~0`) reports only writes that leave value V.
 - With `PS2X_GS_STATS=1` also: DMA starts per channel/CHCR (`dma.<chan>.chcr=`), VIF1 opcodes (`vif1.op=`),
   GIF packets/bytes per path, and `[sfexa:vif1-ibit]` (first 8 VIFcodes with the interrupt bit, with context).
 - `PS2X_PAD_SCRIPT="20=left;22=cross"` — press pad buttons at given seconds after the first pad read
