@@ -1934,10 +1934,10 @@ index 0000000..8bc8486
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
 new file mode 100644
-index 0000000..f92e518
+index 0000000..4b77191
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,117 @@
 +// sfexa debug: PS2X_WATCH=<ee address> arms an x86 hardware write breakpoint on that RDRAM word
 +// in every host thread. Each hit reports the host RIP and the EE pc/ra (see ps2_runtime.cpp).
 +#if defined(_WIN32)
@@ -1976,6 +1976,22 @@ index 0000000..f92e518
 +        const int64_t filter = g_watchFilter.load();
 +        if (filter >= 0 && value != static_cast<uint32_t>(filter))
 +            return EXCEPTION_CONTINUE_EXECUTION;
++        if (filter >= 0)
++        {
++            // Filtered watches stay armed and report each writing host instruction once, so frequent
++            // legitimate writes of the value do not use up the report budget.
++            const uint64_t rip = info->ContextRecord->Rip - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
++            static uint64_t seen[256];
++            static int seenCount = 0;
++            for (int i = 0; i < seenCount; ++i)
++                if (seen[i] == rip)
++                    return EXCEPTION_CONTINUE_EXECUTION;
++            if (seenCount < 256)
++                seen[seenCount++] = rip;
++            if (g_sfexaWatchReport)
++                g_sfexaWatchReport(rip, value);
++            return EXCEPTION_CONTINUE_EXECUTION;
++        }
 +        const int hit = ++g_watchHits;
 +        if (hit <= 40 && g_sfexaWatchReport)
 +            g_sfexaWatchReport(info->ContextRecord->Rip - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr)), value);
