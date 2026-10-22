@@ -273,3 +273,8 @@
   on memory card (8MB) in MEMORY CARD slot 1. Would you like to create game options data? Yes / No"
   (memory card through the HLE mcserv service). Host input comes from PSPadBackend (raylib: keyboard and
   the first gamepad); not yet tried by hand.
+- Hand test: no reaction to input. Two causes: (1) Dbc_Manager sends the pad state to the EE with
+  sifman sceSifSetDmaIntr (ordinal 32, found at 0x3D0 in the IRX), a return-0 stub → "dbcman: sceSifSetDma
+  faild" every frame; implemented. (2) PSPadBackend skipped the keyboard because raylib reports gamepad 0
+  ("Wireless Controller" is connected on this PC); keyboard and gamepad are merged now. Synthetic key
+  presses (SendKeys) do not reach the window from a background session, so verification is by hand.

@@ -34,6 +34,11 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   channels (dmac_request 28, dmac_transfer 32). A DualShock 2 sits on controller port 0 (poll 0x42, config
   0x43, 0x40/0x41/0x44/0x45/0x46/0x47/0x4C/0x4D/0x4F, digital/analog/pressure modes) fed from the runtime's
   PSPadBackend (raylib keyboard/gamepad); port 1 and the memory card slots answer "no device".
+- **sifman sceSifSetDmaIntr (ordinal 32)** (`services/iop_rpc.*`, `iop_emulator.cpp`): was a return-0 stub, so
+  Dbc_Manager's per-frame pad data DMA to the EE failed ("dbcman: sceSifSetDma faild"). Now the same transfer
+  as sceSifSetDma, with the completion callback run as a scheduled IOP guest callback.
+- **Keyboard and gamepad together** (`ps2_pad.cpp`): PSPadBackend ignored the keyboard whenever raylib saw
+  gamepad 0 (here a "Wireless Controller"); both are merged now.
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
@@ -53,7 +58,8 @@ Env-gated diagnostics in the same patch (off by default):
   writes print the new value, host RIP and EE pc/ra on stderr.
 - With `PS2X_GS_STATS=1` also: DMA starts per channel/CHCR (`dma.<chan>.chcr=`), VIF1 opcodes (`vif1.op=`),
   GIF packets/bytes per path, and `[sfexa:vif1-ibit]` (first 8 VIFcodes with the interrupt bit, with context).
-- `PS2X_SIO2_LOG=1` — every SIO2 transfer (port, command word, TX/RX bytes, PIO/DMA state) and dmacman call.
+- `PS2X_SIO2_LOG=1` — every SIO2 transfer (port, command word, TX/RX bytes, PIO/DMA state), dmacman calls,
+  and `[pad:input]` lines (gamepad 0 name, every host button change).
 
 ## Why these PRs
 Most of them are small, test-backed correctness fixes by other people porting their own games:

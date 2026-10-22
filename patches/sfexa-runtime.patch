@@ -787,7 +787,7 @@ index ff51b9f..a8790bb 100644
          enum class Phase : uint8_t
          {
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
-index 97de9f0..02aac2f 100644
+index 97de9f0..76ccfee 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
 @@ -118,6 +118,18 @@ namespace ps2x::iop::detail
@@ -809,7 +809,26 @@ index 97de9f0..02aac2f 100644
          }
  
          void reset()
-@@ -343,7 +355,7 @@ namespace ps2x::iop::detail
+@@ -333,9 +345,15 @@ namespace ps2x::iop::detail
+                 return ImportDisposition::Handled;
+             if (iequals(call.library, "sifman"))
+             {
+-                return rpc.dispatchSifManImport(call.ordinal, cpu)
+-                           ? ImportDisposition::Handled
+-                           : ImportDisposition::Missing;
++                if (!rpc.dispatchSifManImport(call.ordinal, cpu))
++                    return ImportDisposition::Missing;
++                if (const auto callback = rpc.takeDmaCallback())
++                {
++                    pendingGuestCallbacks.emplace(
++                        totalCycles + kCdvdCompletionCycles,
++                        ScheduledGuestCallback{callback->function, callback->gp, callback->argument});
++                }
++                return ImportDisposition::Handled;
+             }
+             if (iequals(call.library, "vblank") && vblank.dispatchImport(call.ordinal, cpu, totalCycles))
+                 return ImportDisposition::Handled;
+@@ -343,7 +361,7 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "dmacman"))
              {
@@ -818,7 +837,7 @@ index 97de9f0..02aac2f 100644
                  return ImportDisposition::Handled;
              }
              if (iequals(call.library, "stdio") && stdio.dispatchImport(call.ordinal, cpu))
-@@ -375,6 +387,48 @@ namespace ps2x::iop::detail
+@@ -375,6 +393,48 @@ namespace ps2x::iop::detail
              return ImportDisposition::Missing;
          }
  
@@ -867,7 +886,7 @@ index 97de9f0..02aac2f 100644
          bool step(CpuState &cpu)
          {
              if (cpu.stopped)
-@@ -565,7 +619,9 @@ namespace ps2x::iop::detail
+@@ -565,7 +625,9 @@ namespace ps2x::iop::detail
                  std::ostringstream out;
                  out << "[IOP:rpc-stuck] server 0x" << std::hex << address << " rpc=0x" << a0
                      << " thread=" << std::dec << loopThreadId << " did not return within "
@@ -878,7 +897,7 @@ index 97de9f0..02aac2f 100644
                  log(LogLevel::Error, out.str());
                  return 0u;
              }
-@@ -953,6 +1009,20 @@ namespace ps2x::iop::detail
+@@ -953,6 +1015,20 @@ namespace ps2x::iop::detail
          iopCycles += m_impl->realtimeCatchUp(iopCycles);
          if (iopCycles)
              m_impl->runCycles(iopCycles);
@@ -899,6 +918,137 @@ index 97de9f0..02aac2f 100644
      }
  
      RpcResult IopEmulator::handleRpc(const RpcRequest &request)
+diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+index 1cc5c6e..e5af841 100644
+--- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
++++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+@@ -9,6 +9,7 @@
+ #include <array>
+ #include <cstring>
+ #include <limits>
++#include <sstream>
+ #include <vector>
+ 
+ namespace ps2x::iop::detail
+@@ -27,6 +28,17 @@ namespace ps2x::iop::detail
+         m_sregs.fill(0u);
+     }
+ 
++    void IopRpcBridge::logSetDmaFailure(const char *reason, uint32_t source, uint32_t destination, uint32_t size)
++    {
++        static int logged = 0;
++        if (logged++ >= 16)
++            return;
++        std::ostringstream out;
++        out << "[IOP:sceSifSetDma] failed: " << reason << " src=0x" << std::hex << source << " dst=0x" << destination
++            << " size=0x" << size;
++        m_host.log(LogLevel::Warning, out.str());
++    }
++
+     bool IopRpcBridge::dispatchSifManImport(uint16_t ordinal, IopCpuState &cpu)
+     {
+         const auto setV0 = [&](uint32_t value)
+@@ -40,7 +52,8 @@ namespace ps2x::iop::detail
+             m_sifInitialized = true;
+             setV0(0u);
+             return true;
+-        case 7: // sceSifSetDma
++        case 7:  // sceSifSetDma(transfers, count)
++        case 32: // sceSifSetDmaIntr(transfers, count, callback, argument): same, then callback on completion
+         {
+             constexpr uint32_t kDescriptorSize = 16u;
+             constexpr uint32_t kMaxDescriptors = 32u;
+@@ -48,6 +61,7 @@ namespace ps2x::iop::detail
+             const uint32_t descriptorCount = cpu.gpr[5];
+             if (descriptorAddress == 0u || descriptorCount == 0u || descriptorCount > kMaxDescriptors)
+             {
++                logSetDmaFailure("bad descriptor list", descriptorAddress, descriptorCount, 0u);
+                 setV0(0u);
+                 return true;
+             }
+@@ -63,6 +77,7 @@ namespace ps2x::iop::detail
+             const size_t descriptorBytes = static_cast<size_t>(descriptorCount) * kDescriptorSize;
+             if (!m_memory.readRam(descriptorAddress, descriptorWords.data(), descriptorBytes))
+             {
++                logSetDmaFailure("descriptors not in IOP RAM", descriptorAddress, descriptorCount, 0u);
+                 setV0(0u);
+                 return true;
+             }
+@@ -81,6 +96,7 @@ namespace ps2x::iop::detail
+                 const uint32_t size = static_cast<uint32_t>(signedSize);
+                 if (!m_memory.ownsRamRange(source, size))
+                 {
++                    logSetDmaFailure("source not owned", source, destination, size);
+                     setV0(0u);
+                     return true;
+                 }
+@@ -98,6 +114,7 @@ namespace ps2x::iop::detail
+                 const PendingTransfer &transfer = pending[i];
+                 if (!m_host.readGuest(transfer.destination, scratch.data(), transfer.size))
+                 {
++                    logSetDmaFailure("bad EE destination", transfer.source, transfer.destination, transfer.size);
+                     setV0(0u);
+                     return true;
+                 }
+@@ -108,6 +125,7 @@ namespace ps2x::iop::detail
+                 const PendingTransfer &transfer = pending[i];
+                 if (!m_memory.readRam(transfer.source, scratch.data(), transfer.size) || !m_host.writeGuest(transfer.destination, scratch.data(), transfer.size))
+                 {
++                    logSetDmaFailure("copy failed", transfer.source, transfer.destination, transfer.size);
+                     setV0(0u);
+                     return true;
+                 }
+@@ -118,6 +136,8 @@ namespace ps2x::iop::detail
+             {
+                 m_nextDmaId = 1u;
+             }
++            if (ordinal == 32u && cpu.gpr[6] != 0u)
++                m_dmaCallback = DmaCallback{cpu.gpr[6], cpu.gpr[7], cpu.gpr[28]};
+             setV0(dmaId);
+             return true;
+         }
+diff --git a/ps2xIOP/src/emulator/services/iop_rpc.h b/ps2xIOP/src/emulator/services/iop_rpc.h
+index 1ef0862..96661e5 100644
+--- a/ps2xIOP/src/emulator/services/iop_rpc.h
++++ b/ps2xIOP/src/emulator/services/iop_rpc.h
+@@ -3,6 +3,7 @@
+ #include "ps2x/iop/iop_types.h"
+ 
+ #include <array>
++#include <optional>
+ #include <cstddef>
+ #include <cstdint>
+ #include <unordered_map>
+@@ -61,6 +62,21 @@ namespace ps2x::iop::detail
+ 
+         void reset();
+         [[nodiscard]] bool dispatchSifManImport(uint16_t ordinal, IopCpuState &cpu);
++        void logSetDmaFailure(const char *reason, uint32_t source, uint32_t destination, uint32_t size);
++
++        // Completion callback of the last sceSifSetDmaIntr, for the caller to run as an interrupt.
++        struct DmaCallback
++        {
++            uint32_t function = 0u;
++            uint32_t argument = 0u;
++            uint32_t gp = 0u;
++        };
++        [[nodiscard]] std::optional<DmaCallback> takeDmaCallback() noexcept
++        {
++            std::optional<DmaCallback> result = m_dmaCallback;
++            m_dmaCallback.reset();
++            return result;
++        }
+         [[nodiscard]] bool dispatchSifCmdImport(uint16_t ordinal, IopCpuState &cpu);
+         [[nodiscard]] RpcResult handleRpc(const RpcRequest &request, IopGuestExecutor &executor);
+         void onSifTransfer(const SifTransfer &transfer);
+@@ -92,6 +108,7 @@ namespace ps2x::iop::detail
+         // sceSifSetRpcQueue: queue descriptor -> thread that serves it.
+         std::unordered_map<uint32_t, int> m_queueThreads;
+         uint32_t m_nextDmaId = 1u;
++        std::optional<DmaCallback> m_dmaCallback;
+         bool m_sifInitialized = false;
+         // SIF software registers: written by the EE's SIF_CMD_SET_SREG,
+         // read by sceSifGetSreg.
 diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
 index d893aff..5f1877b 100644
 --- a/ps2xRuntime/include/ps2_runtime.h
@@ -1662,6 +1812,45 @@ index 4678fef..25d709f 100644
  
      if (pathId == GifPathId::Path3)
      {
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 8590f14..c4f5a35 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -1,5 +1,7 @@
+ #include "runtime/ps2_pad.h"
+ #include "ps2_host_backend.h"
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ 
+ namespace
+@@ -87,7 +89,7 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+         data[4] = static_cast<uint8_t>(128 + rx * 127);
+         data[5] = static_cast<uint8_t>(128 + ry * 127);
+     }
+-    else
++    // The keyboard always works too: a connected gamepad (or a virtual one) must not lock it out.
+     {
+         if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
+             clearBit(PAD_UP);
+@@ -121,5 +123,17 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+ 
+     data[2] = static_cast<uint8_t>(btns & 0xFF);
+     data[3] = static_cast<uint8_t>(btns >> 8);
++
++    // sfexa debug: PS2X_SIO2_LOG=1 also reports the input source and every button change.
++    static const bool logInput = std::getenv("PS2X_SIO2_LOG") != nullptr;
++    static int lastButtons = -1;
++    static int lastGamepad = -1;
++    if (logInput && (static_cast<int>(btns) != lastButtons || static_cast<int>(useGamepad) != lastGamepad))
++    {
++        lastButtons = btns;
++        lastGamepad = useGamepad ? 1 : 0;
++        std::fprintf(stderr, "[pad:input] gamepad0=%d name=\"%s\" buttons=%04x\n", lastGamepad,
++                     useGamepad ? GetGamepadName(kGamepad) : "", btns);
++    }
+     return true;
+ }
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 index 4eaf802..7fbc02a 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
