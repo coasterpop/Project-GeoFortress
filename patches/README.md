@@ -81,7 +81,9 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   section. CRI ADX's SJ chunk lists (IOP side of the movie audio DTX link) were reordered by the libsd transfer
   callback under the thread holding them; every chunk got lost and the movie clock never started. Handlers now
   wait while I_CTRL is off, and the interrupt enable is part of each IOP thread's context (saved/restored when
-  the thread changes; enabled for new threads and when idle), as the COP0 status is on hardware.
+  the thread changes; enabled for new threads and when idle), as the COP0 status is on hardware. A thread
+  with interrupts disabled is not preempted at the end of its slice (only interrupts switch threads on
+  hardware); it runs until it enables them or blocks (a 50M-cycle runaway guard logs and preempts).
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
