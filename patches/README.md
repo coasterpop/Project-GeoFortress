@@ -71,6 +71,11 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   ch.3, INT_IPU. A command that runs out of input waits (BUSY) and restarts when ch.4 brings more. The game's
   own libipu/libmpeg now run (config/sfexa.toml entry points instead of the MPEG HLE stubs, whose
   sceMpegCreate wrote another title's fixed addresses into SF EXA code).
+- **Sign-tested branches compare 64 bits** (`ps2xRecomp/src/lib/control_flow_emitter.cpp`): BLEZ/BGTZ/BLTZ/BGEZ
+  (and the likely/link forms) were emitted as `GPR_S32(...)`, testing bit 31; the R5900 tests bit 63 of the
+  register (BEQ/BNE already compare 64 bits). libmpeg's `_sceMpegWaitIpuIdle64` loads IPU_CMD with `ld` and
+  branches on its sign (BUSY = bit 63): any FDEC result with bit 31 set read as busy forever. Same fix as the
+  closed, unmerged upstream PRs #114/#208.
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
