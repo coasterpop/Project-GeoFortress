@@ -79,6 +79,8 @@ Env-gated diagnostics in the same patch (off by default):
   GIF packets/bytes per path, and `[sfexa:vif1-ibit]` (first 8 VIFcodes with the interrupt bit, with context).
 - `PS2X_PAD_SCRIPT="20=left;22=cross"` — press pad buttons at given seconds after the first pad read
   (200 ms each; select l3 r3 start up right down left l2 r2 l1 r1 triangle circle cross square), `[pad:script]`.
+- `PS2X_RAM_DUMP=C:/sfexa/ee.bin@90` — writes all 32 MiB of EE RAM once, N seconds after start (diff it
+  against `tools/pine.py save 0 2000000 pcsx2.bin`).
 - `PS2X_MC_ROOT=C:/sfexa/memcards` — memory card slot 1/2 folders (`mc0`/`mc1`) outside the disc folder.
 - `PS2X_SIO2_LOG=1` — every SIO2 transfer (port, command word, TX/RX bytes, PIO/DMA state), dmacman calls,
   and `[pad:input]` lines (gamepad 0 name, every host button change).

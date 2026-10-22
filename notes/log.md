@@ -337,3 +337,18 @@
   player/ADXF state with PCSX2 over PINE at the title movie).
 - The game runs at ~4 fps now (was ~12): EE time in sceDmaSend (frame GIF chain, software GS),
   a per-frame memset 0x1A3FC8 from 0x1DBEE0, the VIF1 kick 0x12F1C8 and 0x18F358.
+
+## Run 14 (2026-10-22): PCSX2 diff → 80 switch cases split off as functions
+
+- PCSX2 (PINE) at the same point (scene 4, title sub-state 3, movie request 0 → AFS file 0) has the
+  player PLAYING with its header parsed (512x416, 48 kHz stereo); ours stays PREP with no input. Full EE
+  RAM snapshots (PINE save vs new PS2X_RAM_DUMP) diffed: in ours the player's open request (handle+0x3F0,
+  set by mwPlyStartAfs at 0x169680) is never consumed; the LSC stream object 0x3B8A70 never gets its file.
+- The request is consumed by the PREP step 0x16E920, reached through the switch in the per-player server
+  0x16ED30 (jump table 0x44C8F0). Ghidra has 0x16ED30-0x16EDA4 as one function with caseD_0/1/2 labels,
+  but config/ghidra/pointer_functions.csv (find_code_pointers.py: code addresses stored in data) had
+  taken the jump-table entries for function pointers and cut 0x16ED30 into PTR_FUN pieces, so code after
+  the case (0x16ED80: stream status 0x16EDA8, server step 0x169D98) was lost.
+- 80 of the 478 pointer functions were such caseD_ labels, across the whole game. find_code_pointers.py
+  now skips caseD_/switchD_ labels; pointer_functions.csv regenerated (398 entries, 80 removed, none
+  added); the fixed map has FUN_0016ED30 whole again; clamped functions 76 → 38; no missing jal targets.

@@ -2967,7 +2967,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..4a406c1 100644
+index 4eaf802..f1b54a2 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -14,9 +14,14 @@
@@ -3025,7 +3025,7 @@ index 4eaf802..4a406c1 100644
  
      setIoPaths(paths);
  }
-@@ -2621,6 +2645,166 @@ void PS2Runtime::run()
+@@ -2621,6 +2645,190 @@ void PS2Runtime::run()
  
              }
          });
@@ -3128,6 +3128,30 @@ index 4eaf802..4a406c1 100644
 +                }
 +            }
 +        }
++        // sfexa debug: PS2X_RAM_DUMP="C:/sfexa/ee.bin@90" writes the 32 MiB of EE RAM once, that many
++        // seconds after the first host frame (to diff against a PCSX2 snapshot from tools/pine.py).
++        {
++            static const char *dumpSpec = std::getenv("PS2X_RAM_DUMP");
++            static bool dumped = false;
++            static const auto dumpOrigin = std::chrono::steady_clock::now();
++            if (dumpSpec && !dumped)
++            {
++                std::string spec(dumpSpec);
++                const size_t at = spec.rfind('@');
++                const double seconds = at == std::string::npos ? 60.0 : std::atof(spec.c_str() + at + 1);
++                if (std::chrono::duration<double>(std::chrono::steady_clock::now() - dumpOrigin).count() >= seconds)
++                {
++                    dumped = true;
++                    const std::string path = at == std::string::npos ? spec : spec.substr(0, at);
++                    if (FILE *out = std::fopen(path.c_str(), "wb"))
++                    {
++                        std::fwrite(m_memory.getRDRAM(), 1, PS2_RAM_SIZE, out);
++                        std::fclose(out);
++                        std::cout << "[run:ramdump] " << path << std::endl;
++                    }
++                }
++            }
++        }
 +        // sfexa debug: PS2X_WATCH="4d9d20=6e6d0008" arms a host write breakpoint on that EE word once
 +        // it holds the given value (immediately without "="), re-armed every 120 host frames.
 +        {
@@ -3192,7 +3216,7 @@ index 4eaf802..4a406c1 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2641,6 +2825,27 @@ void PS2Runtime::run()
+@@ -2641,6 +2849,27 @@ void PS2Runtime::run()
              dstWidth,
              dstHeight};
          DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);

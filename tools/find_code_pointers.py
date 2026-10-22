@@ -56,6 +56,9 @@ def word(addr):
 JR_RA = 0x03E00008
 rows = list(csv.DictReader(open(a.ghidra_csv, newline="")))
 func_starts = {int(r["Start"], 16) for r in rows if not r["Name"].startswith(("entry_", "LAB_", "caseD_", "switchD_", "default"))}
+# Switch jump tables are data full of code addresses, but their targets are case labels inside
+# the switch's function: splitting them off as functions breaks the code after the case.
+case_labels = {int(r["Start"], 16) for r in rows if r["Name"].startswith(("caseD_", "switchD_"))}
 
 
 def looks_like_function(addr):
@@ -68,7 +71,7 @@ def looks_like_function(addr):
 
 
 def candidate(value, need_shape=True):
-    if not (seg_start <= value < a.code_end) or value % 4 or value in func_starts:
+    if not (seg_start <= value < a.code_end) or value % 4 or value in func_starts or value in case_labels:
         return False
     if word(value - 4) != 0 and word(value - 8) != JR_RA:
         return False
