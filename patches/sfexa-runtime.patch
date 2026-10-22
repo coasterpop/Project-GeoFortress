@@ -4996,7 +4996,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..9b4c5e4 100644
+index 4eaf802..11c0b4d 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -14,9 +14,14 @@
@@ -5246,7 +5246,7 @@ index 4eaf802..9b4c5e4 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2641,6 +2850,27 @@ void PS2Runtime::run()
+@@ -2641,6 +2850,78 @@ void PS2Runtime::run()
              dstWidth,
              dstHeight};
          DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
@@ -5269,6 +5269,57 @@ index 4eaf802..9b4c5e4 100644
 +                UnloadImage(shot);
 +                std::cout << "[run:frame] " << path << " present=" << presentWidth << "x" << presentHeight
 +                          << " nonBlack=" << lit << std::endl;
++            }
++        }
++        // sfexa: FPS counter, drawn after the frame dump so dumps stay clean. F3 toggles it,
++        // PS2X_SHOW_FPS=0 starts it hidden; "[run:fps]" goes to the log every 5 s either way.
++        //   game  - GS display buffer flips per second (DISPFB1/2 changes): frames the game finished
++        //   vsync - emulated vertical blanks per second (59.94 when the guest keeps real time)
++        //   host  - window refreshes per second
++        {
++            static bool showFps = []
++            {
++                const char *value = std::getenv("PS2X_SHOW_FPS");
++                return !(value && value[0] == '0');
++            }();
++            static uint64_t lastDispfb = 0;
++            static uint64_t flips = 0;
++            static uint64_t lastVsync = 0;
++            static auto windowStart = std::chrono::steady_clock::now();
++            static auto lastLog = windowStart;
++            static float gameFps = 0.0f;
++            static float vsyncRate = 0.0f;
++            if (IsKeyPressed(KEY_F3))
++                showFps = !showFps;
++            const GSRegisters &gs = m_memory.gs();
++            const uint64_t dispfb = gs.dispfb1 ^ (gs.dispfb2 << 1);
++            if (dispfb != lastDispfb)
++            {
++                ++flips;
++                lastDispfb = dispfb;
++            }
++            const auto now = std::chrono::steady_clock::now();
++            const double elapsed = std::chrono::duration<double>(now - windowStart).count();
++            if (elapsed >= 0.5)
++            {
++                const uint64_t vsync = m_eeScheduler->currentVSyncTick();
++                gameFps = static_cast<float>(static_cast<double>(flips) / elapsed);
++                vsyncRate = static_cast<float>(static_cast<double>(vsync - lastVsync) / elapsed);
++                flips = 0;
++                lastVsync = vsync;
++                windowStart = now;
++            }
++            if (now - lastLog >= std::chrono::seconds(5))
++            {
++                lastLog = now;
++                std::cout << "[run:fps] game=" << gameFps << " vsync=" << vsyncRate << " host=" << GetFPS() << std::endl;
++            }
++            if (showFps)
++            {
++                char text[96];
++                std::snprintf(text, sizeof(text), "game %.1f  vsync %.1f  host %d", gameFps, vsyncRate, GetFPS());
++                DrawRectangle(4, 4, MeasureText(text, 20) + 12, 28, Fade(BLACK, 0.6f));
++                DrawText(text, 10, 8, 20, LIME);
 +            }
 +        }
          if (m_debugUiInitialized && m_debugUiDrawCallback)

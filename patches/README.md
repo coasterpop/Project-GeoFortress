@@ -86,6 +86,9 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
   flags every 5 s; the same dump is always printed on `[IOP:rpc-stuck]`.
+- FPS counter (on by default; F3 toggles; `PS2X_SHOW_FPS=0` starts hidden): `game` = GS display buffer flips
+  per second (DISPFB1/2 changes), `vsync` = emulated vertical blanks per second, `host` = window refreshes;
+  `[run:fps]` in the log every 5 s.
 - `PS2X_RUN_TICK=1` — `[run:tick]` EE position every 120 host frames in any build, plus `[run:ee]`
   thread list and SLUS_215.67-specific CRI state words (`[run:dvci]`, `[run:adxsj]`, `[run:sifh]`).
 - `[sfexa:sceCdRead]`, `[sfexa:sceCdCallback]`, `[sfexa:cdCallback] skipped` lines on stderr.
