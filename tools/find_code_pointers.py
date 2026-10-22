@@ -10,8 +10,9 @@ A 32-bit word in the data part of the ELF is treated as a code pointer when:
   * it points into the code range, is 4-aligned and is not already a function start;
   * the preceding word is a nop or the word before that is `jr $ra` (function boundary);
   * the target looks like a function: `addiu $sp, $sp, -N` prologue, a tail-call thunk `j target`,
-    or a leaf with
-    `jr $ra` within the first 16 instructions.
+    or a leaf with `jr $ra` within the first 16 instructions; or it sits right after the previous
+    function's `jr $ra` + delay slot + zero padding (any first instruction, e.g. the FPU leaf
+    0x28E1F0 whose `jr $ra` is its 28th instruction).
 
 With --code-refs, addresses built in code by `lui rX, hi` + `addiu/ori rY, rX, lo` (within 8
 instructions) are candidates too: callbacks registered with a setter call, e.g. the CRI ADX SIF
@@ -77,11 +78,21 @@ def looks_like_function(addr):
     return any(word(addr + 4 * k) == JR_RA for k in range(16))
 
 
+def after_function_end(addr):
+    """True when addr follows `jr $ra`, its delay slot and only zero padding."""
+    for k in range(2, 9):
+        if word(addr - 4 * k) == JR_RA:
+            return all(word(addr - 4 * j) == 0 for j in range(1, k - 1))
+    return False
+
+
 def candidate(value, need_shape=True):
     if not (seg_start <= value < a.code_end) or value % 4 or value in func_starts or value in case_labels:
         return False
     if word(value - 4) != 0 and word(value - 8) != JR_RA:
         return False
+    if after_function_end(value):
+        return word(value) not in (None, 0)
     # An address the code builds explicitly at a function boundary is evidence enough; such
     # callbacks often start with a NULL check that parks in a long loop (no early jr $ra).
     return looks_like_function(value) if need_shape else word(value) not in (None, 0)
