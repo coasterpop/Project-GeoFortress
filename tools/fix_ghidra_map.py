@@ -103,10 +103,13 @@ for i, f in enumerate(funcs):
     span = f["_e"] - f["_s"]
     if f.get("_manual"):
         end = f["_e"]
-    elif span - f["_n"] <= DISCONTIG_SLACK:
+    elif span - f["_n"] <= DISCONTIG_SLACK or nxt >= f["_e"]:
         # Ordinary function: Ghidra's End is more accurate than Size (Size often excludes
         # the delay slot after jr $ra - clamping by Size dropped `addiu sp, N` from the
         # epilogue and corrupted the stack, see FUN_001a1b90).
+        # A body with no other function inside its range is contiguous whatever Size says:
+        # Ghidra leaves switch case blocks out of Size (FUN_001141c8, libmpeg picture decode,
+        # jumped through its table into a clamped-off case).
         end = min(f["_e"], nxt)
     else:
         # Discontiguous body: the main chunk is ~Size bytes (+ delay slot).

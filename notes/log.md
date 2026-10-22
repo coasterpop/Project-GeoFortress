@@ -379,3 +379,20 @@
   The HLE also decodes with FFmpeg, and the runtime has no IPU (0x10002000, DMA ch3/ch4) emulation.
 - Options: (a) run the game's own libmpeg/libipu (remove the sceMpeg*/sceIpu* stubs) and emulate the IPU
   in the runtime; (b) rework the HLE for SLUS_215.67 (no fixed addresses, Sofdec's bitstream callbacks).
+
+## Run 17 (2026-10-22): IPU in the game; two recompiler/map bugs on the way
+
+- With the IPU and the game's own libmpeg the movie decoder starts (SETIQ/SETVQ/SETTH, then FDEC on the
+  sequence header) and stopped with IPU_CMD reading busy forever, while `[run:ipu]` showed the IPU idle:
+  the recompiler emitted BLEZ/BGTZ/BLTZ/BGEZ as 32-bit sign tests. `_sceMpegWaitIpuIdle64` loads IPU_CMD
+  with `ld` and branches on bit 63 (BUSY); FDEC data with bit 31 set looked busy. Fixed in
+  control_flow_emitter.cpp (GPR_S64, like BEQ/BNE). PCSX2 (breakpoint at 0x1114B8) never waits there.
+- Then 1184 BDEC / 2376 VDEC / 431 FDEC ran (pictures decoding) until the ADXM type-6 thread died:
+  `[guest-branch:missing-target] JR 0x1142A8 -> 0x114318`, a switch (table 0x442CE0, 5 cases) in the
+  libmpeg picture decoder FUN_001141c8. fix_ghidra_map.py had clamped it to 0x1142F8 because Ghidra's Size
+  leaves the case blocks out. Rule changed: a body is only discontiguous when another function starts
+  inside it. 16 functions get their full single-exit body back (0x1141C8, 0x129EE8, 0x159320, 0x1AEA00,
+  0x1C1D60, 0x1CAD80, 0x205470, 0x223F80, 0x2273C0, 0x22DA80, 0x234CB0, 0x24C340, 0x24C480, 0x273110,
+  0x2A8D10, 0x2A8DA0); all added ranges decode as code. Clamped functions 38 -> 22.
+- IPU unit check outside the game (scratch harness): I-pictures of the title movie (MPEG-1 512x416,
+  AFS file 0 of sfbgm.afs) decoded through FDEC/VDEC/BDEC match FFmpeg within 1 level (IDCT rounding).

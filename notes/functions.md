@@ -144,3 +144,7 @@
 | 0x0016ED30 | — | Sofdec player state switch on ply+4 (table 0x44C8F0): 1 → PREP 0x16E920 | CRI |
 | 0x0016EBB8 | — | Sofdec open: LSC status 0x16FA58, open 0x16F978/0x16F9F0 | CRI |
 | 0x0017E0F0 | — | CRI SFD: create the libmpeg decoder (sceMpegCreate + 4 x sceMpegAddCallback 0x17E318..) | CRI |
+| 0x00111428 | _sceMpegWaitIpuIdle64 | libmpeg: waits for IPU_CMD.BUSY (bit 63) to clear, asks for data | Sony |
+| 0x001115A8 | _sceMpegNextBit | libmpeg bit reader over FDEC (cache 0x848/0x84C) | Sony |
+| 0x001141C8 | — | libmpeg picture decode; switch on picture state, table 0x442CE0 | Sony |
+| 0x0017DB60 | — | CRI SFD: stop IPU DMA (saves D4 regs, waits IPU_CTRL.OFC == 0) | CRI |
