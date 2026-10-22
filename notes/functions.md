@@ -148,3 +148,6 @@
 | 0x001115A8 | _sceMpegNextBit | libmpeg bit reader over FDEC (cache 0x848/0x84C) | Sony |
 | 0x001141C8 | — | libmpeg picture decode; switch on picture state, table 0x442CE0 | Sony |
 | 0x0017DB60 | — | CRI SFD: stop IPU DMA (saves D4 regs, waits IPU_CTRL.OFC == 0) | CRI |
+| 0x001668C8 | mwPlyGetFrame | Sofdec: frame for the game (via SFD 0x1813C0) | CRI |
+| 0x001813C0 | — | SFD: take the next due frame (0x185580 module 6 func 0xB), count at sfd+0x968 | CRI |
+| 0x0017E0F0 | — | SFD: IPU/libmpeg setup per stream; IPU DMA stop 0x17DB60 / restore 0x17DC60 | CRI |

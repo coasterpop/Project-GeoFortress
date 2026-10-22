@@ -396,3 +396,17 @@
   0x2A8D10, 0x2A8DA0); all added ranges decode as code. Clamped functions 38 -> 22.
 - IPU unit check outside the game (scratch harness): I-pictures of the title movie (MPEG-1 512x416,
   AFS file 0 of sfbgm.afs) decoded through FDEC/VDEC/BDEC match FFmpeg within 1 level (IDCT rounding).
+
+## Run 18 (2026-10-22): movie video decodes; the movie clock waits for its audio
+
+- With the map fix the libmpeg decoder runs on the IPU without errors: ~2900 BDEC / 9100 VDEC / 2400 FDEC
+  and 3 full-frame CSC (0x70000340 = 832 macroblocks, RGB32) in the first seconds, ECD never set.
+  Player status 2 (PLAYING), no Sofdec error.
+- Then decoding stops with 3 frames in the pool: the game's movie update 0x1B1DB0 calls mwPlyGetFrame
+  0x1668C8 -> SFD 0x1813C0 -> 0x185580(sfd, 6, 0xB) and gets no frame (sfd+0x968 frames handed out:
+  0 here, hundreds in PCSX2; found with a PCSX2 write watchpoint on 0x18E6768).
+- SFD clock (sfd = 0x18E5E00): +0x1004 video time / +0x1008 unit, +0x1014 audio samples played (48 kHz,
+  +0x1018 = 0xBB80). PCSX2: +0x1014 grows ~48000/s and +0x1004 follows. Here +0x1014 stops at 0x6D8D
+  (0.58 s, the size of the audio buffer) and +0x1004 stays -5 (not started): the movie's ADX audio is
+  never played out by the IOP side (CRI ADX driver -> SPU2), so frames never become due.
+- Next: the IOP audio path for streamed ADX (CRI ADX Driver 9.75 on the IOP, libsd/SPU2 progress).
