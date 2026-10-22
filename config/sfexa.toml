@@ -977,49 +977,10 @@ entries = [
 
 # Patches to apply during recompilation
 [patches]
-# Individual instruction patches
-instructions = [
-  { address = "0x1167cc", value = "0x0" },  # Potential self-modifying code
-  { address = "0x116cb8", value = "0x0" },  # Potential self-modifying code
-  { address = "0x117714", value = "0x0" },  # Potential self-modifying code
-  { address = "0x1177c0", value = "0x0" },  # Potential self-modifying code
-  { address = "0x117ab8", value = "0x0" },  # Potential self-modifying code
-  { address = "0x118838", value = "0x0" },  # Potential self-modifying code
-  { address = "0x11a684", value = "0x0" },  # Potential self-modifying code
-  { address = "0x11a784", value = "0x0" },  # Potential self-modifying code
-  { address = "0x123eec", value = "0x0" },  # Potential self-modifying code
-  { address = "0x135af0", value = "0x0" },  # Potential self-modifying code
-  { address = "0x135eb4", value = "0x0" },  # Potential self-modifying code
-  { address = "0x136ac0", value = "0x0" },  # Potential self-modifying code
-  { address = "0x139334", value = "0x0" },  # Potential self-modifying code
-  { address = "0x1394e8", value = "0x0" },  # Potential self-modifying code
-  { address = "0x139570", value = "0x0" },  # Potential self-modifying code
-  { address = "0x13a370", value = "0x0" },  # Potential self-modifying code
-  { address = "0x13ae58", value = "0x0" },  # Potential self-modifying code
-  { address = "0x13ae70", value = "0x0" },  # Potential self-modifying code
-  { address = "0x13af44", value = "0x0" },  # Potential self-modifying code
-  { address = "0x13b7b8", value = "0x0" },  # Potential self-modifying code
-  { address = "0x13b83c", value = "0x0" },  # Potential self-modifying code
-  { address = "0x13bb7c", value = "0x0" },  # Potential self-modifying code
-  { address = "0x13bbf0", value = "0x0" },  # Potential self-modifying code
-  { address = "0x144958", value = "0x0" },  # Potential self-modifying code
-  { address = "0x147ea8", value = "0x0" },  # Potential self-modifying code
-  { address = "0x149638", value = "0x0" },  # Potential self-modifying code
-  { address = "0x14fb60", value = "0x0" },  # Potential self-modifying code
-  { address = "0x1507b8", value = "0x0" },  # Potential self-modifying code
-  { address = "0x150dd4", value = "0x0" },  # Potential self-modifying code
-  { address = "0x150de4", value = "0x0" },  # Potential self-modifying code
-  { address = "0x154e8c", value = "0x0" },  # Potential self-modifying code
-  { address = "0x154ef4", value = "0x0" },  # Potential self-modifying code
-  { address = "0x16825c", value = "0x0" },  # Potential self-modifying code
-  { address = "0x16849c", value = "0x0" },  # Potential self-modifying code
-  { address = "0x16f318", value = "0x0" },  # Potential self-modifying code
-  { address = "0x185f00", value = "0x0" },  # Potential self-modifying code
-  { address = "0x18ab70", value = "0x0" },  # Potential self-modifying code
-  { address = "0x18cab0", value = "0x0" },  # Potential self-modifying code
-  { address = "0x1e11ec", value = "0x0" },  # Potential self-modifying code
-  { address = "0x2014a0", value = "0x0" },  # Potential self-modifying code
-]
+# sfexa: the 40 "Potential self-modifying code" nops ps2_analyzer emitted here were ordinary
+# sw stores to globals (code and data share the single LOAD segment). Nopping them broke
+# libcdvd, CRI ADXM thread ids and the ADX SIF transfer buffer (notes/log.md, 2026-10-22).
+instructions = []
 
 # Performance critical functions (may need manual optimization)
 [performance]
