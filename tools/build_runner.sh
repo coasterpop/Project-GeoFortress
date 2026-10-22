@@ -7,7 +7,12 @@ RECOMP="${1:-$PROJ/../PS2Recomp}"
 CFG="${2:-Release}"
 RT="$RECOMP/ps2xRuntime"
 cd "$PROJ"
-git -C "$PROJ" pull --ff-only -q || echo "[warn] git pull failed"
+# Pull first, then re-exec: bash reads scripts incrementally, so a pull that rewrites this
+# file would otherwise make the running shell execute a shifted copy of it.
+if [ -z "${SFEXA_PULLED:-}" ]; then
+  git -C "$PROJ" pull --ff-only -q || echo "[warn] git pull failed"
+  SFEXA_PULLED=1 exec "$PROJ/tools/build_runner.sh" "$@"
+fi
 python3 -I tools/fix_ghidra_map.py config/ghidra/sfexa_functions.csv config/ghidra/sfexa_functions.fixed.csv --manual config/ghidra/manual_functions.csv --manual config/ghidra/pointer_functions.csv --elf game/SLUS_215.67
 "$RECOMP/out/build/ps2xRecomp/ps2_recomp" config/sfexa.toml > notes/recomp.log 2>&1
 echo "recomp: $(grep -c '\[error\]' notes/recomp.log || true) errors"
