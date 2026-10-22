@@ -281,3 +281,15 @@
 - Hand test 2: keyboard works, the Bluetooth DualShock 4 does not: raylib (GLFW) lists "Wireless Controller"
   but its state never changes ([pad:raw] all axes 0.0 while buttons are pressed). Added an SDL3 gamepad
   backend (see patches/README.md): SDL opens it as "PS4 Controller" and the pad input switches to SDL.
+
+## Run 12 (2026-10-22): DS4 works through SDL3; memory card save; movie; speed
+
+- User: DS4 works. Options data on the memory card is not created; after it a few logos, then a black
+  screen where the intro movie should play; the frame rate is very low.
+- Memory card (scripted: PS2X_PAD_SCRIPT, fresh card in PS2X_MC_ROOT): "Yes" → sceMcMkdir
+  'BASLUS-21567-OPT' ok → sceMcOpen '/BASLUS-21567-OPT/BASLUS-21567-OPT' mode 0x200 → -4. The HLE opened
+  files with no access bits as "rb". Fixed (create-only = read/write). Then the game hung on "Creating game
+  options data": it writes with sceMcWriteFast (0x11A6B8, called from 0x2E58F0; reads with sceMcReadFast
+  0x11A5A8 from 0x2E5860), which had no handler, so real libmc talked to the IOP's mcserv while sceMcSync
+  (HLE) reported nothing pending. Added handlers + config binding (needs a full rebuild).
+- Movie: CRI SFD/PS2EE Ver.1.979 (Sofdec, mwPly*) on top of libmpeg (sceMpeg*, runtime stubs). Not looked at yet.

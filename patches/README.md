@@ -46,6 +46,10 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   the DualShock 2 model turns the 0x42 poll's motor bytes (through the 0x4D mapping) into small on/off +
   large 0..255 → `IopHost::setPadRumble` → SDL_RumbleGamepad. raylib's gamepad stays as fallback, the
   keyboard always works. Option `PS2X_ENABLE_SDL_GAMEPAD` (ON).
+- **Memory card** (`Kernel/Stubs/MemoryCard.*`, `ps2_call_list.h`): sceMcOpen with only SCE_CREAT (mode
+  0x200) creates the file (was opened read-only → -4); sceMcReadFast/sceMcWriteFast handlers (same as
+  Read/Write; bound in config/sfexa.toml) — the game saves with them, and its real libmc code went to the
+  IOP mcserv, which never saw the HLE-opened file, so sceMcSync waited forever.
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
@@ -65,6 +69,9 @@ Env-gated diagnostics in the same patch (off by default):
   writes print the new value, host RIP and EE pc/ra on stderr.
 - With `PS2X_GS_STATS=1` also: DMA starts per channel/CHCR (`dma.<chan>.chcr=`), VIF1 opcodes (`vif1.op=`),
   GIF packets/bytes per path, and `[sfexa:vif1-ibit]` (first 8 VIFcodes with the interrupt bit, with context).
+- `PS2X_PAD_SCRIPT="20=left;22=cross"` — press pad buttons at given seconds after the first pad read
+  (200 ms each; select l3 r3 start up right down left l2 r2 l1 r1 triangle circle cross square), `[pad:script]`.
+- `PS2X_MC_ROOT=C:/sfexa/memcards` — memory card slot 1/2 folders (`mc0`/`mc1`) outside the disc folder.
 - `PS2X_SIO2_LOG=1` — every SIO2 transfer (port, command word, TX/RX bytes, PIO/DMA state), dmacman calls,
   and `[pad:input]` lines (gamepad 0 name, every host button change).
 

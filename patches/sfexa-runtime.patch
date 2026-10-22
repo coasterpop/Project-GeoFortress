@@ -1158,6 +1158,19 @@ index bbfce20..5589d80 100644
  target_link_libraries(ps2EntryRunner
      PRIVATE
      ps2_runtime
+diff --git a/ps2xRuntime/include/ps2_call_list.h b/ps2xRuntime/include/ps2_call_list.h
+index 803ac58..87f1886 100644
+--- a/ps2xRuntime/include/ps2_call_list.h
++++ b/ps2xRuntime/include/ps2_call_list.h
+@@ -438,7 +438,7 @@
+     X(sceMcSetFileInfo)                       \
+     X(sceMcSync)                              \
+     X(sceMcUnformat)                          \
+-    X(sceMcWrite)                             \
++    X(sceMcWrite)                                 X(sceMcReadFast)                              X(sceMcWriteFast)                         \
+     X(sceMpegAddBs)                           \
+     X(sceMpegAddCallback)                     \
+     X(sceMpegAddStrCallback)                  \
 diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
 index d893aff..5f1877b 100644
 --- a/ps2xRuntime/include/ps2_runtime.h
@@ -1567,6 +1580,76 @@ index b5b6ffd..9a7a9f3 100644
              }
          }
  
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
+index 564d873..237a5d8 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
+@@ -433,10 +433,13 @@ namespace ps2_stubs
+         FILE *openMcHostFile(const std::filesystem::path &hostPath, uint32_t flags)
+         {
+             const uint32_t access = flags & PS2_FIO_O_RDWR;
+-            const bool read = (access == PS2_FIO_O_RDONLY) || (access == PS2_FIO_O_RDWR);
+-            const bool write = (access == PS2_FIO_O_WRONLY) || (access == PS2_FIO_O_RDWR);
+-            const bool append = (flags & PS2_FIO_O_APPEND) != 0u;
+             const bool create = (flags & PS2_FIO_O_CREAT) != 0u;
++            // mcman creates the file for an open with SCE_CREAT and no access bits (SLUS_215.67
++            // creates its options file with mode 0x200); treat it as read/write.
++            const bool createOnly = create && access == 0u;
++            const bool read = createOnly || (access == PS2_FIO_O_RDONLY) || (access == PS2_FIO_O_RDWR);
++            const bool write = createOnly || (access == PS2_FIO_O_WRONLY) || (access == PS2_FIO_O_RDWR);
++            const bool append = (flags & PS2_FIO_O_APPEND) != 0u;
+             const bool truncate = (flags & PS2_FIO_O_TRUNC) != 0u;
+ 
+             std::error_code ec;
+@@ -977,6 +980,7 @@ namespace ps2_stubs
+ 
+             setMcCommandResultLocked(kMcCmdMkdir, result);
+         }
++        std::cerr << "[MC] Mkdir port=" << port << " '" << path << "' -> result=" << result << std::endl;
+         setReturnS32(ctx, 0);
+     }
+ 
+@@ -1040,6 +1044,8 @@ namespace ps2_stubs
+             }
+             setMcCommandResultLocked(kMcCmdOpen, result);
+         }
++        std::cerr << "[MC] Open port=" << port << " '" << path << "' flags=0x" << std::hex << flags << std::dec
++                  << " -> result=" << result << std::endl;
+         setReturnS32(ctx, 0);
+     }
+ 
+@@ -1234,6 +1240,18 @@ namespace ps2_stubs
+         setReturnS32(ctx, 1);
+     }
+ 
++    // libmc's sceMcReadFast/sceMcWriteFast take the same (fd, buffer, size) as sceMcRead/sceMcWrite
++    // and complete through sceMcSync the same way; only the IOP transfer path differs.
++    void sceMcReadFast(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        sceMcRead(rdram, ctx, runtime);
++    }
++
++    void sceMcWriteFast(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        sceMcWrite(rdram, ctx, runtime);
++    }
++
+     void sceMcUnformat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         const int32_t port = static_cast<int32_t>(getRegU32(ctx, 4));
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
+index 2a71bb2..f224f5e 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
+@@ -58,6 +58,8 @@ namespace ps2_stubs
+     void sceMcSync(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void sceMcUnformat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void sceMcWrite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceMcReadFast(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceMcWriteFast(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void mcCallMessageTypeSe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void mcCheckReadStartConfigFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void mcCheckReadStartSaveFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
 index fb5b32a..dd7d713 100644
 --- a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
@@ -1974,30 +2057,98 @@ index 4678fef..25d709f 100644
      if (pathId == GifPathId::Path3)
      {
 diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
-index 8590f14..3ad4e79 100644
+index 8590f14..0c8ac06 100644
 --- a/ps2xRuntime/src/lib/ps2_pad.cpp
 +++ b/ps2xRuntime/src/lib/ps2_pad.cpp
-@@ -1,6 +1,10 @@
+@@ -1,6 +1,13 @@
  #include "runtime/ps2_pad.h"
 +#include "runtime/ps2_pad_sdl.h"
  #include "ps2_host_backend.h"
 +#include <cstdio>
 +#include <cstdlib>
  #include <cstring>
++#include <chrono>
 +#include <string>
++#include <utility>
++#include <vector>
  
  namespace
  {
-@@ -25,7 +29,7 @@ namespace
+@@ -25,7 +32,72 @@ namespace
      constexpr uint16_t PAD_L2 = 0x0100u;
  }
  
 -bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t size)
++namespace
++{
++    // sfexa debug: PS2X_PAD_SCRIPT="25=left;27=cross" presses a button for 200 ms at the given
++    // seconds after the first pad read, to drive menus in unattended test runs.
++    struct ScriptedPress
++    {
++        double at = 0.0;
++        uint16_t mask = 0u;
++    };
++
++    void applyPadScript(uint16_t &btns)
++    {
++        static const std::vector<ScriptedPress> presses = []
++        {
++            std::vector<ScriptedPress> result;
++            const char *spec = std::getenv("PS2X_PAD_SCRIPT");
++            if (!spec)
++                return result;
++            static const std::pair<const char *, uint16_t> names[] = {
++                {"select", PAD_SELECT}, {"l3", PAD_L3}, {"r3", PAD_R3}, {"start", PAD_START}, {"up", PAD_UP},
++                {"right", PAD_RIGHT}, {"down", PAD_DOWN}, {"left", PAD_LEFT}, {"l2", PAD_L2}, {"r2", PAD_R2},
++                {"l1", PAD_L1}, {"r1", PAD_R1}, {"triangle", PAD_TRIANGLE}, {"circle", PAD_CIRCLE},
++                {"cross", PAD_CROSS}, {"square", PAD_SQUARE}};
++            std::string text(spec);
++            size_t start = 0;
++            while (start < text.size())
++            {
++                size_t end = text.find(';', start);
++                if (end == std::string::npos)
++                    end = text.size();
++                const std::string item = text.substr(start, end - start);
++                start = end + 1;
++                const size_t equals = item.find('=');
++                if (equals == std::string::npos)
++                    continue;
++                const std::string button = item.substr(equals + 1);
++                for (const auto &[name, mask] : names)
++                {
++                    if (button == name)
++                        result.push_back({std::atof(item.substr(0, equals).c_str()), mask});
++                }
++            }
++            return result;
++        }();
++        if (presses.empty())
++            return;
++        static const auto origin = std::chrono::steady_clock::now();
++        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - origin).count();
++        static std::vector<bool> announced(presses.size(), false);
++        for (size_t i = 0; i < presses.size(); ++i)
++        {
++            const ScriptedPress &press = presses[i];
++            if (now >= press.at && now < press.at + 0.2)
++            {
++                btns &= static_cast<uint16_t>(~press.mask);
++                if (!announced[i])
++                {
++                    announced[i] = true;
++                    std::fprintf(stderr, "[pad:script] t=%.1f press mask=%04x""\n", now, press.mask);
++                }
++            }
++        }
++    }
++}
++
 +bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
  {
      if (!data || size < 32)
          return false;
-@@ -39,11 +43,23 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+@@ -39,11 +111,23 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
  
      uint16_t btns = 0xFFFFu;
      constexpr int kGamepad = 0;
@@ -2023,7 +2174,7 @@ index 8590f14..3ad4e79 100644
      {
          if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_UP))
              clearBit(PAD_UP);
-@@ -87,7 +103,7 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+@@ -87,7 +171,7 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
          data[4] = static_cast<uint8_t>(128 + rx * 127);
          data[5] = static_cast<uint8_t>(128 + ry * 127);
      }
@@ -2032,8 +2183,12 @@ index 8590f14..3ad4e79 100644
      {
          if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
              clearBit(PAD_UP);
-@@ -121,5 +137,58 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+@@ -119,7 +203,62 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+             clearBit(PAD_SELECT);
+     }
  
++    applyPadScript(btns);
++
      data[2] = static_cast<uint8_t>(btns & 0xFF);
      data[3] = static_cast<uint8_t>(btns >> 8);
 +
@@ -2381,7 +2536,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..7fbc02a 100644
+index 4eaf802..4a406c1 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -14,9 +14,14 @@
@@ -2429,7 +2584,17 @@ index 4eaf802..7fbc02a 100644
      PS2_IF_AGRESSIVE_LOGS({
          static uint32_t s_uploadDebugCount = 0u;
          if (s_uploadDebugCount < 128u ||
-@@ -2621,6 +2642,166 @@ void PS2Runtime::run()
+@@ -1104,6 +1125,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+         paths.cdRoot = paths.elfDirectory;
+         paths.mcRoot = paths.elfDirectory / "mc0";
+     }
++    // sfexa: PS2X_MC_ROOT keeps memory card slot 1 elsewhere (slot 2 is its sibling "mc1").
++    if (const char *mcRoot = std::getenv("PS2X_MC_ROOT"); mcRoot && *mcRoot)
++        paths.mcRoot = std::filesystem::path(mcRoot) / "mc0";
+ 
+     setIoPaths(paths);
+ }
+@@ -2621,6 +2645,166 @@ void PS2Runtime::run()
  
              }
          });
@@ -2596,7 +2761,7 @@ index 4eaf802..7fbc02a 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2641,6 +2822,27 @@ void PS2Runtime::run()
+@@ -2641,6 +2825,27 @@ void PS2Runtime::run()
              dstWidth,
              dstHeight};
          DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);

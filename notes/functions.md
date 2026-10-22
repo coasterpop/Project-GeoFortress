@@ -109,3 +109,7 @@
 | 8 | 0x4D900 | sdrdrv 4.0.1 | |
 | 9 | 0x4F600 | CRI ADX driver 9.75 | RPC server 0x4fd20 on thread 13; streaming thread entry 0x54e90 waits on its sema, signalled by the libsd transfer handler 0x55340 |
 | 10 | 0x65B00 | SNDF driver | |
+| 0x0011A5A8 | sceMcReadFast | libmc; runtime handler (run 12) | runtime stub |
+| 0x0011A6B8 | sceMcWriteFast | libmc; runtime handler (run 12) | runtime stub |
+| 0x002E5860 | — | calls sceMcReadFast (save/options load) | game code |
+| 0x002E58F0 | — | calls sceMcWriteFast (save/options write) | game code |

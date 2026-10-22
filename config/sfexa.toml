@@ -179,6 +179,9 @@ stubs = [
   "sceMcRename@0x00119D78",
   "sceMcUnformat@0x00119ED0",
   "sceMcGetEntSpace@0x00119FA0",
+  # sfexa: the game writes/reads its saves with the Fast variants (calls at 0x2E58F0 / 0x2E5860).
+  "sceMcReadFast@0x0011A5A8",
+  "sceMcWriteFast@0x0011A6B8",
   "__ieee754_rem_pio2f@0x0011E850",
   "__kernel_cosf@0x0011EE58",
   "__kernel_sinf@0x0011F7C8",
@@ -448,8 +451,6 @@ entry_points = [
   "mceDecEccAll@0x0011A330",
   "mceExtractSliceData@0x0011A3B8",
   "mceSifEntry@0x0011A4E8",
-  "sceMcReadFast@0x0011A5A8",
-  "sceMcWriteFast@0x0011A6B8",
   "sceDbcGetModVersion@0x0011AB28",
   "sceDbcEnd@0x0011AE20",
   "sceDbcGetIopDmabuff@0x0011AE68",
