@@ -150,3 +150,9 @@
 | 0x0017DB60 | — | CRI SFD: stop IPU DMA (saves D4 regs, waits IPU_CTRL.OFC == 0) | CRI |
 | 0x001668C8 | mwPlyGetFrame | Sofdec: frame for the game (via SFD 0x1813C0) | CRI |
 | 0x001813C0 | — | SFD: take the next due frame (0x185580 module 6 func 0xB), count at sfd+0x968 | CRI |
+| 0x00185580 | — | SFD module call: fn = [[sfd+0x1F9C+0x44*module]+4*index](a0=sfd, a1=a3, a2=t0) | CRI |
+| 0x00186888 | — | SFD module 6 func 0xB: if sfd+0x48 in {3,4} -> 0x173000(sfd, [sfd+0x2138]) | CRI |
+| 0x00173000 | — | SFD: stream record sfd+0x1370+0x74*n; if [rec+4]==0 tail-jumps `j 0x185580`(module [rec+0x4C], 0xB) (recursion through a tail call) | CRI |
+| 0x0017C5F8 | — | SFD module 2 func 0xB: pick a due frame (0x17CFF0), writes sfd+0x1004 video time | CRI |
+| 0x00184D10 | — | SFD: current time (audio clock callback sfd+0x1064, else EE timer via 0x18CC10) | CRI |
+| 0x0018CC10 | — | CRI: 64-bit time from an EE timer COUNT (table 0x44D880, timer [0x3CF59C]) | CRI |

@@ -418,3 +418,23 @@
 - Full build from scratch (all unity .obj deleted, incl. recompile + CMake configure), i9-12900, 32 GB:
   12 jobs 7:55 (13 cl.exe, 3.4 GB); 24 jobs 7:47 (25 cl.exe, peak 8.9 GB, 9.4 GB free). Beyond ~12 jobs
   the compile is no longer the bottleneck; 16 stays the default.
+
+## Run 19 (2026-10-23): the intro movie plays (video + audio)
+
+- What looked like "mwPlyGetFrame returns no frame" was the EE main thread dying: `[run:ee]` showed thread 1
+  status 5 (Dormant) from the movie start, DMA/GIF counters frozen, no error in the log. The scheduler
+  silently made a thread dormant when it reached pc 0 outside an interrupt invocation; it now logs
+  `[ee:dormant-at-0]` with ra/sp, stack code addresses and the last 64 control transfers.
+- The transfer ring showed: 0x1813C0 `jal 0x185580` -> `jalr 0x186888` -> `jal 0x173000` -> `j 0x185580`
+  (tail call back into the same function), then a return to 0 with sp = 0x1813C0's frame.
+  `dispatchGuestBranch` treated `ctx->pc == entry` after the callee as an implicit return: the unwound
+  tail call left pc = 0x185580 = the outer call's entry, so the outer call "returned" to 0x18143C with
+  the inner frames still on the guest stack (sp 0x20 too low); 0x1813C0's epilogue loaded $ra from a
+  stale slot (0) and jumped to 0.
+- Fix: open upstream PR #270 (unwind counter instead of the pc == entry guess), merged by hand into
+  sfexa-runtime.patch. The movie now decodes and presents (654 CSC in 100 s at ~17 vsync/s), the SFD
+  clock runs on the audio: sfd+0x1014 (48 kHz samples) and sfd+0x1004 video time agree (~40.7 s after
+  40 s of movie), so the CRI ADX stream plays out through SPU2. No IOP-side audio fix was needed: the
+  earlier "audio stops at 0.58 s" was the same main-thread death.
+- PS2X_WATCH got `@seconds` and `~value` (report each host writer of that value once).
+

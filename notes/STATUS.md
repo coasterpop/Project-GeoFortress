@@ -3,7 +3,7 @@
 Update this file at the end of each working session. To start a new session: read this file
 plus the tail of notes/log.md.
 
-## Where we are (2026-10-22)
+## Where we are (2026-10-23)
 - Function map: Ghidra 12.1.4 + ghidra-emotionengine-reloaded (r5900), cleaned by
   tools/fix_ghidra_map.py → 10,814 functions, 38 recompiler errors (all in data at 0x43ED80).
 - Blockers passed:
@@ -20,7 +20,7 @@ plus the tail of notes/log.md.
   ADX streaming to the IOP, main loop, startup file list loaded (run 9: the sceGsExecLoadImage stub no
   longer overwrites the game heap), SFBGM.AFS header, SPU2 voice uploads, scene code running per frame.
 - Runs 11-12: SIO2 + DualShock 2 on the IOP, SDL3 gamepads (DS4 over Bluetooth works), memory card
-  options save works (sceMcReadFast/WriteFast). Logos play; the intro movie stays black.
+  options save works (sceMcReadFast/WriteFast). Logos play; the intro movie plays since run 19.
 - Run 11: SIO2 + DualShock 2 emulated on the IOP (the title's own pad modules run); the pad and memory card
   checks pass and the game asks whether to create game options data on the memory card (Yes / No).
 - PS2Recomp now = pin eb8688b + patches/ps2recomp-upstream-prs.patch (66 open upstream PRs + #359 vfprintf
@@ -33,8 +33,8 @@ plus the tail of notes/log.md.
   breakpoint on an EE word) — see patches/README.md.
 
 ## Next steps
-1. Intro movie (CRI Sofdec 1.979 over libmpeg): after the logos nothing opens the stream (no sceMpeg*, no
-   CD reads). Trace which scene task waits, compare with PCSX2 over PINE.
+1. Intro movie: plays (run 19, video via the game's libmpeg on the runtime IPU, audio via CRI ADX on
+   the IOP/SPU2). Next: what follows the movie (title screen / menus), then compare with PCSX2.
 2. Speed / GS (decided 2026-10-22, same order as ico-recomp):
    - First: paraLLEl-GS (Vulkan compute GS emulation, LGPL-3.0-or-later; ico-recomp and BT3-Recomp ship
      it as default) as the GS backend, linked as a library, so graphics stop blocking other work.
