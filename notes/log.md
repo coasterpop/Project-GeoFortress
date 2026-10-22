@@ -367,3 +367,15 @@
 - Fix: SuspendThread/ResumeThread/(i)WakeupThread/(i)ReleaseWaitThread return the thread id on success
   (EE kernel behaviour). No open upstream PR covers it.
 
+
+## Run 16 (2026-10-22): the ADXM type-6 thread now runs; movie stops in upstream sceMpegCreate HLE
+
+- With the thread-id fix the type-6 ADXM thread runs every frame (0x3B0640 274 after 150 s), the open
+  request 0x3CC38C is consumed and the movie file is read from the AFS (sceCdRead of large blocks).
+- Then the run stops: `[smc:unhonoured] JAL at 0x00171820 ... now 0x00171BF0`. PS2X_WATCH=171820 shows
+  the write happens in CRI SFD 0x17E1F0 → sceMpegCreate (0x113DC8, bound to the runtime's libmpeg HLE in
+  config/sfexa.toml). Upstream `Kernel/Stubs/MPEG.cpp` sceMpegCreate writes fixed guest addresses
+  (0x1717BC and 0x171800..0x171820, another title's libmpeg globals); in SLUS_215.67 that is CRI code.
+  The HLE also decodes with FFmpeg, and the runtime has no IPU (0x10002000, DMA ch3/ch4) emulation.
+- Options: (a) run the game's own libmpeg/libipu (remove the sceMpeg*/sceIpu* stubs) and emulate the IPU
+  in the runtime; (b) rework the HLE for SLUS_215.67 (no fixed addresses, Sofdec's bitstream callbacks).

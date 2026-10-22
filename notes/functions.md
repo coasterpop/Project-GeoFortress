@@ -143,3 +143,4 @@
 | 0x0016F2C8 | — | Sofdec per-player server: calls 0x16ED30, sets ply+0x68 | CRI |
 | 0x0016ED30 | — | Sofdec player state switch on ply+4 (table 0x44C8F0): 1 → PREP 0x16E920 | CRI |
 | 0x0016EBB8 | — | Sofdec open: LSC status 0x16FA58, open 0x16F978/0x16F9F0 | CRI |
+| 0x0017E0F0 | — | CRI SFD: create the libmpeg decoder (sceMpegCreate + 4 x sceMpegAddCallback 0x17E318..) | CRI |
