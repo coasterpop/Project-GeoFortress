@@ -62,6 +62,15 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   (i)WakeupThread and (i)ReleaseWaitThread returned 0 on success; the EE kernel returns the target thread id.
   CRI ADXM (0x13B698, in ADXM_WaitVsync) only wakes its type-6 server thread when ResumeThread returned the
   id, so the Sofdec player server (CRI SVM type 6) never ran and movies stayed in PREP.
+- **EE IPU** (`src/lib/ipu/ps2_ipu.*`, `ps2_memory.*`): written from the EE User's Manual ch. 8 and
+  ISO/IEC 13818-2 (no PCSX2 code; upstream PR #345 only has IDEC and takes its CSC from PCSX2). All ten
+  commands (BCLR, IDEC, BDEC, VDEC, FDEC, SETIQ, SETVQ, CSC, PACK, SETTH), MPEG-1 and MPEG-2 (escapes,
+  oddification/mismatch, linear/non-linear quantiser, zigzag/alternate scan, intra VLC table one, frame/
+  field DCT), double-precision IDCT, the manual's integer CSC, dither and VQ. IPU_CMD/CTRL/BP/TOP with
+  32/64-bit reads (TOP busy below 32 bits), FIFOs 0x10007000/0x10007010, DMA ch.4 normal + source chain and
+  ch.3, INT_IPU. A command that runs out of input waits (BUSY) and restarts when ch.4 brings more. The game's
+  own libipu/libmpeg now run (config/sfexa.toml entry points instead of the MPEG HLE stubs, whose
+  sceMpegCreate wrote another title's fixed addresses into SF EXA code).
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
