@@ -47,6 +47,9 @@ if errorlevel 1 (
   echo [2/5] Applying upstream PR patch set to PS2Recomp...
   git -C "%RECOMP%" checkout -q --detach %PS2RECOMP_COMMIT% >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" checkout -q -- . >>"%LOG%" 2>&1
+  rem checkout does not remove files the previous patch set added; apply would fail on them.
+  rem src\runner holds the generated code synced below, keep it.
+  git -C "%RECOMP%" clean -fdq -e ps2xRuntime/src/runner >>"%LOG%" 2>&1
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH%" >>"%LOG%" 2>&1 || goto :fail
   copy /y "%PATCH%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"

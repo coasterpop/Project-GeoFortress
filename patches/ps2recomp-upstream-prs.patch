@@ -4418,8 +4418,8 @@ index 0000000..fbb9e1d
 +extern "C"
 +{
 +    typedef void *HANDLE;
-+    __declspec(dllimport) unsigned long WINAPI WaitForSingleObject(HANDLE hHandle, unsigned long dwMilliseconds);
-+    __declspec(dllimport) int WINAPI CloseHandle(HANDLE hObject);
++    __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(HANDLE hHandle, unsigned long dwMilliseconds);
++    __declspec(dllimport) int __stdcall CloseHandle(HANDLE hObject);
 +}
 +#elif defined(__APPLE__) || defined(__linux__)
 +#include <pthread.h>
