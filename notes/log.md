@@ -329,3 +329,11 @@
   fixed point) found 21: 0x15CF40, 0x1437C0, 0x1616F8, 0x1632D0, 0x1633A8, 0x1633F0, 0x1633F8, 0x1634D8,
   0x163568, 0x163B18, 0x177EE8, 0x2798B0, 0x27F310, 0x2819F0, 0x283390, 0x283690, 0x284690, 0x284770,
   0x284CC0, 0x286640, 0x2C47A0 → config/ghidra/manual_functions.csv.
+- After the rebuild: mwPlyInitSfdFx runs (flag 0x3CBF28 = 1); next stop was the unimplemented
+  sceDmaRecvN (CRI SFD, 0x169BA0, fromSPR) → implemented. Now the title director creates the player
+  (slot handle 0x3CBF9C) and starts it: slot+0xE0 = 1 after mwPlyStartAfs(ply, partition 0, file 0) via
+  0x1B2250. But the player stays in status 1 (PREP), no Sofdec error is reported and no CD read follows:
+  the AFS stream is never read. Next: find why the ADXF/SJ input of the movie is not served (compare the
+  player/ADXF state with PCSX2 over PINE at the title movie).
+- The game runs at ~4 fps now (was ~12): EE time in sceDmaSend (frame GIF chain, software GS),
+  a per-frame memset 0x1A3FC8 from 0x1DBEE0, the VIF1 kick 0x12F1C8 and 0x18F358.

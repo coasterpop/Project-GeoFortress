@@ -55,6 +55,9 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   Before, sysmem had only 0x120000-0x1F0000 (832 KiB) and the game's SNDF driver could not get its 0x30000
   buffer (largest block 0x27280), so its command 0x100 returned -2, the game skipped mwPlyInitSfdFx and
   Sofdec never initialised its decoder pool (no movies). Failed AllocSysMemory calls are now logged.
+- **sceDmaRecvN** (`Kernel/Stubs/DMA.cpp`): normal-mode receive (fromSPR); CRI SFD copies scratchpad results
+  with it. **markModified** logs one line per write (was one per word: Sofdec's DMA into data inside the ELF
+  segment flooded stdout).
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event

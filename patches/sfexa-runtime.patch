@@ -1784,6 +1784,35 @@ index 0f68aff..32ba60d 100644
          setReturnU32(ctx, previous);
      }
  
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/DMA.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/DMA.cpp
+index b32e44a..faf32cf 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/DMA.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/DMA.cpp
+@@ -165,9 +165,23 @@ namespace ps2_stubs
+         TODO_NAMED("sceDmaRecvI", rdram, ctx, runtime);
+     }
+ 
++    // libdma sceDmaRecvN(chan, addr, qwc): a normal-mode transfer into memory (CHCR.DIR = 0) on a
++    // receiving channel such as fromSPR, whose scratchpad address (SADR) the caller has set. CRI SFD
++    // (SLUS_215.67) uses it during mwPlyInitSfdFx.
+     void sceDmaRecvN(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        TODO_NAMED("sceDmaRecvN", rdram, ctx, runtime);
++        const uint32_t channelBase = resolveDmaChannelBase(rdram, getRegU32(ctx, 4));
++        if (!runtime || channelBase == 0u)
++        {
++            setReturnS32(ctx, -1);
++            return;
++        }
++        PS2Memory &mem = runtime->memory();
++        mem.writeIORegister(channelBase + 0x20u, normalizeQwcFromArg(getRegU32(ctx, 6)) & 0xFFFFu);
++        mem.writeIORegister(channelBase + 0x10u, toDmaPhys(getRegU32(ctx, 5)));
++        mem.writeIORegister(channelBase + 0x00u, 0x00000180u); // TIE=1, STR=1, normal mode, DIR=0.
++        mem.processPendingTransfers();
++        setReturnS32(ctx, 0);
+     }
+ 
+     void sceDmaReset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
 index b5b6ffd..9a7a9f3 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
@@ -2207,7 +2236,7 @@ index 85e1b9d..e6c4e32 100644
      bool hasGuestFunction(uint32_t address) const override;
      bool invokeGuestFunction(uint64_t callToken,
 diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
-index 4678fef..25d709f 100644
+index 4678fef..a5021e0 100644
 --- a/ps2xRuntime/src/lib/ps2_memory.cpp
 +++ b/ps2xRuntime/src/lib/ps2_memory.cpp
 @@ -10,6 +10,10 @@
@@ -2439,6 +2468,25 @@ index 4678fef..25d709f 100644
  
      if (pathId == GifPathId::Path3)
      {
+@@ -2809,9 +2951,17 @@ void PS2Memory::markModified(uint32_t address, uint32_t size)
+             if (bitIndex < region.modified.size())
+             {
+                 region.modified[bitIndex] = true;
+-                RUNTIME_LOG("Marked code at " << std::hex << addr << std::dec << " as modified");
+             }
+         }
++        // One line per write, not per word: DMA into data that shares the ELF's code segment (CRI
++        // Sofdec's fromSPR copies, kilobytes per call) otherwise floods the log and stalls the game.
++        static int markLogCount = 0;
++        if (markLogCount < 64)
++        {
++            ++markLogCount;
++            RUNTIME_LOG("Marked code at " << std::hex << overlapStart << ".." << overlapEnd << std::dec << " as modified"
++                                          << std::endl);
++        }
+     }
+ }
+ 
 diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
 index 8590f14..0c8ac06 100644
 --- a/ps2xRuntime/src/lib/ps2_pad.cpp
