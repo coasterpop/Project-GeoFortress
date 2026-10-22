@@ -175,8 +175,21 @@ index 97de9f0..d6460b0 100644
      }
  
      RpcResult IopEmulator::handleRpc(const RpcRequest &request)
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index d893aff..5f1877b 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -557,6 +557,8 @@ public:
+     std::atomic<uint32_t> m_debugRa{0};
+     std::atomic<uint32_t> m_debugSp{0};
+     std::atomic<uint32_t> m_debugGp{0};
++    // sfexa debug: context of the last dispatched EE thread, sampled by PS2X_PC_PROFILE.
++    std::atomic<const R5900Context *> m_sampleContext{nullptr};
+ 
+ private:
+     struct LoadedModule
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index da6316f..997419c 100644
+index da6316f..16a913e 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -508,7 +508,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
@@ -198,6 +211,14 @@ index da6316f..997419c 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
+@@ -2233,6 +2234,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
+     m_runtime.m_debugRa.store(getRegU32(&context, 31), std::memory_order_relaxed);
+     m_runtime.m_debugSp.store(getRegU32(&context, 29), std::memory_order_relaxed);
+     m_runtime.m_debugGp.store(getRegU32(&context, 28), std::memory_order_relaxed);
++    m_runtime.m_sampleContext.store(&context, std::memory_order_relaxed);
+ }
+ 
+ void EeScheduler::publishIdleDebugContext()
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
 index 0f68aff..32ba60d 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
@@ -253,11 +274,167 @@ index fb5b32a..dd7d713 100644
              ee.transferIfRequested(interruptSafe);
          }
  
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index 6c1facc..3671872 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -14,6 +14,11 @@
+ #include <fstream>
+ #include <iostream>
+ #include <stdexcept>
++#include <string>
++
++// sfexa debug counters, defined in gs_frontend.cpp (PS2X_GS_STATS=1).
++bool sfexaGsStatsEnabled();
++void sfexaGsStat(const std::string &key, uint64_t amount);
+ 
+ using namespace GSInternal;
+ 
+@@ -763,6 +768,13 @@ void GSCpuBackend::DrawPrimitive(const GSPrimitiveBatch &batch)
+ {
+     const GSDrawState &state = batch.state;
+     const auto &ctx = state.context;
++    if (sfexaGsStatsEnabled())
++    {
++        char key[64];
++        std::snprintf(key, sizeof(key), "draw.t%u.fbp=0x%x.tme%u", static_cast<unsigned>(state.prim.type),
++                      static_cast<unsigned>(ctx.frame.fbp), static_cast<unsigned>(state.prim.tme));
++        sfexaGsStat(key, 1);
++    }
+     PS2_IF_AGRESSIVE_LOGS({
+         const uint32_t primitiveIndex = s_debugPrimitiveCount.fetch_add(1u, std::memory_order_relaxed);
+         if (primitiveIndex < 64u)
+@@ -903,6 +915,13 @@ void GSCpuBackend::WritePixel(const GSDrawState &state, int x, int y, int z, uin
+     const auto &ctx = state.context;
+     if (x < ctx.scissor.x0 || x > ctx.scissor.x1 || y < ctx.scissor.y0 || y > ctx.scissor.y1)
+         return;
++    if (sfexaGsStatsEnabled())
++    {
++        char key[48];
++        std::snprintf(key, sizeof(key), "px.fbp=0x%x%s", static_cast<unsigned>(ctx.frame.fbp),
++                      (r | g | b) ? "" : ".black");
++        sfexaGsStat(key, 1);
++    }
+ 
+     if (state.prim.fge)
+     {
+@@ -1618,6 +1637,13 @@ void GSCpuBackend::DrawLine(const GSPrimitiveBatch &batch)
+ void GSCpuBackend::BeginTransfer(const GSTransferCommand &command)
+ {
+     std::lock_guard<std::mutex> lock(m_mutex);
++    if (sfexaGsStatsEnabled())
++    {
++        char key[48];
++        std::snprintf(key, sizeof(key), "xfer.dir%u.dbp=0x%x", static_cast<unsigned>(command.direction),
++                      static_cast<unsigned>(command.bitbltbuf.dbp));
++        sfexaGsStat(key, 1);
++    }
+     m_transfer = command;
+     m_transferState.x = command.trxpos.dsax;
+     m_transferState.y = command.trxpos.dsay;
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index abeef51..d9f5fc1 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -9,6 +9,38 @@
+ #include <cstring>
+ #include <iostream>
+ #include <sstream>
++#include <chrono>
++#include <cstdlib>
++#include <map>
++#include <mutex>
++#include <string>
++
++// sfexa debug: PS2X_GS_STATS=1 prints GS activity counters (register writes, draws per frame
++// buffer, written pixels, transfers) every 2 s of host time.
++bool sfexaGsStatsEnabled()
++{
++    static const bool enabled = std::getenv("PS2X_GS_STATS") != nullptr;
++    return enabled;
++}
++
++void sfexaGsStat(const std::string &key, uint64_t amount)
++{
++    static std::mutex mutex;
++    static std::map<std::string, uint64_t> counters;
++    static auto last = std::chrono::steady_clock::now();
++    std::lock_guard<std::mutex> lock(mutex);
++    counters[key] += amount;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - last < std::chrono::seconds(2))
++        return;
++    last = now;
++    std::ostringstream out;
++    out << "[gs:stats]";
++    for (const auto &[name, count] : counters)
++        out << " " << name << "=" << count;
++    std::cout << out.str() << std::endl;
++    counters.clear();
++}
+ 
+ namespace
+ {
+@@ -1114,6 +1146,16 @@ void GS::writeRegister(uint8_t regAddr, uint64_t value)
+ 
+ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
+ {
++    if (sfexaGsStatsEnabled())
++    {
++        char key[48];
++        if (regAddr == GS_REG_FRAME_1 || regAddr == GS_REG_FRAME_2)
++            std::snprintf(key, sizeof(key), "frame%d.fbp=0x%x", regAddr == GS_REG_FRAME_1 ? 1 : 2,
++                          static_cast<unsigned>(value & 0x1FFu));
++        else
++            std::snprintf(key, sizeof(key), "reg%02x", static_cast<unsigned>(regAddr));
++        sfexaGsStat(key, 1);
++    }
+     const bool interestingReg =
+         regAddr == GS_REG_PRIM ||
+         regAddr == GS_REG_RGBAQ ||
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..3cfcc0d 100644
+index 4eaf802..f2deb1e 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -2621,6 +2621,56 @@ void PS2Runtime::run()
+@@ -14,6 +14,7 @@
+ #include "ps2_host_backend.h"
+ #include "ps2_iop_host.h"
+ #include "ps2x/iop/iop_subsystem.h"
++#include "rlgl.h"
+ 
+ #include <cstdio>
+ #include <iostream>
+@@ -422,6 +423,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+                                                    &sourceFbp,
+                                                    &usedPreferredDisplaySource))
+     {
++        static bool s_loggedNoFrame = false;
++        if (!s_loggedNoFrame && std::getenv("PS2X_FRAME_DUMP"))
++        {
++            std::cout << "[run:present] tick=" << currentTick << " no presentation frame (magenta)" << std::endl;
++            s_loggedNoFrame = true;
++        }
+         Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
+         UpdateTexture(tex, blank.data);
+         UnloadImage(blank);
+@@ -433,6 +440,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+         return;
+     }
+ 
++    // sfexa debug: with PS2X_FRAME_DUMP set, log every change of the presented display source.
++    if (std::getenv("PS2X_FRAME_DUMP") &&
++        (displayFbp != s_lastDisplayFbp || sourceFbp != s_lastSourceFbp || width != s_lastWidth ||
++         height != s_lastHeight || usedPreferredDisplaySource != s_lastPreferred))
++    {
++        std::cout << "[run:present] tick=" << currentTick << " " << width << "x" << height << std::hex
++                  << " displayFbp=0x" << displayFbp << " sourceFbp=0x" << sourceFbp << std::dec
++                  << " preferred=" << usedPreferredDisplaySource << std::endl;
++    }
++
+     PS2_IF_AGRESSIVE_LOGS({
+         static uint32_t s_uploadDebugCount = 0u;
+         if (s_uploadDebugCount < 128u ||
+@@ -2621,6 +2638,85 @@ void PS2Runtime::run()
  
              }
          });
@@ -311,6 +488,63 @@ index 4eaf802..3cfcc0d 100644
 +                              << " suspend=" << t.suspendCount << std::endl;
 +            }
 +        }
++        // sfexa debug: PS2X_PC_PROFILE=1 samples the running EE pc (generated code updates
++        // ctx->pc per instruction) once per host frame; top 30 every 10 s.
++        {
++            static const bool pcProfile = std::getenv("PS2X_PC_PROFILE") != nullptr;
++            static std::unordered_map<uint64_t, uint32_t> samples;
++            static auto lastReport = std::chrono::steady_clock::now();
++            if (pcProfile)
++            {
++                if (const R5900Context *sampled = m_sampleContext.load(std::memory_order_relaxed))
++                {
++                    const uint32_t pc = *reinterpret_cast<const volatile uint32_t *>(&sampled->pc);
++                    const uint32_t ra = getRegU32(sampled, 31);
++                    ++samples[(static_cast<uint64_t>(pc) << 32) | ra];
++                }
++                if (std::chrono::steady_clock::now() - lastReport > std::chrono::seconds(10))
++                {
++                    lastReport = std::chrono::steady_clock::now();
++                    std::vector<std::pair<uint64_t, uint32_t>> sorted(samples.begin(), samples.end());
++                    std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b)
++                              { return a.second > b.second; });
++                    std::cout << "[run:pcprof]";
++                    for (size_t i = 0; i < sorted.size() && i < 30u; ++i)
++                        std::cout << std::hex << " " << (sorted[i].first >> 32) << "/" << (sorted[i].first & 0xFFFFFFFFu)
++                                  << std::dec << "=" << sorted[i].second;
++                    std::cout << std::endl;
++                    samples.clear();
++                }
++            }
++        }
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
+@@ -2641,6 +2737,27 @@ void PS2Runtime::run()
+             dstWidth,
+             dstHeight};
+         DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
++        // sfexa debug: PS2X_FRAME_DUMP=<folder> saves the presented frame (before the debug UI is
++        // drawn over it) every 300 host frames, with a count of non-black pixels.
++        {
++            static const char *frameDumpDir = std::getenv("PS2X_FRAME_DUMP");
++            static uint64_t frameDumpCount = 0;
++            if (frameDumpDir && (++frameDumpCount % 300) == 0)
++            {
++                rlDrawRenderBatchActive();
++                Image shot = LoadImageFromScreen();
++                const std::string path = std::string(frameDumpDir) + "/frame_" +
++                                         std::to_string(frameDumpCount / 300) + ".png";
++                ExportImage(shot, path.c_str());
++                size_t lit = 0;
++                const auto *px = static_cast<const uint8_t *>(shot.data);
++                for (size_t i = 0, n = static_cast<size_t>(shot.width) * shot.height; i < n; ++i)
++                    lit += (px[i * 4] | px[i * 4 + 1] | px[i * 4 + 2]) != 0u;
++                UnloadImage(shot);
++                std::cout << "[run:frame] " << path << " present=" << presentWidth << "x" << presentHeight
++                          << " nonBlack=" << lit << std::endl;
++            }
++        }
+         if (m_debugUiInitialized && m_debugUiDrawCallback)
+         {
+             m_debugUiDrawCallback(*this, m_debugUiUserData);

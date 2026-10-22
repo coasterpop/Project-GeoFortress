@@ -24,6 +24,11 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_RUN_TICK=1` — `[run:tick]` EE position every 120 host frames in any build, plus `[run:ee]`
   thread list and SLUS_215.67-specific CRI state words (`[run:dvci]`, `[run:adxsj]`, `[run:sifh]`).
 - `[sfexa:sceCdRead]`, `[sfexa:sceCdCallback]`, `[sfexa:cdCallback] skipped` lines on stderr.
+- `PS2X_FRAME_DUMP=C:/sfexa/frames` — saves the presented frame (before the debug UI) every 300 host
+  frames as PNG and prints its non-black pixel count; `[run:present]` logs display-source changes.
+- `PS2X_GS_STATS=1` — every 2 s: GS register writes, draws per FBP/prim type/texturing, written pixels
+  per FBP (black or not), image transfers per DBP.
+- `PS2X_PC_PROFILE=1` — samples the running EE pc/ra once per host frame; top 30 every 10 s.
 
 ## Why these PRs
 Most of them are small, test-backed correctness fixes by other people porting their own games:
