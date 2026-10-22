@@ -131,3 +131,15 @@
 | 0x002E62D0 | — | memory card manager op 3: card/options/saves check | game code |
 | 0x002E7A20 | — | memory card manager op 10: load options | game code |
 | 0x002E48C0 | — | CRC32 (poly 0xEDB88320); options header = CRC of bytes 8.. | game code |
+| 0x001556E8 | SVM_SetCbSvr | CRI SVM: register callback (type 0..7, table 0x464220, 6 x 12 bytes per type) | CRI |
+| 0x00155B78 | SVM_ExecSvrFunc | CRI SVM: run all callbacks of a type; counters 0x3CBC98 + 4*type | CRI |
+| 0x00139E00 | ADXM_ExecMain | CRI ADXM: run SVM types by mode (0x3B05B0, -1 = threaded) | CRI |
+| 0x00139E90 | ADXM_ExecVint | CRI ADXM: vsync-side SVM types | CRI |
+| 0x0013A3B0 | — | ADXM vsync thread (prio 0x10): suspends the type-6 thread, SVM type 2 | CRI |
+| 0x0013A4B8 | — | ADXM thread (prio 0x12): SVM type 4 | CRI |
+| 0x0013A5A8 | — | ADXM thread (prio 0x19, id at 0x3B066C): SVM type 6 = Sofdec player server | CRI |
+| 0x0013B7C8 | ADXM_WaitVsync | resumes/wakes the type-6/7 threads (0x13B698), main thread sleeps | CRI |
+| 0x0016F0F0 | mwPlyExecServer | Sofdec: loop over 8 players (0x3CBF9C, stride 0x54C) → 0x16F200 | CRI |
+| 0x0016F2C8 | — | Sofdec per-player server: calls 0x16ED30, sets ply+0x68 | CRI |
+| 0x0016ED30 | — | Sofdec player state switch on ply+4 (table 0x44C8F0): 1 → PREP 0x16E920 | CRI |
+| 0x0016EBB8 | — | Sofdec open: LSC status 0x16FA58, open 0x16F978/0x16F9F0 | CRI |

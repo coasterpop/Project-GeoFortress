@@ -2063,7 +2063,7 @@ index 2a71bb2..f224f5e 100644
      void mcCheckReadStartConfigFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
      void mcCheckReadStartSaveFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
-index fb5b32a..dd7d713 100644
+index fb5b32a..4bcdb59 100644
 --- a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
 @@ -112,7 +112,9 @@ namespace ps2_syscalls
@@ -2076,6 +2076,70 @@ index fb5b32a..dd7d713 100644
 +            setReturnS32(ctx, result == 0 ? oldPriority : result);
              ee.transferIfRequested(interruptSafe);
          }
+ 
+@@ -127,14 +129,22 @@ namespace ps2_syscalls
+             ee.transferIfRequested(interruptSafe);
+         }
+ 
++        // The EE kernel returns the target thread id, not 0, when Suspend/Resume/Wakeup/ReleaseWait
++        // succeed. CRI ADXM checks it: it only wakes its server thread when ResumeThread returned the id.
++        int threadIdOnSuccess(int result, int id)
++        {
++            return result == KE_OK ? id : result;
++        }
++
+         void wakeupThreadImpl(uint8_t *rdram,
+                               R5900Context *ctx,
+                               PS2Runtime *runtime,
+                               bool interruptSafe)
+         {
+             EeScheduler &ee = scheduler(rdram, ctx, runtime);
+-            const int result = ee.wakeupThread(static_cast<int>(getRegU32(ctx, 4)), interruptSafe);
+-            setReturnS32(ctx, result);
++            const int id = static_cast<int>(getRegU32(ctx, 4));
++            const int result = ee.wakeupThread(id, interruptSafe);
++            setReturnS32(ctx, threadIdOnSuccess(result, id));
+             ee.transferIfRequested(interruptSafe);
+         }
+ 
+@@ -144,8 +154,9 @@ namespace ps2_syscalls
+                              bool interruptSafe)
+         {
+             EeScheduler &ee = scheduler(rdram, ctx, runtime);
+-            const int result = ee.releaseWait(static_cast<int>(getRegU32(ctx, 4)), interruptSafe);
+-            setReturnS32(ctx, result);
++            const int id = static_cast<int>(getRegU32(ctx, 4));
++            const int result = ee.releaseWait(id, interruptSafe);
++            setReturnS32(ctx, threadIdOnSuccess(result, id));
+             ee.transferIfRequested(interruptSafe);
+         }
+     }
+@@ -321,16 +332,22 @@ namespace ps2_syscalls
+     void SuspendThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+-        const int result = ee.suspendThread(static_cast<int>(getRegU32(ctx, 4)), false);
+-        setReturnS32(ctx, result);
++        int id = static_cast<int>(getRegU32(ctx, 4));
++        if (id == 0)
++        {
++            id = ee.currentThreadId();
++        }
++        const int result = ee.suspendThread(id, false);
++        setReturnS32(ctx, threadIdOnSuccess(result, id));
+         ee.transferIfRequested(false);
+     }
+ 
+     void ResumeThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+-        const int result = ee.resumeThread(static_cast<int>(getRegU32(ctx, 4)), false);
+-        setReturnS32(ctx, result);
++        const int id = static_cast<int>(getRegU32(ctx, 4));
++        const int result = ee.resumeThread(id, false);
++        setReturnS32(ctx, threadIdOnSuccess(result, id));
+         ee.transferIfRequested(false);
+     }
  
 diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
 index 6c1facc..3671872 100644

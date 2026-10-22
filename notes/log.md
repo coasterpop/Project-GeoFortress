@@ -352,3 +352,18 @@
 - 80 of the 478 pointer functions were such caseD_ labels, across the whole game. find_code_pointers.py
   now skips caseD_/switchD_ labels; pointer_functions.csv regenerated (398 entries, 80 removed, none
   added); the fixed map has FUN_0016ED30 whole again; clamped functions 76 → 38; no missing jal targets.
+
+## Run 15 (2026-10-22): PCSX2 diff → thread syscalls returned 0 instead of the thread id
+
+- With the switch fix the server function 0x16ED30 is whole, but the open request (0x3CC38C) still stays 1:
+  the player server never runs. The PCSX2 snapshot shows ply+0x68 = 1 (set by the server 0x16F2C8) and ours 0.
+- CRI SVM callback tables (0x464220, 8 types x 6 x 12 bytes) are identical in both; the per-type exec
+  counters (0x3CBC98 + 4*type) differ: type 5 135178 vs 6421, type 6 4735 vs 2. Type 6 = the Sofdec player
+  server 0x16EE88 (via mwPlyExecServer 0x16F0F0); its ADXM thread (entry 0x13A5A8, id at 0x3B066C, prio
+  0x19, loop counter 0x3B0640) ran twice. The idle thread counter 0x3B0620 is 91095 vs 0.
+- `[run:ee]`: the ADXM type-6 thread sits WaitingSuspended. Each vsync the ADXM vsync thread (0x13A3B0)
+  suspends it; ADXM_WaitVsync (0x13B7C8) → 0x13B698 resumes it and calls WakeupThread only if
+  ResumeThread returned the thread id. Our ResumeThread returned KE_OK (0), so the wakeup never happened.
+- Fix: SuspendThread/ResumeThread/(i)WakeupThread/(i)ReleaseWaitThread return the thread id on success
+  (EE kernel behaviour). No open upstream PR covers it.
+

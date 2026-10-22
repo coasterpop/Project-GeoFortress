@@ -58,6 +58,10 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
 - **sceDmaRecvN** (`Kernel/Stubs/DMA.cpp`): normal-mode receive (fromSPR); CRI SFD copies scratchpad results
   with it. **markModified** logs one line per write (was one per word: Sofdec's DMA into data inside the ELF
   segment flooded stdout).
+- **Thread syscalls return the thread id** (`Kernel/Syscalls/Thread.cpp`): SuspendThread, ResumeThread,
+  (i)WakeupThread and (i)ReleaseWaitThread returned 0 on success; the EE kernel returns the target thread id.
+  CRI ADXM (0x13B698, in ADXM_WaitVsync) only wakes its type-6 server thread when ResumeThread returned the
+  id, so the Sofdec player server (CRI SVM type 6) never ran and movies stayed in PREP.
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
