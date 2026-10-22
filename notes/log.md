@@ -293,3 +293,9 @@
   0x11A5A8 from 0x2E5860), which had no handler, so real libmc talked to the IOP's mcserv while sceMcSync
   (HLE) reported nothing pending. Added handlers + config binding (needs a full rebuild).
 - Movie: CRI SFD/PS2EE Ver.1.979 (Sofdec, mwPly*) on top of libmpeg (sceMpeg*, runtime stubs). Not looked at yet.
+- After the full rebuild (eeeebfd): on a fresh card (PS2X_MC_ROOT, scripted "Yes") the game writes
+  BASLUS-21567-OPT/BASLUS-21567-OPT (40 bytes), icon.sys (964), sficon.ico (10484) and goes on to the logos.
+- Movie: after the logos the main loop keeps running (pc 0x1A2408 frame wait) with black frames, but no
+  sceMpeg* call and no CD read happens at all — the player never opens the stream; to be traced.
+- Speed: host ~48 fps; the EE is mostly inside sceDmaSend (0x1A2454, the frame's GIF chain) and the VIF1
+  kick at 0x12F1C8 — i.e. waiting on the software GS rasterizer, which runs synchronously in the DMA call.

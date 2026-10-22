@@ -19,6 +19,8 @@ plus the tail of notes/log.md.
 - The game reaches: IOP bring-up → all 10 IRX → CRI file system → dirinfo.bin → DIRIMAGE.DAT reads,
   ADX streaming to the IOP, main loop, startup file list loaded (run 9: the sceGsExecLoadImage stub no
   longer overwrites the game heap), SFBGM.AFS header, SPU2 voice uploads, scene code running per frame.
+- Runs 11-12: SIO2 + DualShock 2 on the IOP, SDL3 gamepads (DS4 over Bluetooth works), memory card
+  options save works (sceMcReadFast/WriteFast). Logos play; the intro movie stays black.
 - Run 11: SIO2 + DualShock 2 emulated on the IOP (the title's own pad modules run); the pad and memory card
   checks pass and the game asks whether to create game options data on the memory card (Yes / No).
 - PS2Recomp now = pin eb8688b + patches/ps2recomp-upstream-prs.patch (66 open upstream PRs + #359 vfprintf
@@ -31,10 +33,10 @@ plus the tail of notes/log.md.
   breakpoint on an EE word) — see patches/README.md.
 
 ## Next steps
-1. Answer the options dialog by hand (keyboard / gamepad) and follow the game to the title screen; check
-   that saving through the HLE mcserv works. Then gameplay rendering (VU1 path) and audio.
-1b. Host input: PSPadBackend uses raylib (keyboard + first gamepad, digital buttons only). Planned: XInput /
-   SDL-style mapping for any PC gamepad, analog sticks and triggers as pressure, rebinding.
+1. Intro movie (CRI Sofdec 1.979 over libmpeg): after the logos nothing opens the stream (no sceMpeg*, no
+   CD reads). Trace which scene task waits, compare with PCSX2 over PINE.
+2. Speed: the software GS rasterizer runs synchronously inside sceDmaSend / the VIF1 kick; profile it
+   (host side) and consider threading it or a GPU backend.
 1a. Other runtime stubs that stage data in guestMalloc memory (Font.cpp, MPEG.cpp, Thread.cpp stacks)
    can hit the same title-heap overlap; upstream candidate together with the GS stub fix.
 2. Upstream candidates from sfexa-runtime.patch: SPU2 AutoDMA pacing, EE priority 0,
