@@ -19,8 +19,8 @@ plus the tail of notes/log.md.
 - The game reaches: IOP bring-up → all 10 IRX → CRI file system → dirinfo.bin → DIRIMAGE.DAT reads,
   ADX streaming to the IOP, main loop, startup file list loaded (run 9: the sceGsExecLoadImage stub no
   longer overwrites the game heap), SFBGM.AFS header, SPU2 voice uploads, scene code running per frame.
-- First picture (run 10): the "DUALSHOCK 2 not detected" dialog, drawn via VIF1 DIRECTHL (upstream PR #373
-  merged by hand). PCSX2 shows the memory card check dialog first.
+- Run 11: SIO2 + DualShock 2 emulated on the IOP (the title's own pad modules run); the pad and memory card
+  checks pass and the game asks whether to create game options data on the memory card (Yes / No).
 - PS2Recomp now = pin eb8688b + patches/ps2recomp-upstream-prs.patch (66 open upstream PRs + #359 vfprintf
   commit) + patches/sfexa-runtime.patch (our fixes + env-gated diagnostics).
 
@@ -31,9 +31,10 @@ plus the tail of notes/log.md.
   breakpoint on an EE word) — see patches/README.md.
 
 ## Next steps
-1. Pad: the game reports no DualShock 2 in port 1 — check the libpad stubs / SIO2 emulation (scePadInfoMode,
-   scePadSetMainMode, analog mode) and how the runner maps host input; PCSX2 over PINE (tools/pine.py) and
-   GS dumps (tools/gsdump_stats.py) are the reference.
+1. Answer the options dialog by hand (keyboard / gamepad) and follow the game to the title screen; check
+   that saving through the HLE mcserv works. Then gameplay rendering (VU1 path) and audio.
+1b. Host input: PSPadBackend uses raylib (keyboard + first gamepad, digital buttons only). Planned: XInput /
+   SDL-style mapping for any PC gamepad, analog sticks and triggers as pressure, rebinding.
 1a. Other runtime stubs that stage data in guestMalloc memory (Font.cpp, MPEG.cpp, Thread.cpp stacks)
    can hit the same title-heap overlap; upstream candidate together with the GS stub fix.
 2. Upstream candidates from sfexa-runtime.patch: SPU2 AutoDMA pacing, EE priority 0,

@@ -256,3 +256,20 @@
 - Result: VIF1 runs (7752 DIRECTHL/2 s, ~14,600 sprites), no i-bit stalls. First visible frame:
   "The DUALSHOCK®2 analog controller is not detected. Please attach ... and press X to continue."
   Next blocker: pad emulation must report a DualShock 2 in port 1.
+
+## Run 11 (2026-10-22): SIO2 + DualShock 2 emulation on the IOP — pad and memory card checks pass
+
+- ps2xIOP had no SIO2 at all (and dmacman was a return-0 stub), so the title's real sio2man / sio2d /
+  Dbc_Manager / ds1o_d saw an empty port. Read from the IRX code: sio2man writes CTRL 0x3BC at init, per
+  transfer PORT_CTRL1/2, 16 SEND3 words, PIO bytes to 0x1F808260 and/or dmac_request+dmac_transfer on
+  channels 11/12, then CTRL |= 1; its interrupt-17 handler acks ISTAT (0x1F808280) and signals a sema;
+  then it reads RECV1/2/3 and PIO bytes from 0x1F808264. sio2d accepts (RECV1 & 0xF000) == 0x1000.
+- Added IopSio2 + a DualShock 2 model (see patches/README.md). First bug was ours: CTRL bits 2/3 are
+  reset strobes; keeping them made the start write (CTRL |= 1 over 0x3BC) flush the PIO bytes.
+- PS2X_SIO2_LOG shows ds1o_d's full handshake: 0x42 poll (digital 0x41) → 0x43 enter config → 0x45 model
+  (0x03 DualShock 2) → 0x46 ×2 → 0x47 → 0x4C ×2 → 0x44 analog + lock → 0x4D motor map → 0x43 exit →
+  analog polls (0x73, sticks 0x80). Port 1 answers no device.
+- Result: the "DUALSHOCK 2 not detected" dialog is gone; the game shows "No game options data present
+  on memory card (8MB) in MEMORY CARD slot 1. Would you like to create game options data? Yes / No"
+  (memory card through the HLE mcserv service). Host input comes from PSPadBackend (raylib: keyboard and
+  the first gamepad); not yet tried by hand.

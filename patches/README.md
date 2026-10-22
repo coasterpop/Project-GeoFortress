@@ -26,6 +26,14 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   DIRECTHL's VIFcodes became pixels; SLUS_215.67's texture uploads (header DIRECTHL + data DIRECTHL)
   desynced the VIF1 stream until CLUT bytes looked like a VIFcode with the i-bit and VIF1 stalled for
   good (the game has no VIF1 INTC handler). Also brings #373's toSPR chain and empty-chain fixes and tests.
+- **SIO2 + DualShock 2 on the IOP** (`ps2xIOP/src/emulator/core/iop_sio2.*`, `iop_memory.cpp`,
+  `iop_emulator.cpp`, `IopHost::readPadInput`): the title's own sio2man/sio2d/Dbc_Manager/ds1o_d run
+  unchanged. SIO2 registers 0x1F808200..0x1F808284 (SEND3 command list: port bits 0-1, TX length bits 8-16,
+  RX length bits 18-26; PIO FIFOs; CTRL bit 0 start, bits 2/3 FIFO reset strobes; RECV1 0x1100 / 0x1D100 no
+  device; ISTAT), IOP DMA channels 11/12 (one DMA block per command), interrupt 17. dmacman HLE now programs
+  channels (dmac_request 28, dmac_transfer 32). A DualShock 2 sits on controller port 0 (poll 0x42, config
+  0x43, 0x40/0x41/0x44/0x45/0x46/0x47/0x4C/0x4D/0x4F, digital/analog/pressure modes) fed from the runtime's
+  PSPadBackend (raylib keyboard/gamepad); port 1 and the memory card slots answer "no device".
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
@@ -45,6 +53,7 @@ Env-gated diagnostics in the same patch (off by default):
   writes print the new value, host RIP and EE pc/ra on stderr.
 - With `PS2X_GS_STATS=1` also: DMA starts per channel/CHCR (`dma.<chan>.chcr=`), VIF1 opcodes (`vif1.op=`),
   GIF packets/bytes per path, and `[sfexa:vif1-ibit]` (first 8 VIFcodes with the interrupt bit, with context).
+- `PS2X_SIO2_LOG=1` — every SIO2 transfer (port, command word, TX/RX bytes, PIO/DMA state) and dmacman call.
 
 ## Why these PRs
 Most of them are small, test-backed correctness fixes by other people porting their own games:

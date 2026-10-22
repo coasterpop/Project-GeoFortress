@@ -1,3 +1,36 @@
+diff --git a/ps2xIOP/CMakeLists.txt b/ps2xIOP/CMakeLists.txt
+index 6a99d34..00e5038 100644
+--- a/ps2xIOP/CMakeLists.txt
++++ b/ps2xIOP/CMakeLists.txt
+@@ -13,6 +13,7 @@ add_library(ps2_iop STATIC
+     src/emulator/core/iop_kernel.cpp
+     src/emulator/core/iop_memory.cpp
+     src/emulator/core/iop_spu2.cpp
++    src/emulator/core/iop_sio2.cpp
+     src/emulator/services/iop_module_loader.cpp
+     src/emulator/services/iop_rpc.cpp
+     src/emulator/imports/iop_cdvd.cpp
+diff --git a/ps2xIOP/include/ps2x/iop/iop_host.h b/ps2xIOP/include/ps2x/iop/iop_host.h
+index 7c233c2..4236124 100644
+--- a/ps2xIOP/include/ps2x/iop/iop_host.h
++++ b/ps2xIOP/include/ps2x/iop/iop_host.h
+@@ -64,6 +64,16 @@ namespace ps2x::iop
+         virtual bool normalizeGuestAddress(uint32_t address, uint32_t &normalized) const = 0;
+ 
+         // IOP RAM is a distinct address space from the EE guest. TODO remove this later
++        // Controller input for a pad port as a libpad status block: bytes 2-3 buttons (active-low),
++        // 4-7 right X/Y, left X/Y. Returns false when the host has no input for that port.
++        virtual bool readPadInput(int port, uint8_t *data, size_t size)
++        {
++            (void)port;
++            (void)data;
++            (void)size;
++            return false;
++        }
++
+         virtual bool readIopMemory(uint32_t address, void *destination, size_t size) const
+         {
+             (void)address;
 diff --git a/ps2xIOP/src/emulator/core/iop_kernel.cpp b/ps2xIOP/src/emulator/core/iop_kernel.cpp
 index a09f876..05e1dde 100644
 --- a/ps2xIOP/src/emulator/core/iop_kernel.cpp
@@ -106,10 +139,62 @@ index 1005b80..d19d7ed 100644
  
          struct EventFlag
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
-index 8a71945..99c8ed7 100644
+index 8a71945..0062b8d 100644
 --- a/ps2xIOP/src/emulator/core/iop_memory.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
-@@ -286,9 +286,14 @@ namespace ps2x::iop::detail
+@@ -37,6 +37,7 @@ namespace ps2x::iop::detail
+         m_interruptControl = 1;
+         m_dmaStart.reset();
+         m_spu2.reset();
++        m_sio2.reset();
+     }
+ 
+     uint32_t IopMemory::physicalAddress(uint32_t address) noexcept
+@@ -53,6 +54,8 @@ namespace ps2x::iop::detail
+             return m_scratch[phys - ScratchBase];
+         if (isSpu2Address(phys))
+             return static_cast<uint8_t>(m_spu2.read16(phys - Spu2Base) >> ((phys & 1u) * 8u));
++        if (IopSio2::contains(phys))
++            return m_sio2.read8(phys);
+         const uint32_t value = readHardware32(phys & ~3u);
+         return static_cast<uint8_t>(value >> ((phys & 3u) * 8u));
+     }
+@@ -89,6 +92,8 @@ namespace ps2x::iop::detail
+         if (isSpu2Address(phys))
+             return static_cast<uint32_t>(m_spu2.read16(phys - Spu2Base)) |
+                    (static_cast<uint32_t>(m_spu2.read16(phys - Spu2Base + 2u)) << 16u);
++        if ((phys & 3u) == 0u && IopSio2::contains(phys))
++            return m_sio2.read32(phys);
+         if ((phys & 3u) == 0u && isHardwareAddress(phys))
+             return readHardware32(phys);
+ 
+@@ -119,6 +124,12 @@ namespace ps2x::iop::detail
+             m_spu2.write16(phys - Spu2Base, static_cast<uint16_t>((current & ~(0xFFu << shift)) | (static_cast<uint32_t>(value) << shift)));
+             return;
+         }
++        if (IopSio2::contains(phys))
++        {
++            m_sio2.write8(phys, value);
++            runSio2Transfer();
++            return;
++        }
+         const uint32_t aligned = phys & ~3u;
+         uint32_t current = readHardware32(aligned);
+         const uint32_t shift = (phys & 3u) * 8u;
+@@ -164,6 +175,12 @@ namespace ps2x::iop::detail
+             m_spu2.write16(phys - Spu2Base + 2u, static_cast<uint16_t>(value >> 16u));
+             return;
+         }
++        if ((phys & 3u) == 0u && IopSio2::contains(phys))
++        {
++            m_sio2.write32(phys, value);
++            runSio2Transfer();
++            return;
++        }
+         if ((phys & 3u) == 0u)
+         {
+             writeHardware32(phys, value);
+@@ -286,9 +303,14 @@ namespace ps2x::iop::detail
          const uint32_t blockCount = std::max<uint32_t>(blockControl >> 16u, 1u);
          const uint64_t transferWords = static_cast<uint64_t>(wordsPerBlock) * blockCount;
          startSpu2Dma(address, value);
@@ -125,6 +210,568 @@ index 8a71945..99c8ed7 100644
          };
      }
  
+@@ -309,6 +331,42 @@ namespace ps2x::iop::detail
+         }
+     }
+ 
++    // CTRL bit 0 started the SIO2 command list: hand it IOP DMA channels 11 (to SIO2) and 12 (from
++    // SIO2) when dmac_transfer started them, then raise the SIO2 interrupt once the bytes are clocked.
++    void IopMemory::runSio2Transfer()
++    {
++        if (!m_sio2.startPending())
++            return;
++
++        auto channel = [&](uint32_t base, IopSio2::DmaBlocks &blocks) -> uint8_t *
++        {
++            const uint32_t chcr = readHardware32(base + 8u);
++            if ((chcr & kDmaStart) == 0u)
++                return nullptr;
++            m_hardware[base + 8u] = chcr & ~kDmaStart;
++            const uint32_t bcr = readHardware32(base + 4u);
++            blocks.address = physicalAddress(readHardware32(base)) & (RamSize - 1u);
++            blocks.blockBytes = std::max<uint32_t>(bcr & 0xFFFFu, 1u) * 4u;
++            blocks.blocks = std::max<uint32_t>(bcr >> 16u, 1u);
++            const uint64_t total = static_cast<uint64_t>(blocks.blockBytes) * blocks.blocks;
++            if (total > RamSize - blocks.address)
++                return nullptr;
++            blocks.active = true;
++            return m_ram.data() + blocks.address;
++        };
++
++        constexpr uint32_t kDmaSio2In = 0x1F801540u;  // channel 11
++        constexpr uint32_t kDmaSio2Out = 0x1F801550u; // channel 12
++        IopSio2::DmaBlocks in;
++        IopSio2::DmaBlocks out;
++        const uint8_t *inData = channel(kDmaSio2In, in);
++        uint8_t *outData = channel(kDmaSio2Out, out);
++        const uint64_t delay = m_sio2.runTransfer(in, inData, out, outData);
++        if (outData)
++            markOwned(out.address, static_cast<size_t>(out.blockBytes) * out.blocks);
++        m_dmaStart = DmaStart{IopSio2::Irq, delay};
++    }
++
+     std::optional<IopMemory::DmaStart> IopMemory::takeDmaStart() noexcept
+     {
+         std::optional<DmaStart> result = m_dmaStart;
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.h b/ps2xIOP/src/emulator/core/iop_memory.h
+index cb1914f..6a6ff07 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.h
++++ b/ps2xIOP/src/emulator/core/iop_memory.h
+@@ -8,6 +8,7 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++#include "iop_sio2.h"
+ #include "iop_spu2.h"
+ 
+ namespace ps2x::iop::detail
+@@ -75,12 +76,14 @@ namespace ps2x::iop::detail
+         [[nodiscard]] static uint32_t physicalAddress(uint32_t address) noexcept;
+ 
+         [[nodiscard]] IopSpu2 &spu2() noexcept { return m_spu2; }
++        [[nodiscard]] IopSio2 &sio2() noexcept { return m_sio2; }
+ 
+     private:
+         [[nodiscard]] uint32_t readHardware32(uint32_t address) const;
+         void writeHardware32(uint32_t address, uint32_t value);
+         void markOwned(uint32_t address, size_t size);
+         void startSpu2Dma(uint32_t chcrAddress, uint32_t chcr);
++        void runSio2Transfer();
+         [[nodiscard]] static bool isSpu2Address(uint32_t phys) noexcept { return phys >= Spu2Base && phys < Spu2End; }
+ 
+         std::vector<uint8_t> m_ram;
+@@ -93,5 +96,6 @@ namespace ps2x::iop::detail
+         uint32_t m_interruptControl = 1;
+         std::optional<DmaStart> m_dmaStart;
+         IopSpu2 m_spu2;
++        mutable IopSio2 m_sio2; // DATA_IN reads pop its FIFO
+     };
+ }
+diff --git a/ps2xIOP/src/emulator/core/iop_sio2.cpp b/ps2xIOP/src/emulator/core/iop_sio2.cpp
+new file mode 100644
+index 0000000..312c86e
+--- /dev/null
++++ b/ps2xIOP/src/emulator/core/iop_sio2.cpp
+@@ -0,0 +1,369 @@
++#include "iop_sio2.h"
++
++#include <algorithm>
++#include <cstdio>
++
++namespace ps2x::iop::detail
++{
++    namespace
++    {
++        // SIO2 registers (offsets from 0x1F808200).
++        constexpr uint32_t kSend3 = 0x00u;    // 16 command words
++        constexpr uint32_t kPortCtrl = 0x40u; // SEND1/SEND2 for ports 0..3
++        constexpr uint32_t kDataOut = 0x60u;  // FIFO to the device
++        constexpr uint32_t kDataIn = 0x64u;   // FIFO from the device
++        constexpr uint32_t kCtrl = 0x68u;
++        constexpr uint32_t kRecv1 = 0x6Cu;
++        constexpr uint32_t kRecv2 = 0x70u;
++        constexpr uint32_t kRecv3 = 0x74u;
++        constexpr uint32_t kUnk78 = 0x78u;
++        constexpr uint32_t kUnk7C = 0x7Cu;
++        constexpr uint32_t kIstat = 0x80u;
++
++        // RECV1 after a transfer: 0x1100 when every device answered; sio2d tests
++        // (RECV1 & 0xF000) == 0x1000. 0x1D100 marks a port with no device.
++        constexpr uint32_t kRecv1Ok = 0x1100u;
++        constexpr uint32_t kRecv1NoDevice = 0x1D100u;
++
++        // A controller port clocks about 250 kbit/s: ~1200 IOP cycles per byte.
++        constexpr uint64_t kCyclesPerByte = 1200u;
++        constexpr uint64_t kTransferOverheadCycles = 2000u;
++
++        constexpr uint8_t kModeDigital = 0x41u;
++        constexpr uint8_t kModeAnalog = 0x73u;
++        constexpr uint8_t kModePressure = 0x79u;
++        constexpr uint8_t kModeConfig = 0xF3u;
++
++        // libpad button bits, active-low.
++        constexpr uint16_t kRight = 1u << 5, kLeft = 1u << 7, kUp = 1u << 4, kDown = 1u << 6;
++        constexpr uint16_t kTriangle = 1u << 12, kCircle = 1u << 13, kCross = 1u << 14, kSquare = 1u << 15;
++        constexpr uint16_t kL1 = 1u << 10, kR1 = 1u << 11, kL2 = 1u << 8, kR2 = 1u << 9;
++    }
++
++    void DualShock2::reset()
++    {
++        *this = DualShock2{};
++    }
++
++    uint8_t DualShock2::modeId() const noexcept
++    {
++        if (m_config)
++            return kModeConfig;
++        if (!m_analog)
++            return kModeDigital;
++        return m_pressure ? kModePressure : kModeAnalog;
++    }
++
++    void DualShock2::appendPollData(std::vector<uint8_t> &out, const PadInput &input) const
++    {
++        out.push_back(static_cast<uint8_t>(input.buttons & 0xFFu));
++        out.push_back(static_cast<uint8_t>(input.buttons >> 8u));
++        if (!m_analog && !m_config)
++            return;
++        out.push_back(input.rx);
++        out.push_back(input.ry);
++        out.push_back(input.lx);
++        out.push_back(input.ly);
++        if (m_config || !m_pressure)
++            return;
++        // Pressure bytes in the order the pad sends them; host input is digital, so full or none.
++        for (const uint16_t mask : {kRight, kLeft, kUp, kDown, kTriangle, kCircle, kCross, kSquare, kL1, kR1, kL2, kR2})
++            out.push_back((input.buttons & mask) == 0u ? 0xFFu : 0x00u);
++    }
++
++    bool DualShock2::transact(const std::vector<uint8_t> &tx, const PadInput &input, std::vector<uint8_t> &response)
++    {
++        response.assign(tx.size(), 0xFFu);
++        if (tx.empty() || tx[0] != 0x01u)
++            return false;
++
++        const uint8_t command = tx.size() > 1u ? tx[1] : 0u;
++        auto arg = [&](size_t index)
++        {
++            return index + 3u < tx.size() ? tx[index + 3u] : uint8_t{0};
++        };
++
++        std::vector<uint8_t> out{0xFFu, modeId(), 0x5Au};
++        auto reply = [&](std::initializer_list<uint8_t> bytes)
++        {
++            out.insert(out.end(), bytes);
++        };
++
++        if (command == 0x42u || (command == 0x43u && !m_config))
++        {
++            // Poll (also 0x43 outside config mode, which answers like a poll).
++            appendPollData(out, input);
++            if (command == 0x43u && arg(0) == 1u)
++                m_config = true;
++        }
++        else if (!m_config)
++        {
++            // Config commands are ignored outside config mode: the pad answers as a poll.
++            appendPollData(out, input);
++        }
++        else
++        {
++            switch (command)
++            {
++            case 0x40u: // set VREF param
++                reply({0x00, 0x00, 0x02, 0x00, 0x00, 0x5A});
++                break;
++            case 0x41u: // query button mask (DualShock 2: pressure-capable buttons)
++                reply({0xFF, 0xFF, 0x03, 0x00, 0x00, 0x5A});
++                break;
++            case 0x43u: // leave config mode
++                reply({0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
++                if (arg(0) == 0u)
++                    m_config = false;
++                break;
++            case 0x44u: // set main mode: arg0 = 0 digital / 1 analog, arg1 = 3 lock
++                m_analog = arg(0) == 1u;
++                m_locked = arg(1) == 3u;
++                if (!m_analog)
++                    m_pressure = false;
++                reply({0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
++                break;
++            case 0x45u: // query model: 0x03 = DualShock 2, current LED / mode
++                reply({0x03, 0x02, static_cast<uint8_t>(m_analog ? 0x01 : 0x00), 0x02, 0x01, 0x00});
++                break;
++            case 0x46u: // query actuator
++                if (arg(0) == 0u)
++                    reply({0x00, 0x00, 0x01, 0x02, 0x00, 0x0A});
++                else
++                    reply({0x00, 0x00, 0x01, 0x01, 0x01, 0x14});
++                break;
++            case 0x47u: // query combination
++                reply({0x00, 0x00, 0x02, 0x00, 0x01, 0x00});
++                break;
++            case 0x4Cu: // query mode table: entry 0 digital (4), entry 1 analog (7)
++                reply({0x00, 0x00, 0x00, static_cast<uint8_t>(arg(0) == 0u ? 0x04 : 0x07), 0x00, 0x00});
++                break;
++            case 0x4Du: // map vibration motors: answer the previous mapping
++                out.insert(out.end(), m_motorMap.begin(), m_motorMap.end());
++                for (size_t i = 0; i < m_motorMap.size(); ++i)
++                    m_motorMap[i] = arg(i);
++                break;
++            case 0x4Fu: // enable pressure-sensitive buttons (response mask in arg0..2)
++                m_pressure = m_analog && (arg(0) | arg(1) | arg(2)) != 0u;
++                reply({0x00, 0x00, 0x00, 0x00, 0x00, 0x5A});
++                break;
++            default:
++                reply({0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
++                break;
++            }
++        }
++
++        for (size_t i = 0; i < response.size(); ++i)
++            response[i] = i < out.size() ? out[i] : 0x00u;
++        return true;
++    }
++
++    void IopSio2::reset()
++    {
++        m_send3.fill(0u);
++        m_portCtrl.fill(0u);
++        m_ctrl = 0u;
++        m_recv1 = kRecv1NoDevice;
++        m_recv2 = 0xFu;
++        m_recv3 = 0u;
++        m_unk78 = 0u;
++        m_unk7c = 0u;
++        m_istat = 0u;
++        m_startPending = false;
++        m_sendFifo.clear();
++        m_recvFifo.clear();
++        for (DualShock2 &pad : m_pads)
++            pad.reset();
++    }
++
++    uint32_t IopSio2::read32(uint32_t phys)
++    {
++        const uint32_t offset = phys - Base;
++        if (offset < kPortCtrl)
++            return m_send3[offset / 4u];
++        if (offset < kDataOut)
++            return m_portCtrl[(offset - kPortCtrl) / 4u];
++        switch (offset)
++        {
++        case kDataIn:
++            return read8(phys);
++        case kCtrl:
++            return m_ctrl;
++        case kRecv1:
++            return m_recv1;
++        case kRecv2:
++            return m_recv2;
++        case kRecv3:
++            return m_recv3;
++        case kUnk78:
++            return m_unk78;
++        case kUnk7C:
++            return m_unk7c;
++        case kIstat:
++            return m_istat;
++        default:
++            return 0u;
++        }
++    }
++
++    void IopSio2::write32(uint32_t phys, uint32_t value)
++    {
++        const uint32_t offset = phys - Base;
++        if (offset < kPortCtrl)
++        {
++            m_send3[offset / 4u] = value;
++            return;
++        }
++        if (offset < kDataOut)
++        {
++            m_portCtrl[(offset - kPortCtrl) / 4u] = value;
++            return;
++        }
++        switch (offset)
++        {
++        case kDataOut:
++            write8(phys, static_cast<uint8_t>(value));
++            return;
++        case kCtrl:
++            // Bits 2/3 reset the send/receive FIFOs and bit 0 starts the command list; all three
++            // are strobes that read back as 0. sio2man starts a transfer with CTRL |= 1 over the
++            // 0x3BC it wrote at init, so a start must not flush the bytes just queued.
++            if ((value & 0xCu) != 0u && (value & 1u) == 0u)
++            {
++                m_sendFifo.clear();
++                m_recvFifo.clear();
++            }
++            m_ctrl = value & ~0xDu;
++            if ((value & 1u) != 0u)
++                m_startPending = true;
++            return;
++        case kUnk78:
++            m_unk78 = value;
++            return;
++        case kUnk7C:
++            m_unk7c = value;
++            return;
++        case kIstat:
++            m_istat &= ~value; // acknowledge
++            return;
++        default:
++            return;
++        }
++    }
++
++    uint8_t IopSio2::read8(uint32_t phys)
++    {
++        if (phys - Base == kDataIn)
++        {
++            if (m_recvFifo.empty())
++                return 0xFFu;
++            const uint8_t value = m_recvFifo.front();
++            m_recvFifo.pop_front();
++            return value;
++        }
++        return static_cast<uint8_t>(read32(phys & ~3u) >> ((phys & 3u) * 8u));
++    }
++
++    void IopSio2::write8(uint32_t phys, uint8_t value)
++    {
++        if (phys - Base == kDataOut)
++        {
++            m_sendFifo.push_back(value);
++            return;
++        }
++        const uint32_t aligned = phys & ~3u;
++        const uint32_t shift = (phys & 3u) * 8u;
++        const uint32_t current = read32(aligned);
++        write32(aligned, (current & ~(0xFFu << shift)) | (static_cast<uint32_t>(value) << shift));
++    }
++
++    bool IopSio2::exchange(int port, const std::vector<uint8_t> &tx, std::vector<uint8_t> &rx)
++    {
++        // Only controller port 0 has a pad; port 1 and the memory card slots are empty.
++        if (port == 0)
++        {
++            PadInput input;
++            if (m_padSource)
++                (void)m_padSource(port, input);
++            return m_pads[0].transact(tx, input, rx);
++        }
++        rx.assign(tx.size(), 0xFFu);
++        return false;
++    }
++
++    uint64_t IopSio2::runTransfer(const DmaBlocks &in, const uint8_t *inData, const DmaBlocks &out, uint8_t *outData)
++    {
++        m_startPending = false;
++        if (m_logging)
++            std::fprintf(stderr, "[IOP:sio2] start ctrl=%08x pio=%zu dmaIn=%d@%08x %ux%u dmaOut=%d@%08x %ux%u\n", m_ctrl,
++                         m_sendFifo.size(), in.active ? 1 : 0, in.address, in.blockBytes, in.blocks, out.active ? 1 : 0,
++                         out.address, out.blockBytes, out.blocks);
++        bool allAnswered = true;
++        uint64_t bytes = 0u;
++        uint32_t block = 0u;
++
++        for (const uint32_t command : m_send3)
++        {
++            if (command == 0u)
++                break;
++            const int port = static_cast<int>(command & 3u);
++            const uint32_t txLength = (command >> 8u) & 0x1FFu;
++            const uint32_t rxLength = (command >> 18u) & 0x1FFu;
++
++            // With DMA each command's bytes are one DMA block; without it they follow each other
++            // in the PIO FIFO.
++            std::vector<uint8_t> tx;
++            tx.reserve(txLength);
++            if (in.active && inData && block < in.blocks)
++            {
++                const uint8_t *source = inData + static_cast<size_t>(block) * in.blockBytes;
++                tx.assign(source, source + std::min(txLength, in.blockBytes));
++            }
++            else
++            {
++                for (uint32_t i = 0; i < txLength && !m_sendFifo.empty(); ++i)
++                {
++                    tx.push_back(m_sendFifo.front());
++                    m_sendFifo.pop_front();
++                }
++            }
++            tx.resize(txLength, 0u);
++
++            std::vector<uint8_t> rx;
++            const bool answered = exchange(port, tx, rx);
++            allAnswered = allAnswered && answered;
++            rx.resize(rxLength, 0xFFu);
++
++            if (out.active && outData && block < out.blocks)
++            {
++                uint8_t *destination = outData + static_cast<size_t>(block) * out.blockBytes;
++                std::fill(destination, destination + out.blockBytes, uint8_t{0});
++                std::copy_n(rx.begin(), std::min<size_t>(rx.size(), out.blockBytes), destination);
++            }
++            else
++            {
++                m_recvFifo.insert(m_recvFifo.end(), rx.begin(), rx.end());
++            }
++
++            if (m_logging)
++            {
++                std::fprintf(stderr, "[IOP:sio2] port=%d cmd=%08x %s tx:", port, command, answered ? "ok" : "no-device");
++                for (const uint8_t value : tx)
++                    std::fprintf(stderr, " %02x", value);
++                std::fprintf(stderr, " | rx:");
++                for (const uint8_t value : rx)
++                    std::fprintf(stderr, " %02x", value);
++                std::fprintf(stderr, "\n");
++            }
++
++            bytes += std::max(txLength, rxLength);
++            ++block;
++        }
++
++        m_recv1 = allAnswered && block != 0u ? kRecv1Ok : kRecv1NoDevice;
++        m_recv2 = 0xFu;
++        m_recv3 = 0u;
++        m_istat |= 1u;
++        return kTransferOverheadCycles + bytes * kCyclesPerByte;
++    }
++}
+diff --git a/ps2xIOP/src/emulator/core/iop_sio2.h b/ps2xIOP/src/emulator/core/iop_sio2.h
+new file mode 100644
+index 0000000..e3f5e6f
+--- /dev/null
++++ b/ps2xIOP/src/emulator/core/iop_sio2.h
+@@ -0,0 +1,104 @@
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <deque>
++#include <functional>
++#include <optional>
++#include <vector>
++
++namespace ps2x::iop::detail
++{
++    // Host input for one controller port in DualShock 2 terms: buttons active-low in the
++    // libpad bit order (SELECT = bit 0 ... SQUARE = bit 15), sticks 0x00..0xFF (0x80 centre).
++    struct PadInput
++    {
++        uint16_t buttons = 0xFFFFu;
++        uint8_t rx = 0x80u;
++        uint8_t ry = 0x80u;
++        uint8_t lx = 0x80u;
++        uint8_t ly = 0x80u;
++    };
++
++    // A DualShock 2 on a SIO2 controller port. One transaction is one SIO2 command: the bytes the
++    // console clocks out (address 0x01, command, ...) and the same number of bytes clocked back.
++    class DualShock2
++    {
++    public:
++        void reset();
++
++        // Fills response (resized to tx.size()). Returns false when the pad does not answer
++        // (wrong address byte), which the SIO2 reports as "no device".
++        bool transact(const std::vector<uint8_t> &tx, const PadInput &input, std::vector<uint8_t> &response);
++
++        [[nodiscard]] uint8_t modeId() const noexcept;
++
++    private:
++        void appendPollData(std::vector<uint8_t> &out, const PadInput &input) const;
++
++        bool m_analog = false;     // DualShock 2 powers up digital
++        bool m_locked = false;     // analog mode locked by the title (0x44 ... 0x03)
++        bool m_config = false;     // escape / config mode (0x43)
++        bool m_pressure = false;   // 0x79 mode enabled by 0x4F
++        std::array<uint8_t, 6> m_motorMap{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
++    };
++
++    // SIO2 controller (IOP 0x1F808200..0x1F808284): ports 0/1 are controller ports, 2/3 memory
++    // card slots. A transfer runs the SEND3 command list when CTRL bit 0 is set, taking the bytes
++    // to send from the PIO FIFO (DATA_OUT) or IOP DMA channel 11 and storing the replies in the
++    // PIO FIFO (DATA_IN) or DMA channel 12, then raises the SIO2 interrupt (17).
++    class IopSio2
++    {
++    public:
++        static constexpr uint32_t Base = 0x1F808200u;
++        static constexpr uint32_t End = 0x1F808290u;
++        static constexpr int Irq = 17;
++
++        using PadSource = std::function<bool(int port, PadInput &input)>;
++
++        // A DMA channel prepared with dmac_request/dmac_transfer: blockBytes x blocks at address.
++        struct DmaBlocks
++        {
++            bool active = false;
++            uint32_t address = 0u;
++            uint32_t blockBytes = 0u;
++            uint32_t blocks = 0u;
++        };
++
++        void reset();
++        void setPadSource(PadSource source) { m_padSource = std::move(source); }
++        void setLogging(bool enabled) noexcept { m_logging = enabled; }
++
++        [[nodiscard]] static bool contains(uint32_t phys) noexcept { return phys >= Base && phys < End; }
++
++        uint32_t read32(uint32_t phys);
++        void write32(uint32_t phys, uint32_t value);
++        uint8_t read8(uint32_t phys);
++        void write8(uint32_t phys, uint8_t value);
++
++        // CTRL bit 0 was written: the caller runs the transfer with the DMA channel state.
++        [[nodiscard]] bool startPending() const noexcept { return m_startPending; }
++        // Runs the queued command list. dmaIn/dmaOut point into IOP RAM (nullptr when the channel
++        // is idle). Returns the delay in IOP cycles before the SIO2 interrupt.
++        uint64_t runTransfer(const DmaBlocks &in, const uint8_t *inData, const DmaBlocks &out, uint8_t *outData);
++
++    private:
++        bool exchange(int port, const std::vector<uint8_t> &tx, std::vector<uint8_t> &rx);
++
++        std::array<uint32_t, 16> m_send3{};
++        std::array<uint32_t, 8> m_portCtrl{}; // SEND1/SEND2 pairs for ports 0..3
++        uint32_t m_ctrl = 0u;
++        uint32_t m_recv1 = 0x1D100u;
++        uint32_t m_recv2 = 0xFu;
++        uint32_t m_recv3 = 0u;
++        uint32_t m_unk78 = 0u;
++        uint32_t m_unk7c = 0u;
++        uint32_t m_istat = 0u;
++        bool m_startPending = false;
++        bool m_logging = false;
++        std::deque<uint8_t> m_sendFifo;
++        std::deque<uint8_t> m_recvFifo;
++        std::array<DualShock2, 2> m_pads{};
++        PadSource m_padSource;
++    };
++}
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
 index ff51b9f..a8790bb 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.h
@@ -140,10 +787,87 @@ index ff51b9f..a8790bb 100644
          enum class Phase : uint8_t
          {
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
-index 97de9f0..d6460b0 100644
+index 97de9f0..02aac2f 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
-@@ -565,7 +565,9 @@ namespace ps2x::iop::detail
+@@ -118,6 +118,18 @@ namespace ps2x::iop::detail
+               loadcore(memory, imports)
+         {
+             reset();
++            memory.sio2().setLogging(std::getenv("PS2X_SIO2_LOG") != nullptr);
++            memory.sio2().setPadSource([this](int port, PadInput &input)
++                                       {
++                                           uint8_t status[32]{};
++                                           if (!host.readPadInput(port, status, sizeof(status)))
++                                               return false;
++                                           input.buttons = static_cast<uint16_t>(status[2] | (status[3] << 8u));
++                                           input.rx = status[4];
++                                           input.ry = status[5];
++                                           input.lx = status[6];
++                                           input.ly = status[7];
++                                           return true; });
+         }
+ 
+         void reset()
+@@ -343,7 +355,7 @@ namespace ps2x::iop::detail
+                 return ImportDisposition::Handled;
+             if (iequals(call.library, "dmacman"))
+             {
+-                setV0(0);
++                dispatchDmacman(call.ordinal, cpu);
+                 return ImportDisposition::Handled;
+             }
+             if (iequals(call.library, "stdio") && stdio.dispatchImport(call.ordinal, cpu))
+@@ -375,6 +387,48 @@ namespace ps2x::iop::detail
+             return ImportDisposition::Missing;
+         }
+ 
++        // dmacman: dmac_request programs a channel's MADR/BCR/CHCR direction, dmac_transfer sets
++        // CHCR start; the device behind the channel (SIO2 for 11/12, SPU2) runs it from there.
++        // The other exports only touch DPCR/enable bits, which are not modelled.
++        void dispatchDmacman(uint16_t ordinal, CpuState &cpu)
++        {
++            const uint32_t channel = cpu.gpr[4];
++            static const bool logDmac = std::getenv("PS2X_SIO2_LOG") != nullptr;
++            if (logDmac)
++            {
++                std::ostringstream out;
++                out << "[IOP:dmacman] ord=" << ordinal << " ch=" << channel << std::hex << " a1=0x" << cpu.gpr[5]
++                    << " a2=0x" << cpu.gpr[6] << " a3=0x" << cpu.gpr[7] << " ra=0x" << cpu.gpr[31];
++                log(LogLevel::Info, out.str());
++            }
++            const uint32_t base = channel < 7u ? 0x1F801080u + channel * 0x10u : 0x1F801500u + (channel - 7u) * 0x10u;
++            switch (ordinal)
++            {
++            case 28: // dmac_request(channel, addr, size, count, dir)
++            {
++                if (channel > 13u)
++                {
++                    cpu.gpr[2] = 0u;
++                    return;
++                }
++                const uint32_t direction = memory.read32(cpu.gpr[29] + 16u);
++                memory.write32(base, cpu.gpr[5] & 0x00FFFFFFu);
++                memory.write32(base + 4u, (cpu.gpr[7] << 16u) | (cpu.gpr[6] & 0xFFFFu));
++                memory.write32(base + 8u, direction & 1u);
++                cpu.gpr[2] = 1u;
++                return;
++            }
++            case 32: // dmac_transfer(channel)
++                if (channel <= 13u)
++                    write32(base + 8u, memory.read32(base + 8u) | 0x01000000u);
++                cpu.gpr[2] = 0u;
++                return;
++            default:
++                cpu.gpr[2] = 0u;
++                return;
++            }
++        }
++
+         bool step(CpuState &cpu)
+         {
+             if (cpu.stopped)
+@@ -565,7 +619,9 @@ namespace ps2x::iop::detail
                  std::ostringstream out;
                  out << "[IOP:rpc-stuck] server 0x" << std::hex << address << " rpc=0x" << a0
                      << " thread=" << std::dec << loopThreadId << " did not return within "
@@ -154,7 +878,7 @@ index 97de9f0..d6460b0 100644
                  log(LogLevel::Error, out.str());
                  return 0u;
              }
-@@ -953,6 +955,20 @@ namespace ps2x::iop::detail
+@@ -953,6 +1009,20 @@ namespace ps2x::iop::detail
          iopCycles += m_impl->realtimeCatchUp(iopCycles);
          if (iopCycles)
              m_impl->runCycles(iopCycles);
@@ -677,6 +1401,34 @@ index abeef51..d9f5fc1 100644
      const bool interestingReg =
          regAddr == GS_REG_PRIM ||
          regAddr == GS_REG_RGBAQ ||
+diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+index bbba44b..70b61f9 100644
+--- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
++++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+@@ -404,6 +404,11 @@ void PS2IopHostAdapter::closeHostFile(uint64_t handle)
+     }
+ }
+ 
++bool PS2IopHostAdapter::readPadInput(int port, uint8_t *data, size_t size)
++{
++    return m_runtime.padBackend().readState(port, 0, data, size);
++}
++
+ int32_t PS2IopHostAdapter::memoryCard(const ps2x::iop::MemoryCardRequest &request)
+ {
+     using Handler = void (*)(uint8_t *, R5900Context *, PS2Runtime *);
+diff --git a/ps2xRuntime/src/lib/ps2_iop_host.h b/ps2xRuntime/src/lib/ps2_iop_host.h
+index 85e1b9d..b602c39 100644
+--- a/ps2xRuntime/src/lib/ps2_iop_host.h
++++ b/ps2xRuntime/src/lib/ps2_iop_host.h
+@@ -74,6 +74,7 @@ public:
+     void closeHostFile(uint64_t handle) override;
+ 
+     int32_t memoryCard(const ps2x::iop::MemoryCardRequest &request) override;
++    bool readPadInput(int port, uint8_t *data, size_t size) override;
+ 
+     bool hasGuestFunction(uint32_t address) const override;
+     bool invokeGuestFunction(uint64_t callToken,
 diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
 index 4678fef..25d709f 100644
 --- a/ps2xRuntime/src/lib/ps2_memory.cpp
