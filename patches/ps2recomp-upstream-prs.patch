@@ -1,0 +1,2206 @@
+diff --git a/ps2xIOP/CMakeLists.txt b/ps2xIOP/CMakeLists.txt
+index f8d3e44..1af527f 100644
+--- a/ps2xIOP/CMakeLists.txt
++++ b/ps2xIOP/CMakeLists.txt
+@@ -23,6 +23,7 @@ add_library(ps2_iop STATIC
+     src/emulator/imports/iop_stdio.cpp
+     src/emulator/imports/iop_sysclib.cpp
+     src/emulator/imports/iop_sysmem.cpp
++    src/emulator/imports/iop_thfpool.cpp
+     src/emulator/imports/iop_timrman.cpp
+     src/emulator/imports/iop_vblank.cpp
+     src/modules/dbcman.cpp
+diff --git a/ps2xIOP/README.md b/ps2xIOP/README.md
+index 2f47d9e..f860004 100644
+--- a/ps2xIOP/README.md
++++ b/ps2xIOP/README.md
+@@ -29,7 +29,8 @@ require their IRX modules and support for the imports and hardware they use.
+ - `loadModule(...)` / `loadModuleBuffer(...)` load and start an IRX.
+ - `stopModule(...)` releases a module and its owned state.
+ - `runEeCycles(...)` advances the IOP from EE cycle accounting.
+-- `selectRpcAbi(...)`, `handleRpc(...)` and `onSifTransfer(...)` connect SIF transport.
++- `selectRpcAbi(...)`, `handleRpc(...)`, `onSifTransfer(...)` and
++  `receiveSifCommand(...)` (EE `sceSifSendCmd` packets) connect SIF transport.
+ 
+ IOP RAM is separate from EE RAM. The transport copies data through the IOP
+ memory accessors; SIF notifications do not mirror bytes into equal-numbered EE
+diff --git a/ps2xIOP/include/ps2x/iop/iop_subsystem.h b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+index 68fec81..573f670 100644
+--- a/ps2xIOP/include/ps2x/iop/iop_subsystem.h
++++ b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+@@ -32,6 +32,9 @@ namespace ps2x::iop
+         [[nodiscard]] bool canBindRpc(uint32_t sid) const noexcept;
+         [[nodiscard]] RpcResult handleRpc(const RpcRequest &request);
+         void onSifTransfer(const SifTransfer &transfer);
++        // EE -> IOP SIF command (EE sceSifSendCmd); the sender has filled in
++        // the header. True when an IOP handler consumed it.
++        bool receiveSifCommand(uint32_t commandId, const void *packet, size_t packetSize);
+ 
+         // Physical IOP RAM access shared by the emulator, SIF DMA, and HLE services. Addresses are IOP addresses.
+         [[nodiscard]] uint32_t allocateMemory(uint32_t size, uint32_t alignment = 16u);
+diff --git a/ps2xIOP/src/emulator/core/iop_kernel.cpp b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+index 4832d8f..a09f876 100644
+--- a/ps2xIOP/src/emulator/core/iop_kernel.cpp
++++ b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+@@ -16,6 +16,9 @@ namespace ps2x::iop::detail
+             const uint32_t mask = alignment - 1u;
+             return (value + mask) & ~mask;
+         }
++
++        // A wait ended by ReleaseWaitThread returns KE_RELEASE_WAIT.
++        constexpr int32_t kKeReleaseWait = -418;
+     }
+ 
+     IopKernel::IopKernel(IopMemory &memory) noexcept
+@@ -31,6 +34,7 @@ namespace ps2x::iop::detail
+         m_nextThreadId = 1;
+         m_nextSemaphoreId = 1;
+         m_nextEventFlagId = 1;
++        m_nextWaitSequence = 0;
+         m_currentThread = nullptr;
+     }
+ 
+@@ -164,7 +168,8 @@ namespace ps2x::iop::detail
+             if (it->second.state == IopThreadState::Sleep ||
+                 it->second.state == IopThreadState::Delay ||
+                 it->second.state == IopThreadState::Semaphore ||
+-                it->second.state == IopThreadState::EventFlag)
++                it->second.state == IopThreadState::EventFlag ||
++                it->second.state == IopThreadState::FixedPool)
+             {
+                 it->second.state = IopThreadState::Ready;
+             }
+@@ -322,6 +327,7 @@ namespace ps2x::iop::detail
+         case IopThreadState::Delay:
+         case IopThreadState::Semaphore:
+         case IopThreadState::EventFlag:
++        case IopThreadState::FixedPool:
+             status = 0x04u;
+             break;
+         case IopThreadState::Suspended:
+@@ -344,6 +350,7 @@ namespace ps2x::iop::detail
+         m_memory.write32(outputAddress + 36u, thread.state == IopThreadState::Sleep ? 1u : thread.state == IopThreadState::Delay   ? 2u
+                                                                                        : thread.state == IopThreadState::Semaphore ? 3u
+                                                                                        : thread.state == IopThreadState::EventFlag ? 4u
++                                                                                       : thread.state == IopThreadState::FixedPool ? 7u
+                                                                                                                                    : 0u);
+         m_memory.write32(outputAddress + 40u, static_cast<uint32_t>(thread.waitId));
+         m_memory.write32(outputAddress + 44u, static_cast<uint32_t>(thread.wakeupCount));
+@@ -669,6 +676,46 @@ namespace ps2x::iop::detail
+         cpu.yielded = true;
+     }
+ 
++    bool IopKernel::waitCurrentOnFixedPool(int poolId, IopCpuState &cpu)
++    {
++        if (m_currentThread == nullptr || &m_currentThread->cpu != &cpu)
++            return false;
++        m_currentThread->state = IopThreadState::FixedPool;
++        m_currentThread->waitId = poolId;
++        m_currentThread->waitSequence = m_nextWaitSequence++;
++        // FreeFpl and DeleteFpl overwrite this when they end the wait.
++        cpu.gpr[2] = static_cast<uint32_t>(kKeReleaseWait);
++        cpu.yielded = true;
++        return true;
++    }
++
++    IopThread *IopKernel::fixedPoolWaiter(int poolId, bool priorityOrder)
++    {
++        IopThread *next = nullptr;
++        for (auto &[id, thread] : m_threads)
++        {
++            if (thread.state != IopThreadState::FixedPool || thread.waitId != poolId)
++                continue;
++            if (next == nullptr)
++                next = &thread;
++            else if (priorityOrder && thread.priority != next->priority)
++            {
++                if (thread.priority < next->priority)
++                    next = &thread;
++            }
++            else if (thread.waitSequence < next->waitSequence)
++                next = &thread;
++        }
++        return next;
++    }
++
++    void IopKernel::releaseWaiter(IopThread &thread, uint32_t result)
++    {
++        thread.cpu.gpr[2] = result;
++        thread.state = IopThreadState::Ready;
++        thread.waitId = 0;
++    }
++
+     IopThread *IopKernel::beginNextReady(uint64_t currentCycle)
+     {
+         for (auto &[id, thread] : m_threads)
+@@ -741,4 +788,42 @@ namespace ps2x::iop::detail
+                 thread.state = IopThreadState::Dead;
+         }
+     }
++
++    bool IopKernel::beginNestedCall(int id, uint32_t function, uint32_t a0, uint32_t a1, uint32_t a2,
++                                    uint32_t gp, uint32_t returnSentinel)
++    {
++        const auto it = m_threads.find(id);
++        if (it == m_threads.end() || it->second.state != IopThreadState::Sleep || it->second.nestedSavedCpu)
++            return false;
++
++        IopThread &thread = it->second;
++        thread.nestedSavedCpu = thread.cpu;
++        IopCpuState &call = thread.cpu;
++        call.pc = function;
++        call.pendingLoad = false;
++        call.branchPending = false;
++        call.stopped = false;
++        call.yielded = false;
++        call.exception = false;
++        call.gpr[4] = a0;
++        call.gpr[5] = a1;
++        call.gpr[6] = a2;
++        call.gpr[7] = 0u;
++        call.gpr[28] = gp;
++        call.gpr[31] = returnSentinel;
++        // The call's frames grow below the live sceSifRpcLoop frame, as the
++        // server's would on hardware.
++        call.gpr[29] = (thread.nestedSavedCpu->gpr[29] - kStackGuardBytes) & ~15u;
++        thread.state = IopThreadState::Ready;
++        return true;
++    }
++
++    void IopKernel::finishNestedCall(IopThread &thread)
++    {
++        if (!thread.nestedSavedCpu)
++            return;
++        thread.cpu = *thread.nestedSavedCpu;
++        thread.nestedSavedCpu.reset();
++        thread.state = IopThreadState::Sleep;
++    }
+ }
+diff --git a/ps2xIOP/src/emulator/core/iop_kernel.h b/ps2xIOP/src/emulator/core/iop_kernel.h
+index 4977102..1005b80 100644
+--- a/ps2xIOP/src/emulator/core/iop_kernel.h
++++ b/ps2xIOP/src/emulator/core/iop_kernel.h
+@@ -5,6 +5,7 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <map>
++#include <optional>
+ 
+ namespace ps2x::iop::detail
+ {
+@@ -19,6 +20,7 @@ namespace ps2x::iop::detail
+         Delay,
+         Semaphore,
+         EventFlag,
++        FixedPool,
+         Suspended,
+         Dead,
+     };
+@@ -40,7 +42,11 @@ namespace ps2x::iop::detail
+         uint32_t waitBits = 0;
+         uint32_t waitMode = 0;
+         uint32_t waitResultAddress = 0;
++        uint64_t waitSequence = 0; // when the current wait began, for FIFO wake order
+         int wakeupCount = 0;
++        // The thread's own context, parked in sceSifRpcLoop, while it is lent
++        // to a nested call (an RPC server function).
++        std::optional<IopCpuState> nestedSavedCpu;
+     };
+ 
+     class IopKernel
+@@ -59,12 +65,28 @@ namespace ps2x::iop::detail
+ 
+         void sleepCurrent(IopCpuState &cpu);
+         void delayCurrentUntil(uint64_t wakeCycle, IopCpuState &cpu);
++        // Blocks the running thread on a thfpool pool (AllocateFpl). False when
++        // `cpu` is not that thread's own context (interrupt handlers, host
++        // calls), which cannot wait.
++        [[nodiscard]] bool waitCurrentOnFixedPool(int poolId, IopCpuState &cpu);
++        // The thread a freed block goes to: the highest priority, then the
++        // longest waiting, for an FA_THPRI pool; the longest waiting otherwise.
++        [[nodiscard]] IopThread *fixedPoolWaiter(int poolId, bool priorityOrder);
++        // Ends a thread's wait: it becomes ready with `result` in $v0.
++        void releaseWaiter(IopThread &thread, uint32_t result);
+ 
+         [[nodiscard]] IopThread *beginNextReady(uint64_t currentCycle);
+         [[nodiscard]] uint64_t nextWakeCycle(uint64_t fallback) const;
+         void endTimeslice(IopThread &thread, uint32_t returnSentinel);
+         void cleanupDeadThreads();
+         void terminateThreadsInRange(uint32_t base, uint32_t size);
++        // Lends a thread parked in sceSifRpcLoop (blocked in Sleep) to
++        // function(a0, a1, a2) under the normal scheduler; the call returns to
++        // `returnSentinel`. finishNestedCall puts the thread back to sleep with
++        // its own context.
++        [[nodiscard]] bool beginNestedCall(int id, uint32_t function, uint32_t a0, uint32_t a1, uint32_t a2,
++                                           uint32_t gp, uint32_t returnSentinel);
++        void finishNestedCall(IopThread &thread);
+ 
+         [[nodiscard]] size_t threadCount() const noexcept { return m_threads.size(); }
+ 
+@@ -98,6 +120,7 @@ namespace ps2x::iop::detail
+         uint32_t m_nextThreadId = 1;
+         uint32_t m_nextSemaphoreId = 1;
+         uint32_t m_nextEventFlagId = 1;
++        uint64_t m_nextWaitSequence = 0;
+         IopThread *m_currentThread = nullptr;
+     };
+ }
+diff --git a/ps2xIOP/src/emulator/imports/iop_thfpool.cpp b/ps2xIOP/src/emulator/imports/iop_thfpool.cpp
+new file mode 100644
+index 0000000..15e8fb8
+--- /dev/null
++++ b/ps2xIOP/src/emulator/imports/iop_thfpool.cpp
+@@ -0,0 +1,145 @@
++#include "iop_thfpool.h"
++
++#include "../core/iop_cpu.h"
++#include "../core/iop_kernel.h"
++#include "../core/iop_memory.h"
++
++namespace ps2x::iop::detail
++{
++    namespace
++    {
++        constexpr uint32_t kFaThPri = 0x001u; // waiters are served by priority, not FIFO
++        constexpr uint32_t kKeWaitDelete = static_cast<uint32_t>(-425);
++    }
++
++    IopThfpool::IopThfpool(IopMemory &memory, IopKernel &kernel) noexcept
++        : m_memory(memory), m_kernel(kernel)
++    {
++    }
++
++    void IopThfpool::reset()
++    {
++        m_pools.clear();
++        m_nextId = 1;
++    }
++
++    bool IopThfpool::dispatchImport(uint16_t ordinal, IopCpuState &cpu)
++    {
++        const uint32_t a0 = cpu.gpr[4];
++        const uint32_t a1 = cpu.gpr[5];
++        const auto setV0 = [&](uint32_t value)
++        {
++            cpu.gpr[2] = value;
++        };
++
++        switch (ordinal)
++        {
++        case 4: // CreateFpool(FpoolParam *param) -> fpid
++        {
++            // FpoolParam layout (PS2SDK thfpool): attr, option, blockSize, blockCount.
++            if (a0 == 0u)
++            {
++                setV0(0xFFFFFFFFu);
++                return true;
++            }
++            const uint32_t blockSize = m_memory.read32(a0 + 8u);
++            const uint32_t blockCount = m_memory.read32(a0 + 12u);
++            if (blockSize == 0u || blockCount == 0u || blockCount > 4096u)
++            {
++                setV0(0xFFFFFFFFu);
++                return true;
++            }
++            const uint32_t stride = (blockSize + 15u) & ~15u;
++            const uint64_t total = static_cast<uint64_t>(stride) * blockCount;
++            if (total > IopMemory::RamSize)
++            {
++                setV0(0xFFFFFFFFu);
++                return true;
++            }
++            const uint32_t base = m_memory.allocate(static_cast<uint32_t>(total), 16u);
++            if (base == 0u)
++            {
++                setV0(0xFFFFFFFFu);
++                return true;
++            }
++            Pool pool;
++            pool.attr = m_memory.read32(a0 + 0u);
++            pool.base = base;
++            pool.stride = stride;
++            pool.blockCount = blockCount;
++            pool.used.assign(blockCount, false);
++            const int32_t id = m_nextId++;
++            if (m_nextId <= 0)
++                m_nextId = 1;
++            m_pools[id] = std::move(pool);
++            setV0(static_cast<uint32_t>(id));
++            return true;
++        }
++        case 5: // DeleteFpool(fpid) -> 0 / error; waiting threads get KE_WAIT_DELETE
++        {
++            const auto it = m_pools.find(static_cast<int32_t>(a0));
++            if (it == m_pools.end())
++            {
++                setV0(0xFFFFFFFFu);
++                return true;
++            }
++            while (IopThread *waiter = m_kernel.fixedPoolWaiter(it->first, false))
++                m_kernel.releaseWaiter(*waiter, kKeWaitDelete);
++            (void)m_memory.freeAllocation(it->second.base);
++            m_pools.erase(it);
++            setV0(0u);
++            return true;
++        }
++        case 6: // AllocateFpl(fpid) -> block pointer; waits while the pool is empty
++        {
++            const auto it = m_pools.find(static_cast<int32_t>(a0));
++            if (it == m_pools.end())
++            {
++                setV0(0u);
++                return true;
++            }
++            Pool &pool = it->second;
++            for (uint32_t i = 0; i < pool.blockCount; ++i)
++            {
++                if (!pool.used[i])
++                {
++                    pool.used[i] = true;
++                    setV0(pool.base + i * pool.stride);
++                    return true;
++                }
++            }
++            // The calling thread waits for FreeFpl to hand it a block (its
++            // $v0). Interrupt handlers and host calls cannot wait: null block.
++            if (!m_kernel.waitCurrentOnFixedPool(it->first, cpu))
++                setV0(0u);
++            return true;
++        }
++        case 9: // FreeFpool(fpid, ptr) -> 0 / error
++        {
++            const auto it = m_pools.find(static_cast<int32_t>(a0));
++            if (it == m_pools.end() || a1 < it->second.base)
++            {
++                setV0(0xFFFFFFFFu);
++                return true;
++            }
++            Pool &pool = it->second;
++            const uint32_t offset = a1 - pool.base;
++            const uint32_t index = offset / pool.stride;
++            if (offset % pool.stride != 0u || index >= pool.blockCount)
++            {
++                setV0(0xFFFFFFFFu);
++                return true;
++            }
++            // A waiting thread takes the block over; it stays allocated.
++            if (IopThread *waiter = m_kernel.fixedPoolWaiter(it->first, (pool.attr & kFaThPri) != 0u))
++                m_kernel.releaseWaiter(*waiter, a1);
++            else
++                pool.used[index] = false;
++            setV0(0u);
++            return true;
++        }
++        default:
++            return false;
++        }
++    }
++}
+diff --git a/ps2xIOP/src/emulator/imports/iop_thfpool.h b/ps2xIOP/src/emulator/imports/iop_thfpool.h
+new file mode 100644
+index 0000000..97fcefd
+--- /dev/null
++++ b/ps2xIOP/src/emulator/imports/iop_thfpool.h
+@@ -0,0 +1,44 @@
++#pragma once
++
++#include "../core/iop_cpu.h"
++#include "../core/iop_memory.h"
++
++#include <cstdint>
++#include <map>
++#include <vector>
++
++namespace ps2x::iop::detail
++{
++    class IopKernel;
++
++    // thfpool (IOP kernel fixed-size memory pools), imported only by
++    // first-party streaming modules (XAVSTRM.IRX uses ordinals 4, 5, 6, 9).
++    // Pools are backed by IopMemory::allocate. AllocateFpl on an empty pool
++    // blocks the calling thread until FreeFpl hands it a block or DeleteFpl
++    // deletes the pool.
++    class IopThfpool
++    {
++    public:
++        IopThfpool(IopMemory &memory, IopKernel &kernel) noexcept;
++
++        void reset();
++
++        // Returns false when the ordinal is not a thfpool import.
++        bool dispatchImport(uint16_t ordinal, IopCpuState &cpu);
++
++    private:
++        struct Pool
++        {
++            uint32_t attr = 0;
++            uint32_t base = 0;
++            uint32_t stride = 0;
++            uint32_t blockCount = 0;
++            std::vector<bool> used;
++        };
++
++        IopMemory &m_memory;
++        IopKernel &m_kernel;
++        std::map<int32_t, Pool> m_pools;
++        int32_t m_nextId = 1;
++    };
++}
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index e5f63a9..b3e87e4 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -13,6 +13,7 @@
+ #include "imports/iop_stdio.h"
+ #include "imports/iop_sysclib.h"
+ #include "imports/iop_sysmem.h"
++#include "imports/iop_thfpool.h"
+ #include "imports/iop_timrman.h"
+ #include "imports/iop_vblank.h"
+ #include "iop_emulator_const.h"
+@@ -105,6 +106,7 @@ namespace ps2x::iop::detail
+               heaplib(memory),
+               intrman(memory),
+               timrman(),
++              thfpool(memory, kernel),
+               ioman(memory),
+               cpuCore(memory),
+               imports(memory),
+@@ -123,6 +125,7 @@ namespace ps2x::iop::detail
+             cdvd.reset();
+             intrman.reset();
+             timrman.reset();
++            thfpool.reset();
+             ioman.reset();
+             pendingDmaInterrupts.clear();
+             pendingGuestCallbacks.clear();
+@@ -131,6 +134,11 @@ namespace ps2x::iop::detail
+             totalCycles = 0;
+             totalInstructions = 0;
+             eeCycleCarry = 0;
++            leadCycles = 0;
++            drivingCycles = false;
++            rpcCallThread = 0;
++            rpcCallDone = false;
++            rpcCallResult = 0u;
+             activeCpu = nullptr;
+             lastError.clear();
+             servicingDmaInterrupts = false;
+@@ -341,6 +349,8 @@ namespace ps2x::iop::detail
+             }
+             if (iequals(call.library, "heaplib") && heaplib.dispatchImport(call.ordinal, cpu))
+                 return ImportDisposition::Handled;
++            if (iequals(call.library, "thfpool") && thfpool.dispatchImport(call.ordinal, cpu))
++                return ImportDisposition::Handled;
+ 
+             const uint32_t target = imports.resolve(call.library, call.ordinal, call.version);
+             if (target != 0u)
+@@ -362,7 +372,7 @@ namespace ps2x::iop::detail
+         {
+             if (cpu.stopped)
+                 return false;
+-            if (cpu.pc == kThreadReturnSentinel || cpu.pc == kCallReturnSentinel)
++            if (cpu.pc == kThreadReturnSentinel || cpu.pc == kCallReturnSentinel || cpu.pc == kRpcReturnSentinel)
+             {
+                 cpu.stopped = true;
+                 return false;
+@@ -456,6 +466,13 @@ namespace ps2x::iop::detail
+             }
+             cpu.gpr[31] = kCallReturnSentinel;
+             runCpu(cpu, budget);
++            if (cpu.pc != kCallReturnSentinel)
++            {
++                std::ostringstream out;
++                out << "[IOP:call-abandoned] fn=0x" << std::hex << address << " stoppedAt=0x" << cpu.pc
++                    << " v0=0x" << cpu.gpr[2] << std::dec << " budget=" << budget << " cycle=" << totalCycles;
++                log(LogLevel::Warning, out.str());
++            }
+             return cpu.gpr[2];
+         }
+ 
+@@ -480,6 +497,45 @@ namespace ps2x::iop::detail
+             return callFunction(address, a0, a1, a2, a3, gp, instructionBudget);
+         }
+ 
++        uint32_t executeRpcServer(int loopThreadId,
++                                  uint32_t address,
++                                  uint32_t a0,
++                                  uint32_t a1,
++                                  uint32_t a2,
++                                  uint32_t gp) override
++        {
++            // Entered from the EE's sceSifCallRpc with the IOP idle. A call
++            // made while IOP threads are being driven, or to a loop thread that
++            // is not parked, stays inline.
++            if (drivingCycles || rpcCallThread != 0 ||
++                !kernel.beginNestedCall(loopThreadId, address, a0, a1, a2, gp, kRpcReturnSentinel))
++            {
++                return callFunction(address, a0, a1, a2, 0u, gp);
++            }
++
++            rpcCallThread = loopThreadId;
++            rpcCallDone = false;
++            rpcCallResult = 0u;
++            const uint64_t start = totalCycles;
++            while (!rpcCallDone && totalCycles - start < kRpcServerCycleLimit)
++                runCycles(kRpcServerDriveCycles);
++            rpcCallThread = 0;
++            // The EE is stopped in sceSifCallRpc while the server runs. The IOP
++            // time spent is repaid from the EE's next grants (runEeCycles), so
++            // the IOP clock does not run ahead of EE time / 8.
++            leadCycles += totalCycles - start;
++            if (!rpcCallDone)
++            {
++                std::ostringstream out;
++                out << "[IOP:rpc-stuck] server 0x" << std::hex << address << " rpc=0x" << a0
++                    << " thread=" << std::dec << loopThreadId << " did not return within "
++                    << kRpcServerCycleLimit << " IOP cycles; it keeps running on its thread";
++                log(LogLevel::Error, out.str());
++                return 0u;
++            }
++            return rpcCallResult;
++        }
++
+         // Not that good to use exception handling for control flow but will do for now
+         void servicePendingDmaInterrupts()
+         {
+@@ -555,6 +611,8 @@ namespace ps2x::iop::detail
+ 
+         void runCycles(uint64_t cycles) noexcept
+         {
++            const bool wasDriving = drivingCycles;
++            drivingCycles = true;
+             try
+             {
+                 const uint64_t target = totalCycles + cycles;
+@@ -577,6 +635,18 @@ namespace ps2x::iop::detail
+                     }
+                     const uint64_t before = totalCycles;
+                     runCpu(next->cpu, static_cast<uint32_t>(std::min<uint64_t>(kDefaultSlice, target - totalCycles)));
++                    if (next->nestedSavedCpu && next->cpu.pc == kRpcReturnSentinel)
++                    {
++                        // An RPC server returned on its loop thread: hand its
++                        // reply pointer to executeRpcServer and put the thread
++                        // back to sleep in sceSifRpcLoop.
++                        if (next->id == rpcCallThread)
++                        {
++                            rpcCallResult = next->cpu.gpr[2];
++                            rpcCallDone = true;
++                        }
++                        kernel.finishNestedCall(*next);
++                    }
+                     kernel.endTimeslice(*next, kThreadReturnSentinel);
+                     if (totalCycles == before)
+                         ++totalCycles;
+@@ -586,6 +656,7 @@ namespace ps2x::iop::detail
+             {
+                 // Runtime scheduling must never throw through EeScheduler::accountCycles().
+             }
++            drivingCycles = wasDriving;
+         }
+ 
+         ModuleLoadResult loadImage(std::string path, std::span<const uint8_t> image, const void *arguments, uint32_t argumentSize)
+@@ -655,7 +726,8 @@ namespace ps2x::iop::detail
+         ModuleLoadResult loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+         {
+             std::vector<uint8_t> image;
+-            if (!IopModuleLoader::readElfFromGuest(host, guestAddress, image))
++            if (!IopModuleLoader::readElfFromIop(memory, guestAddress, image) &&
++                !IopModuleLoader::readElfFromGuest(host, guestAddress, image))
+                 return {true, -1, -1};
+             std::ostringstream tag;
+             tag << "buffer@0x" << std::hex << guestAddress;
+@@ -690,6 +762,7 @@ namespace ps2x::iop::detail
+         IopHeaplib heaplib;
+         IopIntrman intrman;
+         IopTimrman timrman;
++        IopThfpool thfpool;
+         IopIoman ioman;
+         IopCpuCore cpuCore;
+         IopImportRegistry imports;
+@@ -702,6 +775,13 @@ namespace ps2x::iop::detail
+         uint64_t totalCycles = 0;
+         uint64_t totalInstructions = 0;
+         uint64_t eeCycleCarry = 0;
++        // IOP cycles run while the EE waited in sceSifCallRpc and not yet
++        // matched by EE time (executeRpcServer, runEeCycles).
++        uint64_t leadCycles = 0;
++        bool drivingCycles = false;
++        int rpcCallThread = 0;
++        bool rpcCallDone = false;
++        uint32_t rpcCallResult = 0u;
+         CpuState *activeCpu = nullptr;
+         std::string lastError;
+         bool servicingDmaInterrupts = false;
+@@ -742,8 +822,11 @@ namespace ps2x::iop::detail
+     void IopEmulator::runEeCycles(uint64_t eeCycles) noexcept
+     {
+         const uint64_t total = m_impl->eeCycleCarry + eeCycles;
+-        const uint64_t iopCycles = total / 8u;
++        uint64_t iopCycles = total / 8u;
+         m_impl->eeCycleCarry = total % 8u;
++        const uint64_t repaid = std::min(iopCycles, m_impl->leadCycles);
++        m_impl->leadCycles -= repaid;
++        iopCycles -= repaid;
+         if (iopCycles)
+             m_impl->runCycles(iopCycles);
+     }
+@@ -763,6 +846,11 @@ namespace ps2x::iop::detail
+         m_impl->rpc.onSifTransfer(transfer);
+     }
+ 
++    bool IopEmulator::receiveSifCommand(uint32_t commandId, const void *packet, size_t packetSize)
++    {
++        return m_impl->rpc.receiveEeCommand(commandId, static_cast<const uint8_t *>(packet), packetSize);
++    }
++
+     uint32_t IopEmulator::allocateMemory(uint32_t size, uint32_t alignment)
+     {
+         return m_impl->memory.allocate(size, alignment);
+diff --git a/ps2xIOP/src/emulator/iop_emulator.h b/ps2xIOP/src/emulator/iop_emulator.h
+index 01b48df..a280f89 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.h
++++ b/ps2xIOP/src/emulator/iop_emulator.h
+@@ -28,6 +28,7 @@ namespace ps2x::iop::detail
+         [[nodiscard]] RpcResult handleRpc(const RpcRequest &request);
+         [[nodiscard]] bool hasRpcServer(uint32_t sid) const noexcept;
+         void onSifTransfer(const SifTransfer &transfer);
++        bool receiveSifCommand(uint32_t commandId, const void *packet, size_t packetSize);
+ 
+         [[nodiscard]] uint32_t allocateMemory(uint32_t size, uint32_t alignment = 16u);
+         [[nodiscard]] bool freeMemory(uint32_t address);
+diff --git a/ps2xIOP/src/emulator/iop_emulator_const.h b/ps2xIOP/src/emulator/iop_emulator_const.h
+index 7004597..256b4f5 100644
+--- a/ps2xIOP/src/emulator/iop_emulator_const.h
++++ b/ps2xIOP/src/emulator/iop_emulator_const.h
+@@ -3,7 +3,15 @@
+ 
+ constexpr uint32_t kThreadReturnSentinel = 0x1FFFFF00u;
+ constexpr uint32_t kCallReturnSentinel = 0x1FFFFF04u;
++// Return address of an RPC server function running on the thread parked in
++// its sceSifRpcLoop (IopEmulator::Impl::executeRpcServer).
++constexpr uint32_t kRpcReturnSentinel = 0x1FFFFF08u;
+ constexpr uint64_t kIopClockHz = 36'864'000ull;
++// An RPC server that has not returned after this much IOP time (two seconds)
++// is reported as stuck and left running on its thread.
++constexpr uint64_t kRpcServerCycleLimit = kIopClockHz * 2ull;
++// Scheduler quantum used while the EE waits for an RPC server to return.
++constexpr uint64_t kRpcServerDriveCycles = 2048u;
+ // NTSC field cadence (approximately 59.94 Hz).  VBlank imports are
+ // scheduler waits, not no-op timing hints: returning immediately lets
+ // high-priority IRX threads busy-loop and starve RPC server threads.
+diff --git a/ps2xIOP/src/emulator/services/iop_module_loader.cpp b/ps2xIOP/src/emulator/services/iop_module_loader.cpp
+index 80e59d6..8e00d89 100644
+--- a/ps2xIOP/src/emulator/services/iop_module_loader.cpp
++++ b/ps2xIOP/src/emulator/services/iop_module_loader.cpp
+@@ -321,9 +321,29 @@ namespace ps2x::iop::detail
+     }
+ 
+     bool IopModuleLoader::readElfFromGuest(IopHost &host, uint32_t guestAddress, std::vector<uint8_t> &bytes)
++    {
++        return readElf([&host](uint32_t address, void *destination, size_t size)
++                       { return host.readGuest(address, destination, size); },
++                       guestAddress, bytes);
++    }
++
++    bool IopModuleLoader::readElfFromIop(const IopMemory &memory, uint32_t iopAddress, std::vector<uint8_t> &bytes)
++    {
++        // Only physical, KSEG0 and KSEG1 IOP addresses; readRam alone would also accept EE pointers
++        // whose low bits happen to land in IOP RAM.
++        const uint32_t segment = iopAddress & 0xE0000000u;
++        if ((segment != 0u && segment != 0x80000000u && segment != 0xA0000000u) ||
++            (iopAddress & 0x1FFFFFFFu) >= IopMemory::RamSize)
++            return false;
++        return readElf([&memory](uint32_t address, void *destination, size_t size)
++                       { return memory.readRam(address, destination, size); },
++                       iopAddress, bytes);
++    }
++
++    bool IopModuleLoader::readElf(const ElfReader &read, uint32_t address, std::vector<uint8_t> &bytes)
+     {
+         Elf32Ehdr header{};
+-        if (!host.readGuest(guestAddress, &header, sizeof(header)) || !validElfHeader(header))
++        if (!read(address, &header, sizeof(header)) || !validElfHeader(header))
+             return false;
+ 
+         uint64_t required = sizeof(header);
+@@ -334,7 +354,7 @@ namespace ps2x::iop::detail
+             return false; // Should we log an error here? TODO check later
+ 
+         bytes.resize(static_cast<size_t>(required));
+-        if (!host.readGuest(guestAddress, bytes.data(), bytes.size()))
++        if (!read(address, bytes.data(), bytes.size()))
+             return false;
+ 
+         if (header.shnum != 0u && header.shentsize >= sizeof(Elf32Shdr))
+@@ -364,7 +384,7 @@ namespace ps2x::iop::detail
+             return false;
+ 
+         bytes.resize(static_cast<size_t>(required));
+-        return host.readGuest(guestAddress, bytes.data(), bytes.size());
++        return read(address, bytes.data(), bytes.size());
+     }
+ 
+     IopImageLoadResult IopModuleLoader::load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor)
+diff --git a/ps2xIOP/src/emulator/services/iop_module_loader.h b/ps2xIOP/src/emulator/services/iop_module_loader.h
+index 6cd9ef6..a8da916 100644
+--- a/ps2xIOP/src/emulator/services/iop_module_loader.h
++++ b/ps2xIOP/src/emulator/services/iop_module_loader.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <functional>
+ #include <span>
+ #include <string_view>
+ #include <vector>
+@@ -41,8 +42,15 @@ namespace ps2x::iop::detail
+     class IopModuleLoader
+     {
+     public:
++        using ElfReader = std::function<bool(uint32_t address, void *destination, size_t size)>;
++
+         [[nodiscard]] static bool readWholeHostFile(IopHost &host, std::string_view guestPath, std::vector<uint8_t> &bytes);
+         [[nodiscard]] static bool readElfFromGuest(IopHost &host, uint32_t guestAddress, std::vector<uint8_t> &bytes);
++        // SIF module buffers (sceSifLoadModuleBuffer) live in IOP RAM, not EE memory.
++        [[nodiscard]] static bool readElfFromIop(const IopMemory &memory, uint32_t iopAddress, std::vector<uint8_t> &bytes);
+         [[nodiscard]] static IopImageLoadResult load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor);
++
++    private:
++        [[nodiscard]] static bool readElf(const ElfReader &read, uint32_t address, std::vector<uint8_t> &bytes);
+     };
+ }
+diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+index cf4fdc6..1cc5c6e 100644
+--- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
++++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+@@ -21,8 +21,10 @@ namespace ps2x::iop::detail
+     void IopRpcBridge::reset()
+     {
+         m_servers.clear();
++        m_queueThreads.clear();
+         m_nextDmaId = 1u;
+         m_sifInitialized = false;
++        m_sregs.fill(0u);
+     }
+ 
+     bool IopRpcBridge::dispatchSifManImport(uint16_t ordinal, IopCpuState &cpu)
+@@ -141,7 +143,6 @@ namespace ps2x::iop::detail
+         {
+         case 4: // InitCmd
+         case 5:
+-        case 6:
+         case 7:
+         case 8:
+         case 9:
+@@ -152,6 +153,9 @@ namespace ps2x::iop::detail
+         case 16:
+             setV0(0);
+             return true;
++        case 6: // sceSifGetSreg(index)
++            setV0(cpu.gpr[4] < m_sregs.size() ? m_sregs[cpu.gpr[4]] : 0u);
++            return true;
+         case 12: // sceSifSendCmd
+         case 13: // isceSifSendCmd
+         {
+@@ -233,7 +237,8 @@ namespace ps2x::iop::detail
+         case 18:
+             setV0(0);
+             return true;
+-        case 19: // SetRpcQueue
++        case 19: // sceSifSetRpcQueue(qd, threadId)
++            m_queueThreads[cpu.gpr[4]] = static_cast<int>(cpu.gpr[5]);
+             setV0(cpu.gpr[4]);
+             return true;
+         case 20:
+@@ -280,7 +285,9 @@ namespace ps2x::iop::detail
+         if (serverIt == m_servers.end() || serverIt->second.function == 0u)
+             return result;
+ 
+-        RpcServer &server = serverIt->second;
++        // A copy: while the server runs, other IOP threads may register
++        // servers and rehash m_servers.
++        const RpcServer server = serverIt->second;
+         if (request.send.size != 0u && server.buffer != 0u)
+         {
+             const uint32_t copySize = std::min<uint32_t>(request.send.size, IopMemory::RamSize - std::min(server.buffer, IopMemory::RamSize));
+@@ -292,12 +299,23 @@ namespace ps2x::iop::detail
+             }
+         }
+ 
+-        uint32_t returnPointer = executor.executeGuestFunction(server.function,
+-                                                               request.function,
+-                                                               server.buffer,
+-                                                               request.send.size,
+-                                                               0u,
+-                                                               server.gp);
++        // A server registered on a queue runs on the thread parked in that
++        // queue's sceSifRpcLoop, as on hardware: it can block on or wait for
++        // other IOP threads and is preempted by higher-priority threads.
++        const auto loop = m_queueThreads.find(server.queue);
++        uint32_t returnPointer = loop != m_queueThreads.end()
++                                     ? executor.executeRpcServer(loop->second,
++                                                                 server.function,
++                                                                 request.function,
++                                                                 server.buffer,
++                                                                 request.send.size,
++                                                                 server.gp)
++                                     : executor.executeGuestFunction(server.function,
++                                                                     request.function,
++                                                                     server.buffer,
++                                                                     request.send.size,
++                                                                     0u,
++                                                                     server.gp);
+         if (returnPointer == 0u)
+             returnPointer = server.buffer;
+         if (request.receive.address != 0u && request.receive.size != 0u && returnPointer != 0u)
+@@ -329,6 +347,24 @@ namespace ps2x::iop::detail
+         (void)transfer;
+     }
+ 
++    bool IopRpcBridge::receiveEeCommand(uint32_t commandId, const uint8_t *packet, size_t packetSize)
++    {
++        // The IOP's sifcmd handles SIF_CMD_SET_SREG itself: SifCmdSRegData is
++        // the 16-byte header, then int index and u32 value.
++        constexpr uint32_t kSifCmdSetSreg = 0x80000001u;
++        constexpr size_t kSetSregPacketSize = 24u;
++        if (commandId != kSifCmdSetSreg || packet == nullptr || packetSize < kSetSregPacketSize)
++            return false;
++        uint32_t index = 0u;
++        uint32_t value = 0u;
++        std::memcpy(&index, packet + 16u, sizeof(index));
++        std::memcpy(&value, packet + 20u, sizeof(value));
++        if (index >= m_sregs.size())
++            return false;
++        m_sregs[index] = value;
++        return true;
++    }
++
+     void IopRpcBridge::removeServersInRange(uint32_t base, uint32_t size)
+     {
+         for (auto server = m_servers.begin(); server != m_servers.end();)
+@@ -339,6 +375,14 @@ namespace ps2x::iop::detail
+             else
+                 ++server;
+         }
++        for (auto queue = m_queueThreads.begin(); queue != m_queueThreads.end();)
++        {
++            const uint32_t descriptor = IopMemory::physicalAddress(queue->first);
++            if (descriptor >= base && descriptor < base + size)
++                queue = m_queueThreads.erase(queue);
++            else
++                ++queue;
++        }
+     }
+ 
+     bool IopRpcBridge::hasServer(uint32_t sid) const noexcept
+diff --git a/ps2xIOP/src/emulator/services/iop_rpc.h b/ps2xIOP/src/emulator/services/iop_rpc.h
+index a4286ba..1ef0862 100644
+--- a/ps2xIOP/src/emulator/services/iop_rpc.h
++++ b/ps2xIOP/src/emulator/services/iop_rpc.h
+@@ -2,6 +2,7 @@
+ 
+ #include "ps2x/iop/iop_types.h"
+ 
++#include <array>
+ #include <cstddef>
+ #include <cstdint>
+ #include <unordered_map>
+@@ -38,6 +39,19 @@ namespace ps2x::iop::detail
+         {
+             return executeGuestFunction(address, a0, a1, a2, a3, gp);
+         }
++        // Runs an RPC server function on the thread parked in its
++        // sceSifRpcLoop, under the IOP scheduler, until it returns. Executors
++        // without a scheduler run it inline.
++        [[nodiscard]] virtual uint32_t executeRpcServer(int loopThreadId,
++                                                        uint32_t address,
++                                                        uint32_t a0,
++                                                        uint32_t a1,
++                                                        uint32_t a2,
++                                                        uint32_t gp)
++        {
++            (void)loopThreadId;
++            return executeGuestFunction(address, a0, a1, a2, 0u, gp);
++        }
+     };
+ 
+     class IopRpcBridge
+@@ -50,6 +64,9 @@ namespace ps2x::iop::detail
+         [[nodiscard]] bool dispatchSifCmdImport(uint16_t ordinal, IopCpuState &cpu);
+         [[nodiscard]] RpcResult handleRpc(const RpcRequest &request, IopGuestExecutor &executor);
+         void onSifTransfer(const SifTransfer &transfer);
++        // EE -> IOP SIF command (EE sceSifSendCmd). True when an IOP handler
++        // consumed it.
++        bool receiveEeCommand(uint32_t commandId, const uint8_t *packet, size_t packetSize);
+         void removeServersInRange(uint32_t base, uint32_t size);
+ 
+         [[nodiscard]] bool hasServer(uint32_t sid) const noexcept;
+@@ -72,7 +89,12 @@ namespace ps2x::iop::detail
+         IopMemory &m_memory;
+         IopKernel &m_kernel;
+         std::unordered_map<uint32_t, RpcServer> m_servers;
++        // sceSifSetRpcQueue: queue descriptor -> thread that serves it.
++        std::unordered_map<uint32_t, int> m_queueThreads;
+         uint32_t m_nextDmaId = 1u;
+         bool m_sifInitialized = false;
++        // SIF software registers: written by the EE's SIF_CMD_SET_SREG,
++        // read by sceSifGetSreg.
++        std::array<uint32_t, 32> m_sregs{};
+     };
+ }
+diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
+index b498155..208b8b8 100644
+--- a/ps2xIOP/src/iop_subsystem.cpp
++++ b/ps2xIOP/src/iop_subsystem.cpp
+@@ -219,6 +219,11 @@ namespace ps2x::iop
+         m_impl->emulator.onSifTransfer(transfer);
+     }
+ 
++    bool IopSubsystem::receiveSifCommand(uint32_t commandId, const void *packet, size_t packetSize)
++    {
++        return m_impl->emulator.receiveSifCommand(commandId, packet, packetSize);
++    }
++
+     uint32_t IopSubsystem::allocateMemory(uint32_t size, uint32_t alignment)
+     {
+         return m_impl->emulator.allocateMemory(size, alignment);
+diff --git a/ps2xIOP/tests/iop_compat_test_support.h b/ps2xIOP/tests/iop_compat_test_support.h
+index 21831fe..f3145ae 100644
+--- a/ps2xIOP/tests/iop_compat_test_support.h
++++ b/ps2xIOP/tests/iop_compat_test_support.h
+@@ -209,6 +209,23 @@ namespace iop_test
+         return image;
+     }
+ 
++    // rpcServer whose function stores sceSifGetSreg(reg) (sifcmd#6, second
++    // stub at 0x1007C) in its buffer at 0x10400 and returns that buffer.
++    inline Irx sregReader(uint32_t sid, uint32_t reg)
++    {
++        Irx image = rpcServer(sid, 0u);
++        image.words(0x7Cu, {0x03E00008u, 0x24000006u, 0u, 0u});
++        image.words(0x300u, {
++            0x27BDFFE0u, 0xAFBF001Cu,          // save ra
++            0x0C00401Fu, 0x24040000u | reg,    // jal 0x1007C: sceSifGetSreg(reg)
++            0x3C010001u, 0xAC220400u,          // sw v0, 0x10400
++            0x8FBF001Cu,                       // lw ra; jr ra must not sit in its load delay slot
++            0x3C020001u, 0x34420400u,          // return 0x10400
++            0x03E00008u, 0x27BD0020u,
++        });
++        return image;
++    }
++
+     struct Test
+     {
+         const char *name;
+diff --git a/ps2xIOP/tests/iop_compatibility_tests.cpp b/ps2xIOP/tests/iop_compatibility_tests.cpp
+index 5c3bf40..48ec3ba 100644
+--- a/ps2xIOP/tests/iop_compatibility_tests.cpp
++++ b/ps2xIOP/tests/iop_compatibility_tests.cpp
+@@ -220,6 +220,73 @@ namespace
+                 "status reply wrapped and zeroed low guest memory");
+     }
+ 
++    // XAVSTRM's stream pattern: one thread takes blocks from a thfpool pool,
++    // another returns them. The IRX entry creates a one-block pool and takes
++    // its block, then starts a taker (priority 10) that asks for another
++    // block and a freer (priority 20) that returns the first one.
++    void allocateFplWaitsForFreeFpl()
++    {
++        constexpr uint32_t base = 0x10000u;
++        constexpr uint32_t createThread = base + 0x180u + 20u;
++        constexpr uint32_t startThread = createThread + 8u;
++        constexpr uint32_t createFpl = base + 0x1C0u + 20u;
++        constexpr uint32_t allocateFpl = createFpl + 8u;
++        constexpr uint32_t freeFpl = allocateFpl + 8u;
++        const auto jal = [](uint32_t target) { return 0x0C000000u | ((target >> 2u) & 0x03FFFFFFu); };
++        Irx image(base);
++        image.words(0x000u, {
++            0x27BDFFE0u, 0xAFBF001Cu,
++            0x3C040001u, 0x34840340u, jal(createFpl), 0u, // CreateFpl(&param)
++            0x3C080001u, 0xAD020400u,                     // fpid -> 0x10400
++            0x00402021u, jal(allocateFpl), 0u,            // AllocateFpl(fpid)
++            0x3C080001u, 0xAD020404u,                     // block -> 0x10404
++            0x3C040001u, 0x34840300u, jal(createThread), 0u,
++            0x00408021u,                                  // s0 = taker
++            0x3C040001u, 0x34840320u, jal(createThread), 0u,
++            0x00408821u,                                  // s1 = freer
++            0x02002021u, 0x00002821u, jal(startThread), 0u,
++            0x02202021u, 0x00002821u, jal(startThread), 0u,
++            0x8FBF001Cu, 0x00001021u, 0x27BD0020u, 0x03E00008u, 0u,
++        });
++        image.words(0x100u, { // taker: AllocateFpl(fpid) -> 0x10410
++            0x27BDFFE0u, 0xAFBF001Cu,
++            0x3C080001u, 0x8D040400u, 0u, jal(allocateFpl), 0u,
++            0x3C080001u, 0xAD020410u,
++            0x8FBF001Cu, 0x27BD0020u, 0x03E00008u, 0u,
++        });
++        image.words(0x140u, { // freer: FreeFpl(fpid, block), then 1 -> 0x10414
++            0x27BDFFE0u, 0xAFBF001Cu,
++            0x3C080001u, 0x8D040400u, 0x8D050404u, 0u, jal(freeFpl), 0u,
++            0x3C080001u, 0x24090001u, 0xAD090414u,
++            0x8FBF001Cu, 0x27BD0020u, 0x03E00008u, 0u,
++        });
++        image.words(0x180u, {0x41E00000u, 0u, 0x0101u, 0x61626874u, 0x00006573u, // thbase
++                             0x03E00008u, 0x24000004u, 0x03E00008u, 0x24000006u, 0u, 0u});
++        image.words(0x1C0u, {0x41E00000u, 0u, 0x0101u, 0x70666874u, 0x006C6F6Fu, // thfpool
++                             0x03E00008u, 0x24000004u, 0x03E00008u, 0x24000006u,
++                             0x03E00008u, 0x24000009u, 0u, 0u});
++        image.words(0x300u, {0u, 0u, base + 0x100u, 0x400u, 10u}); // taker thread
++        image.words(0x320u, {0u, 0u, base + 0x140u, 0x400u, 20u}); // freer thread
++        image.words(0x340u, {0u, 0u, 0x40u, 1u});                 // one 64-byte block
++        image.words(0x410u, {0xFFFFFFFFu});
++
++        Host host;
++        IopSubsystem iop(host);
++        image.install(host);
++        require(iop.loadModuleBuffer(0x1000u).startResult == 0, "thfpool IRX failed");
++        iop.runEeCycles(8u * 4096u);
++        const auto word = [&](uint32_t address)
++        {
++            uint32_t value = 0u;
++            require(iop.readMemory(address, &value, sizeof(value)), "IOP read failed");
++            return value;
++        };
++        const uint32_t block = word(base + 0x404u);
++        require(block != 0u, "AllocateFpl did not return the pool's free block");
++        require(word(base + 0x414u) == 1u, "the freeing thread did not run");
++        require(word(base + 0x410u) == block, "AllocateFpl on an empty pool did not wait for the block FreeFpl returned");
++    }
++
+     void moduleAliases()
+     {
+         Host host;
+@@ -287,6 +354,44 @@ namespace
+         require(iop.handleRpc(request(0x80000701u, 0x8010u)).handled, "LIBSD RPC not handled");
+         require(host.audioCalls == 1u, "DBCMAN option intercepted LIBSD RPC");
+     }
++
++    void eeSetSregReachesGetSreg()
++    {
++        constexpr uint32_t sid = 0x5E600031u;
++        constexpr uint32_t setSreg = 0x80000001u;
++        Host host;
++        IopSubsystem iop(host);
++        const auto load = [&]
++        {
++            sregReader(sid, 31u).install(host);
++            require(iop.loadModuleBuffer(0x1000u).startResult == 0, "sreg reader IRX failed");
++        };
++        const auto sreg31 = [&]
++        {
++            require(iop.handleRpc(request(sid, 0u)).handled, "sreg reader RPC not handled");
++            return host.word(0x800u);
++        };
++        load();
++        require(sreg31() == 0u, "sreg 31 not zero at boot");
++
++        // SifCmdSRegData as the EE sends it: header (psize, dest, cid, opt), index, value.
++        std::array<uint32_t, 6> packet{24u, 0u, setSreg, 0u, 31u, 0xC0FFEE00u};
++        require(iop.receiveSifCommand(setSreg, packet.data(), sizeof(packet)), "SET_SREG not consumed");
++        require(sreg31() == 0xC0FFEE00u, "sceSifGetSreg did not return the value set by the EE");
++
++        packet[4] = 32u;
++        require(!iop.receiveSifCommand(setSreg, packet.data(), sizeof(packet)), "sreg index 32 accepted");
++        packet[4] = 31u;
++        packet[5] = 0x1234u;
++        require(!iop.receiveSifCommand(setSreg, packet.data(), 20u), "truncated SET_SREG accepted");
++        require(!iop.receiveSifCommand(0x00000010u, packet.data(), sizeof(packet)),
++                "user command consumed without an IOP handler");
++        require(sreg31() == 0xC0FFEE00u, "a rejected command changed sreg 31");
++
++        iop.reset();
++        load();
++        require(sreg31() == 0u, "sregs survived an IOP reset");
++    }
+ }
+ 
+ int main()
+@@ -305,11 +410,13 @@ int main()
+         {"MCSERV rejects truncated name packet", mcShortNamePacket},
+         {"MCSERV accepts complete name packets in both dialects", mcFullNamePacket},
+         {"MCSERV status replies preserve bounds and cannot wrap", mcStatusBounds},
++        {"AllocateFpl on an empty pool waits for FreeFpl", allocateFplWaitsForFreeFpl},
+         {"Extended module aliases and activation", moduleAliases},
+         {"Unsupported debug and game IRX stay unsupported", unknownModulesStayUnknown},
+         {"HLE repeated loads and alias lifetime", moduleLifetime},
+         {"Loader outcomes are bounded and resettable", loaderDiagnostics},
+         {"LIBSD audio dispatch is unchanged", libsdUnchanged},
++        {"EE SIF_CMD_SET_SREG sets the sreg sceSifGetSreg reads", eeSetSregReachesGetSreg},
+     };
+     return run(tests);
+ }
+diff --git a/ps2xIOP/tests/iop_emulator_tests.cpp b/ps2xIOP/tests/iop_emulator_tests.cpp
+index 44c2494..b9fc28d 100644
+--- a/ps2xIOP/tests/iop_emulator_tests.cpp
++++ b/ps2xIOP/tests/iop_emulator_tests.cpp
+@@ -561,6 +561,175 @@ namespace
+         std::memcpy(host.guest.data() + address + codeOffset, segment.data(), segment.size());
+     }
+ 
++    constexpr uint32_t kBlockingRpcSid = 0x5A5A0001u;
++    constexpr uint32_t kBlockingRpcState = 0x00010400u; // reply[2], semaphore id, worker id, request
++
++    // An RPC server that waits for a second IOP thread. The module starts a
++    // worker thread (priority 40) and an RPC thread (priority 50) that
++    // registers kBlockingRpcSid on its queue and parks in sceSifRpcLoop. The
++    // server stores the EE's request word, wakes the worker and blocks in
++    // WaitSema. The worker writes reply[0] = request + 1 and signals the
++    // semaphore; it outranks the server's thread, so it goes on to write
++    // reply[1] = request + 2 before going back to sleep. The server then
++    // returns the reply.
++    void writeBlockingRpcServerIrx(TestHost &host, uint32_t address)
++    {
++        constexpr uint32_t codeOffset = 0x100u;
++        constexpr uint32_t loadAddress = 0x00010000u;
++        constexpr uint32_t rpcThreadAddress = loadAddress + 0x100u;
++        constexpr uint32_t serverAddress = loadAddress + 0x1C0u;
++        constexpr uint32_t workerAddress = loadAddress + 0x240u;
++        constexpr uint32_t thbaseTable = loadAddress + 0x2C0u;
++        constexpr uint32_t createThreadStub = thbaseTable + 20u;
++        constexpr uint32_t startThreadStub = createThreadStub + 8u;
++        constexpr uint32_t getThreadIdStub = startThreadStub + 8u;
++        constexpr uint32_t sleepThreadStub = getThreadIdStub + 8u;
++        constexpr uint32_t wakeupThreadStub = sleepThreadStub + 8u;
++        constexpr uint32_t thsemapTable = loadAddress + 0x310u;
++        constexpr uint32_t createSemaStub = thsemapTable + 20u;
++        constexpr uint32_t signalSemaStub = createSemaStub + 8u;
++        constexpr uint32_t waitSemaStub = signalSemaStub + 8u;
++        constexpr uint32_t sifcmdTable = loadAddress + 0x350u;
++        constexpr uint32_t initRpcStub = sifcmdTable + 20u;
++        constexpr uint32_t registerRpcStub = initRpcStub + 8u;
++        constexpr uint32_t setRpcQueueStub = registerRpcStub + 8u;
++        constexpr uint32_t rpcLoopStub = setRpcQueueStub + 8u;
++        constexpr uint32_t semaphoreDescriptor = loadAddress + 0x390u;
++        constexpr uint32_t workerDescriptor = loadAddress + 0x3A0u;
++        constexpr uint32_t rpcThreadDescriptor = loadAddress + 0x3C0u;
++        constexpr uint32_t serverData = loadAddress + 0x440u;
++        constexpr uint32_t queue = loadAddress + 0x490u;
++        constexpr uint32_t serverBuffer = loadAddress + 0x500u;
++
++        ElfHeader header{};
++        header.ident[0] = 0x7Fu; header.ident[1] = 'E'; header.ident[2] = 'L'; header.ident[3] = 'F';
++        header.ident[4] = 1u; header.ident[5] = 1u; header.ident[6] = 1u;
++        header.type = 2u; header.machine = 8u; header.version = 1u;
++        header.entry = loadAddress; header.phoff = sizeof(ElfHeader);
++        header.ehsize = sizeof(ElfHeader); header.phentsize = sizeof(ProgramHeader); header.phnum = 1u;
++
++        ProgramHeader program{};
++        program.type = 1u; program.offset = codeOffset; program.vaddr = loadAddress; program.paddr = loadAddress;
++        program.filesz = 0x600u; program.memsz = 0x600u; program.flags = 7u; program.align = 4u;
++
++        constexpr uint32_t zero = 0u, v0 = 2u, a0 = 4u, a1 = 5u, a2 = 6u, a3 = 7u, t0 = 8u, t1 = 9u,
++                           s0 = 16u, sp = 29u, ra = 31u;
++        constexpr uint32_t nop = 0u;
++        constexpr uint32_t jrRa = 0x03E00008u;
++        const auto jal = [](uint32_t target) { return 0x0C000000u | ((target >> 2u) & 0x03FFFFFFu); };
++        const auto jump = [](uint32_t target) { return 0x08000000u | ((target >> 2u) & 0x03FFFFFFu); };
++        const auto lui = [](uint32_t rt, uint32_t value) { return 0x3C000000u | (rt << 16u) | (value >> 16u); };
++        const auto ori = [](uint32_t rt, uint32_t rs, uint32_t value)
++        { return 0x34000000u | (rs << 21u) | (rt << 16u) | (value & 0xFFFFu); };
++        const auto addiu = [](uint32_t rt, uint32_t rs, int16_t value)
++        { return 0x24000000u | (rs << 21u) | (rt << 16u) | static_cast<uint16_t>(value); };
++        const auto addu = [](uint32_t rd, uint32_t rs, uint32_t rt)
++        { return (rs << 21u) | (rt << 16u) | (rd << 11u) | 0x21u; };
++        const auto lw = [](uint32_t rt, uint32_t offset, uint32_t base)
++        { return 0x8C000000u | (base << 21u) | (rt << 16u) | offset; };
++        const auto sw = [](uint32_t rt, uint32_t offset, uint32_t base)
++        { return 0xAC000000u | (base << 21u) | (rt << 16u) | offset; };
++
++        const uint32_t entry[] = {
++            addiu(sp, sp, -0x20), sw(ra, 0x1C, sp), sw(s0, 0x18, sp),
++            lui(s0, kBlockingRpcState), ori(s0, s0, kBlockingRpcState),
++            lui(a0, semaphoreDescriptor), ori(a0, a0, semaphoreDescriptor), jal(createSemaStub), nop,
++            sw(v0, 8, s0),
++            lui(a0, workerDescriptor), ori(a0, a0, workerDescriptor), jal(createThreadStub), nop,
++            sw(v0, 12, s0),
++            addu(a0, v0, zero), addu(a1, zero, zero), jal(startThreadStub), nop,
++            lui(a0, rpcThreadDescriptor), ori(a0, a0, rpcThreadDescriptor), jal(createThreadStub), nop,
++            addu(a0, v0, zero), addu(a1, zero, zero), jal(startThreadStub), nop,
++            lw(ra, 0x1C, sp), lw(s0, 0x18, sp), addu(v0, zero, zero),
++            addiu(sp, sp, 0x20), jrRa, nop,
++        };
++        const uint32_t rpcThread[] = {
++            addiu(sp, sp, -0x20), sw(ra, 0x1C, sp),
++            addu(a0, zero, zero), jal(initRpcStub), nop,
++            jal(getThreadIdStub), nop,
++            lui(a0, queue), ori(a0, a0, queue), addu(a1, v0, zero), jal(setRpcQueueStub), nop,
++            lui(a0, serverData), ori(a0, a0, serverData),
++            lui(a1, kBlockingRpcSid), ori(a1, a1, kBlockingRpcSid),
++            lui(a2, serverAddress), ori(a2, a2, serverAddress),
++            lui(a3, serverBuffer), ori(a3, a3, serverBuffer),
++            sw(zero, 0x10, sp), sw(zero, 0x14, sp),
++            lui(t0, queue), ori(t0, t0, queue), sw(t0, 0x18, sp),
++            jal(registerRpcStub), nop,
++            lui(a0, queue), ori(a0, a0, queue), jal(rpcLoopStub), nop,
++            lw(ra, 0x1C, sp), addiu(sp, sp, 0x20), jrRa, nop,
++        };
++        const uint32_t server[] = {
++            addiu(sp, sp, -0x20), sw(ra, 0x1C, sp), sw(s0, 0x18, sp),
++            lui(s0, kBlockingRpcState), ori(s0, s0, kBlockingRpcState),
++            lw(t0, 0, a1), nop, sw(t0, 16, s0),         // request = EE send word
++            lw(a0, 12, s0), jal(wakeupThreadStub), nop, // WakeupThread(worker)
++            lw(a0, 8, s0), jal(waitSemaStub), nop,      // WaitSema(semaphore)
++            addu(v0, s0, zero),                         // return the reply
++            lw(ra, 0x1C, sp), lw(s0, 0x18, sp),
++            addiu(sp, sp, 0x20), jrRa, nop,
++        };
++        const uint32_t worker[] = {
++            jal(sleepThreadStub), nop,
++            lui(t0, kBlockingRpcState), ori(t0, t0, kBlockingRpcState), lw(t1, 16, t0), nop,
++            addiu(t1, t1, 1), sw(t1, 0, t0),             // reply[0] = request + 1
++            lw(a0, 8, t0), jal(signalSemaStub), nop,     // SignalSema(semaphore)
++            lui(t0, kBlockingRpcState), ori(t0, t0, kBlockingRpcState), lw(t1, 16, t0), nop,
++            addiu(t1, t1, 2), sw(t1, 4, t0),             // reply[1] = request + 2
++            jump(workerAddress), nop,
++        };
++        const uint32_t thbaseImports[] = {
++            0x41E00000u, 0u, 0x00000101u,
++            0x61626874u, 0x00006573u, // "thbase"
++            jrRa, 0x24000004u,        // CreateThread
++            jrRa, 0x24000006u,        // StartThread
++            jrRa, 0x24000014u,        // GetThreadId
++            jrRa, 0x24000018u,        // SleepThread
++            jrRa, 0x24000019u,        // WakeupThread
++            0u, 0u,
++        };
++        const uint32_t thsemapImports[] = {
++            0x41E00000u, 0u, 0x00000101u,
++            0x65736874u, 0x0070616Du, // "thsemap"
++            jrRa, 0x24000004u,        // CreateSema
++            jrRa, 0x24000006u,        // SignalSema
++            jrRa, 0x24000008u,        // WaitSema
++            0u, 0u,
++        };
++        const uint32_t sifcmdImports[] = {
++            0x41E00000u, 0u, 0x00000101u,
++            0x63666973u, 0x0000646Du, // "sifcmd"
++            jrRa, 0x2400000Eu,        // sceSifInitRpc
++            jrRa, 0x24000011u,        // sceSifRegisterRpc
++            jrRa, 0x24000013u,        // sceSifSetRpcQueue
++            jrRa, 0x24000016u,        // sceSifRpcLoop
++            0u, 0u,
++        };
++        const uint32_t semaphore[] = {0u, 0u, 0u, 1u};
++        const uint32_t workerThread[] = {0u, 0u, workerAddress, 0x400u, 40u};
++        const uint32_t rpcThreadParameters[] = {0u, 0u, rpcThreadAddress, 0x800u, 50u};
++
++        std::vector<uint8_t> segment(program.filesz, 0u);
++        const auto put = [&](uint32_t at, const void *data, size_t size)
++        {
++            std::memcpy(segment.data() + (at - loadAddress), data, size);
++        };
++        put(loadAddress, entry, sizeof(entry));
++        put(rpcThreadAddress, rpcThread, sizeof(rpcThread));
++        put(serverAddress, server, sizeof(server));
++        put(workerAddress, worker, sizeof(worker));
++        put(thbaseTable, thbaseImports, sizeof(thbaseImports));
++        put(thsemapTable, thsemapImports, sizeof(thsemapImports));
++        put(sifcmdTable, sifcmdImports, sizeof(sifcmdImports));
++        put(semaphoreDescriptor, semaphore, sizeof(semaphore));
++        put(workerDescriptor, workerThread, sizeof(workerThread));
++        put(rpcThreadDescriptor, rpcThreadParameters, sizeof(rpcThreadParameters));
++
++        std::memset(host.guest.data() + address, 0, codeOffset + program.filesz);
++        std::memcpy(host.guest.data() + address, &header, sizeof(header));
++        std::memcpy(host.guest.data() + address + sizeof(header), &program, sizeof(program));
++        std::memcpy(host.guest.data() + address + codeOffset, segment.data(), segment.size());
++    }
++
+     void writeSifDmaIrx(TestHost &host, uint32_t address)
+     {
+         constexpr uint32_t codeOffset = 0x100u;
+@@ -1051,6 +1220,62 @@ int main()
+     if (!expect(lowPriorityMarker == 1u,
+                 "WaitVblankEnd returned immediately and starved a lower-priority IOP thread")) return 1;
+ 
++    iop.reset();
++    host.logs.clear();
++    writeBlockingRpcServerIrx(host, 0x100u);
++    const ModuleLoadResult blockingRpcModule = iop.loadModuleBuffer(0x100u);
++    if (!expect(blockingRpcModule.handled && blockingRpcModule.startResult == 0,
++                "Synthetic blocking RPC server IRX did not start")) return 1;
++    iop.runEeCycles(8u * 4096u);
++    if (!expect(iop.canBindRpc(kBlockingRpcSid),
++                "The RPC thread did not register its server before parking in sceSifRpcLoop")) return 1;
++
++    uint32_t blockingReply[2]{};
++    const auto callBlockingRpc = [&](uint32_t requestWord)
++    {
++        constexpr uint32_t sendAddress = 0x1000u;
++        constexpr uint32_t receiveAddress = 0x1100u;
++        std::memcpy(host.guest.data() + sendAddress, &requestWord, sizeof(requestWord));
++        std::memset(host.guest.data() + receiveAddress, 0, sizeof(blockingReply));
++        RpcRequest request{};
++        request.sid = kBlockingRpcSid;
++        request.send = {sendAddress, sizeof(requestWord)};
++        request.receive = {receiveAddress, sizeof(blockingReply)};
++        const bool handled = iop.handleRpc(request).handled;
++        std::memcpy(blockingReply, host.guest.data() + receiveAddress, sizeof(blockingReply));
++        return handled;
++    };
++    const uint64_t cyclesBeforeBlockingRpc = iop.debugSnapshot().emulatorCycles;
++    const bool blockingRpcHandled = callBlockingRpc(0x1000u);
++    if (blockingReply[0] != 0x1001u || blockingReply[1] != 0x1002u)
++    {
++        std::cerr << "Blocking RPC reply: 0x" << std::hex << blockingReply[0] << " 0x" << blockingReply[1]
++                  << " (server's: 0x1001 0x1002)" << std::dec << '\n';
++    }
++    if (!expect(blockingRpcHandled && blockingReply[0] == 0x1001u,
++                "The RPC reply was sent before the IOP thread its server waits on had run")) return 1;
++    if (!expect(blockingReply[1] == 0x1002u,
++                "SignalSema switched to the server's lower-priority thread before the signalling thread blocked")) return 1;
++    const uint64_t blockingRpcCycles = iop.debugSnapshot().emulatorCycles - cyclesBeforeBlockingRpc;
++    iop.runEeCycles(8u * blockingRpcCycles);
++    if (!expect(iop.debugSnapshot().emulatorCycles == cyclesBeforeBlockingRpc + blockingRpcCycles,
++                "IOP time run while the EE waited on an RPC was not repaid from later EE cycles")) return 1;
++    if (!expect(callBlockingRpc(0x2000u) && blockingReply[0] == 0x2001u && blockingReply[1] == 0x2002u,
++                "The RPC thread did not go back to sceSifRpcLoop to serve the next request")) return 1;
++
++    // With its worker gone the server never returns; the EE call must still
++    // come back, after two seconds of IOP time.
++    const uint32_t missingWorker = 0x7FFFu;
++    if (!expect(iop.writeMemory(kBlockingRpcState + 12u, &missingWorker, sizeof(missingWorker)),
++                "Could not detach the blocking RPC server's worker")) return 1;
++    host.logs.clear();
++    const bool stuckRpcHandled = callBlockingRpc(0x3000u);
++    const bool reportedStuckRpc = std::any_of(
++        host.logs.begin(), host.logs.end(),
++        [](const std::string &message) { return message.find("[IOP:rpc-stuck]") != std::string::npos; });
++    if (!expect(stuckRpcHandled && reportedStuckRpc,
++                "An RPC server that never returns did not report [IOP:rpc-stuck]")) return 1;
++
+     iop.reset();
+     host.logs.clear();
+     writeMcmanRegistrationIrx(host, 0x100u);
+@@ -1142,6 +1367,22 @@ int main()
+     if (!expect(!emittedUnhandledSeek,
+                 "sceCdSeek still emitted an unhandled IOP import")) return 1;
+ 
++    // sceSifLoadModuleBuffer takes an IOP address: games SIF-DMA the IRX into IOP RAM first.
++    {
++        TestHost dmaHost(0x20000u);
++        IopSubsystem dmaIop(dmaHost);
++        constexpr uint32_t iopModuleBuffer = 0x001F0000u; // outside the EE test guest range
++        writeMinimalIrx(dmaHost, 0x100u);
++        if (!expect(dmaIop.writeMemory(iopModuleBuffer, dmaHost.guest.data() + 0x100u, 0x400u),
++                    "Could not stage the IRX in IOP RAM")) return 1;
++        const ModuleLoadResult fromIopRam = dmaIop.loadModuleBuffer(iopModuleBuffer);
++        if (!expect(fromIopRam.handled && fromIopRam.moduleId > 0 && fromIopRam.startResult == 7,
++                    "IRX staged in IOP RAM was not loaded")) return 1;
++        // An EE pointer whose low bits land on the same IOP RAM offset must not pick that image up.
++        const ModuleLoadResult fromEeAlias = dmaIop.loadModuleBuffer(0x20000000u | iopModuleBuffer);
++        if (!expect(fromEeAlias.moduleId < 0, "EE address was read as IOP RAM")) return 1;
++    }
++
+     std::cout << "ps2xIOP emulator smoke tests passed\n";
+     return 0;
+ }
+diff --git a/ps2xIOP/tests/iop_import_tests.cpp b/ps2xIOP/tests/iop_import_tests.cpp
+index 3035618..c92ce0d 100644
+--- a/ps2xIOP/tests/iop_import_tests.cpp
++++ b/ps2xIOP/tests/iop_import_tests.cpp
+@@ -5,6 +5,8 @@
+ #include "emulator/imports/iop_imports.h"
+ #include "emulator/imports/iop_loadcore.h"
+ #include "emulator/imports/iop_timrman.h"
++#include "emulator/imports/iop_thfpool.h"
++#include "emulator/iop_emulator_const.h"
+ #include "emulator/services/iop_rpc.h"
+ #include "ps2x/iop/iop_host.h"
+ 
+@@ -326,12 +328,180 @@ namespace
+                expect(executor.lastGp == 0x89AB0u, "timer callback lost the registering module GP") &&
+                expect(timrman.nextEventCycle(1000u) == 300u, "timer callback return did not rearm compare");
+     }
++
++    bool testThfpool()
++    {
++        IopMemory memory;
++        IopKernel kernel(memory);
++        IopThfpool thfpool(memory, kernel);
++
++        // FpoolParam: attr, option, blockSize = 0x20, blockCount = 3.
++        constexpr uint32_t param = 0x2000u;
++        memory.write32(param + 8u, 0x20u);
++        memory.write32(param + 12u, 3u);
++
++        IopCpuState cpu{};
++        cpu.gpr[4] = param;
++        if (!expect(thfpool.dispatchImport(4u, cpu), "thfpool:4 CreateFpool was not handled") ||
++            !expect(static_cast<int32_t>(cpu.gpr[2]) > 0, "CreateFpool did not return a pool id"))
++            return false;
++        const uint32_t fpoolId = cpu.gpr[2];
++
++        cpu = {};
++        cpu.gpr[4] = fpoolId;
++        if (!expect(thfpool.dispatchImport(6u, cpu), "thfpool:6 AllocateFpl was not handled"))
++            return false;
++        const uint32_t block0 = cpu.gpr[2];
++        if (!expect(block0 != 0u, "AllocateFpl returned null from an empty pool"))
++            return false;
++
++        cpu = {};
++        cpu.gpr[4] = fpoolId;
++        if (!expect(thfpool.dispatchImport(6u, cpu), "thfpool:6 second AllocateFpl was not handled") ||
++            !expect(cpu.gpr[2] == block0 + 0x20u, "AllocateFpl did not advance by the block stride"))
++            return false;
++
++        // Free a misaligned pointer: must be rejected without freeing anything.
++        cpu = {};
++        cpu.gpr[4] = fpoolId;
++        cpu.gpr[5] = block0 + 1u;
++        if (!expect(thfpool.dispatchImport(9u, cpu), "thfpool:9 FreeFpool was not handled") ||
++            !expect(cpu.gpr[2] == 0xFFFFFFFFu, "FreeFpool accepted a misaligned block"))
++            return false;
++
++        cpu = {};
++        cpu.gpr[4] = fpoolId;
++        cpu.gpr[5] = block0;
++        if (!expect(thfpool.dispatchImport(9u, cpu), "thfpool:9 FreeFpool (valid) was not handled") ||
++            !expect(cpu.gpr[2] == 0u, "FreeFpool failed on a valid block"))
++            return false;
++
++        cpu = {};
++        cpu.gpr[4] = fpoolId;
++        if (!expect(thfpool.dispatchImport(6u, cpu), "thfpool:6 reallocate was not handled") ||
++            !expect(cpu.gpr[2] == block0, "a freed block was not reused first-fit"))
++            return false;
++
++        cpu = {};
++        cpu.gpr[4] = fpoolId;
++        if (!expect(thfpool.dispatchImport(5u, cpu), "thfpool:5 DeleteFpool was not handled") ||
++            !expect(cpu.gpr[2] == 0u, "DeleteFpool failed"))
++            return false;
++
++        cpu = {};
++        cpu.gpr[4] = fpoolId;
++        return expect(thfpool.dispatchImport(6u, cpu), "thfpool:6 after delete was not handled") &&
++               expect(cpu.gpr[2] == 0u, "AllocateFpl returned a block from a deleted pool");
++    }
++
++    // Creates and starts a thread, runs AllocateFpl(pool) on its own context
++    // as the running thread, then ends its timeslice.
++    IopThread *allocateOnNewThread(IopKernel &kernel, IopMemory &memory, IopThfpool &thfpool,
++                                   uint32_t descriptor, uint32_t priority, uint32_t pool)
++    {
++        memory.write32(descriptor + 8u, 0x1000u); // entry
++        memory.write32(descriptor + 12u, 0x400u); // stack size
++        memory.write32(descriptor + 16u, priority);
++        IopCpuState cpu{};
++        cpu.gpr[4] = descriptor;
++        (void)kernel.dispatchThreadImport(4u, cpu, 0u); // CreateThread
++        const int id = static_cast<int>(cpu.gpr[2]);
++        cpu = {};
++        cpu.gpr[4] = static_cast<uint32_t>(id);
++        (void)kernel.dispatchThreadImport(6u, cpu, 0u); // StartThread
++        IopThread *thread = kernel.beginNextReady(0u);
++        if (thread == nullptr || thread->id != id)
++            return nullptr;
++        thread->cpu.gpr[4] = pool;
++        (void)thfpool.dispatchImport(6u, thread->cpu);
++        kernel.endTimeslice(*thread, kThreadReturnSentinel);
++        return thread;
++    }
++
++    bool testThfpoolWaiters()
++    {
++        constexpr uint32_t kReleaseWait = static_cast<uint32_t>(-418);
++        constexpr uint32_t kWaitDelete = static_cast<uint32_t>(-425);
++        for (const uint32_t attr : {0u, 1u}) // FA_THFIFO, FA_THPRI
++        {
++            IopMemory memory;
++            IopKernel kernel(memory);
++            kernel.reset();
++            IopThfpool thfpool(memory, kernel);
++
++            constexpr uint32_t param = 0x2000u;
++            memory.write32(param + 0u, attr);
++            memory.write32(param + 8u, 0x40u);
++            memory.write32(param + 12u, 1u);
++            IopCpuState host{};
++            host.gpr[4] = param;
++            (void)thfpool.dispatchImport(4u, host);
++            const uint32_t pool = host.gpr[2];
++            host = {};
++            host.gpr[4] = pool;
++            (void)thfpool.dispatchImport(6u, host); // the only block, taken outside any thread
++            const uint32_t block = host.gpr[2];
++
++            // The lower-priority thread starts waiting first.
++            IopThread *early = allocateOnNewThread(kernel, memory, thfpool, 0x2100u, 20u, pool);
++            IopThread *urgent = allocateOnNewThread(kernel, memory, thfpool, 0x2140u, 10u, pool);
++            if (!expect(block != 0u && early != nullptr && urgent != nullptr, "thfpool waiter setup failed") ||
++                !expect(early->state == IopThreadState::FixedPool && urgent->state == IopThreadState::FixedPool,
++                        "AllocateFpl on an empty pool did not block the calling thread"))
++                return false;
++
++            constexpr uint32_t status = 0x3000u;
++            IopCpuState refer{};
++            refer.gpr[4] = static_cast<uint32_t>(early->id);
++            refer.gpr[5] = status;
++            (void)kernel.dispatchThreadImport(22u, refer, 0u);
++            if (!expect(memory.read32(status + 8u) == 0x04u && memory.read32(status + 36u) == 7u &&
++                            memory.read32(status + 40u) == pool,
++                        "ReferThreadStatus does not report the fixed-pool wait (WAIT, type 7, pool id)"))
++                return false;
++
++            // FreeFpl hands the block straight to the next waiter in pool order.
++            IopThread *served = attr == 1u ? urgent : early;
++            IopThread *waiting = attr == 1u ? early : urgent;
++            host = {};
++            host.gpr[4] = pool;
++            host.gpr[5] = block;
++            (void)thfpool.dispatchImport(9u, host);
++            if (!expect(host.gpr[2] == 0u && served->state == IopThreadState::Ready && served->cpu.gpr[2] == block,
++                        attr == 1u ? "FreeFpl did not serve the highest-priority waiter of an FA_THPRI pool"
++                                   : "FreeFpl did not serve the first waiter of an FA_THFIFO pool") ||
++                !expect(waiting->state == IopThreadState::FixedPool, "FreeFpl woke a second waiter"))
++                return false;
++            host = {};
++            host.gpr[4] = pool;
++            (void)thfpool.dispatchImport(6u, host);
++            if (!expect(host.gpr[2] == 0u, "the handed-over block was also left free"))
++                return false;
++
++            IopCpuState release{};
++            release.gpr[4] = static_cast<uint32_t>(waiting->id);
++            (void)kernel.dispatchThreadImport(18u, release, 0u);
++            if (!expect(waiting->state == IopThreadState::Ready && waiting->cpu.gpr[2] == kReleaseWait,
++                        "ReleaseWaitThread did not end the fixed-pool wait with KE_RELEASE_WAIT"))
++                return false;
++
++            IopThread *deleted = allocateOnNewThread(kernel, memory, thfpool, 0x2180u, 5u, pool);
++            host = {};
++            host.gpr[4] = pool;
++            (void)thfpool.dispatchImport(5u, host);
++            if (!expect(deleted != nullptr && host.gpr[2] == 0u && deleted->state == IopThreadState::Ready &&
++                            deleted->cpu.gpr[2] == kWaitDelete,
++                        "DeleteFpl did not release its waiter with KE_WAIT_DELETE"))
++                return false;
++        }
++        return true;
++    }
+ }
+ 
+ int main()
+ {
+     if (!testLoadcoreRebootLibraryMode() || !testCdvdSpecialControl() || !testCdvdSearchFile() ||
+-        !testTimrmanPeriodicCallback())
++        !testTimrmanPeriodicCallback() || !testThfpool() || !testThfpoolWaiters())
+         return 1;
+     std::cout << "ps2xIOP import tests passed\n";
+     return 0;
+diff --git a/ps2xRecomp/src/lib/ps2_recompiler.cpp b/ps2xRecomp/src/lib/ps2_recompiler.cpp
+index 8c1c7c5..01f302b 100644
+--- a/ps2xRecomp/src/lib/ps2_recompiler.cpp
++++ b/ps2xRecomp/src/lib/ps2_recompiler.cpp
+@@ -2120,7 +2120,14 @@ namespace ps2recomp
+         uint32_t start = function.start;
+         uint32_t end = function.end;
+ 
+-        for (uint32_t address = start; address < end; address += 4)
++        // A branch/jump in the last word still executes its delay slot, which lies just past
++        // `end` (e.g. a 1-byte Ghidra body around `jr $ra; lw $v0, ..`). Decode that word too;
++        // otherwise the emitter falls back to a synthetic NOP and the slot is silently dropped.
++        // function.end is left unchanged so the next function's range is not overlapped.
++        for (uint32_t address = start;
++             address < end || (address == ((end + 3u) & ~3u) && !instructions.empty() &&
++                               instructions.back().hasDelaySlot && instructions.back().address + 4u == address);
++             address += 4)
+         {
+             try
+             {
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index 4b9242c..3ea22a9 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -481,6 +481,7 @@ private:
+     [[nodiscard]] bool canBindIopRpc(uint32_t sid) const noexcept;
+     [[nodiscard]] ps2x::iop::RpcResult handleIopRpc(uint8_t *rdram, R5900Context *ctx, ps2x::iop::RpcRequest request);
+     void notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransfer &transfer);
++    bool sendIopSifCommand(uint8_t *rdram, uint32_t commandId, const void *packet, size_t packetSize);
+     void advanceIopEeCycles(uint64_t eeCycles) noexcept;
+     void resetIop();
+ 
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+index f247ff9..62bc976 100644
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -91,6 +91,7 @@ enum class GuestInvocationKind : uint8_t
+     ExitHandler,
+     HleCall,
+     SifCommand,
++    CdCallback,
+ };
+ 
+ struct GuestInvocation
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+index 56a978e..0f68aff 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+@@ -31,6 +31,35 @@ namespace ps2_stubs
+         uint32_t g_cdStReadTraceCount = 0u;
+         CdStreamTimingState g_cdStreamTiming;
+ 
++        // libcdvd completion callback registered with sceCdCallback.
++        uint32_t g_cdCallback = 0u;
++        uint32_t g_cdCallbackGp = 0u;
++        // libcdvd SCECdFunc* codes, passed to the callback.
++        constexpr uint32_t kCdFuncRead = 1u;
++        constexpr uint32_t kCdFuncGetToc = 3u;
++        constexpr uint32_t kCdFuncSeek = 4u;
++        constexpr uint32_t kCdFuncStandby = 5u;
++        constexpr uint32_t kCdFuncStop = 6u;
++        constexpr uint32_t kCdFuncPause = 7u;
++
++        // Commands complete synchronously here, so the callback runs on the next
++        // scheduling point, like the IOP completion interrupt on hardware.
++        void queueCdCallback(PS2Runtime *runtime, uint32_t function)
++        {
++            if (runtime == nullptr || g_cdCallback == 0u || !runtime->hasFunction(g_cdCallback))
++            {
++                return;
++            }
++            GuestInvocation invocation{};
++            invocation.kind = GuestInvocationKind::CdCallback;
++            invocation.context.pc = g_cdCallback;
++            SET_GPR_U32(&invocation.context, 4, function);
++            SET_GPR_U32(&invocation.context, 28, g_cdCallbackGp);
++            SET_GPR_U32(&invocation.context, 29, 0u);
++            SET_GPR_U32(&invocation.context, 31, 0u);
++            runtime->eeScheduler().queueInvocation(std::move(invocation));
++        }
++
+         uint64_t currentCdStreamTick(PS2Runtime *runtime)
+         {
+             return runtime != nullptr ? runtime->eeScheduler().currentVSyncTick() : 0u;
+@@ -317,6 +346,7 @@ namespace ps2_stubs
+         {
+             g_cdStreamingLbn = selected.lbn + selected.sectors;
+             setReturnS32(ctx, 1); // command accepted/success
++            queueCdCallback(runtime, kCdFuncRead);
+             return;
+         }
+ 
+@@ -355,7 +385,11 @@ namespace ps2_stubs
+ 
+     void sceCdCallback(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        setReturnS32(ctx, 0);
++        // Returns the previous callback, like libcdvd.
++        const uint32_t previous = g_cdCallback;
++        g_cdCallback = getRegU32(ctx, 4);
++        g_cdCallbackGp = getRegU32(ctx, 28);
++        setReturnU32(ctx, previous);
+     }
+ 
+     void sceCdChangeThreadPriority(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+@@ -392,6 +426,7 @@ namespace ps2_stubs
+             std::memset(toc, 0, 1024);
+         }
+         setReturnS32(ctx, 1);
++        queueCdCallback(runtime, kCdFuncGetToc);
+     }
+ 
+     void sceCdInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+@@ -445,6 +480,7 @@ namespace ps2_stubs
+     void sceCdPause(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         setReturnS32(ctx, 1);
++        queueCdCallback(runtime, kCdFuncPause);
+     }
+ 
+     void sceCdPosToInt(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+@@ -652,11 +688,13 @@ namespace ps2_stubs
+     {
+         restartCdStreamAt(getRegU32(ctx, 4), runtime);
+         setReturnS32(ctx, 1);
++        queueCdCallback(runtime, kCdFuncSeek);
+     }
+ 
+     void sceCdStandby(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         setReturnS32(ctx, 1);
++        queueCdCallback(runtime, kCdFuncStandby);
+     }
+ 
+     void sceCdStatus(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+@@ -689,6 +727,7 @@ namespace ps2_stubs
+     void sceCdStop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         setReturnS32(ctx, 1);
++        queueCdCallback(runtime, kCdFuncStop);
+     }
+ 
+     void sceCdStPause(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
+index dc975ed..5ae537e 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
+@@ -24,31 +24,7 @@ namespace ps2_stubs
+ 
+     void sceSifSendCmd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        const uint32_t srcAddr = getRegU32(ctx, 7); // $a3
+-        const uint32_t dstAddr = readStackU32(rdram, ctx, 16);
+-        const uint32_t size = readStackU32(rdram, ctx, 20);
+-        if (size != 0u && srcAddr != 0u && dstAddr != 0u)
+-        {
+-            std::vector<uint8_t> payload(size);
+-            bool valid = runtime != nullptr;
+-            for (uint32_t i = 0; i < size; ++i)
+-            {
+-                const uint8_t *src = getConstMemPtr(rdram, srcAddr + i);
+-                if (!src)
+-                {
+-                    valid = false;
+-                    break;
+-                }
+-                payload[i] = *src;
+-            }
+-            if (!valid || !runtime->writeIopMemory(dstAddr, payload.data(), payload.size()))
+-            {
+-                setReturnS32(ctx, 0);
+-                return;
+-            }
+-        }
+-
+-        setReturnS32(ctx, 1);
++        ps2_syscalls::sceSifSendCmd(rdram, ctx, runtime);
+     }
+ 
+     namespace
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+index 07fcd29..f56408a 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+@@ -2,6 +2,10 @@
+ #include "RPC.h"
+ #include "../../ps2_iop_transport.h"
+ 
++#include <array>
++#include <atomic>
++#include <cstring>
++
+ namespace ps2_syscalls
+ {
+     namespace
+@@ -970,34 +974,62 @@ namespace ps2_syscalls
+ 
+     void sceSifSendCmd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        uint32_t cid = getRegU32(ctx, 4);
+-        uint32_t packetAddr = getRegU32(ctx, 5);
+-        uint32_t packetSize = getRegU32(ctx, 6);
+-        uint32_t srcExtra = getRegU32(ctx, 7);
+-
+-        uint32_t sp = getRegU32(ctx, 29);
+-        uint32_t destExtra = 0;
+-        uint32_t sizeExtra = 0;
+-        readStackU32(rdram, sp, 0x10, destExtra);
+-        readStackU32(rdram, sp, 0x14, sizeExtra);
++        // sceSifSendCmd(cid, packet, packetSize, srcExtra, destExtra, sizeExtra).
++        // The EE passes the fifth and sixth arguments in t0/t1 (EABI). As in
++        // the SDK, the optional extra block is DMAed to destExtra in IOP RAM
++        // first, then the packet goes to the IOP's command dispatcher with its
++        // header filled in: psize | dsize << 8, dest, cid. Returns a non-zero
++        // DMA id, 0 for a malformed request.
++        constexpr uint32_t kHeaderSize = 16u;
++        constexpr uint32_t kMaxPacketSize = 112u;
++        const uint32_t cid = getRegU32(ctx, 4);
++        const uint32_t packetAddr = getRegU32(ctx, 5);
++        const uint32_t packetSize = getRegU32(ctx, 6);
++        const uint32_t srcExtra = getRegU32(ctx, 7);
++        const int32_t sizeExtraArgument = static_cast<int32_t>(getRegU32(ctx, 9));
++
++        // Host view of a guest range, or null unless it is one contiguous block.
++        const auto eeRange = [rdram](uint32_t address, uint32_t size) -> const uint8_t *
++        {
++            const uint8_t *first = getConstMemPtr(rdram, address);
++            const uint8_t *last = getConstMemPtr(rdram, address + size - 1u);
++            return first && last && last >= first && static_cast<size_t>(last - first) == size - 1u ? first : nullptr;
++        };
+ 
+-        if (sizeExtra > 0 && srcExtra && destExtra)
++        const uint8_t *guestPacket = packetSize >= kHeaderSize && packetSize <= kMaxPacketSize
++                                         ? eeRange(packetAddr, packetSize)
++                                         : nullptr;
++        if (!guestPacket || !runtime)
+         {
+-            rpcCopyToRdram(rdram, destExtra, srcExtra, sizeExtra);
++            setReturnU32(ctx, 0u);
++            return;
+         }
+ 
+-        static int logCount = 0;
+-        if (logCount < 5)
++        uint32_t destExtra = 0u;
++        uint32_t sizeExtra = 0u;
++        if (sizeExtraArgument > 0)
+         {
+-            RUNTIME_LOG("[sceSifSendCmd] cid=0x" << std::hex << cid
+-                                                 << " packet=0x" << packetAddr
+-                                                 << " psize=0x" << packetSize
+-                                                 << " extra=0x" << destExtra << std::dec << std::endl);
+-            ++logCount;
++            destExtra = getRegU32(ctx, 8);
++            sizeExtra = static_cast<uint32_t>(sizeExtraArgument);
++            const uint8_t *extra = srcExtra != 0u && destExtra != 0u ? eeRange(srcExtra, sizeExtra) : nullptr;
++            if (!extra || !runtime->writeIopMemory(destExtra, extra, sizeExtra))
++            {
++                setReturnU32(ctx, 0u);
++                return;
++            }
+         }
+ 
+-        // Return non-zero on success.
+-        setReturnS32(ctx, 1);
++        std::array<uint8_t, kMaxPacketSize> packet{};
++        std::memcpy(packet.data(), guestPacket, packetSize);
++        const uint32_t sizeWord = packetSize | (sizeExtra << 8u);
++        std::memcpy(packet.data() + 0u, &sizeWord, sizeof(sizeWord));
++        std::memcpy(packet.data() + 4u, &destExtra, sizeof(destExtra));
++        std::memcpy(packet.data() + 8u, &cid, sizeof(cid));
++        // A command no IOP module handles is still a completed DMA.
++        (void)PS2IopTransport::sendSifCommand(runtime, rdram, cid, packet.data(), packetSize);
++
++        static std::atomic<uint32_t> s_dmaSequence{0u};
++        setReturnU32(ctx, s_dmaSequence.fetch_add(1u, std::memory_order_relaxed) % 0x7FFFFFFFu + 1u);
+     }
+ 
+     void sceRpcGetPacket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+diff --git a/ps2xRuntime/src/lib/ps2_iop_transport.h b/ps2xRuntime/src/lib/ps2_iop_transport.h
+index 6bd1835..a18e0b0 100644
+--- a/ps2xRuntime/src/lib/ps2_iop_transport.h
++++ b/ps2xRuntime/src/lib/ps2_iop_transport.h
+@@ -44,6 +44,18 @@ public:
+         }
+     }
+ 
++    // EE sceSifSendCmd: hands a packet, header filled in, to the IOP's SIF
++    // command dispatcher. True when an IOP handler consumed it.
++    static bool sendSifCommand(
++        PS2Runtime *runtime,
++        uint8_t *rdram,
++        uint32_t commandId,
++        const void *packet,
++        size_t packetSize)
++    {
++        return runtime && runtime->sendIopSifCommand(rdram, commandId, packet, packetSize);
++    }
++
+     static void reset(PS2Runtime *runtime)
+     {
+         if (runtime)
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 45cb9d2..d5f67e2 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -605,6 +605,12 @@ void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransf
+     m_iopSubsystem->onSifTransfer(transfer);
+ }
+ 
++bool PS2Runtime::sendIopSifCommand(uint8_t *rdram, uint32_t commandId, const void *packet, size_t packetSize)
++{
++    auto scope = m_iopHost->enterCall(nullptr, rdram);
++    return m_iopSubsystem->receiveSifCommand(commandId, packet, packetSize);
++}
++
+ void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
+ {
+     m_iopSubsystem->runEeCycles(eeCycles);
+diff --git a/ps2xTest/src/ps2_recompiler_tests.cpp b/ps2xTest/src/ps2_recompiler_tests.cpp
+index 201b71e..f04e70c 100644
+--- a/ps2xTest/src/ps2_recompiler_tests.cpp
++++ b/ps2xTest/src/ps2_recompiler_tests.cpp
+@@ -329,6 +329,61 @@ static bool writeMinimalMipsElfWithStandaloneEntryBlock(const std::filesystem::p
+     return writer.save(elfPath.string());
+ }
+ 
++// A leaf whose symbol is one byte long, as some disassemblers export it, so its
++// "jr $ra" delay slot lies past the symbol's end and outside every function.
++static bool writeMinimalMipsElfWithDelaySlotPastFunctionEnd(const std::filesystem::path &elfPath)
++{
++    ELFIO::elfio writer;
++    writer.create(ELFIO::ELFCLASS32, ELFIO::ELFDATA2LSB);
++    writer.set_os_abi(ELFIO::ELFOSABI_NONE);
++    writer.set_type(ELFIO::ET_EXEC);
++    writer.set_machine(ELFIO::EM_MIPS);
++    writer.set_entry(0x00100000u);
++
++    ELFIO::section *text = writer.sections.add(".text");
++    text->set_type(ELFIO::SHT_PROGBITS);
++    text->set_flags(ELFIO::SHF_ALLOC | ELFIO::SHF_EXECINSTR);
++    text->set_addr_align(4);
++    text->set_address(0x00100000u);
++
++    const std::array<uint32_t, 4> textWords = {
++        0x03E00008u, // short_leaf: jr $ra
++        0x8C820064u, // lw $v0, 0x64($a0) (delay slot, past the symbol's end)
++        0x03E00008u, // next: jr $ra
++        0x00000000u  // nop
++    };
++    text->set_data(reinterpret_cast<const char *>(textWords.data()),
++                   static_cast<ELFIO::Elf_Word>(textWords.size() * sizeof(uint32_t)));
++
++    ELFIO::section *strtab = writer.sections.add(".strtab");
++    strtab->set_type(ELFIO::SHT_STRTAB);
++    strtab->set_addr_align(1);
++
++    ELFIO::section *symtab = writer.sections.add(".symtab");
++    symtab->set_type(ELFIO::SHT_SYMTAB);
++    symtab->set_info(1);
++    symtab->set_link(strtab->get_index());
++    symtab->set_addr_align(4);
++    symtab->set_entry_size(writer.get_default_entry_size(ELFIO::SHT_SYMTAB));
++
++    ELFIO::symbol_section_accessor symbols(writer, symtab);
++    ELFIO::string_section_accessor strings(strtab);
++    symbols.add_symbol(strings, "", 0, 0,
++                       ELFIO::STB_LOCAL, ELFIO::STT_NOTYPE, 0, ELFIO::SHN_UNDEF);
++    symbols.add_symbol(strings, "short_leaf", 0x00100000u, 1u,
++                       ELFIO::STB_GLOBAL, ELFIO::STT_FUNC, 0, text->get_index());
++    symbols.add_symbol(strings, "next", 0x00100008u, 8u,
++                       ELFIO::STB_GLOBAL, ELFIO::STT_FUNC, 0, text->get_index());
++
++    ELFIO::segment *textSegment = writer.segments.add();
++    textSegment->set_type(ELFIO::PT_LOAD);
++    textSegment->set_flags(ELFIO::PF_R | ELFIO::PF_X);
++    textSegment->set_align(0x1000);
++    textSegment->add_section_index(text->get_index(), text->get_addr_align());
++
++    return writer.save(elfPath.string());
++}
++
+ static bool writeMinimalMipsElfWithAddressTakenCallbacks(const std::filesystem::path &elfPath,
+                                                          bool includePartialDwarf = false)
+ {
+@@ -1510,6 +1565,44 @@ void register_ps2_recompiler_tests()
+             std::filesystem::remove_all(tempRoot, removeError);
+         });
+ 
++        tc.Run("a delay slot past the function's end is still translated", [](TestCase &t) {
++            const std::string uniqueSuffix =
++                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
++            const std::filesystem::path tempRoot =
++                std::filesystem::temp_directory_path() / ("ps2recomp-delay-slot-end-" + uniqueSuffix);
++            const std::filesystem::path elfPath = tempRoot / "delay-slot-end.elf";
++            const std::filesystem::path configPath = tempRoot / "delay-slot-end.toml";
++            const std::filesystem::path outputPath = tempRoot / "output";
++            std::filesystem::create_directories(tempRoot);
++
++            const bool elfWritten = writeMinimalMipsElfWithDelaySlotPastFunctionEnd(elfPath);
++            const bool configWritten = writeRecompilerTestConfig(configPath, elfPath, outputPath, {});
++            t.IsTrue(elfWritten && configWritten, "delay slot regression inputs should be generated");
++
++            if (elfWritten && configWritten)
++            {
++                PS2Recompiler recompiler(configPath.string());
++                t.IsTrue(recompiler.initialize(), "delay slot config should initialize");
++                t.IsTrue(recompiler.recompile(), "delay slot ELF should recompile");
++                recompiler.generateOutput();
++
++                std::string leaf;
++                for (const auto &entry : std::filesystem::directory_iterator(outputPath))
++                {
++                    if (entry.path().filename().string().rfind("short_leaf", 0) != 0)
++                        continue;
++                    std::ifstream file(entry.path());
++                    leaf.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
++                }
++                t.IsTrue(!leaf.empty(), "short_leaf should be emitted");
++                t.IsTrue(leaf.find("READ32(ADD32(GPR_U32(ctx, 4), 100))") != std::string::npos,
++                         "the lw in jr $ra's delay slot must be translated, not replaced by a NOP");
++            }
++
++            std::error_code removeError;
++            std::filesystem::remove_all(tempRoot, removeError);
++        });
++
+         tc.Run("elf parser ignores STT_FUNC symbols in non-executable sections", [](TestCase &t) {
+             const auto uniqueSuffix = std::to_string(
+                 static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+diff --git a/ps2xTest/src/ps2_runtime_io_tests.cpp b/ps2xTest/src/ps2_runtime_io_tests.cpp
+index 4f979be..dd253d1 100644
+--- a/ps2xTest/src/ps2_runtime_io_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_io_tests.cpp
+@@ -2,6 +2,7 @@
+ #include "ps2_runtime.h"
+ #include "ps2_syscalls.h"
+ #include "ps2_stubs.h"
++#include "runtime/ee_scheduler.h"
+ 
+ #include <filesystem>
+ #include <fstream>
+@@ -162,6 +163,35 @@ namespace
+             PS2Runtime::setIoPaths(ioPaths);
+         }
+     };
++
++    constexpr uint32_t kCdCallbackEntryPc = 0x00102000u;
++    constexpr uint32_t kCdCallbackResumePc = 0x00102010u;
++    constexpr uint32_t kCdCallbackPc = 0x00102020u;
++    uint32_t g_cdCallbackFunction = 0u;
++    uint32_t g_cdCallbackPrevious = 0xFFFFFFFFu;
++
++    void cdCallbackEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        setRegU32(*ctx, 4, kCdCallbackPc);
++        ps2_stubs::sceCdCallback(rdram, ctx, runtime);
++        g_cdCallbackPrevious = ::getRegU32(ctx, 2);
++        ctx->pc = kCdCallbackResumePc;
++        ps2_stubs::sceCdSeek(rdram, ctx, runtime);
++    }
++
++    void cdCallbackResume(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        setRegU32(*ctx, 4, 0u); // unregister so later tests start clean
++        ps2_stubs::sceCdCallback(rdram, ctx, runtime);
++        ctx->pc = 0u;
++        runtime->requestStop();
++    }
++
++    void cdCallback(uint8_t *, R5900Context *ctx, PS2Runtime *)
++    {
++        g_cdCallbackFunction = ::getRegU32(ctx, 4);
++        ctx->pc = 0u;
++    }
+ }
+ 
+ void register_ps2_runtime_io_tests()
+@@ -707,6 +737,25 @@ void register_ps2_runtime_io_tests()
+                      "sceCdSearchFile should assign a pseudo LSN for the resolved host file");
+         });
+ 
++        tc.Run("sceCdCallback returns the previous callback and runs after an async command", [](TestCase &t)
++        {
++            std::vector<uint8_t> rdram(PS2_RAM_SIZE, 0u);
++            PS2Runtime runtime;
++            runtime.registerFunction(kCdCallbackEntryPc, cdCallbackEntry);
++            runtime.registerFunction(kCdCallbackResumePc, cdCallbackResume);
++            runtime.registerFunction(kCdCallbackPc, cdCallback);
++            g_cdCallbackFunction = 0u;
++            g_cdCallbackPrevious = 0xFFFFFFFFu;
++
++            R5900Context mainContext{};
++            mainContext.pc = kCdCallbackEntryPc;
++            runtime.eeScheduler().reset(rdram.data(), mainContext);
++            runtime.eeScheduler().run();
++
++            t.Equals(g_cdCallbackPrevious, 0u, "first sceCdCallback should return no previous callback");
++            t.Equals(g_cdCallbackFunction, 4u, "the callback should receive SCECdFuncSeek");
++        });
++
+         tc.Run("sceCdRead reads from explicit cdImage path", [](TestCase &t)
+         {
+             TestContext test;
+diff --git a/ps2xTest/src/ps2_sif_rpc_tests.cpp b/ps2xTest/src/ps2_sif_rpc_tests.cpp
+index 7242e65..02e5b14 100644
+--- a/ps2xTest/src/ps2_sif_rpc_tests.cpp
++++ b/ps2xTest/src/ps2_sif_rpc_tests.cpp
+@@ -5,11 +5,13 @@
+ #include "ps2_syscalls.h"
+ #include "ps2_stubs.h"
+ #include "runtime/ee_scheduler.h"
++#include "../../ps2xIOP/tests/iop_compat_test_support.h"
+ 
+ #include <array>
+ #include <cstdint>
+ #include <cstring>
+ #include <filesystem>
++#include <fstream>
+ #include <string>
+ #include <vector>
+ 
+@@ -626,5 +628,90 @@ void register_ps2_sif_rpc_tests()
+                      "recv payload should match stack-selected transfer size");
+         });
+ 
++        tc.Run("sceSifSendCmd delivers SET_SREG and its extra block to the IOP", [](TestCase &t)
++        {
++            constexpr uint32_t kSregSid = 0x5E600031u;
++            constexpr uint32_t kSifCmdSetSreg = 0x80000001u;
++            constexpr uint32_t kPacketAddr = 0x00027000u;
++            constexpr uint32_t kExtraSrcAddr = 0x00027100u;
++            constexpr uint32_t kRecvAddr = 0x00027200u;
++            constexpr uint32_t kExtraIopDest = 0x00180000u;
++            constexpr uint32_t kStackDecoyIopDest = 0x00190000u;
++
++            using SendCmd = void (*)(uint8_t *, R5900Context *, PS2Runtime *);
++            const struct
++            {
++                SendCmd send;
++                const char *name;
++                uint32_t value;
++            } entries[] = {
++                {&ps2_syscalls::sceSifSendCmd, "ps2_syscalls::sceSifSendCmd", 0xC0FFEE01u},
++                {&ps2_stubs::sceSifSendCmd, "ps2_stubs::sceSifSendCmd", 0xC0FFEE02u},
++            };
++            for (const auto &entry : entries)
++            {
++                const std::string name(entry.name);
++                TestEnv env;
++                ScopedTempDir temp("sif_set_sreg");
++                {
++                    const iop_test::Irx image = iop_test::sregReader(kSregSid, 31u);
++                    std::ofstream file(temp.path / "SREG.IRX", std::ios::binary);
++                    file.write(reinterpret_cast<const char *>(image.bytes.data()),
++                               static_cast<std::streamsize>(image.bytes.size()));
++                }
++                const PS2Runtime::IoPaths oldPaths = PS2Runtime::getIoPaths();
++                PS2Runtime::IoPaths ioPaths = oldPaths;
++                ioPaths.hostRoot = temp.path;
++                PS2Runtime::setIoPaths(ioPaths);
++                const auto module = env.runtime.loadIopModule("host0:SREG.IRX");
++                PS2Runtime::setIoPaths(oldPaths);
++                t.IsTrue(module.moduleId > 0 && module.startResult == 0,
++                         name + ": the sreg-reading IRX should load and register its RPC server");
++
++                // SifCmdSRegData: 16-byte header (filled by the sender), index, value.
++                const std::array<uint32_t, 6> packet{0u, 0u, 0u, 0u, 31u, entry.value};
++                writeGuestStruct(env.rdram.data(), kPacketAddr, packet);
++                std::array<uint8_t, 16> extra{};
++                for (size_t i = 0; i < extra.size(); ++i)
++                {
++                    extra[i] = static_cast<uint8_t>(0x60u + i);
++                }
++                std::memcpy(env.rdram.data() + kExtraSrcAddr, extra.data(), extra.size());
++                std::memset(env.rdram.data() + kExtraIopDest, 0x5A, extra.size());
++
++                // EE EABI: destExtra and sizeExtra are the fifth and sixth
++                // arguments, in t0/t1. The o32 stack slots hold a decoy.
++                setRegU32(env.ctx, 29, K_STACK_ADDR);
++                writeGuestU32(env.rdram.data(), K_STACK_ADDR + 0x10u, kStackDecoyIopDest);
++                writeGuestU32(env.rdram.data(), K_STACK_ADDR + 0x14u, static_cast<uint32_t>(extra.size()));
++                setRegU32(env.ctx, 4, kSifCmdSetSreg);
++                setRegU32(env.ctx, 5, kPacketAddr);
++                setRegU32(env.ctx, 6, static_cast<uint32_t>(sizeof(packet)));
++                setRegU32(env.ctx, 7, kExtraSrcAddr);
++                setRegU32(env.ctx, 8, kExtraIopDest);
++                setRegU32(env.ctx, 9, static_cast<uint32_t>(extra.size()));
++                entry.send(env.rdram.data(), &env.ctx, &env.runtime);
++                t.IsTrue(getRegU32Result(env.ctx, 2) != 0u, name + " should return a non-zero DMA id");
++
++                std::array<uint8_t, 16> iopExtra{};
++                t.IsTrue(env.runtime.readIopMemory(kExtraIopDest, iopExtra.data(), iopExtra.size()) &&
++                             iopExtra == extra,
++                         name + " should DMA the extra block to the IOP address in t0");
++                std::array<uint8_t, 16> eeAlias{};
++                eeAlias.fill(0x5Au);
++                t.IsTrue(std::memcmp(env.rdram.data() + kExtraIopDest, eeAlias.data(), eeAlias.size()) == 0,
++                         name + " must not write the extra block to the equal-numbered EE address");
++                std::array<uint8_t, 16> decoy{};
++                t.IsTrue(env.runtime.readIopMemory(kStackDecoyIopDest, decoy.data(), decoy.size()) &&
++                             decoy == std::array<uint8_t, 16>{},
++                         name + " must not take destExtra/sizeExtra from the o32 stack slots");
++
++                const ps2x::iop::RpcResult reply = callIop(env, kSregSid, 0u, 0u, 0u, kRecvAddr, 4u);
++                t.IsTrue(reply.handled, name + ": the sreg-reading RPC server should run");
++                t.Equals(readGuestStruct<uint32_t>(env.rdram.data(), kRecvAddr), entry.value,
++                         name + ": IOP sceSifGetSreg(31) should return the value set by SIF_CMD_SET_SREG");
++            }
++        });
++
+     });
+ }

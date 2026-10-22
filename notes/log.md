@@ -127,3 +127,21 @@
   code, sit on a function boundary and look like a function (prologue or short leaf). 478 targets →
   config/ghidra/pointer_functions.csv, merged via fix_ghidra_map.py --manual (now repeatable).
   Recompiler errors unchanged (38) — none of the new entries decode data.
+
+### Run 7 (Windows, pointer functions)
+- **Blocker 6 passed**: no missing targets any more (tools/coverage.py: 0 runtime misses in this run).
+- **Blocker 7:** FUN_001adcf0 loads `dirinfo.bin` through CRI ADXF / cvFs (open 0x1372c8, size 0x138600,
+  alloc 0x1ac9b0, async read 0x137ff8) and spins on 0x138938 (server) / 0x13b680 (status) waiting for
+  status 3 (read end). The CRI DVCI device reads the disc with EE libcdvd (FUN_001481f0: sceCdRead /
+  sceCdSync / sceCdBreak) and FUN_001addd0 registers a completion callback with sceCdCallback.
+  ps2xRuntime's sceCdCallback is a no-op → the callback never fires → the read never completes.
+- ps2_log.txt reached 918 MB in this run (too large to transfer; trace logging needs throttling).
+
+### Using other people's work: upstream PS2Recomp pull requests
+- Fetched all PS2Recomp PR refs and searched them for our blockers. Open, unmerged PRs already fix:
+  #354 sceCdCallback (blocker 7), #355 IRX from IOP RAM (blocker 4), #304 delay slot past function end
+  (blocker 3, recompiler side), #359 vfprintf, plus IOP RPC/SIF fixes (#338, #339, #346).
+- Merged #354, #355, #304, #338, #339, #346 cleanly onto the pin; exported as
+  patches/ps2recomp-upstream-prs.patch (30 files). build.bat / build_runner.sh apply it automatically
+  (only when the patch changes). #359, #356, #342, #266, #289 conflict — revisit.
+- Verified the patch applies on a CRLF (core.autocrlf=true) checkout, as on Windows.
