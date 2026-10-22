@@ -934,10 +934,18 @@ index 2c8d8f7..72528e1 100644
              if (const auto block = m_memory.allocationContaining(a0))
                  setV0(block->address);
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
-index 97de9f0..91d8cad 100644
+index 97de9f0..870ee37 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
-@@ -118,6 +118,22 @@ namespace ps2x::iop::detail
+@@ -22,6 +22,7 @@
+ #include <cctype>
+ #include <cstdlib>
+ #include <chrono>
++#include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <map>
+@@ -118,6 +119,22 @@ namespace ps2x::iop::detail
                loadcore(memory, imports)
          {
              reset();
@@ -960,7 +968,7 @@ index 97de9f0..91d8cad 100644
          }
  
          void reset()
-@@ -135,7 +151,6 @@ namespace ps2x::iop::detail
+@@ -135,7 +152,6 @@ namespace ps2x::iop::detail
              pendingDmaInterrupts.clear();
              pendingGuestCallbacks.clear();
              nextModuleId = 1;
@@ -968,7 +976,7 @@ index 97de9f0..91d8cad 100644
              totalCycles = 0;
              spuCycle = 0;
              realtimeStarted = false;
-@@ -333,9 +348,15 @@ namespace ps2x::iop::detail
+@@ -333,9 +349,15 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "sifman"))
              {
@@ -987,7 +995,7 @@ index 97de9f0..91d8cad 100644
              }
              if (iequals(call.library, "vblank") && vblank.dispatchImport(call.ordinal, cpu, totalCycles))
                  return ImportDisposition::Handled;
-@@ -343,7 +364,7 @@ namespace ps2x::iop::detail
+@@ -343,7 +365,7 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "dmacman"))
              {
@@ -996,7 +1004,7 @@ index 97de9f0..91d8cad 100644
                  return ImportDisposition::Handled;
              }
              if (iequals(call.library, "stdio") && stdio.dispatchImport(call.ordinal, cpu))
-@@ -375,6 +396,48 @@ namespace ps2x::iop::detail
+@@ -375,6 +397,48 @@ namespace ps2x::iop::detail
              return ImportDisposition::Missing;
          }
  
@@ -1045,7 +1053,7 @@ index 97de9f0..91d8cad 100644
          bool step(CpuState &cpu)
          {
              if (cpu.stopped)
-@@ -565,7 +628,9 @@ namespace ps2x::iop::detail
+@@ -565,7 +629,9 @@ namespace ps2x::iop::detail
                  std::ostringstream out;
                  out << "[IOP:rpc-stuck] server 0x" << std::hex << address << " rpc=0x" << a0
                      << " thread=" << std::dec << loopThreadId << " did not return within "
@@ -1056,7 +1064,7 @@ index 97de9f0..91d8cad 100644
                  log(LogLevel::Error, out.str());
                  return 0u;
              }
-@@ -763,8 +828,7 @@ namespace ps2x::iop::detail
+@@ -763,8 +829,7 @@ namespace ps2x::iop::detail
          ModuleLoadResult loadImage(std::string path, std::span<const uint8_t> image, const void *arguments, uint32_t argumentSize)
          {
              ModuleLoadResult result{true, -1, -1};
@@ -1066,7 +1074,7 @@ index 97de9f0..91d8cad 100644
              if (!loaded)
              {
                  if (loaded.error == IopImageLoadError::InvalidElf)
-@@ -856,6 +920,7 @@ namespace ps2x::iop::detail
+@@ -856,6 +921,7 @@ namespace ps2x::iop::detail
              kernel.terminateThreadsInRange(it->second.base, it->second.size);
              rpc.removeServersInRange(it->second.base, it->second.size);
              imports.eraseRange(it->second.base, it->second.size);
@@ -1074,7 +1082,7 @@ index 97de9f0..91d8cad 100644
              modules.erase(it);
              kernel.cleanupDeadThreads();
              if (result)
-@@ -884,7 +949,6 @@ namespace ps2x::iop::detail
+@@ -884,7 +950,6 @@ namespace ps2x::iop::detail
          std::map<int, uint64_t> pendingDmaInterrupts;
          std::multimap<uint64_t, ScheduledGuestCallback> pendingGuestCallbacks;
          uint32_t nextModuleId = 1;
@@ -1082,10 +1090,33 @@ index 97de9f0..91d8cad 100644
          uint64_t totalCycles = 0;
          uint64_t spuCycle = 0;
          std::vector<int16_t> spuBuffer;
-@@ -953,6 +1017,38 @@ namespace ps2x::iop::detail
+@@ -953,6 +1018,61 @@ namespace ps2x::iop::detail
          iopCycles += m_impl->realtimeCatchUp(iopCycles);
          if (iopCycles)
              m_impl->runCycles(iopCycles);
++
++        // sfexa debug: PS2X_IOP_RAM_DUMP="path@seconds" writes the 2 MB of IOP RAM once, that many
++        // seconds of host time after the first IOP slice.
++        static const char *ramDump = std::getenv("PS2X_IOP_RAM_DUMP");
++        if (ramDump != nullptr)
++        {
++            static const auto firstSlice = std::chrono::steady_clock::now();
++            static bool written = false;
++            const std::string spec(ramDump);
++            const size_t at = spec.rfind('@');
++            const long seconds = at == std::string::npos ? 60 : std::strtol(spec.c_str() + at + 1, nullptr, 10);
++            if (!written && std::chrono::steady_clock::now() - firstSlice > std::chrono::seconds(seconds))
++            {
++                written = true;
++                const std::string path = spec.substr(0, at);
++                if (FILE *file = std::fopen(path.c_str(), "wb"))
++                {
++                    std::fwrite(m_impl->memory.ram().data(), 1, m_impl->memory.ram().size(), file);
++                    std::fclose(file);
++                    m_impl->log(LogLevel::Info, "[IOP] RAM dumped to " + path);
++                }
++            }
++        }
 +
 +        // sfexa debug: PS2X_IOP_DUMP=1 logs the IOP thread state every 5 s of host time.
 +        static const bool dump = std::getenv("PS2X_IOP_DUMP") != nullptr;
