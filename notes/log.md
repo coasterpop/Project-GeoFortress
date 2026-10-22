@@ -299,3 +299,12 @@
   sceMpeg* call and no CD read happens at all — the player never opens the stream; to be traced.
 - Speed: host ~48 fps; the EE is mostly inside sceDmaSend (0x1A2454, the frame's GIF chain) and the VIF1
   kick at 0x12F1C8 — i.e. waiting on the software GS rasterizer, which runs synchronously in the DMA call.
+- Movie hunt (unfinished): the post-logo "black screen" runs above were not stuck on the movie. With
+  PS2X_MC_ROOT=C:/sfexa/memtest (options already saved) the game shows "No game options data present ...
+  create?" again and waits for input (boot state 0, sub-state 0xC, step 0x1E of the memory-card flow
+  0x25C760; the 0x2E7xxx object is the memory card manager). So saved options are not recognised on the
+  next boot (read side: GetDir / sceMcReadFast?) — check that first, then re-test the movie with input.
+- Movie module map (for later): game movie slots 0x494F50 (8 x 0xF0), per-frame update 0x1B1DB0, request id
+  at 0x495CBC (set 0x1E1280, start 0x1E12B0 → 0x26B930 create / 0x26BA60 start → mwPlyStartAfs 0x169418);
+  Sofdec API: mwPlyCreateSofdec 0x165920, mwPlyStartFname 0x168DF8, mwPlyGetCurFrm 0x1668C8,
+  ADXF_GetPtStat 0x136C18 (partition state at 0x3AD770..78, loaded = 3 in our runs).
