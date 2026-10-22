@@ -18,6 +18,11 @@ rem MSBuild keeps worker nodes alive after a build; they inherit the log handle
 rem and lock build.log ("file is used by another process"). Disable node reuse
 rem and stop leftover nodes from a previous (closed) build window.
 set "MSBUILDDISABLENODEREUSE=1"
+rem MSBuild /m only runs projects in parallel; without /MP one cl.exe compiles all ~500 unity
+rem blocks of ps2EntryRunner one after another. CL is read by every cl.exe. 12 jobs fit 32 GB RAM;
+rem override with  set SFEXA_JOBS=N  before running build.bat.
+if not defined SFEXA_JOBS set "SFEXA_JOBS=12"
+set "CL=/MP%SFEXA_JOBS%"
 taskkill /f /im MSBuild.exe >nul 2>&1
 taskkill /f /im VBCSCompiler.exe >nul 2>&1
 rem Orphaned compiler/linker processes of a closed build lock cmake_pch.pch and .obj files
