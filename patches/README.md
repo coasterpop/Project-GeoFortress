@@ -50,6 +50,11 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   0x200) creates the file (was opened read-only → -4); sceMcReadFast/sceMcWriteFast handlers (same as
   Read/Write; bound in config/sfexa.toml) — the game saves with them, and its real libmc code went to the
   IOP mcserv, which never saw the HLE-opened file, so sceMcSync waited forever.
+- **Upstream PR #342 merged** (top commit ba338f0; #315 is already in the set; its iop_import_tests hunk is
+  dropped, the file differs here): IRX images and AllocSysMemory share one first-fit arena 0x10000-0x1F0000.
+  Before, sysmem had only 0x120000-0x1F0000 (832 KiB) and the game's SNDF driver could not get its 0x30000
+  buffer (largest block 0x27280), so its command 0x100 returned -2, the game skipped mwPlyInitSfdFx and
+  Sofdec never initialised its decoder pool (no movies). Failed AllocSysMemory calls are now logged.
 
 Env-gated diagnostics in the same patch (off by default):
 - `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event

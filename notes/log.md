@@ -308,3 +308,24 @@
   at 0x495CBC (set 0x1E1280, start 0x1E12B0 → 0x26B930 create / 0x26BA60 start → mwPlyStartAfs 0x169418);
   Sofdec API: mwPlyCreateSofdec 0x165920, mwPlyStartFname 0x168DF8, mwPlyGetCurFrm 0x1668C8,
   ADXF_GetPtStat 0x136C18 (partition state at 0x3AD770..78, loaded = 3 in our runs).
+
+## Run 13 (2026-10-22): why the movie never starts — IOP memory, then missing functions
+
+- Correction: the "options not recognised" runs above used the default card (env vars do not carry over
+  between my PowerShell calls); with PS2X_MC_ROOT=C:/sfexa/memtest the saved options load fine.
+- With the right card: boot → logos → scene state 4 (title director, object [gp-0x6B40], sub-state 3) →
+  it creates the title movie (game slot 0x494F60 filled: 512x416, work 0x1382500 / 0x589907), but
+  mwPlyCreateSofdec returns NULL. Chain found with PS2X_WATCH/PEEK:
+  - Sofdec error buffer 0x470440: "E20010703C mwPlyCreateSofdec: create error", "E2012 can't create SFD";
+  - SFD_Create 0x180150 → SFD error 0xFF000D08 at 0x177304: decoder pool (ptr 0x3CBDD8) is empty;
+  - the pool is set up by SFD_Init's video module init 0x175758, reached via mwPlyInitSfdFx 0x168100 →
+    mwPlySfdInit 0x168640 → SFD_Init 0x175080; the game calls mwPlyInitSfdFx from 0x1AF970 only when
+    0x18D110 (sound setup, 48 kHz) returns 0; it returned -2 = SNDF command 0x100 failing;
+  - SNDF (10_SNDF_Driver.irx) AllocSysMemory(0, 0x30000) failed: largest free block 0x27280. The HLE
+    sysmem heap was 0x120000-0x1F0000 while IRX images used a separate cursor from 0x10000.
+- Fix: upstream PR #342 (one IOP arena). Then mwPlyInitSfdFx runs and hits a missing function 0x1632D0
+  ("[guest-branch:missing-target] ... target=0x1632d0"): Ghidra left 0x1632D0-0x163400 unmapped.
+  A static scan of all jal targets missing from the map (sources inside mapped functions, iterated to a
+  fixed point) found 21: 0x15CF40, 0x1437C0, 0x1616F8, 0x1632D0, 0x1633A8, 0x1633F0, 0x1633F8, 0x1634D8,
+  0x163568, 0x163B18, 0x177EE8, 0x2798B0, 0x27F310, 0x2819F0, 0x283390, 0x283690, 0x284690, 0x284770,
+  0x284CC0, 0x286640, 0x2C47A0 → config/ghidra/manual_functions.csv.

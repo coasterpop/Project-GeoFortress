@@ -147,7 +147,7 @@ index 1005b80..d19d7ed 100644
  
          struct EventFlag
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
-index 8a71945..0062b8d 100644
+index 8a71945..460b5bf 100644
 --- a/ps2xIOP/src/emulator/core/iop_memory.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
 @@ -37,6 +37,7 @@ namespace ps2x::iop::detail
@@ -261,8 +261,25 @@ index 8a71945..0062b8d 100644
      std::optional<IopMemory::DmaStart> IopMemory::takeDmaStart() noexcept
      {
          std::optional<DmaStart> result = m_dmaStart;
+@@ -397,6 +455,16 @@ namespace ps2x::iop::detail
+         return largest;
+     }
+ 
++    uint32_t IopMemory::totalFreeMemory() const
++    {
++        // Blocks do not overlap and lie inside [HeapBase, HeapLimit).
++        uint32_t used = 0u;
++        for (const Allocation &block : m_allocations)
++            used += block.size;
++        constexpr uint32_t arena = HeapLimit - HeapBase;
++        return used < arena ? arena - used : 0u;
++    }
++
+     std::optional<IopMemory::Allocation> IopMemory::allocationContaining(uint32_t address) const
+     {
+         const auto block = std::find_if(m_allocations.begin(), m_allocations.end(),
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.h b/ps2xIOP/src/emulator/core/iop_memory.h
-index cb1914f..6a6ff07 100644
+index cb1914f..d98b069 100644
 --- a/ps2xIOP/src/emulator/core/iop_memory.h
 +++ b/ps2xIOP/src/emulator/core/iop_memory.h
 @@ -8,6 +8,7 @@
@@ -273,7 +290,30 @@ index cb1914f..6a6ff07 100644
  #include "iop_spu2.h"
  
  namespace ps2x::iop::detail
-@@ -75,12 +76,14 @@ namespace ps2x::iop::detail
+@@ -24,7 +25,10 @@ namespace ps2x::iop::detail
+         static constexpr uint32_t Spu2End = 0x1FA00000u;
+         static constexpr uint32_t SifBase = 0x1D000000u;
+         static constexpr uint32_t SifEnd = 0x1D001000u;
+-        static constexpr uint32_t HeapBase = 0x00120000u;
++        // The sysmem arena: IRX images (IopModuleLoader) and AllocSysMemory
++        // blocks share it, as on hardware. Images are never placed below it;
++        // above HeapLimit are the host call stacks (IopEmulator::Impl::callFunction).
++        static constexpr uint32_t HeapBase = 0x00010000u;
+         static constexpr uint32_t HeapLimit = 0x001F0000u;
+ 
+         struct Allocation
+@@ -59,7 +63,10 @@ namespace ps2x::iop::detail
+ 
+         [[nodiscard]] uint32_t allocate(uint32_t size, uint32_t alignment = 16u, std::optional<uint32_t> fixed = std::nullopt);
+         [[nodiscard]] bool freeAllocation(uint32_t address);
++        // Largest free block (QueryMaxFreeMemSize) and sum of all free blocks
++        // (QueryTotalFreeMemSize).
+         [[nodiscard]] uint32_t maxFreeMemory() const;
++        [[nodiscard]] uint32_t totalFreeMemory() const;
+         [[nodiscard]] std::optional<Allocation> allocationContaining(uint32_t address) const;
+ 
+         [[nodiscard]] uint32_t interruptStatus() const noexcept { return m_interruptStatus; }
+@@ -75,12 +82,14 @@ namespace ps2x::iop::detail
          [[nodiscard]] static uint32_t physicalAddress(uint32_t address) noexcept;
  
          [[nodiscard]] IopSpu2 &spu2() noexcept { return m_spu2; }
@@ -288,7 +328,7 @@ index cb1914f..6a6ff07 100644
          [[nodiscard]] static bool isSpu2Address(uint32_t phys) noexcept { return phys >= Spu2Base && phys < Spu2End; }
  
          std::vector<uint8_t> m_ram;
-@@ -93,5 +96,6 @@ namespace ps2x::iop::detail
+@@ -93,5 +102,6 @@ namespace ps2x::iop::detail
          uint32_t m_interruptControl = 1;
          std::optional<DmaStart> m_dmaStart;
          IopSpu2 m_spu2;
@@ -839,8 +879,62 @@ index ff51b9f..a8790bb 100644
      private:
          enum class Phase : uint8_t
          {
+diff --git a/ps2xIOP/src/emulator/imports/iop_sysmem.cpp b/ps2xIOP/src/emulator/imports/iop_sysmem.cpp
+index 2c8d8f7..72528e1 100644
+--- a/ps2xIOP/src/emulator/imports/iop_sysmem.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_sysmem.cpp
+@@ -1,11 +1,23 @@
+ #include "iop_sysmem.h"
+ 
++#include <cstdio>
++
+ #include "../core/iop_cpu.h"
+ #include "../core/iop_memory.h"
+ #include "ps2x/iop/iop_host.h"
+ 
+ #include <string>
+ 
++namespace
++{
++    std::string toHex(uint32_t value)
++    {
++        char text[12];
++        std::snprintf(text, sizeof(text), "%x", value);
++        return text;
++    }
++}
++
+ namespace ps2x::iop::detail
+ {
+     IopSysmem::IopSysmem(IopHost &host, IopMemory &memory) noexcept
+@@ -30,6 +42,12 @@ namespace ps2x::iop::detail
+             const uint32_t address = a0 == 2u
+                                          ? m_memory.allocate(a1, 16u, a2)
+                                          : m_memory.allocate(a1, 16u);
++            if (address == 0u)
++            {
++                m_host.log(LogLevel::Warning, "[IOP:sysmem] AllocSysMemory(" + std::to_string(a0) + ", 0x" +
++                                                  toHex(a1) + ") failed; largest free block 0x" +
++                                                  toHex(m_memory.maxFreeMemory()) + " ra=0x" + toHex(cpu.gpr[31]));
++            }
+             setV0(address);
+             return true;
+         }
+@@ -40,9 +58,11 @@ namespace ps2x::iop::detail
+             setV0(IopMemory::RamSize);
+             return true;
+         case 7: // QueryMaxFreeMemSize
+-        case 8: // QueryTotalFreeMemSize
+             setV0(m_memory.maxFreeMemory());
+             return true;
++        case 8: // QueryTotalFreeMemSize
++            setV0(m_memory.totalFreeMemory());
++            return true;
+         case 9: // QueryBlockTopAddress
+             if (const auto block = m_memory.allocationContaining(a0))
+                 setV0(block->address);
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
-index 97de9f0..c5e44bc 100644
+index 97de9f0..fa09bf2 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
 @@ -118,6 +118,22 @@ namespace ps2x::iop::detail
@@ -866,7 +960,15 @@ index 97de9f0..c5e44bc 100644
          }
  
          void reset()
-@@ -333,9 +349,15 @@ namespace ps2x::iop::detail
+@@ -135,7 +151,6 @@ namespace ps2x::iop::detail
+             pendingDmaInterrupts.clear();
+             pendingGuestCallbacks.clear();
+             nextModuleId = 1;
+-            moduleCursor = kModuleLoadBase;
+             totalCycles = 0;
+             spuCycle = 0;
+             realtimeStarted = false;
+@@ -333,9 +348,15 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "sifman"))
              {
@@ -885,7 +987,7 @@ index 97de9f0..c5e44bc 100644
              }
              if (iequals(call.library, "vblank") && vblank.dispatchImport(call.ordinal, cpu, totalCycles))
                  return ImportDisposition::Handled;
-@@ -343,7 +365,7 @@ namespace ps2x::iop::detail
+@@ -343,7 +364,7 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "dmacman"))
              {
@@ -894,7 +996,7 @@ index 97de9f0..c5e44bc 100644
                  return ImportDisposition::Handled;
              }
              if (iequals(call.library, "stdio") && stdio.dispatchImport(call.ordinal, cpu))
-@@ -375,6 +397,48 @@ namespace ps2x::iop::detail
+@@ -375,6 +396,48 @@ namespace ps2x::iop::detail
              return ImportDisposition::Missing;
          }
  
@@ -943,7 +1045,7 @@ index 97de9f0..c5e44bc 100644
          bool step(CpuState &cpu)
          {
              if (cpu.stopped)
-@@ -565,7 +629,9 @@ namespace ps2x::iop::detail
+@@ -565,7 +628,9 @@ namespace ps2x::iop::detail
                  std::ostringstream out;
                  out << "[IOP:rpc-stuck] server 0x" << std::hex << address << " rpc=0x" << a0
                      << " thread=" << std::dec << loopThreadId << " did not return within "
@@ -954,7 +1056,33 @@ index 97de9f0..c5e44bc 100644
                  log(LogLevel::Error, out.str());
                  return 0u;
              }
-@@ -953,6 +1019,20 @@ namespace ps2x::iop::detail
+@@ -763,8 +828,7 @@ namespace ps2x::iop::detail
+         ModuleLoadResult loadImage(std::string path, std::span<const uint8_t> image, const void *arguments, uint32_t argumentSize)
+         {
+             ModuleLoadResult result{true, -1, -1};
+-            const IopImageLoadResult loaded = IopModuleLoader::load(image, memory, moduleCursor);
+-            moduleCursor = loaded.nextModuleCursor;
++            const IopImageLoadResult loaded = IopModuleLoader::load(image, memory);
+             if (!loaded)
+             {
+                 if (loaded.error == IopImageLoadError::InvalidElf)
+@@ -856,6 +920,7 @@ namespace ps2x::iop::detail
+             kernel.terminateThreadsInRange(it->second.base, it->second.size);
+             rpc.removeServersInRange(it->second.base, it->second.size);
+             imports.eraseRange(it->second.base, it->second.size);
++            (void)memory.freeAllocation(it->second.base);
+             modules.erase(it);
+             kernel.cleanupDeadThreads();
+             if (result)
+@@ -884,7 +949,6 @@ namespace ps2x::iop::detail
+         std::map<int, uint64_t> pendingDmaInterrupts;
+         std::multimap<uint64_t, ScheduledGuestCallback> pendingGuestCallbacks;
+         uint32_t nextModuleId = 1;
+-        uint32_t moduleCursor = kModuleLoadBase;
+         uint64_t totalCycles = 0;
+         uint64_t spuCycle = 0;
+         std::vector<int16_t> spuBuffer;
+@@ -953,6 +1017,20 @@ namespace ps2x::iop::detail
          iopCycles += m_impl->realtimeCatchUp(iopCycles);
          if (iopCycles)
              m_impl->runCycles(iopCycles);
@@ -975,6 +1103,122 @@ index 97de9f0..c5e44bc 100644
      }
  
      RpcResult IopEmulator::handleRpc(const RpcRequest &request)
+diff --git a/ps2xIOP/src/emulator/iop_emulator_const.h b/ps2xIOP/src/emulator/iop_emulator_const.h
+index 256b4f5..888ee73 100644
+--- a/ps2xIOP/src/emulator/iop_emulator_const.h
++++ b/ps2xIOP/src/emulator/iop_emulator_const.h
+@@ -19,5 +19,4 @@ constexpr uint64_t kVblankPeriodCycles = (kIopClockHz * 1001ull + 30'000ull) / 6
+ constexpr uint64_t kVblankEndPhaseCycles = kVblankPeriodCycles / 16ull;
+ constexpr uint32_t kDefaultSlice = 256u;
+ constexpr uint32_t kMaxCallInstructions = 2'000'000u;
+-constexpr uint32_t kModuleLoadBase = 0x00010000u;
+ constexpr uint32_t kStackGuardBytes = 64u;
+\ No newline at end of file
+diff --git a/ps2xIOP/src/emulator/services/iop_module_loader.cpp b/ps2xIOP/src/emulator/services/iop_module_loader.cpp
+index 0754fdf..7eaf82d 100644
+--- a/ps2xIOP/src/emulator/services/iop_module_loader.cpp
++++ b/ps2xIOP/src/emulator/services/iop_module_loader.cpp
+@@ -13,7 +13,6 @@ namespace ps2x::iop::detail
+     namespace
+     {
+         constexpr uint32_t kMaxImageSize = 64u * 1024u * 1024u;
+-        constexpr uint32_t kModuleLoadBase = 0x00010000u;
+ 
+         constexpr uint16_t ET_EXEC = 2;
+         constexpr uint16_t ET_SCE_IOPRELEXEC = 0xFF80u;
+@@ -387,10 +386,9 @@ namespace ps2x::iop::detail
+         return read(address, bytes.data(), bytes.size());
+     }
+ 
+-    IopImageLoadResult IopModuleLoader::load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor)
++    IopImageLoadResult IopModuleLoader::load(std::span<const uint8_t> image, IopMemory &memory)
+     {
+         IopImageLoadResult result;
+-        result.nextModuleCursor = moduleCursor;
+         if (image.size() < sizeof(Elf32Ehdr))
+             return result;
+ 
+@@ -446,23 +444,43 @@ namespace ps2x::iop::detail
+         span = alignUp(span, 0x100u);
+         const bool relocate = header.type != ET_EXEC ||
+                               maxVaddr > IopMemory::RamSize ||
+-                              (minVaddr < kModuleLoadBase && minVaddr != 0u);
++                              (minVaddr < IopMemory::HeapBase && minVaddr != 0u);
+         uint32_t base = 0u;
+         int64_t delta = 0;
++        // The image's sysmem block, released by every failure return below.
++        struct ImageBlock
++        {
++            IopMemory &memory;
++            uint32_t address = 0u;
++            ~ImageBlock()
++            {
++                if (address != 0u)
++                    (void)memory.freeAllocation(address);
++            }
++        } block{memory};
+         if (relocate)
+         {
+-            base = alignUp(moduleCursor, 0x100u);
+-            if (base + span >= IopMemory::HeapBase)
++            base = memory.allocate(span, 0x100u);
++            if (base == 0u)
+             {
+                 result.error = IopImageLoadError::ArenaExhausted;
+                 return result;
+             }
++            block.address = base;
+             delta = static_cast<int64_t>(base) - minVaddr;
+-            result.nextModuleCursor = base + span;
+         }
+         else
+         {
+             base = minVaddr;
++            if (base >= IopMemory::HeapBase)
++            {
++                if (memory.allocate(span, 0x100u, base) != base)
++                {
++                    result.error = IopImageLoadError::ArenaExhausted;
++                    return result;
++                }
++                block.address = base;
++            }
+         }
+ 
+         if (hasLoad)
+@@ -584,6 +602,7 @@ namespace ps2x::iop::detail
+             }
+         }
+ 
++        block.address = 0u;
+         result.error = IopImageLoadError::None;
+         return result;
+     }
+diff --git a/ps2xIOP/src/emulator/services/iop_module_loader.h b/ps2xIOP/src/emulator/services/iop_module_loader.h
+index 654f7fe..e311031 100644
+--- a/ps2xIOP/src/emulator/services/iop_module_loader.h
++++ b/ps2xIOP/src/emulator/services/iop_module_loader.h
+@@ -31,7 +31,6 @@ namespace ps2x::iop::detail
+         uint32_t size = 0;
+         uint32_t entry = 0;
+         uint32_t gp = 0;
+-        uint32_t nextModuleCursor = 0;
+         bool relocationsComplete = true;
+         std::string name; // from .iopmod, empty when the image has none
+ 
+@@ -50,7 +49,11 @@ namespace ps2x::iop::detail
+         [[nodiscard]] static bool readElfFromGuest(IopHost &host, uint32_t guestAddress, std::vector<uint8_t> &bytes);
+         // SIF module buffers (sceSifLoadModuleBuffer) live in IOP RAM, not EE memory.
+         [[nodiscard]] static bool readElfFromIop(const IopMemory &memory, uint32_t iopAddress, std::vector<uint8_t> &bytes);
+-        [[nodiscard]] static IopImageLoadResult load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor);
++        // Places the image in a sysmem block (IopMemory::allocate) as the
++        // IOP's LoadModule does: relocatable images get a free block, fixed-
++        // address images reserve their range. The block stays allocated until
++        // the module is stopped.
++        [[nodiscard]] static IopImageLoadResult load(std::span<const uint8_t> image, IopMemory &memory);
+ 
+     private:
+         [[nodiscard]] static bool readElf(const ElfReader &read, uint32_t address, std::vector<uint8_t> &bytes);
 diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
 index 1cc5c6e..e5af841 100644
 --- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
@@ -1106,6 +1350,117 @@ index 1ef0862..96661e5 100644
          bool m_sifInitialized = false;
          // SIF software registers: written by the EE's SIF_CMD_SET_SREG,
          // read by sceSifGetSreg.
+diff --git a/ps2xIOP/tests/iop_compatibility_tests.cpp b/ps2xIOP/tests/iop_compatibility_tests.cpp
+index 48ec3ba..6d22266 100644
+--- a/ps2xIOP/tests/iop_compatibility_tests.cpp
++++ b/ps2xIOP/tests/iop_compatibility_tests.cpp
+@@ -327,6 +327,95 @@ namespace
+         require(iop.stopModule(alias.moduleId) && !iop.canBindRpc(dbcSid), "last release retained route");
+     }
+ 
++    // Relocatable (ET_SCE_IOPRELEXEC) IRX whose entry returns its own load
++    // base as the start result, so a test can see where the loader put it.
++    Irx relocatableProbe()
++    {
++        Irx image(0u);
++        image.bytes[16] = 0x80u; // e_type 0xFF80
++        image.bytes[17] = 0xFFu;
++        image.words(0u, {
++            0x03E04021u, // move t0, ra
++            0x04110001u, // bal +1: ra = base + 12
++            0u,
++            0x27E2FFF4u, // addiu v0, ra, -12
++            0x01000008u, // jr t0
++            0u,
++        });
++        return image;
++    }
++
++    constexpr uint32_t probeSpan = 0x500u; // Irx's default image size
++
++    uint32_t loadProbe(Host &host, IopSubsystem &iop, int32_t *moduleId = nullptr)
++    {
++        relocatableProbe().install(host);
++        const auto loaded = iop.loadModuleBuffer(0x1000u);
++        require(loaded.moduleId > 0, "relocatable probe IRX did not load");
++        if (moduleId != nullptr)
++            *moduleId = loaded.moduleId;
++        return static_cast<uint32_t>(loaded.startResult);
++    }
++
++    bool disjoint(uint32_t a, uint32_t aSize, uint32_t b, uint32_t bSize)
++    {
++        return a + aSize <= b || b + bSize <= a;
++    }
++
++    void modulesShareTheSysmemArena()
++    {
++        Host host;
++        IopSubsystem iop(host);
++        const uint32_t image = loadProbe(host, iop);
++        // 2 MiB of IOP RAM: one small module leaves room for a 1 MiB block.
++        const uint32_t block = iop.allocateMemory(0x100000u);
++        require(block != 0u, "a 1 MiB block did not fit beside one small module");
++        require(disjoint(block, 0x100000u, image, probeSpan), "the block overlaps the module image");
++    }
++
++    void fixedImageReservesItsRange()
++    {
++        constexpr uint32_t sid = 0x5E600040u;
++        Host host;
++        IopSubsystem iop(host);
++        rpcServer(sid, 0xDEADBEEFu).install(host);
++        require(iop.loadModuleBuffer(0x1000u).startResult == 0, "fixed-address IRX failed");
++        const uint32_t image = loadProbe(host, iop);
++        require(disjoint(image, probeSpan, 0x10000u, probeSpan),
++                "a relocatable image was placed over a fixed-address image");
++        require(iop.handleRpc(request(sid, 0u)).handled && host.word(0x800u) == 0xDEADBEEFu,
++                "the fixed-address image was overwritten");
++        const uint32_t block = iop.allocateMemory(0x100u);
++        require(block != 0u && disjoint(block, 0x100u, 0x10000u, probeSpan) && disjoint(block, 0x100u, image, probeSpan),
++                "AllocSysMemory handed out a module's range");
++    }
++
++    void stoppedModuleImageIsReused()
++    {
++        Host host;
++        IopSubsystem iop(host);
++        int32_t first = 0;
++        const uint32_t image = loadProbe(host, iop, &first);
++        require(iop.stopModule(first), "stopModule failed");
++        require(loadProbe(host, iop) == image, "a stopped module's image block was not reused");
++    }
++
++    void failedLoadReleasesItsBlock()
++    {
++        Host freshHost;
++        IopSubsystem fresh(freshHost);
++        const uint32_t expected = loadProbe(freshHost, fresh);
++
++        Host host;
++        IopSubsystem iop(host);
++        Irx broken = relocatableProbe();
++        broken.bytes[72] = 0x00u; // p_memsz 0x100 < p_filesz 0x500: rejected after placement
++        broken.bytes[73] = 0x01u;
++        broken.install(host);
++        require(iop.loadModuleBuffer(0x1000u).moduleId < 0, "an IRX with p_memsz < p_filesz loaded");
++        require(loadProbe(host, iop) == expected, "a failed load kept its image block");
++    }
++
+     void loaderDiagnostics()
+     {
+         Host host;
+@@ -414,6 +503,10 @@ int main()
+         {"Extended module aliases and activation", moduleAliases},
+         {"Unsupported debug and game IRX stay unsupported", unknownModulesStayUnknown},
+         {"HLE repeated loads and alias lifetime", moduleLifetime},
++        {"IRX images and AllocSysMemory share one sysmem arena", modulesShareTheSysmemArena},
++        {"A fixed-address IRX reserves its range", fixedImageReservesItsRange},
++        {"A stopped module's image block is reused", stoppedModuleImageIsReused},
++        {"A failed load releases its image block", failedLoadReleasesItsBlock},
+         {"Loader outcomes are bounded and resettable", loaderDiagnostics},
+         {"LIBSD audio dispatch is unchanged", libsdUnchanged},
+         {"EE SIF_CMD_SET_SREG sets the sreg sceSifGetSreg reads", eeSetSregReachesGetSreg},
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
 index bbfce20..5589d80 100644
 --- a/ps2xRuntime/CMakeLists.txt
@@ -1581,7 +1936,7 @@ index b5b6ffd..9a7a9f3 100644
          }
  
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
-index 564d873..237a5d8 100644
+index 564d873..deb30e4 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
 @@ -433,10 +433,13 @@ namespace ps2_stubs
@@ -1618,7 +1973,26 @@ index 564d873..237a5d8 100644
          setReturnS32(ctx, 0);
      }
  
-@@ -1234,6 +1240,18 @@ namespace ps2_stubs
+@@ -1078,6 +1084,8 @@ namespace ps2_stubs
+ 
+             setMcCommandResultLocked(kMcCmdRead, result);
+         }
++        std::cerr << "[MC] Read fd=" << fd << " buf=0x" << std::hex << dstAddr << std::dec << " size=" << size
++                  << " -> result=" << result << std::endl;
+         setReturnS32(ctx, 0);
+     }
+ 
+@@ -1213,7 +1221,8 @@ namespace ps2_stubs
+             return;
+         }
+ 
+-        RUNTIME_LOG("[MC] Sync cmd=" << cmd << " result=" << result);
++        if (cmd != kMcCmdGetInfo)
++            std::cerr << "[MC] Sync cmd=" << cmd << " result=" << result << std::endl;
+ 
+         if (cmdPtr != 0u)
+         {
+@@ -1234,6 +1243,18 @@ namespace ps2_stubs
          setReturnS32(ctx, 1);
      }
  
@@ -1637,6 +2011,15 @@ index 564d873..237a5d8 100644
      void sceMcUnformat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
          const int32_t port = static_cast<int32_t>(getRegU32(ctx, 4));
+@@ -1303,6 +1324,8 @@ namespace ps2_stubs
+ 
+             setMcCommandResultLocked(kMcCmdWrite, result);
+         }
++        std::cerr << "[MC] Write fd=" << fd << " buf=0x" << std::hex << srcAddr << std::dec << " size=" << size
++                  << " -> result=" << result << std::endl;
+         setReturnS32(ctx, 0);
+     }
+ 
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
 index 2a71bb2..f224f5e 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
@@ -3265,3 +3648,18 @@ index 006f4dc..f9b65e0 100644
          tc.Run("sceDmaReset re-enables DMAC DMAE", [](TestCase &t)
          {
              PS2Runtime runtime;
+diff --git a/ps2xTest/src/ps2_sif_dma_tests.cpp b/ps2xTest/src/ps2_sif_dma_tests.cpp
+index fcc1369..a314cbf 100644
+--- a/ps2xTest/src/ps2_sif_dma_tests.cpp
++++ b/ps2xTest/src/ps2_sif_dma_tests.cpp
+@@ -278,8 +278,8 @@ void register_ps2_sif_dma_tests()
+             setRegU32(env.ctx, 4, kIopBlockSize);
+             ps2_stubs::sceSifAllocIopHeap(env.rdram.data(), &env.ctx, &env.runtime);
+             const uint32_t iopAddress = ::getRegU32(&env.ctx, 2);
+-            t.IsTrue(iopAddress >= 0x00120000u && iopAddress < 0x00200000u,
+-                     "sceSifAllocIopHeap should return an address in physical IOP RAM");
++            t.IsTrue(iopAddress >= 0x00010000u && iopAddress < 0x001F0000u,
++                     "sceSifAllocIopHeap should return an address in the IOP sysmem arena");
+             std::memset(env.rdram.data() + iopAddress, 0x5Au, payload.size());
+ 
+             Ps2SifDmaTransfer desc{

@@ -113,3 +113,21 @@
 | 0x0011A6B8 | sceMcWriteFast | libmc; runtime handler (run 12) | runtime stub |
 | 0x002E5860 | — | calls sceMcReadFast (save/options load) | game code |
 | 0x002E58F0 | — | calls sceMcWriteFast (save/options write) | game code |
+| 0x00165920 | mwPlyCreateSofdec | CRI Sofdec | CRI |
+| 0x00168100 | mwPlyInitSfdFx | CRI Sofdec init (skipped unless 0x18D110 == 0) | CRI |
+| 0x00168640 | mwPlySfdInit | → SFD_Init 0x175080 | CRI |
+| 0x00180150 | SFD_Create | CRI SFD; error code at 0x3CEBFC | CRI |
+| 0x00175758 | — | SFD video module init: decoder pool (ptr 0x3CBDD8, 8 x 0x100) | CRI |
+| 0x0016E778 | — | Sofdec error reporter, text in 0x470440 | CRI |
+| 0x00136C18 | ADXF_GetPtStat | partition load state (0x3AD770..78) | CRI |
+| 0x001AF970 | — | game: sound setup (0x18D110) then mwPlyInitSfdFx | game code |
+| 0x0018D110 | — | game: SNDF setup at 48 kHz (command 0x100 via 0x18E2F8) | game code |
+| 0x0018E2F8 | — | game: SNDF RPC (client 0x477340, buffer 0x4765C0) | game code |
+| 0x001B1DB0 | — | game movie slots update (8 x 0xF0 at 0x494F60) | game code |
+| 0x001B20E0 | — | game: create movie (cprm, work) → mwPlyCreateSofdec | game code |
+| 0x0026B930 | — | game: movie request by id (table 0x432E30) | game code |
+| 0x002C2EC0 | — | title director step (object [gp-0x6B40]) | game code |
+| 0x0025C760 | — | boot memory-card / logo flow (steps 0x00..0x31, table 0x44F0A0) | game code |
+| 0x002E62D0 | — | memory card manager op 3: card/options/saves check | game code |
+| 0x002E7A20 | — | memory card manager op 10: load options | game code |
+| 0x002E48C0 | — | CRC32 (poly 0xEDB88320); options header = CRC of bytes 8.. | game code |
