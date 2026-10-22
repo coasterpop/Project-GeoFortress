@@ -1,0 +1,316 @@
+diff --git a/ps2xIOP/src/emulator/core/iop_kernel.cpp b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+index a09f876..05e1dde 100644
+--- a/ps2xIOP/src/emulator/core/iop_kernel.cpp
++++ b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+@@ -4,6 +4,7 @@
+ #include "../iop_emulator_const.h"
+ 
+ #include <algorithm>
++#include <sstream>
+ 
+ namespace ps2x::iop::detail
+ {
+@@ -392,6 +393,8 @@ namespace ps2x::iop::detail
+                 setV0(-1);
+                 return true;
+             }
++            ++it->second.signals;
++            it->second.lastSignalRa = cpu.gpr[31];
+             if (it->second.current < it->second.maximum)
+                 ++it->second.current;
+             wakeOneSemaphore(id);
+@@ -408,8 +411,10 @@ namespace ps2x::iop::detail
+                 setV0(-1);
+                 return true;
+             }
++            it->second.lastWaitRa = cpu.gpr[31];
+             if (it->second.current > 0)
+             {
++                ++it->second.takes;
+                 --it->second.current;
+                 setV0(0);
+             }
+@@ -417,6 +422,7 @@ namespace ps2x::iop::detail
+                 setV0(-419);
+             else if (m_currentThread != nullptr)
+             {
++                ++it->second.blocks;
+                 m_currentThread->state = IopThreadState::Semaphore;
+                 m_currentThread->waitId = id;
+                 cpu.yielded = true;
+@@ -826,4 +832,33 @@ namespace ps2x::iop::detail
+         thread.nestedSavedCpu.reset();
+         thread.state = IopThreadState::Sleep;
+     }
++
++    // sfexa debug: state of every thread and semaphore, logged on [IOP:rpc-stuck].
++    std::string IopKernel::describeState() const
++    {
++        static const char *const kStates[] = {"Dormant", "Ready", "Running", "Sleep", "Delay",
++                                              "Semaphore", "EventFlag", "FixedPool", "Suspended", "Dead"};
++        std::ostringstream out;
++        out << std::hex;
++        for (const auto &[id, t] : m_threads)
++        {
++            out << "  thread " << std::dec << id << std::hex << " " << kStates[static_cast<int>(t.state)]
++                << " entry=0x" << t.entry << " prio=0x" << t.priority << " pc=0x" << t.cpu.pc
++                << " ra=0x" << t.cpu.gpr[31] << " sp=0x" << t.cpu.gpr[29] << " a0=0x" << t.cpu.gpr[4]
++                << " waitId=" << std::dec << t.waitId << std::hex << " waitBits=0x" << t.waitBits
++                << " wake=" << std::dec << t.wakeCycle << std::hex;
++            if (t.nestedSavedCpu)
++                out << " nested(loop pc=0x" << t.nestedSavedCpu->pc << ")";
++            if (&t == m_currentThread)
++                out << " CURRENT";
++            out << "\n";
++        }
++        for (const auto &[id, s] : m_semaphores)
++            out << "  sema " << std::dec << id << " count=" << s.current << "/" << s.maximum
++                << " signals=" << s.signals << " takes=" << s.takes << " blocks=" << s.blocks << std::hex
++                << " lastSignalRa=0x" << s.lastSignalRa << " lastWaitRa=0x" << s.lastWaitRa << "\n";
++        for (const auto &[id, e] : m_eventFlags)
++            out << "  evf " << std::dec << id << std::hex << " bits=0x" << e.bits << "\n";
++        return out.str();
++    }
+ }
+diff --git a/ps2xIOP/src/emulator/core/iop_kernel.h b/ps2xIOP/src/emulator/core/iop_kernel.h
+index 1005b80..d19d7ed 100644
+--- a/ps2xIOP/src/emulator/core/iop_kernel.h
++++ b/ps2xIOP/src/emulator/core/iop_kernel.h
+@@ -6,6 +6,7 @@
+ #include <cstdint>
+ #include <map>
+ #include <optional>
++#include <string>
+ 
+ namespace ps2x::iop::detail
+ {
+@@ -89,6 +90,7 @@ namespace ps2x::iop::detail
+         void finishNestedCall(IopThread &thread);
+ 
+         [[nodiscard]] size_t threadCount() const noexcept { return m_threads.size(); }
++        [[nodiscard]] std::string describeState() const;
+ 
+     private:
+         struct Semaphore
+@@ -98,6 +100,12 @@ namespace ps2x::iop::detail
+             uint32_t option = 0;
+             int current = 0;
+             int maximum = 1;
++            // sfexa debug counters
++            uint64_t signals = 0;
++            uint64_t takes = 0;
++            uint64_t blocks = 0;
++            uint32_t lastSignalRa = 0;
++            uint32_t lastWaitRa = 0;
+         };
+ 
+         struct EventFlag
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
+index 8a71945..99c8ed7 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -286,9 +286,14 @@ namespace ps2x::iop::detail
+         const uint32_t blockCount = std::max<uint32_t>(blockControl >> 16u, 1u);
+         const uint64_t transferWords = static_cast<uint64_t>(wordsPerBlock) * blockCount;
+         startSpu2Dma(address, value);
++        // In AutoDMA the SPU2 requests the data as it plays it: one 32-bit word (a 16-bit
++        // L/R sample pair) per output sample. Completing such a transfer at bus speed makes
++        // streaming drivers (libsd block transfers, CRI ADX) spin on the transfer interrupt
++        // and starve every lower-priority IOP thread.
++        const bool paced = (value & 1u) != 0u && m_spu2.autoDma(secondCore ? 1 : 0);
+         m_dmaStart = DmaStart{
+             secondCore ? kDmaSpu1Irq : kDmaSpu0Irq,
+-            std::max<uint64_t>(transferWords * 2u, 64u),
++            paced ? transferWords * IopSpu2::IopCyclesPerSample : std::max<uint64_t>(transferWords * 2u, 64u),
+         };
+     }
+ 
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
+index ff51b9f..a8790bb 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.h
++++ b/ps2xIOP/src/emulator/core/iop_spu2.h
+@@ -34,6 +34,9 @@ namespace ps2x::iop::detail
+         // True once after a voice, DMA or data-port access hit an enabled IRQA.
+         [[nodiscard]] bool takeIrq() noexcept;
+ 
++        // ADMAS selects AutoDMA: the core then pulls DMA input as PCM at the output rate.
++        [[nodiscard]] bool autoDma(int core) const noexcept { return (m_cores[core].admas & 3u) != 0u; }
++
+     private:
+         enum class Phase : uint8_t
+         {
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 97de9f0..d6460b0 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -565,7 +565,9 @@ namespace ps2x::iop::detail
+                 std::ostringstream out;
+                 out << "[IOP:rpc-stuck] server 0x" << std::hex << address << " rpc=0x" << a0
+                     << " thread=" << std::dec << loopThreadId << " did not return within "
+-                    << kRpcServerCycleLimit << " IOP cycles; it keeps running on its thread";
++                    << kRpcServerCycleLimit << " IOP cycles; it keeps running on its thread\n"
++                    << "  a1=0x" << std::hex << a1 << " a2=0x" << a2 << std::dec << "\n"
++                    << kernel.describeState();
+                 log(LogLevel::Error, out.str());
+                 return 0u;
+             }
+@@ -953,6 +955,20 @@ namespace ps2x::iop::detail
+         iopCycles += m_impl->realtimeCatchUp(iopCycles);
+         if (iopCycles)
+             m_impl->runCycles(iopCycles);
++
++        // sfexa debug: PS2X_IOP_DUMP=1 logs the IOP thread state every 5 s of host time.
++        static const bool dump = std::getenv("PS2X_IOP_DUMP") != nullptr;
++        static auto lastDump = std::chrono::steady_clock::now();
++        if (dump && std::chrono::steady_clock::now() - lastDump > std::chrono::seconds(5))
++        {
++            lastDump = std::chrono::steady_clock::now();
++            std::ostringstream out;
++            out << "[IOP:dump] cycle=" << m_impl->totalCycles << " pendingDma=";
++            for (const auto &[irq, at] : m_impl->pendingDmaInterrupts)
++                out << irq << "@" << at << " ";
++            out << "\n" << m_impl->kernel.describeState();
++            m_impl->log(LogLevel::Info, out.str());
++        }
+     }
+ 
+     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index da6316f..997419c 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -508,7 +508,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+ int EeScheduler::createThread(const EeThreadCreateParams &params)
+ {
+     assertExecutor();
+-    if (params.priority < 1 || params.priority >= kPriorityCount)
++    // The EE kernel accepts 0..127; 0 is the highest priority (the main thread starts there).
++    if (params.priority < 0 || params.priority >= kPriorityCount)
+     {
+         return KE_ILLEGAL_PRIORITY;
+     }
+@@ -794,7 +795,7 @@ int EeScheduler::cancelWakeup(int id)
+ int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
+ {
+     assertExecutor();
+-    if (priority < 1 || priority >= kPriorityCount)
++    if (priority < 0 || priority >= kPriorityCount)
+     {
+         return KE_ILLEGAL_PRIORITY;
+     }
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+index 0f68aff..32ba60d 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+@@ -48,6 +48,11 @@ namespace ps2_stubs
+         {
+             if (runtime == nullptr || g_cdCallback == 0u || !runtime->hasFunction(g_cdCallback))
+             {
++                static uint32_t skippedLogCount = 0;
++                if (skippedLogCount++ < 8)
++                    std::cerr << "[sfexa:cdCallback] skipped func=" << function << " cb=0x" << std::hex
++                              << g_cdCallback << std::dec << " known="
++                              << (runtime && g_cdCallback && runtime->hasFunction(g_cdCallback)) << std::endl;
+                 return;
+             }
+             GuestInvocation invocation{};
+@@ -342,6 +347,13 @@ namespace ps2_stubs
+             }
+         }
+ 
++        {
++            static uint32_t readLogCount = 0;
++            if (readLogCount++ < 16)
++                std::cerr << "[sfexa:sceCdRead] ok=" << ok << " lbn=0x" << std::hex << selected.lbn
++                          << " sectors=0x" << selected.sectors << " buf=0x" << selected.buf
++                          << " mode=0x" << getRegU32(ctx, 7) << " ra=0x" << getRegU32(ctx, 31) << std::dec << std::endl;
++        }
+         if (ok)
+         {
+             g_cdStreamingLbn = selected.lbn + selected.sectors;
+@@ -389,6 +401,9 @@ namespace ps2_stubs
+         const uint32_t previous = g_cdCallback;
+         g_cdCallback = getRegU32(ctx, 4);
+         g_cdCallbackGp = getRegU32(ctx, 28);
++        std::cerr << "[sfexa:sceCdCallback] cb=0x" << std::hex << g_cdCallback << " prev=0x" << previous
++                  << " ra=0x" << getRegU32(ctx, 31) << std::dec << " known="
++                  << (runtime && g_cdCallback && runtime->hasFunction(g_cdCallback)) << std::endl;
+         setReturnU32(ctx, previous);
+     }
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
+index fb5b32a..dd7d713 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
+@@ -112,7 +112,9 @@ namespace ps2_syscalls
+             const int priority = static_cast<int>(getRegU32(ctx, 5));
+             int oldPriority = 0;
+             const int result = ee.changePriority(id, priority, interruptSafe, oldPriority);
+-            setReturnS32(ctx, result);
++            // The EE kernel returns the previous priority on success; CRI ADXM saves it to
++            // restore the caller's priority after its lock (ADXM_Lock / ADXM_Unlock).
++            setReturnS32(ctx, result == 0 ? oldPriority : result);
+             ee.transferIfRequested(interruptSafe);
+         }
+ 
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 4eaf802..3cfcc0d 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -2621,6 +2621,56 @@ void PS2Runtime::run()
+ 
+             }
+         });
++        // sfexa debug: PS2X_RUN_TICK=1 prints the EE position every 120 host frames in any build.
++        {
++            static const bool runTick = std::getenv("PS2X_RUN_TICK") != nullptr;
++            static uint64_t runTickCount = 0;
++            if (runTick && (++runTickCount % 120) == 0)
++            {
++                const auto eeSnapshot = m_eeScheduler->snapshot();
++                std::cout << "[run:tick] tick=" << runTickCount << std::hex
++                          << " pc=0x" << m_debugPc.load(std::memory_order_relaxed)
++                          << " ra=0x" << m_debugRa.load(std::memory_order_relaxed)
++                          << " sp=0x" << m_debugSp.load(std::memory_order_relaxed) << std::dec
++                          << " activeThreads=" << eeSnapshot.threads.size()
++                          << " dma=" << m_memory.dmaStartCount() << " gif=" << m_memory.gifCopyCount()
++                          << " gsw=" << m_memory.gsWriteCount() << " vif=" << m_memory.vifWriteCount() << std::endl;
++                // SLUS_215.67: CRI DVCI checkpoint codes and request block.
++                const uint8_t *ram = m_memory.getRDRAM();
++                auto word = [&](uint32_t address)
++                {
++                    uint32_t value = 0;
++                    std::memcpy(&value, ram + address, sizeof(value));
++                    return value;
++                };
++                std::cout << "[run:dvci] step=0x" << std::hex << word(0x3B9F6Cu) << " prev=0x" << word(0x3B9F68u)
++                          << " req:";
++                for (uint32_t address = 0x3B9F00u; address < 0x3B9F48u; address += 4u)
++                    std::cout << " " << word(address);
++                std::cout << " adxm: mode=" << word(0x3B05B0u) << " thr=" << word(0x3B0668u) << "," << word(0x3B066Cu)
++                          << "," << word(0x3B0670u) << " flag61c=" << word(0x3B061Cu) << std::dec << std::endl;
++                std::cout << "[run:adxsj] 3cb120=" << std::hex << word(0x3CB120u) << " 3cb124=" << word(0x3CB124u)
++                          << " 3cb128=" << word(0x3CB128u) << " 3cb3b4=" << word(0x3CB3B4u) << std::dec << std::endl;
++                // SIF transfer handles (16 x 0x44 at 0x3BA7C0), used ones only.
++                for (uint32_t index = 0; index < 16u; ++index)
++                {
++                    const uint32_t base = 0x3BA7C0u + index * 0x44u;
++                    if ((word(base) & 0xFFu) == 0u)
++                        continue;
++                    std::cout << "[run:sifh] " << index << std::hex << ":";
++                    for (uint32_t offset = 0; offset < 0x44u; offset += 4u)
++                        std::cout << " " << word(base + offset);
++                    const uint32_t shared = word(base + 0x14u) & 0x01FFFFFFu;
++                    std::cout << " | shared+3c=" << (shared ? word(shared + 0x3Cu) : 0u) << std::dec << std::endl;
++                }
++                for (const auto &t : eeSnapshot.threads)
++                    std::cout << "[run:ee] thread " << t.id << " status=" << static_cast<int>(t.status)
++                              << " wait=" << static_cast<int>(t.waitReason) << "/" << t.waitId
++                              << " prio=" << t.currentPriority << std::hex << " entry=0x" << t.entry << " pc=0x" << t.pc
++                              << " ra=0x" << t.ra << std::dec << " wakeups=" << t.wakeupCount
++                              << " suspend=" << t.suspendCount << std::endl;
++            }
++        }
+         uint32_t presentWidth = FB_WIDTH;
+         uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
+         UploadFrame(frameTex, this, presentWidth, presentHeight);

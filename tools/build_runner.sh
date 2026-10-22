@@ -13,19 +13,27 @@ if [ -z "${SFEXA_PULLED:-}" ]; then
   git -C "$PROJ" pull --ff-only -q || echo "[warn] git pull failed"
   SFEXA_PULLED=1 exec "$PROJ/tools/build_runner.sh" "$@"
 fi
-# PS2Recomp = pinned commit + patches/ps2recomp-upstream-prs.patch; re-applied only when it changes.
+# PS2Recomp = pinned commit + patches/ps2recomp-upstream-prs.patch + patches/sfexa-runtime.patch;
+# re-applied only when either changes.
 PIN=eb8688b2fd191129f103a39543002c005b33409c
 PATCH="$PROJ/patches/ps2recomp-upstream-prs.patch"
+PATCH2="$PROJ/patches/sfexa-runtime.patch"
 MARK="$RECOMP/.sfexa-applied.patch"
-if ! cmp -s "$PATCH" "$MARK"; then
+COMBINED="$(mktemp)"
+cat "$PATCH" "$PATCH2" > "$COMBINED"
+if ! cmp -s "$COMBINED" "$MARK"; then
   echo "applying PS2Recomp patch set"
   git -C "$RECOMP" checkout -q --detach "$PIN"
   git -C "$RECOMP" checkout -q -- .
+  # checkout keeps files a previous patch set added; apply would fail on them
+  git -C "$RECOMP" clean -fdq -e ps2xRuntime/src/runner
   git -C "$RECOMP" apply --whitespace=nowarn "$PATCH"
-  cp "$PATCH" "$MARK"
+  git -C "$RECOMP" apply --whitespace=nowarn "$PATCH2"
+  cp "$COMBINED" "$MARK"
   cmake --build "$RECOMP/out/build" --target ps2_recomp ps2_analyzer -j"$(nproc)" > /dev/null
 fi
-python3 -I tools/fix_ghidra_map.py config/ghidra/sfexa_functions.csv config/ghidra/sfexa_functions.fixed.csv --manual config/ghidra/manual_functions.csv --manual config/ghidra/pointer_functions.csv --elf game/SLUS_215.67
+rm -f "$COMBINED"
+python3 -I tools/fix_ghidra_map.py config/ghidra/sfexa_functions.csv config/ghidra/sfexa_functions.fixed.csv --manual config/ghidra/manual_functions.csv --manual config/ghidra/pointer_functions.csv --manual config/ghidra/code_ref_functions.csv --elf game/SLUS_215.67
 "$RECOMP/out/build/ps2xRecomp/ps2_recomp" config/sfexa.toml > notes/recomp.log 2>&1
 echo "recomp: $(grep -c '\[error\]' notes/recomp.log || true) errors"
 # Replace the runner sources with the generated code

@@ -12,11 +12,15 @@ A 32-bit word in the data part of the ELF is treated as a code pointer when:
   * the target looks like a function: `addiu $sp, $sp, -N` prologue, or a leaf with
     `jr $ra` within the first 16 instructions.
 
+With --code-refs, addresses built in code by `lui rX, hi` + `addiu/ori rY, rX, lo` (within 8
+instructions) are candidates too: callbacks registered with a setter call, e.g. the CRI ADX SIF
+transfer done-callback 0x150248 (`lui a1, 0x15; addiu a1, a1, 0x248`). Same filters apply.
+
 Output CSV (Name,Start,End,Size) for fix_ghidra_map.py --manual. End = next function start
 or pointer target (labels are ignored), capped at --max-size.
 
 Usage: find_code_pointers.py game/SLUS_215.67 config/ghidra/sfexa_functions.csv out.csv
-                             [--code-end 0x3A5000] [--max-size 0x4000]
+                             [--code-end 0x3A5000] [--max-size 0x4000] [--code-refs]
 """
 import argparse
 import bisect
@@ -30,6 +34,8 @@ ap.add_argument("out")
 ap.add_argument("--code-end", type=lambda s: int(s, 0), default=0x3A5000,
                 help="end of the code part of the main section (data/VU microcode after it)")
 ap.add_argument("--max-size", type=lambda s: int(s, 0), default=0x4000)
+ap.add_argument("--code-refs", action="store_true",
+                help="only report addresses built by lui+addiu/ori in code (not data pointers)")
 a = ap.parse_args()
 
 data = open(a.elf, "rb").read()
@@ -61,18 +67,50 @@ def looks_like_function(addr):
     return any(word(addr + 4 * k) == JR_RA for k in range(16))
 
 
-targets = {}
-for i, value in enumerate(words):
-    src = seg_start + i * 4
-    if src < a.code_end:                    # only pointers stored in data
-        continue
+def candidate(value, need_shape=True):
     if not (seg_start <= value < a.code_end) or value % 4 or value in func_starts:
-        continue
+        return False
     if word(value - 4) != 0 and word(value - 8) != JR_RA:
-        continue
-    if not looks_like_function(value):
-        continue
-    targets.setdefault(value, src)
+        return False
+    # An address the code builds explicitly at a function boundary is evidence enough; such
+    # callbacks often start with a NULL check that parks in a long loop (no early jr $ra).
+    return looks_like_function(value) if need_shape else word(value) not in (None, 0)
+
+
+def code_refs():
+    """Yields (address, site) for lui+addiu/ori pairs in the code part."""
+    end = (a.code_end - seg_start) // 4
+    for i in range(min(end, count)):
+        w = words[i]
+        if (w >> 26) != 0x0F:               # lui
+            continue
+        rt, hi = (w >> 16) & 31, w & 0xFFFF
+        for k in range(1, 9):
+            if i + k >= count:
+                break
+            x = words[i + k]
+            op, rs, rd = x >> 26, (x >> 21) & 31, (x >> 16) & 31
+            if op in (0x09, 0x0D) and rs == rt:  # addiu / ori from the lui register
+                lo = x & 0xFFFF
+                value = (hi << 16) + (lo - 0x10000 if op == 0x09 and lo & 0x8000 else lo)
+                yield value & 0xFFFFFFFF, seg_start + i * 4
+                break
+            if rd == rt and op not in (0x2B, 0x29, 0x28, 0x3F, 0x1F):  # rt overwritten (not a store)
+                break
+
+
+targets = {}
+if a.code_refs:
+    for value, src in code_refs():
+        if candidate(value, need_shape=False):
+            targets.setdefault(value, src)
+else:
+    for i, value in enumerate(words):
+        src = seg_start + i * 4
+        if src < a.code_end:                    # only pointers stored in data
+            continue
+        if candidate(value):
+            targets.setdefault(value, src)
 
 # Clamp only at function starts and other pointer targets, never at Ghidra labels:
 # labels in unmapped code are usually branch targets inside the same function.
@@ -84,6 +122,6 @@ with open(a.out, "w", newline="") as fh:
         j = bisect.bisect_right(boundaries, t)
         nxt = boundaries[j] if j < len(boundaries) else t + a.max_size
         end = min(nxt, t + a.max_size)
-        w.writerow([f"PTR_FUN_{t:08x}", f"0x{t:08X}", f"0x{end:08X}", end - t])
+        w.writerow([f"{'REF' if a.code_refs else 'PTR'}_FUN_{t:08x}", f"0x{t:08X}", f"0x{end:08X}", end - t])
 
-print(f"pointer targets: {len(targets)} -> {a.out}")
+print(f"{'code-ref' if a.code_refs else 'pointer'} targets: {len(targets)} -> {a.out}")

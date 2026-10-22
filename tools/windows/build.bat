@@ -36,13 +36,17 @@ rem Untracked files (game\, generated\) are kept.
 git -C "%PROJ%" reset --hard HEAD >>"%LOG%" 2>&1
 git -C "%PROJ%" pull --ff-only >>"%LOG%" 2>&1 || echo     [warn] git pull failed, building local version
 
-rem PS2Recomp = pinned commit + patches\ps2recomp-upstream-prs.patch (open upstream PRs we depend on).
-rem Re-applied only when the patch file changes, so unchanged builds stay incremental.
+rem PS2Recomp = pinned commit + patches\ps2recomp-upstream-prs.patch (open upstream PRs we depend on)
+rem + patches\sfexa-runtime.patch (our own runtime fixes and env-gated diagnostics).
+rem Re-applied only when either patch changes, so unchanged builds stay incremental.
 set "PS2RECOMP_COMMIT=eb8688b2fd191129f103a39543002c005b33409c"
 set "PATCH=%PROJ%\patches\ps2recomp-upstream-prs.patch"
+set "PATCH2=%PROJ%\patches\sfexa-runtime.patch"
 set "MARK=%RECOMP%\.sfexa-applied.patch"
+set "COMBINED=%WS%\.sfexa-patches.tmp"
 set "REBUILD_TOOLS="
-fc /b "%PATCH%" "%MARK%" >nul 2>&1
+copy /y /b "%PATCH%"+"%PATCH2%" "%COMBINED%" >nul
+fc /b "%COMBINED%" "%MARK%" >nul 2>&1
 if errorlevel 1 (
   echo [2/5] Applying upstream PR patch set to PS2Recomp...
   git -C "%RECOMP%" checkout -q --detach %PS2RECOMP_COMMIT% >>"%LOG%" 2>&1 || goto :fail
@@ -51,7 +55,8 @@ if errorlevel 1 (
   rem src\runner holds the generated code synced below, keep it.
   git -C "%RECOMP%" clean -fdq -e ps2xRuntime/src/runner >>"%LOG%" 2>&1
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH%" >>"%LOG%" 2>&1 || goto :fail
-  copy /y "%PATCH%" "%MARK%" >nul
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH2%" >>"%LOG%" 2>&1 || goto :fail
+  copy /y "%COMBINED%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"
 ) else (
   echo [2/5] PS2Recomp patch set unchanged.
@@ -68,7 +73,7 @@ if defined REBUILD_TOOLS (
 
 echo [4/5] Cleaning Ghidra map and recompiling...
 pushd "%PROJ%"
-python tools\fix_ghidra_map.py config\ghidra\sfexa_functions.csv config\ghidra\sfexa_functions.fixed.csv --manual config\ghidra\manual_functions.csv --manual config\ghidra\pointer_functions.csv --elf game\SLUS_215.67 >>"%LOG%" 2>&1 || (popd & goto :fail)
+python tools\fix_ghidra_map.py config\ghidra\sfexa_functions.csv config\ghidra\sfexa_functions.fixed.csv --manual config\ghidra\manual_functions.csv --manual config\ghidra\pointer_functions.csv --manual config\ghidra\code_ref_functions.csv --elf game\SLUS_215.67 >>"%LOG%" 2>&1 || (popd & goto :fail)
 "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" config\sfexa.toml > notes\recomp.log 2>&1 || (popd & goto :fail)
 popd
 

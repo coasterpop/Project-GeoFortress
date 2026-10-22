@@ -59,9 +59,24 @@
 | 0x0010AF70 | _sceSifLoadModuleBuffer | load IRX from IOP RAM | upstream PR #355 (was our override) |
 | 0x0010BCD8 | sceSifRebootIop | reboot IOP with cdrom0:\IOPRP310.IMG | runtime stub |
 | 0x00116C58 | sceCdLayerSearchFile | libcdvd search file (SID 0x80000597) | bound to sceCdSearchFile |
+| 0x00116650 | sceCdCallback | libcdvd completion callback registration | runtime stub (PR #354) |
 | 0x00116F78 | _sceCd_ncmd_prechk | libcdvd N-command bind (SID 0x80000595) | internal |
 | 0x00117278 | _sceCd_scmd_prechk | libcdvd S-command bind (SID 0x80000593) | internal |
 | 0x00117480 | sceCdInit | libcdvd init (SID 0x80000592) | runtime stub |
+| 0x00117BA0 | sceCdRead | libcdvd read (called by DVCI 0x148308, 0x14af60, 0x1a1c40) | runtime stub |
+| 0x00137FF8 | ADXF_ReadNw (likely) | starts the async read of an ADXF handle | CRI ADX |
+| 0x00138938 | ADXF_GetStat (likely) | ADXF handle status; 3 = read end | CRI ADX |
+| 0x0013A078 | ADXM_Lock | raises the caller to priority 1, saves the old priority at 0x3B7EF0 | CRI ADX |
+| 0x0013A100 | ADXM_Unlock | restores the priority saved by ADXM_Lock | CRI ADX |
+| 0x0013A2C0 | — | ADXM thread entries 0x13a2c0 / 0x13a3b0 / 0x13a4b8 / 0x13a5a8 (prio 8/16/18/25); ids at 0x3B0668.. | CRI ADX |
+| 0x0013B680 | ADXM server tick | tail-calls 0x139e00 (wakes the ADXM threads) | CRI ADX |
+| 0x001481F0 | — | CRI DVCI request executor: cmd 1 → sceCdRead(req+8, +0xc, +0x10, mode req+0x14); req block 0x3B9F00 | CRI ADX |
+| 0x00148A58 | — | CRI DVCI checkpoint: last code → 0x3B9F6C, previous → 0x3B9F68 (0x9501 = file found, 0x1500/0x1501 = read) | CRI ADX |
+| 0x001497E8 | — | creates an EE→IOP SIF transfer handle (id, EE buf, IOP addr, size); table 0x3BA7C0, 16 × 0x44 | CRI ADX |
+| 0x00149A08 | — | per-handle SIF transfer server: done-callback (+0x20), get-data callback (+0x28), sceSifSetDma | CRI ADX |
+| 0x00149EA8 | — | search-file wrapper around sceCdLayerSearchFile (checkpoints 0x8000/0x8001) | CRI ADX |
+| 0x00154C50 | — | ADX SIF transfer done-callback; `for(;;)` if the buffer is NULL | CRI ADX |
+| 0x00154E18 | — | sets up the ADX SIF transfer (IOP heap 0x8d0, EE buffer 0x3CB3C0 → 0x3CB120) | CRI ADX |
 | 0x0018CF30 | — | binds SNDF ("SNDF" 0x534E4446, "SFSV" 0x53465356) RPC servers, spins until bound | blocker 4 |
 | 0x001A1AF0 | — | IOP bring-up: SifInitRpc, sceCdInit, RebootIop loop, SyncIop, iopheap, fileio | game code |
 | 0x001A1B90 | — | loads IRX modules from \MODULES.BIN (DMA to IOP RAM + LoadModuleBuffer) | game code |
@@ -69,3 +84,15 @@
 | 0x001A21D0 | — | early system init (calls 0x1a2480, 0x1a1af0, GS/DMA reset) | game code |
 | 0x001A2480 | — | returns pointer to the global game state struct 0x481650 (BSS) | game code |
 | 0x001A3F10 | — | called from entry after FlushCache; likely main | game code |
+| 0x001ADCF0 | — | loads dirinfo.bin via ADXF (open 0x1372c8, size 0x138600, read 0x137ff8, wait status 3) | game code |
+| 0x001ADDD0 | — | game CD layer init; registers sceCdCallback(0x1ae480) | game code |
+| 0x001AE480 | — | game CD completion callback (state at 0x493A00) | game code |
+
+## IOP modules (MODULES.BIN, load addresses in this runtime)
+
+| IRX | Base | Module | Notes |
+|---|---|---|---|
+| 7 | 0x47C00 | libsd | wrappers at 0x49c24.. |
+| 8 | 0x4D900 | sdrdrv 4.0.1 | |
+| 9 | 0x4F600 | CRI ADX driver 9.75 | RPC server 0x4fd20 on thread 13; streaming thread entry 0x54e90 waits on its sema, signalled by the libsd transfer handler 0x55340 |
+| 10 | 0x65B00 | SNDF driver | |

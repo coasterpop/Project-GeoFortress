@@ -155,3 +155,45 @@
 - PS2Recomp test suite: 4 failures traced to two perf PRs that undo correctness fixes (#314 vs #300,
   #341 vs #295); both excluded → 570/570 pass. Details and the excluded list: patches/README.md.
 - overrides/sfexa_overrides.cpp removed: PR #355 loads IRX from IOP RAM (falls back to EE).
+
+### Run 8 (Windows, local Claude Code session, night of 2026-10-22)
+- build.bat could not apply the 66-PR set over the 6-PR one: `git checkout -- .` leaves the files the
+  old set added (iop_thfpool.cpp/.h) → "already exists in working directory". build.bat now runs
+  `git clean -fdq -e ps2xRuntime/src/runner` before `git apply` (6ef9bef).
+- MSVC failed on PR #353 StackSizedThread.h: it declares WaitForSingleObject/CloseHandle with WINAPI
+  without windows.h. Patched to __stdcall inside patches/ps2recomp-upstream-prs.patch (6ef9bef).
+- With 6 PRs and with 66 PRs the run stopped earlier than in run 7: `[IOP:rpc-stuck] server 0x4fd20
+  rpc=0x400 thread=13` (CRI ADX IRX). Not a regression of the PRs — a chain of four problems, below.
+- Diagnostics added to the local PS2Recomp tree (env-gated, see "Debug switches" in STATUS.md):
+  IOP thread/semaphore dump on rpc-stuck and every 5 s (PS2X_IOP_DUMP=1), EE thread list + CRI state
+  words in `[run:tick]` without a trace build (PS2X_RUN_TICK=1), sceCdRead / sceCdCallback logging.
+
+#### 8a. SPU2 AutoDMA completed at bus speed (IOP)
+- IOP thread 14 (CRI ADX, entry 0x54e90, prio 0x27) waits on sema 8, signalled by its libsd transfer
+  interrupt handler 0x55340 (sceSdSetTransIntrHandler). The SPU2 DMA (PR #308) completed a 0x800-byte
+  transfer in transferWords*2 cycles → 33,000 signals/s, thread 14 never slept and starved the ADX RPC
+  server thread 13 (prio 0x30) → rpc-stuck.
+- Fix (runtime, iop_memory.cpp): when ADMAS selects AutoDMA for the core, a RAM→SPU2 transfer completes
+  after transferWords × 768 IOP cycles (one stereo sample per word at 48 kHz). Now ~93 interrupts/s,
+  thread 14 sleeps, rpc 0x400 returns.
+
+#### 8b. EE thread priority 0 rejected (EE runtime)
+- CRI ADXPS2 creates its 4 server threads at priority 0 and then raises them. EeScheduler rejected
+  priority 0 (`< 1` → KE_ILLEGAL_PRIORITY -403), so the thread ids stored at 0x3B0668.. were -403/0 and
+  ADXM never ran its file-system server: the dirinfo.bin read was never even issued.
+- Fix: CreateThread / ChangeThreadPriority accept 0..127 (0 is the highest EE priority; the runtime's
+  own main thread starts there).
+
+#### 8c. ChangeThreadPriority must return the old priority (EE runtime)
+- ADXM_Lock (0x13a078) stores the result of ChangeThreadPriority(GetThreadId(), 1) at 0x3B7EF0 and
+  ADXM_Unlock (0x13a100) passes it back as the priority. The runtime returned 0 (KE_OK), so the main
+  thread ended at priority 0 and starved the ADXM threads. Fix: return the previous priority.
+- After 8a–8c: `sceCdRead lbn=0x272745 sectors=0x13 buf=0x4da400` — the dirinfo.bin read is issued.
+
+#### 8d. 40 bogus "self-modifying code" nops in config/sfexa.toml
+- Next stop: ADXM fs thread 3 spun forever in 0x154c50 — CRI's deliberate `for(;;)` when its EE→IOP
+  SIF transfer callback gets a NULL buffer. Transfer handle 0 (table 0x3BA7C0, 16 × 0x44) had buffer 0.
+- Cause: the [patches] block from the first ps2_analyzer pass nopped `sw $s0, -0x4ee0($s1)` at
+  0x154e8c ("Potential self-modifying code"). All 40 entries are ordinary `sw` stores to globals
+  (code and data share one LOAD segment), incl. libcdvd state, the ADXM thread id (0x13a370) and the
+  ADX transfer buffer. Removed all of them (32c01ce).

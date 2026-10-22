@@ -7,6 +7,23 @@
 
 Verified on Linux/GCC 13: tools, runtime and the full PS2Recomp test suite build; **570/570 tests pass**.
 The patch also applies on a CRLF (`core.autocrlf=true`) checkout, as on Windows.
+Local edit: PR #353 `StackSizedThread.h` uses `__stdcall` instead of `WINAPI` (it never includes
+windows.h, so MSVC failed).
+
+## Our own runtime patch: `sfexa-runtime.patch`
+Applied after the PR set. Fixes found on this game (upstream candidates) — details in notes/log.md, run 8:
+- **SPU2 AutoDMA pacing** (`iop_memory.cpp`, `iop_spu2.h`): with ADMAS set, a RAM→SPU2 transfer completes
+  after one 48 kHz sample per word instead of at bus speed (CRI ADX starved the IOP).
+- **EE thread priority 0 is legal** (`EeScheduler.cpp`): CreateThread / ChangeThreadPriority accept 0..127.
+- **ChangeThreadPriority returns the old priority** (`Syscalls/Thread.cpp`), as the EE kernel does
+  (CRI ADXM_Lock/Unlock depend on it).
+
+Env-gated diagnostics in the same patch (off by default):
+- `PS2X_IOP_DUMP=1` — IOP threads, semaphores (signal/take/block counters, last caller) and event
+  flags every 5 s; the same dump is always printed on `[IOP:rpc-stuck]`.
+- `PS2X_RUN_TICK=1` — `[run:tick]` EE position every 120 host frames in any build, plus `[run:ee]`
+  thread list and SLUS_215.67-specific CRI state words (`[run:dvci]`, `[run:adxsj]`, `[run:sifh]`).
+- `[sfexa:sceCdRead]`, `[sfexa:sceCdCallback]`, `[sfexa:cdCallback] skipped` lines on stderr.
 
 ## Why these PRs
 Most of them are small, test-backed correctness fixes by other people porting their own games:
