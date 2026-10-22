@@ -72,6 +72,7 @@ on every build.
 ## Notes
 
 [notes/STATUS.md](notes/STATUS.md) (where we are), [notes/log.md](notes/log.md) (journal),
-[notes/disc.md](notes/disc.md) (disc layout and IRX modules), [notes/60fps.md](notes/60fps.md).
+[notes/disc.md](notes/disc.md) (disc layout and IRX modules), [notes/60fps.md](notes/60fps.md),
+[notes/accuracy.md](notes/accuracy.md).
 
 Project code follows the PS2Recomp license (GPL-3.0).

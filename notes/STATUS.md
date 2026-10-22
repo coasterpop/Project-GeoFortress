@@ -23,6 +23,7 @@ plus the tail of notes/log.md.
    and whether the SNDF/SFSV servers register. If SNDF cannot run, write an HLE for its RPC.
 3. Expected next: RPC 0x80004000 (probably SNDF), reading DIRIMAGE.DAT, first rendered frame.
 4. 60 fps — plan in notes/60fps.md (start after reaching gameplay).
+4b. Accuracy metrics — plan in notes/accuracy.md; track tools/coverage.py after each map change.
 5. Consider upstreaming the sceSifLoadModuleBuffer IOP-RAM fix to PS2Recomp.
 
 ## Environment
