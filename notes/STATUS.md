@@ -35,8 +35,12 @@ plus the tail of notes/log.md.
 ## Next steps
 1. Intro movie (CRI Sofdec 1.979 over libmpeg): after the logos nothing opens the stream (no sceMpeg*, no
    CD reads). Trace which scene task waits, compare with PCSX2 over PINE.
-2. Speed: the software GS rasterizer runs synchronously inside sceDmaSend / the VIF1 kick; profile it
-   (host side) and consider threading it or a GPU backend.
+2. Speed / GS (decided 2026-10-22, same order as ico-recomp):
+   - First: paraLLEl-GS (Vulkan compute GS emulation, LGPL-3.0-or-later; ico-recomp and BT3-Recomp ship
+     it as default) as the GS backend, linked as a library, so graphics stop blocking other work.
+   - Later, when the rest works: our own GPU renderer, checked frame by frame against paraLLEl-GS and
+     PCSX2 (ico-recomp keeps such a clean-room renderer behind a parity gate).
+   - Today the software GS rasterizer runs synchronously inside sceDmaSend / the VIF1 kick (~4 fps).
 1a. Other runtime stubs that stage data in guestMalloc memory (Font.cpp, MPEG.cpp, Thread.cpp stacks)
    can hit the same title-heap overlap; upstream candidate together with the GS stub fix.
 2. Upstream candidates from sfexa-runtime.patch: SPU2 AutoDMA pacing, EE priority 0,
