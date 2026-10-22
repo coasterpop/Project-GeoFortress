@@ -934,7 +934,7 @@ index 2c8d8f7..72528e1 100644
              if (const auto block = m_memory.allocationContaining(a0))
                  setV0(block->address);
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
-index 97de9f0..fa09bf2 100644
+index 97de9f0..91d8cad 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
 @@ -118,6 +118,22 @@ namespace ps2x::iop::detail
@@ -1082,7 +1082,7 @@ index 97de9f0..fa09bf2 100644
          uint64_t totalCycles = 0;
          uint64_t spuCycle = 0;
          std::vector<int16_t> spuBuffer;
-@@ -953,6 +1017,20 @@ namespace ps2x::iop::detail
+@@ -953,6 +1017,38 @@ namespace ps2x::iop::detail
          iopCycles += m_impl->realtimeCatchUp(iopCycles);
          if (iopCycles)
              m_impl->runCycles(iopCycles);
@@ -1098,6 +1098,24 @@ index 97de9f0..fa09bf2 100644
 +            for (const auto &[irq, at] : m_impl->pendingDmaInterrupts)
 +                out << irq << "@" << at << " ";
 +            out << "\n" << m_impl->kernel.describeState();
++            // PS2X_IOP_PEEK="11d30:40,12000:10" adds IOP RAM words (hex address:byte count).
++            if (const char *peek = std::getenv("PS2X_IOP_PEEK"))
++            {
++                std::istringstream specs(peek);
++                std::string spec;
++                while (std::getline(specs, spec, ','))
++                {
++                    const size_t colon = spec.find(':');
++                    const uint32_t address = static_cast<uint32_t>(std::strtoul(spec.c_str(), nullptr, 16));
++                    const uint32_t bytes = colon == std::string::npos
++                                               ? 16u
++                                               : static_cast<uint32_t>(std::strtoul(spec.c_str() + colon + 1, nullptr, 16));
++                    out << "  peek " << std::hex << address << ":";
++                    for (uint32_t offset = 0; offset < bytes && offset < 0x400u; offset += 4u)
++                        out << " " << m_impl->memory.read32(address + offset);
++                    out << std::dec << "\n";
++                }
++            }
 +            m_impl->log(LogLevel::Info, out.str());
 +        }
      }
