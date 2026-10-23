@@ -43,11 +43,16 @@ plus the tail of notes/log.md.
    in ~8 min (scratchpad run_ng.ps1 in the session that wrote this).
 2. Speed / GS (decided 2026-10-22, same order as ico-recomp):
    - Done (run 21): paraLLEl-GS is the GS backend (GS part of upstream PR #285). Movies/menus run at
-     60 vsync/s. Open: the zero-copy GL interop presents black (readback is used); title screen a bit
-     darker than the software GS (two-circuit blend, check against PCSX2).
-   - Next bottleneck: the VU1 microprogram interpreter (MSCNT ~95% of gameplay time, 4-8 vsync/s).
-     Plan: recompile VU1 microprograms (captured from MPG uploads, keyed by hash), as AC5/ICO do;
-     check upstream VU work first (#285 rewrites the VU interpreter).
+     60 vsync/s. Open: the zero-copy GL interop presents black (readback is used). Brightness fixed
+     in run 22 (readback alpha forced opaque). anti_blur stays on; it must become an on/off option in a
+     future graphics settings menu.
+   - Done (run 22): VU1 microprograms are recompiled ahead of time (tools/vu1recomp, exact FMAC,
+     verified against the interpreter with PS2X_VU1_VERIFY: 0 mismatches). Gameplay ~15 vsync/s.
+     Next: memcpy/memset hotspots, cost of exact arithmetic, the 2 images with D/T bits, faster hashing.
+   - Sound (run 22): fixed. SPU2 AutoDMA input reworked (blocks pulled into the 0x2000/0x2400 input
+     area, MMIX/BVOL/AVOL); the heavy distortion was the EE SQRT.S translation (upstream PR #382),
+     which broke CRI ADX's predictor coefficients. Open: the IOP clock runs ~1.3% fast, so the host
+     drops ~3000 samples per 5 s (gradual catch-up); find the root cause.
    - Later, when the rest works: our own GPU renderer, checked frame by frame against paraLLEl-GS and
      PCSX2.
 1a. Other runtime stubs that stage data in guestMalloc memory (Font.cpp, MPEG.cpp, Thread.cpp stacks)

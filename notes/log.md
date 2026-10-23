@@ -490,3 +490,31 @@
   (calculateFmacExactResult); ~50 us per MSCNT run. Recompiling with the same exact math removes
   decode/dispatch/hazard work only; 60 vsync/s needs about 10x.
 
+## Run 22 (2026-10-23): VU1 AOT, brightness, FPS counter, sound
+- VU1 microprograms recompiled ahead of time (tools/vu1recomp -> generated/vu1_*.cpp, registry keyed by
+  an FNV-1a hash of the 16 KiB code image): exact FMAC math, flag FIFO, Q/P/XGKICK timing; falls back to
+  the interpreter on budget or an unknown JR. PS2X_VU1_VERIFY compares against the interpreter: 0
+  mismatches. Gameplay 4-8 -> ~15 vsync/s.
+- Darker picture everywhere: the paraLLEl-GS readback kept the PS2 alpha (0x80) and was presented with
+  blending. Alpha is forced to 0xFF. FPS overlay: "game" counts distinct presented frames (pixel hash).
+- Sound, step 1: SPU2 AutoDMA. ADMA data is now queued as DMA regions and pulled block by block
+  (256 L + 256 R samples) into the core input area (0x2000/0x2400 halfwords) when playback reaches each
+  half; MMIX 0x80/0x40 x BVOL, external input x AVOL; finished IOP DMA leaves MADR past the data, BCR 0.
+  Music became audible, but heavily distorted.
+- Sound, step 2 (the distortion): the AutoDMA ring held clipped PCM (RMS ~23000 vs 2400-10000 in PCSX2).
+  Traced backwards:
+  - IOP CRI mixer 0x9B254 (PCSX2 copy at 0xB7884; PCSX2 also keeps an unrelocated file image of the
+    module at 0xA48F4, do not break there): 2 sources, volume matrix FF/0, 0/FF - same as PCSX2, but our
+    source buffers were already clipped (PS2X_IOP_MIXDUMP).
+  - Sources are copied (0xA0DBC) from a ring that only SIF DMA writes (PS2X_IOP_WATCHREG: no IOP stores;
+    PS2X_SIF_DESTLOG: EE buffers ~0x18DD000..0x18E5500).
+  - EE writer (PS2X_WATCH): the stereo ADX decoder 0x1356B0. Its predictor coefficients (decoder struct
+    0x3B9B00 +0x30/+0x32) were 0x2169/0xEE8F (8553/-4465); PCSX2 has 0x1CE8/0xF2F2 (7400/-3342, the ADX
+    values for 48 kHz). They come from 0x134550, which uses `sqrt.s $f20, $f22`; the recompiler read the
+    radicand from fs ($f0) instead of ft. Fix = upstream PR #382 (also #277).
+  - After the fix: coefficients match PCSX2, the output has 0 clipped samples, RMS ~9000-11000.
+- New debug switches: PS2X_IOP_MIXDUMP=pc,accptr; PS2X_IOP_WATCHREG=pc,reg,len (arms the IOP store watch
+  from a register on the 4096th hit); PS2X_SIF_DESTLOG=start-end (SIF SetDma and host writes into an IOP
+  range); PS2X_AUDIO_DUMP=<file> (raw s16le stereo 48 kHz).
+- PCSX2 debug server notes: IOP memchecks are not supported; a breakpoint hit while a command is pending
+  hangs that socket (reconnect, then read state / clear_breakpoints / resume).

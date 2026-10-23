@@ -77,6 +77,10 @@
 | 0x00149EA8 | — | search-file wrapper around sceCdLayerSearchFile (checkpoints 0x8000/0x8001) | CRI ADX |
 | 0x00154C50 | — | ADX SIF transfer done-callback; `for(;;)` if the buffer is NULL | CRI ADX |
 | 0x00154E18 | — | sets up the ADX SIF transfer (IOP heap 0x8d0, EE buffer 0x3CB3C0 → 0x3CB120) | CRI ADX |
+| 0x00134550 | — | ADX predictor coefficients: a = sqrt2 - cos(2pi*cutoff/rate), c = (a - sqrt((a+b)(a-b)))/b; writes c*8192 and -c*c*4096 as halfwords (uses EE `sqrt.s fd, ft`) | CRI ADX |
+| 0x001356B0 | — | stereo ADX frame decoder (encrypted-ADX scale key via `mtlo` + `madd rd`, LCG & 0x7FFF); coefficients from decoder struct +0x30/+0x32 (struct 0x3B9B00) | CRI ADX |
+| 0x00145438 | — | ADX decode driver: calls 0x135108 / 0x1359F8 with the decoder struct; output buffers ~0x18DD000..0x18E5500 go to the IOP by SIF DMA | CRI ADX |
+| 0x0014F4A0 | — | CRI 2-in matrix/surround encoder (cos table 0x448F40, 0xDEF/0x7D6 coefficients, `mult`/`mult1` rd) | CRI |
 | 0x0018CF30 | — | binds SNDF ("SNDF" 0x534E4446, "SFSV" 0x53465356) RPC servers, spins until bound | blocker 4 |
 | 0x001A1AF0 | — | IOP bring-up: SifInitRpc, sceCdInit, RebootIop loop, SyncIop, iopheap, fileio | game code |
 | 0x001A1B90 | — | loads IRX modules from \MODULES.BIN (DMA to IOP RAM + LoadModuleBuffer) | game code |
@@ -109,6 +113,7 @@
 | 8 | 0x4D900 | sdrdrv 4.0.1 | |
 | 9 | 0x4F600 | CRI ADX driver 9.75 | RPC server 0x4fd20 on thread 13; streaming thread entry 0x54e90 waits on its sema, signalled by the libsd transfer handler 0x55340 |
 | 10 | 0x65B00 | SNDF driver | |
+| 9 (cont.) | 0x96500 + | CRI ADX driver code at IOP 0x9A508..0x9B540 (PCSX2: +0x1C630) | PCM copier 0xA0DBC (SIF-filled ring -> per-source buffers), mixer 0x9B254 (sources x vol >>8, 0xFF = unity, clamp +-0x7FFF -> AutoDMA ring); resamplers 0xA17B8/0xA1868 |
 | 0x0011A5A8 | sceMcReadFast | libmc; runtime handler (run 12) | runtime stub |
 | 0x0011A6B8 | sceMcWriteFast | libmc; runtime handler (run 12) | runtime stub |
 | 0x002E5860 | — | calls sceMcReadFast (save/options load) | game code |
