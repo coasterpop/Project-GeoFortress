@@ -56,6 +56,10 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   DIRECTHL's VIFcodes became pixels; SLUS_215.67's texture uploads (header DIRECTHL + data DIRECTHL)
   desynced the VIF1 stream until CLUT bytes looked like a VIFcode with the i-bit and VIF1 stalled for
   good (the game has no VIF1 INTC handler). Also brings #373's toSPR chain and empty-chain fixes and tests.
+- **Upstream PR #382** (translator part; the test hunk does not apply here): EE `SQRT.S fd, ft` takes the
+  radicand from ft, not fs. CRI ADX's coefficient setup (0x134550) does `sqrt.s $f20, $f22` (sqrt 2)
+  and `sqrt.s $f0, $f12`; reading fs gave sqrt(f0) / sqrt(f0), predictor coefficients 8553/-4465
+  instead of 7400/-3342 (48 kHz), and every ADX stream (music, voices, movies) decoded into clipping.
 - **SIO2 + DualShock 2 on the IOP** (`ps2xIOP/src/emulator/core/iop_sio2.*`, `iop_memory.cpp`,
   `iop_emulator.cpp`, `IopHost::readPadInput`): the title's own sio2man/sio2d/Dbc_Manager/ds1o_d run
   unchanged. SIO2 registers 0x1F808200..0x1F808284 (SEND3 command list: port bits 0-1, TX length bits 8-16,
