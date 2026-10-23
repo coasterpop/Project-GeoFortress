@@ -1727,7 +1727,7 @@ index 6dedb82..cb8adfb 100644
                  return "false";
              }
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index bbfce20..b00c245 100644
+index bbfce20..ae78d21 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -5,6 +5,19 @@ project(PS2Runtime VERSION 0.1.0 LANGUAGES CXX)
@@ -1803,7 +1803,7 @@ index bbfce20..b00c245 100644
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2_RUNTIME_LOGS=1
-@@ -508,6 +550,10 @@ target_include_directories(ps2_runtime PUBLIC
+@@ -508,11 +550,21 @@ target_include_directories(ps2_runtime PUBLIC
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
@@ -1814,6 +1814,17 @@ index bbfce20..b00c245 100644
  target_link_libraries(ps2EntryRunner
      PRIVATE
      ps2_runtime
+ )
+ 
++# sfexa: symbols for the runtime library (not the generated code) so PS2X_HOST_PROF can name hot functions.
++if(MSVC)
++    target_compile_options(ps2_runtime PRIVATE "$<$<CONFIG:Release>:/Zi>")
++    target_link_options(ps2EntryRunner PRIVATE "$<$<CONFIG:Release>:/DEBUG:FULL>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:ICF>")
++endif()
++
+ if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_VITA AND NOT PS2X_IS_ANDROID)
+     target_sources(ps2EntryRunner PRIVATE
+         src/lib/ps2_debug_panel.cpp
 diff --git a/ps2xRuntime/cmake/ParallelGS.cmake b/ps2xRuntime/cmake/ParallelGS.cmake
 new file mode 100644
 index 0000000..e02cb2b
@@ -2379,7 +2390,7 @@ index 0000000..4b77191
 +void sfexaArmWriteWatch(uint8_t *, uint32_t) {}
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index da6316f..fc4e4ed 100644
+index da6316f..dfb3d12 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -6,6 +6,7 @@
@@ -2390,7 +2401,21 @@ index da6316f..fc4e4ed 100644
  #include <limits>
  #include <stdexcept>
  
-@@ -310,6 +311,33 @@ void EeScheduler::run()
+@@ -216,10 +217,13 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+     publishSnapshot();
+ }
+ 
++void sfexaStartHostProfiler();
++
+ void EeScheduler::run()
+ {
+     assertExecutor();
+     m_running.store(true, std::memory_order_release);
++    sfexaStartHostProfiler();
+ 
+     while (!m_stopRequested.load(std::memory_order_acquire))
+     {
+@@ -310,6 +314,33 @@ void EeScheduler::run()
                  }
                  continue;
              }
@@ -2424,7 +2449,7 @@ index da6316f..fc4e4ed 100644
              makeDormant(*running);
              m_currentThreadId = 0;
              copyMainContextToRuntime();
-@@ -366,7 +394,11 @@ void EeScheduler::run()
+@@ -366,7 +397,11 @@ void EeScheduler::run()
          {
              m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
              m_guestExecuting.store(true, std::memory_order_release);
@@ -2436,7 +2461,7 @@ index da6316f..fc4e4ed 100644
              m_guestExecuting.store(false, std::memory_order_release);
              m_insideInterrupt = false;
          }
-@@ -508,7 +540,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+@@ -508,7 +543,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
  int EeScheduler::createThread(const EeThreadCreateParams &params)
  {
      assertExecutor();
@@ -2446,7 +2471,7 @@ index da6316f..fc4e4ed 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -794,7 +827,7 @@ int EeScheduler::cancelWakeup(int id)
+@@ -794,7 +830,7 @@ int EeScheduler::cancelWakeup(int id)
  int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
  {
      assertExecutor();
@@ -2455,7 +2480,7 @@ index da6316f..fc4e4ed 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -2233,6 +2266,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
+@@ -2233,6 +2269,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
      m_runtime.m_debugRa.store(getRegU32(&context, 31), std::memory_order_relaxed);
      m_runtime.m_debugSp.store(getRegU32(&context, 29), std::memory_order_relaxed);
      m_runtime.m_debugGp.store(getRegU32(&context, 28), std::memory_order_relaxed);
@@ -2463,6 +2488,118 @@ index da6316f..fc4e4ed 100644
  }
  
  void EeScheduler::publishIdleDebugContext()
+diff --git a/ps2xRuntime/src/lib/Kernel/HostProfiler.cpp b/ps2xRuntime/src/lib/Kernel/HostProfiler.cpp
+new file mode 100644
+index 0000000..75c55a9
+--- /dev/null
++++ b/ps2xRuntime/src/lib/Kernel/HostProfiler.cpp
+@@ -0,0 +1,106 @@
++// sfexa debug: PS2X_HOST_PROF=1 samples the host instruction pointer of the EE executor thread every
++// millisecond and prints the 40 hottest functions (dbghelp symbols from the runner's PDB) every 10 s.
++// PS2X_HOST_PROF=lines also splits them by source line.
++#if defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#include <dbghelp.h>
++#include <timeapi.h>
++#pragma comment(lib, "dbghelp.lib")
++#pragma comment(lib, "winmm.lib")
++#endif
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <thread>
++#include <unordered_map>
++#include <vector>
++
++#if defined(_WIN32)
++namespace
++{
++    std::atomic<bool> g_started{false};
++
++    void profilerLoop(DWORD threadId, bool lines)
++    {
++        HANDLE thread = OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME | THREAD_QUERY_INFORMATION, FALSE, threadId);
++        if (!thread)
++            return;
++        HANDLE process = GetCurrentProcess();
++        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
++        SymInitialize(process, nullptr, TRUE);
++
++        std::unordered_map<uint64_t, uint32_t> samples;
++        auto lastReport = std::chrono::steady_clock::now();
++        timeBeginPeriod(1);
++        for (;;)
++        {
++            Sleep(1);
++            if (SuspendThread(thread) == static_cast<DWORD>(-1))
++                break;
++            CONTEXT context{};
++            context.ContextFlags = CONTEXT_CONTROL;
++            if (GetThreadContext(thread, &context))
++                ++samples[context.Rip];
++            ResumeThread(thread);
++
++            if (std::chrono::steady_clock::now() - lastReport < std::chrono::seconds(10))
++                continue;
++            lastReport = std::chrono::steady_clock::now();
++
++            std::unordered_map<std::string, uint32_t> byName;
++            uint64_t total = 0;
++            alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 512];
++            for (const auto &[rip, count] : samples)
++            {
++                total += count;
++                auto *symbol = reinterpret_cast<SYMBOL_INFO *>(buffer);
++                std::memset(buffer, 0, sizeof(buffer));
++                symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
++                symbol->MaxNameLen = 511;
++                DWORD64 displacement = 0;
++                std::string name = SymFromAddr(process, rip, &displacement, symbol) ? symbol->Name : "?";
++                if (lines)
++                {
++                    IMAGEHLP_LINE64 line{};
++                    line.SizeOfStruct = sizeof(line);
++                    DWORD lineDisplacement = 0;
++                    if (SymGetLineFromAddr64(process, rip, &lineDisplacement, &line))
++                    {
++                        const char *file = std::strrchr(line.FileName, '\\');
++                        name += std::string(" ") + (file ? file + 1 : line.FileName) + ":" + std::to_string(line.LineNumber);
++                    }
++                }
++                byName[name] += count;
++            }
++            std::vector<std::pair<std::string, uint32_t>> sorted(byName.begin(), byName.end());
++            std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
++            std::fprintf(stderr, "[host:prof] %llu samples\n", static_cast<unsigned long long>(total));
++            for (size_t i = 0; i < sorted.size() && i < 40; ++i)
++                std::fprintf(stderr, "[host:prof] %5.1f%% %s\n", total ? 100.0 * sorted[i].second / total : 0.0,
++                             sorted[i].first.c_str());
++            samples.clear();
++        }
++        timeEndPeriod(1);
++    }
++}
++
++void sfexaStartHostProfiler()
++{
++    const char *spec = std::getenv("PS2X_HOST_PROF");
++    if (!spec || g_started.exchange(true))
++        return;
++    const DWORD threadId = GetCurrentThreadId();
++    const bool lines = std::strcmp(spec, "lines") == 0;
++    std::thread([threadId, lines] { profilerLoop(threadId, lines); }).detach();
++}
++#else
++void sfexaStartHostProfiler() {}
++#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
 index 0f68aff..32ba60d 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp

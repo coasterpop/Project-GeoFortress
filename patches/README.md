@@ -122,6 +122,8 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_PC_PROFILE=1` — samples the running EE pc/ra once per host frame; top 30 every 10 s.
 - `PS2X_PEEK=493a00:40,*45120c+10:20` — dumps EE words every 120 host frames (`*addr` = through the
   pointer stored at addr, `+off` and `:len` in hex).
+- `PS2X_HOST_PROF=1|lines` — samples the host IP of the EE thread every 1 ms and prints the hottest
+  runtime functions every 10 s (the runtime library is built with /Zi, the runner links a PDB).
 - `[ee:dormant-at-0]` (always on, stderr) — an EE thread that branches to address 0 outside an interrupt
   invocation (null function pointer, clobbered `$ra`) used to go dormant silently; now logs the branch
   source, ra/sp, code addresses found on its stack and the last 64 control transfers (calls, scheduler entries/exits).
