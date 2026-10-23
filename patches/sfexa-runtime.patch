@@ -3607,10 +3607,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..624f7ea
+index 0000000..70cefa8
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,590 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -3995,6 +3995,29 @@ index 0000000..624f7ea
 +            info.force_progressive = true;
 +            info.anti_blur = true;
 +            const ParallelGS::ScanoutResult scanout = gs.vsync(info);
++            // sfexa debug: PS2X_PGS_FBDUMP=<dir> writes the DISPFB1 buffer as decoded from VRAM (raw
++            // RGBA, fb_<n>_<fbp>_<psm>_<w>x<h>.rgba) every 300 presents.
++            static const char *fbDumpDir = std::getenv("PS2X_PGS_FBDUMP");
++            static uint64_t fbDumpPresents = 0;
++            if (fbDumpDir && (++fbDumpPresents % 300u) == 0u)
++            {
++                const uint32_t fbp = uint32_t(request.dispfb1 & 0x1ff), fbw = uint32_t((request.dispfb1 >> 9) & 63);
++                const uint32_t psm = uint32_t((request.dispfb1 >> 15) & 31), w = fbw * 64u, h = 448u;
++                auto *mapped = const_cast<uint8_t *>(static_cast<const uint8_t *>(gs.map_vram_read(0, VramSize)));
++                std::vector<uint32_t> pixels(size_t(w) * h);
++                const auto access = pixelAccess(psm);
++                for (uint32_t y = 0; y < h; ++y)
++                    for (uint32_t x = 0; x < w; ++x)
++                        pixels[size_t(y) * w + x] = access.read(mapped, fbp * 32u, fbw, x, y);
++                char path[512];
++                std::snprintf(path, sizeof(path), "%s/fb_%llu_%x_%x_%ux%u.rgba", fbDumpDir,
++                              (unsigned long long)fbDumpPresents, fbp, psm, w, h);
++                if (FILE *out = std::fopen(path, "wb"))
++                {
++                    std::fwrite(pixels.data(), 4, pixels.size(), out);
++                    std::fclose(out);
++                }
++            }
 +            static const bool stats = std::getenv("PS2X_GS_STATS") != nullptr;
 +            if (stats && (++statPresents % 120u) == 1u)
 +            {
