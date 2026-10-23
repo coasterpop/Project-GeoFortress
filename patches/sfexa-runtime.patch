@@ -3162,10 +3162,10 @@ index fca5e2b..5239d79 100644
          PipelineNone = 0,
 diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/runtime/vu/vu1_exec.h
 new file mode 100644
-index 0000000..6a4e2c2
+index 0000000..01b0f44
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/vu/vu1_exec.h
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,438 @@
 +// sfexa: execution context for VU1 microprograms recompiled ahead of time (tools/vu1recomp in the
 +// GeoFortress project). Generated code runs one program on the VU1Interpreter's own state and must
 +// produce exactly what the interpreter produces:
@@ -3188,6 +3188,13 @@ index 0000000..6a4e2c2
 +#include <cstdint>
 +#include <cstring>
 +#include <limits>
++
++// The compiled programs are very large functions; MSVC stops inlining these helpers in them.
++#if defined(_MSC_VER)
++#define VU1X_INLINE __forceinline
++#else
++#define VU1X_INLINE inline __attribute__((always_inline))
++#endif
 +
 +struct Vu1Exec
 +{
@@ -3248,7 +3255,7 @@ index 0000000..6a4e2c2
 +    }
 +
 +    // ---- operands and FMAC lanes (mirror VU1Interpreter::normalize*, calculateFmac*) ----
-+    static float N(float value)
++    VU1X_INLINE static float N(float value)
 +    {
 +        uint32_t bits;
 +        std::memcpy(&bits, &value, 4);
@@ -3261,10 +3268,14 @@ index 0000000..6a4e2c2
 +        return value;
 +    }
 +
-+    static uint8_t exact(float &value, double exactResult)
++    VU1X_INLINE static uint8_t exact(float &value, double exactResult)
 +    {
-+        const bool negative = std::signbit(exactResult);
-+        const double magnitude = std::fabs(exactResult);
++        uint64_t exactBits;
++        std::memcpy(&exactBits, &exactResult, 8);
++        const bool negative = (exactBits >> 63) != 0u;
++        exactBits &= 0x7FFFFFFFFFFFFFFFull;
++        double magnitude;
++        std::memcpy(&magnitude, &exactBits, 8);
 +        uint8_t laneFlags = negative ? 0x2u : 0u;
 +        uint32_t bits = negative ? 0x80000000u : 0u;
 +        if (magnitude == 0.0)
@@ -3286,38 +3297,38 @@ index 0000000..6a4e2c2
 +        return laneFlags;
 +    }
 +
-+    static uint8_t add(float a, float b, float &out)
++    VU1X_INLINE static uint8_t add(float a, float b, float &out)
 +    {
 +        out = a + b;
 +        return exact(out, static_cast<double>(a) + static_cast<double>(b));
 +    }
-+    static uint8_t sub(float a, float b, float &out)
++    VU1X_INLINE static uint8_t sub(float a, float b, float &out)
 +    {
 +        out = a - b;
 +        return exact(out, static_cast<double>(a) - static_cast<double>(b));
 +    }
-+    static uint8_t mul(float a, float b, float &out)
++    VU1X_INLINE static uint8_t mul(float a, float b, float &out)
 +    {
 +        out = a * b;
 +        return exact(out, static_cast<double>(a) * static_cast<double>(b));
 +    }
 +    // Product sums also fold the product's own conditions into the sticky flags.
-+    static uint32_t productSticky(float a, float b)
++    VU1X_INLINE static uint32_t productSticky(float a, float b)
 +    {
 +        float product = a * b;
 +        return exact(product, static_cast<double>(a) * static_cast<double>(b)) & 0xFu;
 +    }
-+    static uint8_t madd(float acc, float a, float b, float &out)
++    VU1X_INLINE static uint8_t madd(float acc, float a, float b, float &out)
 +    {
 +        out = acc + a * b;
 +        return exact(out, static_cast<double>(acc) + static_cast<double>(a) * static_cast<double>(b));
 +    }
-+    static uint8_t msub(float acc, float a, float b, float &out)
++    VU1X_INLINE static uint8_t msub(float acc, float a, float b, float &out)
 +    {
 +        out = acc - a * b;
 +        return exact(out, static_cast<double>(acc) - static_cast<double>(a) * static_cast<double>(b));
 +    }
-+    static uint32_t macBits(uint8_t laneFlags, uint32_t lane)
++    VU1X_INLINE static uint32_t macBits(uint8_t laneFlags, uint32_t lane)
 +    {
 +        uint32_t mac = 0;
 +        if (laneFlags & 1u)
@@ -3330,7 +3341,7 @@ index 0000000..6a4e2c2
 +            mac |= lane << 12;
 +        return mac;
 +    }
-+    static float normalizeResult(float value)
++    VU1X_INLINE static float normalizeResult(float value)
 +    {
 +        uint32_t bits;
 +        std::memcpy(&bits, &value, 4);
@@ -3343,7 +3354,7 @@ index 0000000..6a4e2c2
 +        std::memcpy(&value, &bits, 4);
 +        return value;
 +    }
-+    static int32_t floatToInt(float value, float scale)
++    VU1X_INLINE static int32_t floatToInt(float value, float scale)
 +    {
 +        const double scaled = static_cast<double>(value) * static_cast<double>(scale);
 +        if (scaled >= static_cast<double>(std::numeric_limits<int32_t>::max()))
@@ -3354,7 +3365,7 @@ index 0000000..6a4e2c2
 +    }
 +
 +    // ---- flag pipeline (VU1Interpreter::updateFmacFlags, queueFsset, queueClip, queueFcset) ----
-+    Flag &pushFlag()
++    VU1X_INLINE Flag &pushFlag()
 +    {
 +        Flag &f = flags[(flagHead + flagCount++) % kFlagSlots];
 +        f = {};
@@ -3362,7 +3373,7 @@ index 0000000..6a4e2c2
 +        f.ready = cyc + 4u;
 +        return f;
 +    }
-+    void fmacFlags(uint32_t mac, uint32_t status, uint32_t extra)
++    VU1X_INLINE void fmacFlags(uint32_t mac, uint32_t status, uint32_t extra)
 +    {
 +        Flag &f = pushFlag();
 +        f.mac = mac;
@@ -3465,18 +3476,20 @@ index 0000000..6a4e2c2
 +            }
 +        }
 +    }
-+    bool pending() const
++    VU1X_INLINE bool pending() const
 +    {
 +        return flagCount != 0u || qValid || efu[0].valid || efu[1].valid || vu.m_xgkick.active;
 +    }
-+    void tick()
++    VU1X_INLINE void tick()
 +    {
 +        ++cyc;
-+        commitDue();
++        // Flags commit in issue order, so the queue head is the earliest; Q/P are checked as well.
++        if ((flagCount != 0u && flags[flagHead].ready <= cyc) || qValid || efu[0].valid || efu[1].valid)
++            commitDue();
 +        if (vu.m_xgkick.active)
 +            vu.progressXgkick();
 +    }
-+    void advanceTo(uint64_t target)
++    VU1X_INLINE void advanceTo(uint64_t target)
 +    {
 +        while (cyc < target)
 +        {
