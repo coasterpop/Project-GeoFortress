@@ -877,10 +877,20 @@ index 0000000..c34edaf
 +    };
 +}
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
-index 00676ed..ba6811a 100644
+index 00676ed..e7c87ea 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
-@@ -458,6 +458,14 @@ namespace ps2x::iop::detail
+@@ -1,6 +1,9 @@
+ #include "iop_spu2.h"
+ 
+ #include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ 
+ namespace ps2x::iop::detail
+@@ -458,6 +461,14 @@ namespace ps2x::iop::detail
              break;
          case 0x1B0u:
              core.admas = value;
@@ -895,7 +905,19 @@ index 00676ed..ba6811a 100644
              break;
          case 0x340u:
              core.endx &= 0xFF0000u;
-@@ -659,16 +667,42 @@ namespace ps2x::iop::detail
+@@ -636,6 +647,11 @@ namespace ps2x::iop::detail
+ 
+     void IopSpu2::generate(int16_t *out, uint32_t frames)
+     {
++        // sfexa debug: PS2X_SPU_STATS=1 prints, every 5 s of output, the RMS of each core's dry voices,
++        // sound data input and output, and every voice that is not off.
++        static const bool spuStats = std::getenv("PS2X_SPU_STATS") != nullptr;
++        static double sumVoices[2]{}, sumInput[2]{}, sumOut[2]{};
++        static uint64_t statFrames = 0;
+         for (uint32_t frame = 0; frame < frames; ++frame)
+         {
+             int32_t coreOutL[2] = {0, 0};
+@@ -659,21 +675,78 @@ namespace ps2x::iop::detail
                          dryR += (output * voice.volR.current) >> 15;
                  }
  
@@ -941,7 +963,43 @@ index 00676ed..ba6811a 100644
                  }
                  core.mvolL.tick();
                  core.mvolR.tick();
-@@ -695,6 +729,29 @@ namespace ps2x::iop::detail
+                 coreOutL[c] = clamp16((clamp16(mixL) * core.mvolL.current) >> 15);
+                 coreOutR[c] = clamp16((clamp16(mixR) * core.mvolR.current) >> 15);
++                if (spuStats)
++                {
++                    sumVoices[c] += static_cast<double>(dryL) * dryL;
++                    sumInput[c] += static_cast<double>(inputL) * inputL;
++                    sumOut[c] += static_cast<double>(coreOutL[c]) * coreOutL[c];
++                }
++            }
++            if (spuStats && ++statFrames == SampleRate * 5u)
++            {
++                const double n = static_cast<double>(statFrames);
++                std::fprintf(stderr, "[spu2] rms core0 voices=%.0f input=%.0f out=%.0f | core1 voices=%.0f input=%.0f out=%.0f\n",
++                             std::sqrt(sumVoices[0] / n), std::sqrt(sumInput[0] / n), std::sqrt(sumOut[0] / n),
++                             std::sqrt(sumVoices[1] / n), std::sqrt(sumInput[1] / n), std::sqrt(sumOut[1] / n));
++                for (int c = 0; c < 2; ++c)
++                {
++                    const Core &core = m_cores[c];
++                    std::fprintf(stderr, "[spu2]  core%d mmix=%03x vmixl=%06x vmixr=%06x mvol=%d/%d bvol=%d/%d avol=%d/%d admas=%x\n", c,
++                                 core.mmix, core.vmixl, core.vmixr, core.mvolL.current, core.mvolR.current, core.bvolL,
++                                 core.bvolR, core.avolL, core.avolR, core.admas);
++                    for (int v = 0; v < 24; ++v)
++                    {
++                        const Voice &voice = core.voices[v];
++                        if (voice.phase == Phase::Off)
++                            continue;
++                        std::fprintf(stderr, "[spu2]   v%d.%d phase=%d env=%d pitch=%04x ssa=%05x nax=%05x lsa=%05x vol=%d/%d adsr=%04x/%04x\n",
++                                     c, v, static_cast<int>(voice.phase), voice.envLevel, voice.pitch, voice.ssa, voice.nax,
++                                     voice.lsax, voice.volL.current, voice.volR.current, voice.adsr1, voice.adsr2);
++                    }
++                }
++                sumVoices[0] = sumVoices[1] = sumInput[0] = sumInput[1] = sumOut[0] = sumOut[1] = 0.0;
++                statFrames = 0;
+             }
+             out[frame * 2u] = static_cast<int16_t>(coreOutL[1]);
+             out[frame * 2u + 1u] = static_cast<int16_t>(coreOutR[1]);
+@@ -695,6 +768,29 @@ namespace ps2x::iop::detail
          core.statx |= 0x80u;
      }
  
@@ -6496,7 +6554,7 @@ index 0000000..bbb9224
 +
 +#endif // PS2_IPU_H
 diff --git a/ps2xRuntime/src/lib/ps2_audio.cpp b/ps2xRuntime/src/lib/ps2_audio.cpp
-index 363b694..3cbd449 100644
+index 363b694..421d55a 100644
 --- a/ps2xRuntime/src/lib/ps2_audio.cpp
 +++ b/ps2xRuntime/src/lib/ps2_audio.cpp
 @@ -2,6 +2,9 @@
@@ -6533,7 +6591,7 @@ index 363b694..3cbd449 100644
          self->readFrame = (self->readFrame + available) % kCapacityFrames;
          self->queuedFrames -= available;
      }
-@@ -162,6 +174,30 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+@@ -162,8 +174,41 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
          PlayAudioStream(pcm.stream);
      }
      std::lock_guard<std::mutex> lock(pcm.mutex);
@@ -6561,10 +6619,21 @@ index 363b694..3cbd449 100644
 +                std::fflush(pcm.dump);
 +        }
 +    }
++    // The SPU2 runs on IOP time, which may run a little ahead of the host clock: with more than
++    // 100 ms queued, skip every 64th frame (an inaudible ~1.5% speed-up) instead of dropping a chunk.
++    static uint32_t skipPhase = 0;
++    const bool catchUp = pcm.queuedFrames > PcmStream::kSampleRate / 10u;
      for (size_t i = 0; i < frames; ++i)
      {
++        if (catchUp && (++skipPhase & 63u) == 0u)
++        {
++            ++pcm.statDropped;
++            continue;
++        }
          if (pcm.queuedFrames >= PcmStream::kCapacityFrames)
-@@ -177,6 +213,7 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+         {
+             pcm.readFrame = (pcm.readFrame + 1u) % PcmStream::kCapacityFrames;
+@@ -177,6 +222,7 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
      if (pcm.queuedFrames > PcmStream::kMaxQueuedFrames)
      {
          const size_t drop = pcm.queuedFrames - PcmStream::kMaxQueuedFrames / 2u;
