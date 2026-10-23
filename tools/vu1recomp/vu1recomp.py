@@ -714,17 +714,20 @@ def region_starts(code):
     """Start of every block of code separated by zeros: microprograms uploaded at their own address
     (SLUS_215.67 keeps a second one at 0x2000) are entered by MSCAL/MSCNT there."""
     starts = []
-    previous_zero = True
+    zeros = 0x100  # a gap of at least this many zero bytes separates programs
     for pc in range(0, len(code), 8):
-        zero = code[pc:pc + 8] == bytes(8)
-        if not zero and previous_zero:
+        if code[pc:pc + 8] == bytes(8):
+            zeros += 8
+            continue
+        if zeros >= 0x100:
             starts.append(pc)
-        previous_zero = zero
+        zeros = 0
     return starts
 
 
 def compile_image(code, name):
-    entries = {0} | set(region_starts(code))
+    starts = region_starts(code)
+    entries = {0} | set(starts)
     for _ in range(16):
         seen, dynamic, resumes = vu1isa.reachable(code, entries)
         if resumes <= entries:
@@ -748,12 +751,18 @@ def compile_image(code, name):
     o.append("default: x.exportAt(s.pc); return;")
     o.append("}")
 
-    def jump_to(target_expr, static_target):
+    def region_of(pc):
+        return max([0] + [r for r in starts if r <= pc])
+
+    def jump_to(target_expr, static_target, source_pc=None):
         if static_target is not None:
             if static_target in pairs:
                 return "goto L_%04x;" % static_target
             return "{ x.exportAt(0x%xu); return; }" % static_target
-        cases = " ".join("case 0x%xu: goto L_%04x;" % (pc, pc) for pc in pcs)
+        # JR/JALR stay inside the jumping program; a jump into another block goes to the interpreter.
+        region = region_of(source_pc) if source_pc is not None else None
+        cases = " ".join("case 0x%xu: goto L_%04x;" % (pc, pc) for pc in pcs
+                         if region is None or region_of(pc) == region)
         return "switch (%s) { %s default: x.exportAt(%s); return; }" % (target_expr, cases, target_expr)
 
     for pc in pcs:
@@ -778,7 +787,7 @@ def compile_image(code, name):
             elif kind == "jump":
                 o.append(jump_to("target", tgt))
             else:
-                o.append(jump_to("target", None))
+                o.append(jump_to("target", None, pc))
         elif p.e_bit:
             emit_pair(p, o)
             ds = pc + 8
