@@ -4400,10 +4400,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..7207379
+index 0000000..d206531
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,689 @@
+@@ -0,0 +1,692 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -4849,10 +4849,9 @@ index 0000000..7207379
 +            // The host presents once per host frame, not once per field: scan the full frame
 +            // (INT=1, FFMD=0 games) instead of one field's lines with black lines between.
 +            info.force_progressive = true;
-+            // No anti_blur: it keeps a single circuit, but PMODE's ALP blend still applies, against the
-+            // background colour, so a game that merges both circuits one line apart (anti-flicker, like
-+            // SF EXA's PMODE 0x7F23) came out at half brightness. Both circuits, as on hardware.
-+            info.anti_blur = false;
++            // Shows one circuit when a game merges both one line apart (anti-flicker): sharper at native
++            // resolution. TODO: an on/off graphics option.
++            info.anti_blur = true;
 +            const ParallelGS::ScanoutResult scanout = gs.vsync(info);
 +            {
 +                static const long tracePresent = [] {
@@ -4951,6 +4950,10 @@ index 0000000..7207379
 +            const auto *pixels = static_cast<const uint8_t *>(device.map_host_buffer(*readbackBuffer, Vulkan::MEMORY_ACCESS_READ_BIT));
 +            PresentationFrame frame;
 +            frame.pixels.assign(pixels, pixels + size);
++            // The scanout's alpha is the framebuffer's (PS2 0x80 = 1.0, often less); the window draws the
++            // frame with alpha blending, so make it opaque (it halved the brightness of everything).
++            for (size_t i = 3; i < frame.pixels.size(); i += 4)
++                frame.pixels[i] = 0xFF;
 +            device.unmap_host_buffer(*readbackBuffer, Vulkan::MEMORY_ACCESS_READ_BIT);
 +            frame.width = width;
 +            frame.height = height;
