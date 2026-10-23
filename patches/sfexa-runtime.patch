@@ -3607,10 +3607,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..4820f9d
+index 0000000..624f7ea
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,567 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -3718,6 +3718,7 @@ index 0000000..4820f9d
 +        mutable uint64_t readbacks = 0;
 +        // sfexa debug (PS2X_GS_STATS): traffic between presents.
 +        uint64_t statGifPackets[4]{}, statGifBytes = 0, statRegWrites = 0, statPresents = 0;
++        Vulkan::BufferHandle readbackBuffer;
 +
 +        void observeRegister(uint8_t addr, uint64_t value)
 +        {
@@ -4014,35 +4015,39 @@ index 0000000..4820f9d
 +                             scanout.image ? scanout.image->get_width() : 0u,
 +                             scanout.image ? scanout.image->get_height() : 0u);
 +            }
-+            // sfexa debug: PS2X_PGS_READBACK=1 copies the scanout to host memory and presents it like the
-+            // software GS does (no GL interop), to tell interop problems from rendering problems.
-+            static const bool readback = std::getenv("PS2X_PGS_READBACK") != nullptr;
-+            if (readback && scanout.image)
++            // sfexa: the shared GL texture (GSGLInterop::present) stays black on our raylib window
++            // (NVIDIA, GL_EXT_memory_object_win32); until that is understood, copy the scanout to
++            // host memory and present it like the software GS (~1 MiB per frame).
++            // PS2X_PGS_INTEROP=1 uses the zero-copy path.
++            static const bool useInterop = std::getenv("PS2X_PGS_INTEROP") != nullptr;
++            if (useInterop || !scanout.image)
++                return interop.present(scanout);
++            auto &device = interop.device();
++            const uint32_t width = scanout.image->get_width(), height = scanout.image->get_height();
++            const VkDeviceSize size = VkDeviceSize(width) * height * 4u;
++            if (!readbackBuffer || readbackBuffer->get_create_info().size < size)
 +            {
-+                auto &device = interop.device();
-+                const uint32_t width = scanout.image->get_width(), height = scanout.image->get_height();
 +                Vulkan::BufferCreateInfo info{};
-+                info.size = VkDeviceSize(width) * height * 4u;
++                info.size = size;
 +                info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 +                info.domain = Vulkan::BufferDomain::CachedHost;
-+                auto buffer = device.create_buffer(info);
-+                auto cmd = device.request_command_buffer();
-+                cmd->copy_image_to_buffer(*buffer, *scanout.image, 0, {}, {width, height, 1}, 0, 0,
-+                                          {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1});
-+                cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-+                             VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
-+                Vulkan::Fence fence;
-+                device.submit(cmd, &fence);
-+                fence->wait();
-+                const auto *pixels = static_cast<const uint8_t *>(device.map_host_buffer(*buffer, Vulkan::MEMORY_ACCESS_READ_BIT));
-+                PresentationFrame frame;
-+                frame.pixels.assign(pixels, pixels + info.size);
-+                device.unmap_host_buffer(*buffer, Vulkan::MEMORY_ACCESS_READ_BIT);
-+                frame.width = width;
-+                frame.height = height;
-+                return frame;
++                readbackBuffer = device.create_buffer(info);
 +            }
-+            return interop.present(scanout);
++            auto cmd = device.request_command_buffer();
++            cmd->copy_image_to_buffer(*readbackBuffer, *scanout.image, 0, {}, {width, height, 1}, 0, 0,
++                                      {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1});
++            cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
++                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
++            Vulkan::Fence fence;
++            device.submit(cmd, &fence);
++            fence->wait();
++            const auto *pixels = static_cast<const uint8_t *>(device.map_host_buffer(*readbackBuffer, Vulkan::MEMORY_ACCESS_READ_BIT));
++            PresentationFrame frame;
++            frame.pixels.assign(pixels, pixels + size);
++            device.unmap_host_buffer(*readbackBuffer, Vulkan::MEMORY_ACCESS_READ_BIT);
++            frame.width = width;
++            frame.height = height;
++            return frame;
 +        }
 +
 +        uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const override

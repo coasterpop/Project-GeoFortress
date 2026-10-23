@@ -25,7 +25,8 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   VU and IOP code): `cmake/ParallelGS.cmake` fetches Arntzen-Software/parallel-gs (LGPL-3.0-or-later,
   pinned commit, built as its own library) and `gs_parallel_backend.cpp` feeds it raw GIF packets
   (with the GIF path) and register writes; `gs_gl_interop.cpp` shares the scanout image with raylib's
-  OpenGL context, so frames stay on the GPU. `PS2X_GS_BACKEND=cpu` at run time keeps the software
+  OpenGL context (zero-copy; black on our window so far, opt-in with `PS2X_PGS_INTEROP=1`; by default the
+  scanout is read back to host memory and presented like the software GS). `PS2X_GS_BACKEND=cpu` at run time keeps the software
   rasterizer (also the fallback if Vulkan/GL interop is unavailable); CMake `-DPS2X_GS_BACKEND=CPU`
   builds without it.
   Also from #285: SetGsCrt programs SMODE1 (LC, CMOD) besides SMODE2 (paraLLEl-GS derives the
