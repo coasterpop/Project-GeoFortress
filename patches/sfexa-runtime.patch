@@ -6764,26 +6764,20 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..4457a94 100644
+index 4eaf802..cef3be5 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -5,6 +5,15 @@
+@@ -5,6 +5,9 @@
  #include "game_overrides.h"
  #include "ps2_runtime_macros.h"
  #include "runtime/gs/gs_frontend.h"
-+extern std::atomic<uint64_t> g_sfexaVif1Us;
-+extern std::atomic<uint64_t> g_sfexaVif1OpUs[128];
-+extern std::atomic<uint64_t> g_sfexaVif1OpCount[128];
-+// sfexa debug: host time and count of VU1 microprogram runs (MSCAL), for "[run:fps]".
-+std::atomic<uint64_t> g_sfexaVu1Us{0};
-+std::atomic<uint64_t> g_sfexaVu1Calls{0};
 +#ifdef PS2X_GS_PARALLEL
 +#include "runtime/gs/gs_parallel_backend.h"
 +#endif
  #include "runtime/ee_scheduler.h"
  #include "StackSizedThread.h"
  #include "ThreadNaming.h"
-@@ -14,9 +23,14 @@
+@@ -14,9 +17,14 @@
  #include "ps2_host_backend.h"
  #include "ps2_iop_host.h"
  #include "ps2x/iop/iop_subsystem.h"
@@ -6798,7 +6792,63 @@ index 4eaf802..4457a94 100644
  #include <stdexcept>
  #include <fstream>
  #include <algorithm>
-@@ -402,7 +416,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -51,6 +59,55 @@ static constexpr int HOST_WINDOW_HEIGHT = 544;
+ static constexpr int HOST_WINDOW_WIDTH = FB_WIDTH;
+ static constexpr int HOST_WINDOW_HEIGHT = DEFAULT_DISPLAY_HEIGHT;
+ #endif
++
++extern std::atomic<uint64_t> g_sfexaVif1Us;
++extern std::atomic<uint64_t> g_sfexaVif1OpUs[128];
++extern std::atomic<uint64_t> g_sfexaVif1OpCount[128];
++// sfexa debug: PS2X_VU1_DUMP=<dir> saves every distinct VU1 code image (16 KiB, vu1_<fnv64>.bin) the
++// first time a microprogram runs from it and counts runs per (image, start PC) for "[run:vu1]".
++static void sfexaNoteVu1Run(PS2Memory &memory, uint32_t startPC, bool resume)
++{
++    static const char *dir = std::getenv("PS2X_VU1_DUMP");
++    if (!dir)
++        return;
++    static uint64_t lastGeneration = ~0ull, hash = 0;
++    static std::unordered_map<uint64_t, bool> images;
++    if (memory.getVU1CodeGeneration() != lastGeneration)
++    {
++        lastGeneration = memory.getVU1CodeGeneration();
++        hash = 1469598103934665603ull;
++        const uint8_t *code = memory.getVU1Code();
++        for (uint32_t i = 0; i < PS2_VU1_CODE_SIZE; ++i)
++            hash = (hash ^ code[i]) * 1099511628211ull;
++        if (images.emplace(hash, true).second)
++        {
++            char path[512];
++            std::snprintf(path, sizeof(path), "%s/vu1_%016llx.bin", dir, (unsigned long long)hash);
++            if (FILE *out = std::fopen(path, "wb"))
++            {
++                std::fwrite(code, 1, PS2_VU1_CODE_SIZE, out);
++                std::fclose(out);
++            }
++            std::cout << "[run:vu1] image " << images.size() << " " << std::hex << hash << std::dec << std::endl;
++        }
++    }
++    static std::unordered_map<uint64_t, uint64_t> runs;
++    static auto lastReport = std::chrono::steady_clock::now();
++    ++runs[(hash << 16) ^ (resume ? 0x8000u : 0u) ^ (startPC & 0x7FFFu)];
++    if (std::chrono::steady_clock::now() - lastReport > std::chrono::seconds(10))
++    {
++        lastReport = std::chrono::steady_clock::now();
++        std::cout << "[run:vu1] runs (image^pc, M=MSCNT):";
++        for (const auto &[key, count] : runs)
++            std::cout << " " << std::hex << (key >> 16) << ((key & 0x8000u) ? ":M" : ":") << (key & 0x7FFFu) << std::dec << "=" << count;
++        std::cout << std::endl;
++        runs.clear();
++    }
++}
++
++// sfexa debug: host time and count of VU1 microprogram runs (MSCAL), for "[run:fps]".
++std::atomic<uint64_t> g_sfexaVu1Us{0};
++std::atomic<uint64_t> g_sfexaVu1Calls{0};
+ struct ElfHeader
+ {
+     uint32_t magic;
+@@ -402,7 +459,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
          s_lastPresentationTick = currentTick;
          s_hasLatchedInitialFrame = true;
      }
@@ -6818,7 +6868,7 @@ index 4eaf802..4457a94 100644
      {
          outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
          outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
-@@ -422,6 +447,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -422,6 +490,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
                                                     &sourceFbp,
                                                     &usedPreferredDisplaySource))
      {
@@ -6831,7 +6881,7 @@ index 4eaf802..4457a94 100644
          Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
          UpdateTexture(tex, blank.data);
          UnloadImage(blank);
-@@ -433,6 +464,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -433,6 +507,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
          return;
      }
  
@@ -6848,7 +6898,7 @@ index 4eaf802..4457a94 100644
      PS2_IF_AGRESSIVE_LOGS({
          static uint32_t s_uploadDebugCount = 0u;
          if (s_uploadDebugCount < 128u ||
-@@ -559,6 +600,7 @@ PS2Runtime::~PS2Runtime()
+@@ -559,6 +643,7 @@ PS2Runtime::~PS2Runtime()
  
          if (IsWindowReady())
          {
@@ -6856,7 +6906,7 @@ index 4eaf802..4457a94 100644
              CloseWindow();
          }
  
-@@ -686,8 +728,8 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -686,8 +771,8 @@ bool PS2Runtime::syncCoreSubsystems()
      }
  
      m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
@@ -6867,10 +6917,11 @@ index 4eaf802..4457a94 100644
      m_memory.setGifArbiter(&m_gifArbiter);
      m_memory.setGsDownloadCallback([this](uint8_t *dst, uint32_t maxBytes)
                                     { return m_gs.consumeLocalToHostBytes(dst, maxBytes); });
-@@ -702,9 +744,13 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -702,9 +787,14 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
++                                     sfexaNoteVu1Run(m_memory, startPC, false);
 +                                     const auto vuStart = std::chrono::steady_clock::now();
                                       m_vu1.execute(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                     m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
@@ -6881,7 +6932,15 @@ index 4eaf802..4457a94 100644
                                       cpuContext->vu0_vpu_stat =
                                           (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                           (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
-@@ -758,6 +804,25 @@ bool PS2Runtime::initialize(const char *title)
+@@ -720,6 +810,7 @@ bool PS2Runtime::syncCoreSubsystems()
+                                          (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
+                                      m_vu1.state().tBitEnabled =
+                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
++                                     sfexaNoteVu1Run(m_memory, m_vu1.state().pc, true);
+                                      m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
+                                                   m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
+                                                   m_gs, &m_memory, top, itop, 65536);
+@@ -758,6 +849,25 @@ bool PS2Runtime::initialize(const char *title)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
          InitAudioDevice();
          m_audioBackend.setAudioReady(IsAudioDeviceReady());
@@ -6907,7 +6966,7 @@ index 4eaf802..4457a94 100644
  #endif
          SetTargetFPS(60);
          if (m_debugUiInitCallback)
-@@ -1104,6 +1169,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -1104,6 +1214,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
          paths.cdRoot = paths.elfDirectory;
          paths.mcRoot = paths.elfDirectory / "mc0";
      }
@@ -6917,7 +6976,7 @@ index 4eaf802..4457a94 100644
  
      setIoPaths(paths);
  }
-@@ -1450,6 +1518,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1563,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
      }
  
@@ -6929,7 +6988,7 @@ index 4eaf802..4457a94 100644
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -1458,6 +1531,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1458,6 +1576,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -6937,7 +6996,7 @@ index 4eaf802..4457a94 100644
          return false;
      }
  
-@@ -1469,6 +1543,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1469,6 +1588,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
  
          ctx->pc = targetPc;
@@ -6948,7 +7007,7 @@ index 4eaf802..4457a94 100644
          return false;
      }
  
-@@ -1496,6 +1574,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1496,6 +1619,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -6956,7 +7015,7 @@ index 4eaf802..4457a94 100644
      targetFn(rdram, ctx, this);
  
      if (isStopRequested() || ctx->pc == 0u)
-@@ -1503,12 +1582,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1503,12 +1627,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -6988,7 +7047,7 @@ index 4eaf802..4457a94 100644
  }
  
  uint32_t PS2Runtime::resolveRewrittenDirectBranch(uint8_t *rdram,
-@@ -2412,7 +2509,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2412,7 +2554,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -7002,7 +7061,7 @@ index 4eaf802..4457a94 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2621,18 +2723,220 @@ void PS2Runtime::run()
+@@ -2621,18 +2768,220 @@ void PS2Runtime::run()
  
              }
          });
@@ -7225,7 +7284,7 @@ index 4eaf802..4457a94 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,7 +2944,104 @@ void PS2Runtime::run()
+@@ -2640,7 +2989,104 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
@@ -7331,7 +7390,7 @@ index 4eaf802..4457a94 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -2667,6 +3068,7 @@ void PS2Runtime::run()
+@@ -2667,6 +3113,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
