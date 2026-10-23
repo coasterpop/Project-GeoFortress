@@ -45,6 +45,10 @@ plus the tail of notes/log.md.
   the next pc across chunks, a small dispatcher loop), then re-verify (PS2X_VU1_VERIFY) and measure with
   PS2X_VU1_AB / PS2X_HOST_PROF=callers. Then look at the cross-block JR bug.
 
+## Game fixes backlog (original game bugs; patch/override, each behind an option)
+- Level-up / experience bug reported by the owner (details pending). Plan: find the EXP/level code with
+  PS2X_WATCH on the character's level/EXP fields, compare with the intended curve, fix via override.
+
 ## Next steps
 1. Reached (runs 19-20): intro movie (video + audio), title screen, attract movie, main menu, Load
    screen, New Game -> opening movie -> first field scene with tutorial, combat works (damage numbers).
