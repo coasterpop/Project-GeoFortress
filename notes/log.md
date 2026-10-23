@@ -453,3 +453,33 @@
   - 0x1EFD10: stack-frame prologue right after a function that ends in a tail jump `j` + delay slot
     (6 pointer + 2 code-ref targets).
 
+## Run 21 (2026-10-23): paraLLEl-GS backend; GS is no longer the bottleneck, VU1 is
+
+- Ported the GS part of upstream PR #285 (ran-j's WIP "GS performance patch 1"): parallel-gs fetched
+  by CMake (Arntzen-Software/parallel-gs, LGPL-3.0-or-later, own library), raw GIF/register routing in
+  the GS frontend, GIF path ids through the arbiter, Vulkan/GL interop presentation.
+  `PS2X_GS_BACKEND=cpu` keeps the software rasterizer.
+- Fixes needed on the way:
+  - Empty scanout: paraLLEl-GS derives the CRTC mode from SMODE1 (LC, CMOD), which nothing wrote.
+    SetGsCrt now programs SMODE1 like the kernel (from #285), and the sceGsResetGraph stub writes
+    PMODE/SMODE2/DISPFB/DISPLAY/BGCOLOR directly instead of an A+D packet with alias addresses
+    0x41/0x42/0x59.. that only the software frontend decoded.
+  - Black window: the Vulkan->GL shared texture stays black on our raylib window (NVIDIA). The
+    scanout is now read back to host memory (~1 MiB per frame) and presented like the software GS;
+    `PS2X_PGS_INTEROP=1` keeps the zero-copy path for later debugging.
+  - Interlaced stripes: force_progressive + anti_blur (the host presents once per host frame).
+  - Black title screen: PATH2 fell out of step. The VIF1 code re-sent the rest of a GIF packet cut by
+    a DIRECT boundary under a synthetic tag (the software frontend needs whole packets); a stateful GIF
+    then saw an extra tag inside an IMAGE transfer (found with `[gs:desync]`: a 96-byte packet ending
+    in an IMAGE tag, then a 65552-byte packet starting with the same tag again). With paraLLEl-GS the
+    continuation now goes out as plain data.
+- Result: logos, movies, title, menus at a full 60 vsync/s (CPU backend: ~17); the gameplay scene renders
+  correctly (the dark rectangle left of the minimap was a software-rasterizer bug) but runs at 4-8 vsync/s.
+- Profile (new `[run:fps]` fields, PS2X_VIF_PROF): ~4.7 s of every 5 s are in VIF1 processing, 4.5 s
+  of it in VIFcode 0x17 MSCNT, i.e. the VU1 microprogram interpreter (~18k MSCNT runs/s at ~50 us each,
+  ~2300 per game frame). GS work (parallel-gs GIF + present) is ~0.3 s per 2 s. EE pc samples sit on
+  the `sw 0x145 -> VIF1_CHCR` at 0x12F1C8 that starts the VIF1 chain.
+- New debug switches: PS2X_GS_STATS (paraLLEl traffic, scanout size, host ms per entry point),
+  PS2X_PGS_FBDUMP (DISPFB1 buffer decoded from VRAM), PS2X_PGS_TRACE=<present>[,<n>] (GIF tags of
+  n frames), `[gs:desync]` (GIF packets that arrive mid-tag), PS2X_VIF_PROF.
+

@@ -42,11 +42,14 @@ plus the tail of notes/log.md.
    Unattended runs: PS2X_PAD_SCRIPT="212=start;222=start;232=up;240=cross;..." reaches the field
    in ~8 min (scratchpad run_ng.ps1 in the session that wrote this).
 2. Speed / GS (decided 2026-10-22, same order as ico-recomp):
-   - First: paraLLEl-GS (Vulkan compute GS emulation, LGPL-3.0-or-later; ico-recomp and BT3-Recomp ship
-     it as default) as the GS backend, linked as a library, so graphics stop blocking other work.
+   - Done (run 21): paraLLEl-GS is the GS backend (GS part of upstream PR #285). Movies/menus run at
+     60 vsync/s. Open: the zero-copy GL interop presents black (readback is used); title screen a bit
+     darker than the software GS (two-circuit blend, check against PCSX2).
+   - Next bottleneck: the VU1 microprogram interpreter (MSCNT ~95% of gameplay time, 4-8 vsync/s).
+     Plan: recompile VU1 microprograms (captured from MPG uploads, keyed by hash), as AC5/ICO do;
+     check upstream VU work first (#285 rewrites the VU interpreter).
    - Later, when the rest works: our own GPU renderer, checked frame by frame against paraLLEl-GS and
-     PCSX2 (ico-recomp keeps such a clean-room renderer behind a parity gate).
-   - Today the software GS rasterizer runs synchronously inside sceDmaSend / the VIF1 kick (~4 fps).
+     PCSX2.
 1a. Other runtime stubs that stage data in guestMalloc memory (Font.cpp, MPEG.cpp, Thread.cpp stacks)
    can hit the same title-heap overlap; upstream candidate together with the GS stub fix.
 2. Upstream candidates from sfexa-runtime.patch: SPU2 AutoDMA pacing, EE priority 0,
