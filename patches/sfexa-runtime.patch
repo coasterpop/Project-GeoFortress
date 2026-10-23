@@ -40,7 +40,7 @@ index 7c233c2..4614050 100644
          {
              (void)address;
 diff --git a/ps2xIOP/src/emulator/core/iop_cpu.cpp b/ps2xIOP/src/emulator/core/iop_cpu.cpp
-index 77d7084..24f71d3 100644
+index 77d7084..ca8eaab 100644
 --- a/ps2xIOP/src/emulator/core/iop_cpu.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_cpu.cpp
 @@ -1,3 +1,6 @@
@@ -50,7 +50,7 @@ index 77d7084..24f71d3 100644
  #include "iop_cpu.h"
  #include "iop_memory.h"
  
-@@ -56,6 +59,116 @@ namespace ps2x::iop::detail
+@@ -56,6 +59,138 @@ namespace ps2x::iop::detail
      {
          const uint32_t pc = cpu.pc;
          const uint32_t instruction = m_memory.read32(pc);
@@ -132,7 +132,7 @@ index 77d7084..24f71d3 100644
 +        // sfexa debug: PS2X_IOP_WATCH=start-end counts the store instructions (by pc) that write there.
 +        {
 +            static uint32_t watchStart = 0, watchEnd = 0;
-+            static const bool watchOn = []
++            static bool watchOn = []
 +            {
 +                const char *spec = std::getenv("PS2X_IOP_WATCH");
 +                if (!spec) return false;
@@ -141,6 +141,28 @@ index 77d7084..24f71d3 100644
 +                watchEnd = (*end == '-') ? static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 16)) : watchStart + 4u;
 +                return true;
 +            }();
++            // PS2X_IOP_WATCHREG=pc,reg,len: the first execution of pc starts watching gpr[reg]..+len.
++            {
++                static uint32_t armPc = 0, armReg = 0, armLen = 0;
++                static bool armed = []
++                {
++                    const char *spec = std::getenv("PS2X_IOP_WATCHREG");
++                    if (!spec) return false;
++                    char *end = nullptr;
++                    armPc = static_cast<uint32_t>(std::strtoul(spec, &end, 16));
++                    if (*end == ',') armReg = static_cast<uint32_t>(std::strtoul(end + 1, &end, 10));
++                    if (*end == ',') armLen = static_cast<uint32_t>(std::strtoul(end + 1, &end, 16));
++                    return true;
++                }();
++                if (armed && pc == armPc)
++                {
++                    watchStart = cpu.gpr[armReg & 31u] & 0x1FFFFFu;
++                    watchEnd = watchStart + armLen;
++                    watchOn = true;
++                    armed = false;
++                    std::fprintf(stderr, "[iop:watch] armed %x-%x%c", watchStart, watchEnd, 10);
++                }
++            }
 +            const uint32_t op = instruction >> 26u;
 +            if (watchOn && op >= 0x28u && op <= 0x2Eu)
 +            {
