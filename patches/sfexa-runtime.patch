@@ -1727,10 +1727,30 @@ index 6dedb82..cb8adfb 100644
                  return "false";
              }
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index bbfce20..9895bba 100644
+index bbfce20..b00c245 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -83,6 +83,28 @@ else()
+@@ -5,6 +5,19 @@ project(PS2Runtime VERSION 0.1.0 LANGUAGES CXX)
+ set(CMAKE_CXX_STANDARD 20)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ 
++# GS backend (upstream PR #285): paraLLEl-GS emulates the GS with Vulkan compute (LGPL-3.0-or-later,
++# fetched and built as its own library); CPU is the software rasterizer. With PARALLEL_GS the
++# runner still falls back to the CPU backend at run time (PS2X_GS_BACKEND=cpu, or no Vulkan).
++set(PS2X_GS_BACKEND "PARALLEL_GS" CACHE STRING "GS backend: CPU or PARALLEL_GS")
++set_property(CACHE PS2X_GS_BACKEND PROPERTY STRINGS CPU PARALLEL_GS)
++if(NOT PS2X_GS_BACKEND MATCHES "^(CPU|PARALLEL_GS)$")
++    message(FATAL_ERROR "PS2X_GS_BACKEND must be CPU or PARALLEL_GS")
++endif()
++if(PS2X_GS_BACKEND STREQUAL "PARALLEL_GS" AND
++   (ANDROID OR NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")))
++    set(PS2X_GS_BACKEND "CPU")
++endif()
++
+ option(PS2X_ENABLE_RUNNER_UNITY_BUILD "Build ps2EntryRunner with CMake unity build" ON)
+ set(PS2X_RUNNER_UNITY_BUILD_BATCH_SIZE 32 CACHE STRING "Unity build batch size for ps2EntryRunner")
+ option(PS2X_ENABLE_RUNNER_PCH "Precompile the heavy runtime headers for ps2EntryRunner" ON)
+@@ -83,6 +96,28 @@ else()
      )
      FetchContent_MakeAvailable(raylib)
  
@@ -1759,7 +1779,7 @@ index bbfce20..9895bba 100644
      if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_ANDROID)
          FetchContent_Declare(
              imgui
-@@ -387,10 +409,12 @@ add_library(ps2_runtime STATIC
+@@ -387,16 +422,23 @@ add_library(ps2_runtime STATIC
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_pad.cpp
@@ -1772,7 +1792,18 @@ index bbfce20..9895bba 100644
      src/lib/vu/ps2_vu1_core.cpp
      src/lib/vu/ps2_vu1_upper.cpp
      src/lib/vu/ps2_vu1_lower.cpp
-@@ -508,6 +532,10 @@ target_include_directories(ps2_runtime PUBLIC
+     src/lib/games_database.cpp
+ )
+ 
++if(PS2X_GS_BACKEND STREQUAL "PARALLEL_GS")
++    message(STATUS "Using ParallelGS backend for PS2 graphics")
++    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ParallelGS.cmake")
++endif()
++
+ if(PS2X_ENABLE_RUNTIME_LOGS)
+     target_compile_definitions(ps2_runtime PUBLIC
+         PS2_RUNTIME_LOGS=1
+@@ -508,6 +550,10 @@ target_include_directories(ps2_runtime PUBLIC
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
@@ -1783,6 +1814,88 @@ index bbfce20..9895bba 100644
  target_link_libraries(ps2EntryRunner
      PRIVATE
      ps2_runtime
+diff --git a/ps2xRuntime/cmake/ParallelGS.cmake b/ps2xRuntime/cmake/ParallelGS.cmake
+new file mode 100644
+index 0000000..e02cb2b
+--- /dev/null
++++ b/ps2xRuntime/cmake/ParallelGS.cmake
+@@ -0,0 +1,46 @@
++include(FetchContent)
++set(PARALLEL_GS_STANDALONE ON CACHE BOOL "Build parallel-gs as a library" FORCE)
++set(GRANITE_TOOLS OFF CACHE BOOL "" FORCE)
++set(GRANITE_INSTALL_TARGETS OFF CACHE BOOL "" FORCE)
++
++if(MSVC AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)
++    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
++endif()
++
++FetchContent_Declare(parallel_gs
++    GIT_REPOSITORY https://github.com/Arntzen-Software/parallel-gs.git
++    GIT_TAG 3a66c1976170cbc2cb53a3593fabbc7c4b2ccfbd
++    GIT_SUBMODULES_RECURSE TRUE
++    EXCLUDE_FROM_ALL
++) 
++
++# Granite's nested submodules exceed MAX_PATH under deep build trees: let git use long paths.
++if(CMAKE_HOST_WIN32)
++    set(_ps2x_git_config_count "$ENV{GIT_CONFIG_COUNT}")
++    set(_ps2x_git_config_index 0)
++    if(NOT _ps2x_git_config_count STREQUAL "")
++        set(_ps2x_git_config_index "${_ps2x_git_config_count}")
++    endif()
++    set(ENV{GIT_CONFIG_KEY_${_ps2x_git_config_index}} "core.longpaths")
++    set(ENV{GIT_CONFIG_VALUE_${_ps2x_git_config_index}} "true")
++    math(EXPR _ps2x_git_config_next "${_ps2x_git_config_index} + 1")
++    set(ENV{GIT_CONFIG_COUNT} "${_ps2x_git_config_next}")
++endif()
++
++FetchContent_MakeAvailable(parallel_gs)
++if(CMAKE_HOST_WIN32)
++    set(ENV{GIT_CONFIG_COUNT} "${_ps2x_git_config_count}")
++    unset(ENV{GIT_CONFIG_KEY_${_ps2x_git_config_index}})
++    unset(ENV{GIT_CONFIG_VALUE_${_ps2x_git_config_index}})
++endif()
++
++include("${CMAKE_CURRENT_LIST_DIR}/ParallelGSTransferTails.cmake")
++target_sources(ps2_runtime PRIVATE
++    "${CMAKE_CURRENT_LIST_DIR}/../src/lib/gs/gs_parallel_backend.cpp"
++    "${CMAKE_CURRENT_LIST_DIR}/../src/lib/gs/gs_gl_interop.cpp"
++)
++target_link_libraries(ps2_runtime PRIVATE parallel-gs)
++# GLFW is built into raylib (rglfw.c); the GL interop needs its header for context/proc lookup.
++target_include_directories(ps2_runtime PRIVATE "${raylib_SOURCE_DIR}/src/external/glfw/include")
++target_compile_definitions(ps2_runtime PUBLIC PS2X_GS_PARALLEL=1)
++install(FILES "${parallel_gs_SOURCE_DIR}/COPYING.LGPLv3" DESTINATION share/licenses/parallel-gs)
+diff --git a/ps2xRuntime/cmake/ParallelGSTransferTails.cmake b/ps2xRuntime/cmake/ParallelGSTransferTails.cmake
+new file mode 100644
+index 0000000..2ba7736
+--- /dev/null
++++ b/ps2xRuntime/cmake/ParallelGSTransferTails.cmake
+@@ -0,0 +1,24 @@
++file(READ "${parallel_gs_SOURCE_DIR}/gs/gs_interface.cpp" gs_interface_source)
++
++function(patch_gs_transfer before after)
++    string(FIND "${gs_interface_source}" "${before}" position)
++    if(position EQUAL -1)
++        message(FATAL_ERROR "parallel-gs transfer patch does not match the pinned source")
++    endif()
++    string(REPLACE "${before}" "${after}" gs_interface_source "${gs_interface_source}")
++    set(gs_interface_source "${gs_interface_source}" PARENT_SCOPE)
++endfunction()
++
++patch_gs_transfer("get_bits_per_pixel(transfer_state.copy.bitbltbuf.desc.DPSM)) / 64;" "get_bits_per_pixel(transfer_state.copy.bitbltbuf.desc.DPSM) + 63) / 64;")
++patch_gs_transfer("get_bits_per_pixel(transfer_state.copy.bitbltbuf.desc.SPSM)) / 8;" "get_bits_per_pixel(transfer_state.copy.bitbltbuf.desc.SPSM) + 7) / 8;")
++patch_gs_transfer("transfer_state.fifo_readback.reserve(required_bytes);" "transfer_state.fifo_readback.reserve((required_bytes + 15) & ~15u);\n\t\tif (required_bytes) memset(transfer_state.fifo_readback.data(), 0, (required_bytes + 15) & ~15u);")
++patch_gs_transfer("transfer_state.fifo_readback_128b_size = required_bytes / 16;" "transfer_state.fifo_readback_128b_size = (required_bytes + 15) / 16;")
++
++set(patched_interface "${parallel_gs_BINARY_DIR}/gs_interface_transfer_tails.cpp")
++file(CONFIGURE OUTPUT "${patched_interface}" CONTENT "${gs_interface_source}" @ONLY)
++
++get_target_property(gs_sources parallel-gs SOURCES)
++list(REMOVE_ITEM gs_sources gs_interface.cpp)
++set_property(TARGET parallel-gs PROPERTY SOURCES "${gs_sources}")
++
++target_sources(parallel-gs PRIVATE "${patched_interface}")
 diff --git a/ps2xRuntime/include/ps2_call_list.h b/ps2xRuntime/include/ps2_call_list.h
 index 803ac58..87f1886 100644
 --- a/ps2xRuntime/include/ps2_call_list.h
@@ -1855,6 +1968,169 @@ index 7138cfd..cafbc4b 100644
      std::atomic<bool> m_stopRequested{false};
      std::atomic<bool> m_checkpointPending{false};
      uint32_t m_debugPublishCountdown = 0u;
+diff --git a/ps2xRuntime/include/runtime/gs/gs_backend.h b/ps2xRuntime/include/runtime/gs/gs_backend.h
+index 3f00d01..b218b51 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_backend.h
+@@ -5,6 +5,8 @@
+ #include <cstdint>
+ #include <vector>
+ 
++struct GSDebugSnapshot;
++
+ class GSRasterBackend
+ {
+ public:
+@@ -13,6 +15,14 @@ public:
+     virtual void Initialize(uint8_t *vram, uint32_t vramSize) = 0;
+     virtual void Reset() = 0;
+ 
++    // Backends that emulate the GS from raw GIF data and register writes (paraLLEl-GS) take
++    // these instead of the frontend's decoded primitive batches.
++    virtual bool UsesRawCommands() const { return false; }
++    virtual void ProcessGIF(uint32_t, const uint8_t *, uint32_t) {}
++    virtual void WriteRegisterRaw(uint8_t, uint64_t) {}
++    virtual void ReadRegisterState(GSDebugSnapshot &) const {}
++    virtual uint64_t GetReadbackCount() const { return 0; }
++
+     virtual void Submit(const GSPrimitiveBatch &batch) = 0;
+     virtual void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) = 0;
+ 
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+index 4c3f641..3d6ed38 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -105,8 +105,10 @@ public:
+     void init(uint8_t *vram, uint32_t vramSize, struct GSRegisters *privRegs = nullptr);
+     void reset();
+     void setRasterBackend(std::unique_ptr<GSRasterBackend> backend);
++    void shutdownBackend();
++    uint64_t getReadbackCount() const;
+ 
+-    void processGIFPacket(const uint8_t *data, uint32_t sizeBytes);
++    void processGIFPacket(const uint8_t *data, uint32_t sizeBytes, uint32_t path = 3);
+     bool processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes);
+     void uploadImageNative(uint64_t bitbltbuf,
+                            uint64_t trxpos,
+@@ -119,9 +121,9 @@ public:
+     const uint8_t *lockDisplaySnapshot(uint32_t &outSize);
+     void unlockDisplaySnapshot();
+     uint32_t getLastDisplayBaseBytes() const;
+-    const GSFrameReg &getContextFrame(int index) const
++    GSFrameReg getContextFrame(int index) const
+     {
+-        return m_ctx[(index != 0) ? 1 : 0].frame;
++        return getDebugSnapshot().ctx[(index != 0) ? 1 : 0].frame;
+     }
+     GSDebugSnapshot getDebugSnapshot() const;
+     std::vector<GSDebugHistoryEntry> getDebugHistory() const;
+@@ -130,6 +132,7 @@ public:
+     void setDebugHistoryPaused(bool paused);
+     bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
+     void latchHostPresentationFrame();
++    std::shared_ptr<GSGpuFrame> getLatchedGpuFrame(uint32_t &width, uint32_t &height, float &aspectRatio) const;
+     bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+                                           uint32_t &outWidth,
+                                           uint32_t &outHeight,
+@@ -223,6 +226,8 @@ private:
+     uint32_t m_preferredDisplayDestFbp = 0;
+     bool m_hasPreferredDisplaySource = false;
+     std::vector<uint8_t> m_hostPresentationFrame;
++    std::shared_ptr<GSGpuFrame> m_hostPresentationGpuFrame;
++    float m_hostPresentationAspectRatio = 0.0f;
+     uint32_t m_hostPresentationWidth = 0;
+     uint32_t m_hostPresentationHeight = 0;
+     uint32_t m_hostPresentationDisplayFbp = 0;
+diff --git a/ps2xRuntime/include/runtime/gs/gs_parallel_backend.h b/ps2xRuntime/include/runtime/gs/gs_parallel_backend.h
+new file mode 100644
+index 0000000..4d940f9
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/gs/gs_parallel_backend.h
+@@ -0,0 +1,8 @@
++#pragma once
++#include "runtime/gs/gs_backend.h"
++
++#include <memory>
++
++struct GSRegisters;
++
++std::unique_ptr<GSRasterBackend> CreateParallelGSBackend(GSRegisters &registers);
+diff --git a/ps2xRuntime/include/runtime/gs/gs_types.h b/ps2xRuntime/include/runtime/gs/gs_types.h
+index d229421..011f8d3 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_types.h
++++ b/ps2xRuntime/include/runtime/gs/gs_types.h
+@@ -4,6 +4,7 @@
+ #include <array>
+ #include <cmath>
+ #include <cstdint>
++#include <memory>
+ #include <vector>
+ 
+ enum GSPrimType : uint8_t
+@@ -297,30 +298,44 @@ struct GSTransferSnapshot
+ struct GSPresentationRequest
+ {
+     uint64_t pmode = 0;
++    uint64_t smode1 = 0;
++    uint64_t syncv = 0;
+     uint64_t smode2 = 0;
+     uint64_t dispfb1 = 0;
+     uint64_t display1 = 0;
+     uint64_t dispfb2 = 0;
+     uint64_t display2 = 0;
+     uint64_t bgcolor = 0;
++    uint32_t field = 0;
+     GSFrameReg contextFrames[2]{};
+     GSFrameReg preferredSource{};
+     uint32_t preferredDestFbp = 0;
+     bool hasPreferredSource = false;
+ };
+ 
++// A presented frame that stays on the GPU (paraLLEl-GS): an OpenGL texture shared with Vulkan.
++class GSGpuFrame
++{
++public:
++    virtual ~GSGpuFrame() = default;
++    virtual uint32_t AcquireTexture() = 0;
++    virtual void ReleaseTexture() = 0;
++};
++
+ struct PresentationFrame
+ {
+     std::vector<uint8_t> pixels;
++    std::shared_ptr<GSGpuFrame> gpu;
+     uint32_t width = 0;
+     uint32_t height = 0;
+     uint32_t displayFbp = 0;
+     uint32_t sourceFbp = 0;
+     bool usedPreferred = false;
++    float aspectRatio = 0.0f;
+ 
+     explicit operator bool() const
+     {
+-        return !pixels.empty() && width != 0u && height != 0u;
++        return (gpu || !pixels.empty()) && width != 0u && height != 0u;
+     }
+ };
+ 
+diff --git a/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h b/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
+index 2012083..f82d3e0 100644
+--- a/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
++++ b/ps2xRuntime/include/runtime/gs/ps2_gif_arbiter.h
+@@ -23,10 +23,12 @@ struct GifArbiterPacket
+ class GifArbiter
+ {
+ public:
+-    using ProcessPacketFn = std::function<void(const uint8_t *, uint32_t)>;
++    using ProcessPacketFn = std::function<void(GifPathId, const uint8_t *, uint32_t)>;
+ 
+     GifArbiter() = default;
+     explicit GifArbiter(ProcessPacketFn processFn);
++    explicit GifArbiter(std::function<void(const uint8_t *, uint32_t)> processFn)
++        : GifArbiter([fn = std::move(processFn)](GifPathId, const uint8_t *data, uint32_t size) { fn(data, size); }) {}
+ 
+     void setProcessPacketFn(ProcessPacketFn fn) { m_processFn = std::move(fn); }
+ 
 diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
 index a2b22be..723340c 100644
 --- a/ps2xRuntime/include/runtime/ps2_memory.h
@@ -2639,7 +2915,7 @@ index 6c1facc..3671872 100644
      m_transferState.x = command.trxpos.dsax;
      m_transferState.y = command.trxpos.dsay;
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index abeef51..d9f5fc1 100644
+index abeef51..666cba4 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 @@ -9,6 +9,38 @@
@@ -2681,10 +2957,91 @@ index abeef51..d9f5fc1 100644
  
  namespace
  {
-@@ -1114,6 +1146,16 @@ void GS::writeRegister(uint8_t regAddr, uint64_t value)
+@@ -216,6 +248,7 @@ void GS::reset()
+     {
+         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+         m_hostPresentationFrame.clear();
++        m_hostPresentationGpuFrame.reset();
+         m_hostPresentationWidth = 0u;
+         m_hostPresentationHeight = 0u;
+         m_hostPresentationDisplayFbp = 0u;
+@@ -308,6 +341,9 @@ GSDebugSnapshot GS::getDebugSnapshot() const
+         snapshot.hasHostPresentationFrame = m_hasHostPresentationFrame;
+     }
+     snapshot.localToHostPendingBytes = transfer.localToHostPendingBytes;
++    // A raw-command backend keeps the register state; the frontend's copy is not updated.
++    if (m_backend && m_backend->UsesRawCommands())
++        m_backend->ReadRegisterState(snapshot);
+     return snapshot;
+ }
+ 
+@@ -557,6 +593,9 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
+     if (!m_privRegs)
+         return request;
+     request.pmode = m_privRegs->pmode;
++    request.smode1 = m_privRegs->smode1;
++    request.syncv = m_privRegs->syncv;
++    request.field = static_cast<uint32_t>((m_privRegs->csr.load() >> 13u) & 1u);
+     request.smode2 = m_privRegs->smode2;
+     request.dispfb1 = m_privRegs->dispfb1;
+     request.display1 = m_privRegs->display1;
+@@ -580,6 +619,7 @@ void GS::latchHostPresentationFrame()
+         {
+             std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+             m_hostPresentationFrame.clear();
++            m_hostPresentationGpuFrame.reset();
+             m_hasHostPresentationFrame = false;
+             m_hostPresentationWidth = m_hostPresentationHeight = 0u;
+             return;
+@@ -607,6 +647,8 @@ void GS::latchHostPresentationFrame()
+     {
+         std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
+         m_hostPresentationFrame = std::move(frame.pixels);
++        m_hostPresentationGpuFrame = std::move(frame.gpu);
++        m_hostPresentationAspectRatio = frame.aspectRatio;
+         m_hostPresentationWidth = width;
+         m_hostPresentationHeight = height;
+         m_hostPresentationDisplayFbp = displayFbp;
+@@ -685,9 +727,15 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+     return true;
+ }
+ 
+-void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
++void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes, uint32_t path)
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++    if (m_backend && m_backend->UsesRawCommands())
++    {
++        if (data && sizeBytes && (sizeBytes & 15u) == 0u)
++            m_backend->ProcessGIF(path, data, sizeBytes);
++        return;
++    }
+     if (!data || sizeBytes < 16 || !m_backend)
+         return;
+ 
+@@ -792,6 +840,13 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+     if (!validatePackedGifPacket(data, sizeBytes))
+         return false;
+ 
++    if (m_backend->UsesRawCommands())
++    {
++        m_backend->ProcessGIF(3, data, sizeBytes);
++        ++m_nativePackedGIFPacketCount;
++        return true;
++    }
++
+     const bool processed = visitPackedGifPacket(data, sizeBytes, [&](const PackedGifPacketTag &tag)
+                                                 {
+         m_curQ = 1.0f;
+@@ -1114,6 +1169,21 @@ void GS::writeRegister(uint8_t regAddr, uint64_t value)
  
  void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
  {
++    if (m_backend && m_backend->UsesRawCommands())
++    {
++        m_backend->WriteRegisterRaw(regAddr, value);
++        return;
++    }
 +    if (sfexaGsStatsEnabled())
 +    {
 +        char key[48];
@@ -2698,6 +3055,1015 @@ index abeef51..d9f5fc1 100644
      const bool interestingReg =
          regAddr == GS_REG_PRIM ||
          regAddr == GS_REG_RGBAQ ||
+@@ -1666,12 +1736,17 @@ void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
+ bool GS::clearFramebufferContext(uint32_t contextIndex, uint32_t rgba)
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-    return m_backend && m_backend->ClearFramebuffer(m_ctx[(contextIndex != 0u) ? 1 : 0], rgba);
++    return m_backend && m_backend->ClearFramebuffer(getDebugSnapshot().ctx[(contextIndex != 0u) ? 1 : 0], rgba);
+ }
+ 
+ bool GS::clearActiveFramebuffer(uint32_t rgba)
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++    if (m_backend && m_backend->UsesRawCommands())
++    {
++        const GSDebugSnapshot state = getDebugSnapshot();
++        return m_backend->ClearFramebuffer(state.ctx[state.prim.ctxt ? 1 : 0], rgba);
++    }
+     return m_backend && m_backend->ClearFramebuffer(activeContext(), rgba);
+ }
+ 
+@@ -1783,3 +1858,31 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
+         m_hasPreferredDisplaySource = true;
+     }
+ }
++
++std::shared_ptr<GSGpuFrame> GS::getLatchedGpuFrame(uint32_t &width, uint32_t &height, float &aspectRatio) const
++{
++    std::lock_guard<std::mutex> lock(m_presentationMutex);
++    if (!m_hostPresentationGpuFrame)
++        return {};
++    width = m_hostPresentationWidth;
++    height = m_hostPresentationHeight;
++    aspectRatio = m_hostPresentationAspectRatio;
++    return m_hostPresentationGpuFrame;
++}
++
++void GS::shutdownBackend()
++{
++    std::lock_guard<std::recursive_mutex> stateLock(m_stateMutex);
++    std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
++    std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
++    m_hostPresentationGpuFrame.reset();
++    m_hostPresentationFrame.clear();
++    m_hasHostPresentationFrame = false;
++    m_backend.reset();
++}
++
++uint64_t GS::getReadbackCount() const
++{
++    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++    return m_backend ? m_backend->GetReadbackCount() : 0;
++}
+diff --git a/ps2xRuntime/src/lib/gs/gs_gl_interop.cpp b/ps2xRuntime/src/lib/gs/gs_gl_interop.cpp
+new file mode 100644
+index 0000000..6546750
+--- /dev/null
++++ b/ps2xRuntime/src/lib/gs/gs_gl_interop.cpp
+@@ -0,0 +1,410 @@
++#include "gs_gl_interop.h"
++#include "context.hpp"
++#define GLFW_INCLUDE_NONE
++#include <GLFW/glfw3.h>
++#include <array>
++#include <cstring>
++#include <stdexcept>
++#include <string>
++#ifdef _WIN32
++#include <windows.h>
++#define GL_CALL __stdcall
++#else
++#include <unistd.h>
++#define GL_CALL
++#endif
++
++namespace
++{
++    constexpr unsigned Texture2D = 0x0DE1, ShaderRead = 0x9591, General = 0x958D;
++    constexpr auto MemoryHandle = Vulkan::ExternalHandle::get_opaque_memory_handle_type();
++    constexpr auto SemaphoreHandle = Vulkan::ExternalHandle::get_opaque_semaphore_handle_type();
++    constexpr VkImageUsageFlags ImageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
++
++    [[noreturn]] void fail(const std::string &message)
++    {
++        throw std::runtime_error("parallel-gs interop: " + message);
++    }
++    template <typename T>
++    T load(const char *name)
++    {
++        auto proc = glfwGetProcAddress(name);
++        if (!proc)
++            fail(std::string("missing OpenGL entry point ") + name);
++        return reinterpret_cast<T>(proc);
++    }
++
++    struct GL
++    {
++#define GL_FN(ret, name, args)              \
++    using name##Proc = ret(GL_CALL *) args; \
++    name##Proc name = load<name##Proc>("gl" #name)
++        GL_FN(void, GetIntegerv, (unsigned, int *));
++        GL_FN(void, GetUnsignedBytei_vEXT, (unsigned, unsigned, unsigned char *));
++        GL_FN(unsigned, GetError, ());
++        GL_FN(void, CreateMemoryObjectsEXT, (int, unsigned *));
++        GL_FN(void, DeleteMemoryObjectsEXT, (int, const unsigned *));
++        GL_FN(void, MemoryObjectParameterivEXT, (unsigned, unsigned, const int *));
++        GL_FN(void, GenTextures, (int, unsigned *));
++        GL_FN(void, DeleteTextures, (int, const unsigned *));
++        GL_FN(void, BindTexture, (unsigned, unsigned));
++        GL_FN(void, TexParameteri, (unsigned, unsigned, int));
++        GL_FN(void, TexStorageMem2DEXT, (unsigned, int, unsigned, int, int, unsigned, uint64_t));
++        GL_FN(void, GenSemaphoresEXT, (int, unsigned *));
++        GL_FN(void, DeleteSemaphoresEXT, (int, const unsigned *));
++        GL_FN(void, WaitSemaphoreEXT, (unsigned, unsigned, const unsigned *, unsigned, const unsigned *, const unsigned *));
++        GL_FN(void, SignalSemaphoreEXT, (unsigned, unsigned, const unsigned *, unsigned, const unsigned *, const unsigned *));
++        GL_FN(void, Flush, ());
++        GL_FN(void, Finish, ());
++#ifdef _WIN32
++        GL_FN(void, ImportMemoryWin32HandleEXT, (unsigned, uint64_t, unsigned, void *));
++        GL_FN(void, ImportSemaphoreWin32HandleEXT, (unsigned, unsigned, void *));
++#else
++        GL_FN(void, ImportMemoryFdEXT, (unsigned, uint64_t, unsigned, int));
++        GL_FN(void, ImportSemaphoreFdEXT, (unsigned, unsigned, int));
++#endif
++#undef GL_FN
++        void check(const char *operation)
++        {
++            auto error = GetError();
++            if (error)
++                fail(std::string(operation) + " (GL error " + std::to_string(error) + ")");
++        }
++        void import(unsigned object, Vulkan::ExternalHandle handle, uint64_t size = 0)
++        {
++            if (!handle)
++                fail("could not export Vulkan handle");
++#ifdef _WIN32
++            if (size)
++                ImportMemoryWin32HandleEXT(object, size, 0x9587, handle.handle);
++            else
++                ImportSemaphoreWin32HandleEXT(object, 0x9587, handle.handle);
++            CloseHandle(handle.handle); // Win32 imports retain their own reference.
++#else
++            if (size)
++                ImportMemoryFdEXT(object, size, 0x9586, handle.handle);
++            else
++                ImportSemaphoreFdEXT(object, 0x9586, handle.handle);
++            // A successful fd import transfers ownership to OpenGL.
++            auto error = GetError();
++            if (error)
++            {
++                close(handle.handle);
++                fail("fd import failed (GL error " + std::to_string(error) + ")");
++            }
++#endif
++            check("external object import");
++        }
++    };
++
++    struct DeviceState
++    {
++        GL gl;
++        Vulkan::Context context;
++        Vulkan::Device device;
++        DeviceState()
++        {
++            if (!Vulkan::Context::init_loader(nullptr))
++                fail("Vulkan loader unavailable");
++
++            context.set_num_thread_indices(1);
++            if (!context.init_instance(nullptr, 0))
++                fail("Vulkan instance initialization failed");
++
++            int uuidCount = 0;
++            gl.GetIntegerv(0x9596, &uuidCount); // GL_NUM_DEVICE_UUIDS_EXT
++            std::vector<std::array<unsigned char, VK_UUID_SIZE>> uuids(uuidCount);
++
++            for (int i = 0; i < uuidCount; ++i)
++                gl.GetUnsignedBytei_vEXT(0x9597, i, uuids[i].data());
++
++            gl.check("device UUID query");
++            uint32_t count = 0;
++            vkEnumeratePhysicalDevices(context.get_instance(), &count, nullptr);
++            std::vector<VkPhysicalDevice> devices(count);
++            vkEnumeratePhysicalDevices(context.get_instance(), &count, devices.data());
++            VkPhysicalDevice selected = VK_NULL_HANDLE;
++
++            for (auto gpu : devices)
++            {
++                VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
++                VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
++                vkGetPhysicalDeviceProperties2(gpu, &props);
++                for (const auto &uuid : uuids)
++                    if (memcmp(uuid.data(), id.deviceUUID, VK_UUID_SIZE) == 0)
++                        selected = gpu;
++            }
++
++            if (!selected)
++                fail("no Vulkan device matches the OpenGL device UUID");
++
++            VkPhysicalDeviceExternalImageFormatInfo external{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO};
++            external.handleType = MemoryHandle;
++
++            VkPhysicalDeviceImageFormatInfo2 format{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2, &external};
++            format.format = VK_FORMAT_R8G8B8A8_UNORM;
++            format.type = VK_IMAGE_TYPE_2D;
++            format.tiling = VK_IMAGE_TILING_OPTIMAL;
++            format.usage = ImageUsage;
++            VkExternalImageFormatProperties externalProps{VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES};
++            VkImageFormatProperties2 props{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2, &externalProps};
++            if (vkGetPhysicalDeviceImageFormatProperties2(selected, &format, &props) != VK_SUCCESS ||
++                !(externalProps.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT))
++                fail("RGBA8 external image memory is not exportable");
++            VkPhysicalDeviceExternalSemaphoreInfo semInfo{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO};
++            semInfo.handleType = SemaphoreHandle;
++            VkExternalSemaphoreProperties semProps{VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
++            vkGetPhysicalDeviceExternalSemaphoreProperties(selected, &semInfo, &semProps);
++            if (!(semProps.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT))
++                fail("binary external semaphores are not exportable");
++
++            // Granite enables the platform external-object extensions when available.
++            if (!context.init_device(selected, VK_NULL_HANDLE, nullptr, 0))
++                fail("Vulkan device initialization failed");
++
++            device.set_context(context);
++            device.init_frame_contexts(2);
++            device.next_frame_context();
++        }
++    };
++
++    struct Slot final : GSGpuFrame
++    {
++        std::shared_ptr<DeviceState> owner;
++        Vulkan::ImageHandle image;
++        Vulkan::Semaphore ready, released;
++        unsigned texture = 0, memory = 0, glReady = 0, glReleased = 0;
++        bool produced = false, pendingReady = false, pendingRelease = false, acquired = false;
++
++        explicit Slot(std::shared_ptr<DeviceState> state) : owner(std::move(state))
++        {
++        }
++
++        Vulkan::ExternalHandle exportSemaphore(const Vulkan::Semaphore &semaphore)
++        {
++            // Opaque handles share the permanent payload, so export before the first
++            // signal is legal. Granite's helper also caters for SYNC_FD and forbids it.
++            auto &d = owner->device;
++            Vulkan::ExternalHandle handle;
++#ifdef _WIN32
++            VkSemaphoreGetWin32HandleInfoKHR info{VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR};
++            info.semaphore = semaphore->get_semaphore();
++            info.handleType = SemaphoreHandle;
++            if (d.get_device_table().vkGetSemaphoreWin32HandleKHR(d.get_device(), &info, &handle.handle) != VK_SUCCESS)
++                fail("could not export Win32 semaphore");
++#else
++            VkSemaphoreGetFdInfoKHR info{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
++            info.semaphore = semaphore->get_semaphore();
++            info.handleType = SemaphoreHandle;
++            if (d.get_device_table().vkGetSemaphoreFdKHR(d.get_device(), &info, &handle.handle) != VK_SUCCESS)
++                fail("could not export semaphore fd");
++#endif
++            return handle;
++        }
++
++        void initialize(unsigned width, unsigned height)
++        {
++            auto &d = owner->device;
++            auto &gl = owner->gl;
++
++            auto info = Vulkan::ImageCreateInfo::immutable_2d_image(width, height, VK_FORMAT_R8G8B8A8_UNORM, false);
++            info.usage = ImageUsage;
++            info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
++            info.misc = Vulkan::IMAGE_MISC_EXTERNAL_MEMORY_BIT;
++            image = d.create_image(info);
++            if (!image)
++                fail("external image allocation failed");
++
++            ready = d.request_semaphore_external(VK_SEMAPHORE_TYPE_BINARY, SemaphoreHandle);
++            released = d.request_semaphore_external(VK_SEMAPHORE_TYPE_BINARY, SemaphoreHandle);
++            if (!ready || !released)
++                fail("external semaphore allocation failed");
++
++            gl.CreateMemoryObjectsEXT(1, &memory);
++
++            const int dedicated = 1;
++            gl.MemoryObjectParameterivEXT(memory, 0x9581, &dedicated);
++            gl.check("memory object parameters");
++            gl.import(memory, image->export_handle(), image->get_allocation().get_size());
++
++            int previous = 0;
++            gl.GetIntegerv(0x8069, &previous);
++            gl.GenTextures(1, &texture);
++            gl.BindTexture(Texture2D, texture);
++            gl.TexStorageMem2DEXT(Texture2D, 1, 0x8058, width, height, memory, image->get_allocation().get_offset());
++            gl.TexParameteri(Texture2D, 0x2801, 0x2601);
++            gl.TexParameteri(Texture2D, 0x2800, 0x2601);
++            gl.TexParameteri(Texture2D, 0x2802, 0x812F);
++            gl.TexParameteri(Texture2D, 0x2803, 0x812F);
++            gl.BindTexture(Texture2D, previous);
++            gl.check("shared texture storage");
++            gl.GenSemaphoresEXT(1, &glReady);
++            gl.GenSemaphoresEXT(1, &glReleased);
++            gl.check("GL semaphore creation");
++            gl.import(glReady, exportSemaphore(ready));
++            gl.import(glReleased, exportSemaphore(released));
++            gl.check("shared texture creation");
++        }
++
++        ~Slot() override
++        {
++            // Slots are retired only on the GL thread after both APIs have finished.
++            auto &gl = owner->gl;
++            if (texture)
++                gl.DeleteTextures(1, &texture);
++            if (memory)
++                gl.DeleteMemoryObjectsEXT(1, &memory);
++            if (glReady)
++                gl.DeleteSemaphoresEXT(1, &glReady);
++            if (glReleased)
++                gl.DeleteSemaphoresEXT(1, &glReleased);
++        }
++
++        uint32_t AcquireTexture() override
++        {
++            auto &gl = owner->gl;
++            if (pendingReady)
++            {
++                gl.WaitSemaphoreEXT(glReady, 0, nullptr, 1, &texture, &ShaderRead);
++                pendingReady = false;
++            }
++            else if (pendingRelease)
++            {
++                // Repeated host frame: consume the previous GL signal before signalling again.
++                gl.WaitSemaphoreEXT(glReleased, 0, nullptr, 1, &texture, &General);
++                pendingRelease = false;
++            }
++            acquired = true;
++            gl.check("frame acquire");
++            return texture;
++        }
++
++        void ReleaseTexture() override
++        {
++            if (!acquired)
++                fail("release without acquire");
++            owner->gl.SignalSemaphoreEXT(glReleased, 0, nullptr, 1, &texture, &General);
++            owner->gl.Flush();
++            owner->gl.check("frame release");
++            pendingRelease = true;
++            acquired = false;
++        }
++
++        void copy(const Vulkan::Image &source)
++        {
++            auto &d = owner->device;
++            if (acquired)
++                fail("attempted to overwrite an acquired frame");
++
++            if (pendingReady)
++            {
++                AcquireTexture();
++                ReleaseTexture();
++            }
++
++            if (pendingRelease)
++            {
++                auto wait = d.request_semaphore(VK_SEMAPHORE_TYPE_BINARY, released->get_semaphore(), false);
++                wait->signal_external();
++                wait->set_signal_is_foreign_queue();
++                d.add_wait_semaphore(Vulkan::CommandBuffer::Type::Generic, std::move(wait), VK_PIPELINE_STAGE_2_TRANSFER_BIT, true);
++                pendingRelease = false;
++            }
++
++            auto cmd = d.request_command_buffer();
++
++            if (produced)
++                cmd->acquire_image_barrier(*image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                                           VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
++            else
++                cmd->image_barrier(*image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                                   VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
++
++            cmd->copy_image(*image, source);
++            cmd->release_image_barrier(*image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
++            d.submit(cmd);
++            // Borrow the owned external binary semaphore for this one submission.
++            auto signal = d.request_semaphore(VK_SEMAPHORE_TYPE_BINARY, ready->get_semaphore(), false);
++            d.submit_empty(Vulkan::CommandBuffer::Type::Generic, nullptr, signal.get());
++            signal->wait_external();
++            produced = pendingReady = true;
++        }
++    };
++}
++
++class GSGLInterop::Impl
++{
++public:
++    std::shared_ptr<DeviceState> state;
++    std::array<std::shared_ptr<Slot>, 2> slots;
++    unsigned next = 0;
++
++    Impl()
++    {
++        if (!glfwGetCurrentContext())
++            fail("a current OpenGL context is required");
++        const char *required[] = {"GL_EXT_memory_object", "GL_EXT_semaphore",
++#ifdef _WIN32
++                                  "GL_EXT_memory_object_win32", "GL_EXT_semaphore_win32"
++#else
++                                  "GL_EXT_memory_object_fd", "GL_EXT_semaphore_fd"
++#endif
++        };
++        for (auto name : required)
++            if (!glfwExtensionSupported(name))
++                fail(std::string("missing ") + name);
++        state = std::make_shared<DeviceState>();
++        // Validate actual GL import before boot, even if the game never scans out.
++        for (auto &slot : slots)
++        {
++            slot = std::make_shared<Slot>(state);
++            slot->initialize(1, 1);
++        }
++    }
++
++    ~Impl()
++    {
++        state->gl.Finish();
++        state->device.wait_idle();
++    }
++};
++
++GSGLInterop::GSGLInterop() : m_impl(std::make_unique<Impl>())
++{
++}
++GSGLInterop::~GSGLInterop() = default;
++
++Vulkan::Device &GSGLInterop::device()
++{
++    return m_impl->state->device;
++}
++
++PresentationFrame GSGLInterop::present(const ParallelGS::ScanoutResult &scanout)
++{
++    if (!scanout.image)
++        return {};
++
++    if (scanout.image->get_format() != VK_FORMAT_R8G8B8A8_UNORM)
++        fail("unexpected scanout format");
++
++    const auto width = scanout.image->get_width(), height = scanout.image->get_height();
++    auto &slot = m_impl->slots[m_impl->next++ % 2];
++    if (slot->image->get_width() != width || slot->image->get_height() != height)
++    {
++        m_impl->state->gl.Finish();
++        device().wait_idle();
++        slot = std::make_shared<Slot>(m_impl->state);
++        slot->initialize(width, height);
++    }
++    slot->copy(*scanout.image);
++    PresentationFrame frame;
++    frame.gpu = slot;
++    frame.width = width;
++    frame.height = height;
++    frame.aspectRatio = 4.0f / 3.0f;
++    if (scanout.mode_width && scanout.mode_height && scanout.internal_height)
++        frame.aspectRatio *= (float(scanout.internal_width) / scanout.mode_width) /
++                             (float(scanout.internal_height) / scanout.mode_height);
++    return frame;
++}
+diff --git a/ps2xRuntime/src/lib/gs/gs_gl_interop.h b/ps2xRuntime/src/lib/gs/gs_gl_interop.h
+new file mode 100644
+index 0000000..002fa40
+--- /dev/null
++++ b/ps2xRuntime/src/lib/gs/gs_gl_interop.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include "runtime/gs/gs_types.h"
++#include "gs_renderer.hpp"
++
++class GSGLInterop
++{
++public:
++    GSGLInterop();
++    ~GSGLInterop();
++    Vulkan::Device &device();
++    PresentationFrame present(const ParallelGS::ScanoutResult &scanout);
++private:
++    class Impl;
++    std::unique_ptr<Impl> m_impl;
++};
+diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+new file mode 100644
+index 0000000..26f262b
+--- /dev/null
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -0,0 +1,502 @@
++#include "runtime/gs/gs_parallel_backend.h"
++#include "runtime/gs/gs_frontend.h"
++#include "runtime/gs/ps2_gs_memory.h"
++#include "runtime/ps2_memory.h"
++#include "ps2_log.h"
++#include "gs_gl_interop.h"
++#include "gs_interface.hpp"
++#include "thread_id.hpp"
++#include <algorithm>
++#include <iostream>
++#include <cstring>
++#include <mutex>
++#include <stdexcept>
++
++namespace
++{
++    constexpr size_t VramSize = 4 * 1024 * 1024;
++    uint64_t word(const void *data)
++    {
++        uint64_t value;
++        std::memcpy(&value, data, 8);
++        return value;
++    }
++
++    unsigned bitsPerPixel(unsigned psm)
++    {
++        switch (psm & 63)
++        {
++        case GS_PSM_CT24:
++        case GS_PSM_Z24:
++            return 24;
++        case GS_PSM_CT16:
++        case GS_PSM_CT16S:
++        case GS_PSM_Z16:
++        case GS_PSM_Z16S:
++            return 16;
++        case GS_PSM_T8:
++        case GS_PSM_T8H:
++            return 8;
++        case GS_PSM_T4:
++        case GS_PSM_T4HL:
++        case GS_PSM_T4HH:
++            return 4;
++        default:
++            return 32;
++        }
++    }
++
++    using Reader = uint32_t (*)(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t);
++    using Writer = void (*)(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
++    struct PixelAccess
++    {
++        Reader read;
++        Writer write;
++    };
++
++    PixelAccess pixelAccess(unsigned psm)
++    {
++        using namespace GSMem;
++        switch (psm & 63)
++        {
++#define PSM(id, name) \
++    case GS_PSM_##id: \
++        return {Read##name, Write##name}
++            PSM(CT32, CT32);
++            PSM(CT24, CT24);
++            PSM(CT16, CT16);
++            PSM(CT16S, CT16S);
++            PSM(T8, P8);
++            PSM(T8H, P8H);
++            PSM(T4, P4);
++            PSM(T4HL, P4HL);
++            PSM(T4HH, P4HH);
++            PSM(Z32, Z32);
++            PSM(Z24, Z24);
++            PSM(Z16, Z16);
++            PSM(Z16S, Z16S);
++#undef PSM
++        default:
++            return {ReadNull, WriteNull};
++        }
++    }
++
++    class ParallelBackend final : public GSRasterBackend, private ParallelGS::SignalInterface
++    {
++        // All GSInterface/Device entry points are serialized, including presentation.
++        mutable std::recursive_mutex mutex;
++        GSGLInterop interop;
++        mutable ParallelGS::GSInterface gs;
++        GSRegisters &priv;
++        struct Lock
++        {
++            std::lock_guard<std::recursive_mutex> guard;
++            explicit Lock(std::recursive_mutex &m) : guard(m) { Util::register_thread_index(0); }
++        };
++        uint64_t bitblt = 0, trxreg = 0;
++        GSTransferSnapshot transfer;
++        size_t transferBytes = 0, uploadedBytes = 0;
++        std::array<uint8_t, 8> uploadTail{};
++        size_t uploadTailSize = 0;
++        std::array<uint8_t, 16> fifoTail{};
++        size_t fifoOffset = 16;
++        mutable uint64_t readbacks = 0;
++
++        void observeRegister(uint8_t addr, uint64_t value)
++        {
++            if (addr == GS_REG_BITBLTBUF)
++                bitblt = value;
++            if (addr == GS_REG_TRXREG)
++                trxreg = value;
++            if (addr == GS_REG_TRXDIR)
++            {
++                transfer = {};
++                transfer.direction = value & 3;
++                transfer.totalPixels = uint32_t(trxreg & 0xfff) * uint32_t((trxreg >> 32) & 0xfff);
++                unsigned psm = unsigned(bitblt >> (transfer.direction == 1 ? 24 : 56)) & 63;
++                transferBytes = (size_t(transfer.totalPixels) * bitsPerPixel(psm) + 7) / 8;
++                transfer.localToHostPendingBytes = transfer.direction == 1 ? transferBytes : 0;
++                if (transfer.direction == 1 && transferBytes)
++                    ++readbacks;
++                transfer.copiedPixels = transfer.direction == 2 ? transfer.totalPixels : 0;
++                uploadedBytes = uploadTailSize = 0;
++                fifoOffset = fifoTail.size();
++            }
++
++            if (addr == GS_REG_HWREG)
++                observeImage(8);
++        }
++        void observeImage(size_t bytes)
++        {
++            if (transfer.direction != 0)
++                return;
++            uploadedBytes = std::min(transferBytes, uploadedBytes + bytes);
++            transfer.copiedPixels = std::min<size_t>(transfer.totalPixels, uploadedBytes * 8 / bitsPerPixel(unsigned(bitblt >> 56)));
++            auto width = uint32_t(trxreg & 0xfff);
++            if (width)
++            {
++                transfer.x = transfer.copiedPixels % width;
++                transfer.y = transfer.copiedPixels / width;
++            }
++        }
++
++        // Observe transfer boundaries only; the upstream decoder alone executes commands.
++        // Start from upstream's saved PATH state, including packets split across DMA calls.
++        void observeGIF(uint32_t path, const uint8_t *data, size_t size)
++        {
++            auto state = gs.get_gif_path(path);
++            for (size_t offset = 0; offset < size;)
++            {
++                if (state.loop == state.tag.NLOOP)
++                {
++                    std::memcpy(&state.tag, data + offset, 16);
++                    state.reg = state.loop = 0;
++                    offset += 16;
++                    continue;
++                }
++                unsigned nreg = state.tag.NREG ? state.tag.NREG : 16;
++                if (state.tag.FLG >= 2)
++                {
++                    size_t count = std::min<size_t>(state.tag.NLOOP - state.loop, (size - offset) / 16);
++                    observeImage(count * 16);
++                    state.loop += uint32_t(count);
++                    offset += count * 16;
++                }
++                else
++                {
++                    // Only packed A+D can address the transfer registers (>= 0x50).
++                    const uint64_t descriptors = word(reinterpret_cast<const uint8_t *>(&state.tag) + 8);
++                    if (state.tag.FLG == 0 && ((descriptors >> (state.reg * 4)) & 15) == 14)
++                        observeRegister(uint8_t(word(data + offset + 8) & 127), word(data + offset));
++                    unsigned count = state.tag.FLG == 0 ? 1 : 2;
++                    while (count-- && state.loop < state.tag.NLOOP)
++                        if (++state.reg == nreg)
++                        {
++                            state.reg = 0;
++                            ++state.loop;
++                        }
++                    offset += 16;
++                }
++            }
++        }
++
++        bool on_signal(uint64_t value) override
++        {
++            auto mask = uint32_t(value >> 32);
++            auto id = (uint32_t(priv.siglblid) & ~mask) | (uint32_t(value) & mask);
++            priv.siglblid = (priv.siglblid & 0xffffffff00000000ull) | id;
++            priv.csr.fetch_or(1);
++            return false;
++        }
++
++        bool on_finish(uint64_t) override
++        {
++            gs.flush();
++            interop.device().wait_idle();
++            priv.csr.fetch_or(2);
++            return false;
++        }
++
++        bool on_label(uint64_t value) override
++        {
++            auto mask = uint32_t(value >> 32);
++            auto id = (uint32_t(priv.siglblid >> 32) & ~mask) | (uint32_t(value) & mask);
++            priv.siglblid = (uint64_t(id) << 32) | uint32_t(priv.siglblid);
++            return false;
++        }
++
++    public:
++        explicit ParallelBackend(GSRegisters &registers) : priv(registers)
++        {
++            if (!gs.init(&interop.device(), ParallelGS::GSOptions{}))
++                throw std::runtime_error("parallel-gs: GS initialization failed; check Vulkan feature diagnostics above");
++            gs.set_signal_interface(this);
++        }
++
++        ~ParallelBackend() override
++        {
++            Lock lock(mutex);
++            gs.flush();
++            interop.device().wait_idle();
++        }
++
++        bool UsesRawCommands() const override
++        {
++            return true;
++        }
++
++        uint64_t GetReadbackCount() const override
++        {
++            Lock lock(mutex);
++            return readbacks;
++        }
++
++        void Initialize(uint8_t *vram, uint32_t size) override
++        {
++            Lock lock(mutex);
++            if (!vram || size < VramSize)
++                throw std::invalid_argument("parallel-gs requires 4 MiB initial VRAM");
++            std::memcpy(gs.map_vram_write(0, VramSize), vram, VramSize);
++            gs.end_vram_write(0, VramSize);
++        }
++
++        void Reset() override
++        {
++            Lock lock(mutex);
++            gs.flush();
++            interop.device().wait_idle();
++            gs.reset_context_state();
++            bitblt = trxreg = transferBytes = uploadedBytes = uploadTailSize = 0;
++            fifoOffset = 16;
++            transfer = {};
++        }
++
++        void ProcessGIF(uint32_t path, const uint8_t *data, uint32_t size) override
++        {
++            Lock lock(mutex);
++            if (path < 1 || path > 3 || size % 16)
++                throw std::invalid_argument("parallel-gs: invalid GIF path or size");
++            if (!data || !size)
++                return;
++            observeGIF(path, data, size);
++            gs.gif_transfer(path, data, size);
++        }
++
++        void WriteRegisterRaw(uint8_t addr, uint64_t value) override
++        {
++            Lock lock(mutex);
++            if (addr >= 128)
++                return; // Reserved addresses never index upstream's 128-entry table.
++            observeRegister(addr, value);
++            // Compatibility aliases used by native stubs, not actual GIF registers.
++            switch (addr)
++            {
++            case 0x59:
++                priv.dispfb1 = value;
++                return;
++            case 0x5a:
++                priv.display1 = value;
++                return;
++            case 0x5b:
++                priv.dispfb2 = value;
++                return;
++            case 0x5c:
++                priv.display2 = value;
++                return;
++            case 0x5f:
++                priv.bgcolor = value;
++                return;
++            }
++            gs.write_register(static_cast<ParallelGS::RegisterAddr>(addr), value);
++        }
++
++        void Submit(const GSPrimitiveBatch &) override
++        {
++            throw std::logic_error("parallel-gs received a CPU primitive batch");
++        }
++
++        void LoadClut(const GSTex0Reg &, const GSTexClutReg &) override
++        {
++        }
++
++        void BeginTransfer(const GSTransferCommand &) override
++        {
++            throw std::logic_error("parallel-gs requires raw transfer registers");
++        }
++
++        void UploadImage(const uint8_t *data, uint32_t size) override
++        {
++            Lock lock(mutex);
++            if (!data || transfer.direction != 0)
++                return;
++            size = uint32_t(std::min<size_t>(size, transferBytes - uploadedBytes));
++            observeImage(size);
++            while (size)
++            {
++                auto n = std::min<size_t>(size, 8 - uploadTailSize);
++                std::memcpy(uploadTail.data() + uploadTailSize, data, n);
++                uploadTailSize += n;
++                data += n;
++                size -= uint32_t(n);
++                if (uploadTailSize == 8 || uploadedBytes == transferBytes && size == 0)
++                {
++                    std::fill(uploadTail.begin() + uploadTailSize, uploadTail.end(), 0);
++                    gs.write_register(ParallelGS::RegisterAddr::HWREG, word(uploadTail.data()));
++                    uploadTailSize = 0;
++                }
++            }
++        }
++
++        void Flush() override
++        {
++            Lock lock(mutex);
++            gs.flush();
++        }
++
++        void TextureFlush() override
++        {
++            WriteRegisterRaw(GS_REG_TEXFLUSH, 0);
++        }
++
++        void Sync(GSSyncReason reason) override
++        {
++            Lock lock(mutex);
++            if (reason == GSSyncReason::Finish || reason == GSSyncReason::Reset)
++            {
++                gs.flush();
++                interop.device().wait_idle();
++            }
++            // map_vram_read and the upstream FIFO synchronize their own readbacks.
++        }
++
++        PresentationFrame Present(const GSPresentationRequest &request) override
++        {
++            Lock lock(mutex);
++            gs.flush();
++            auto &p = gs.get_priv_register_state();
++            p.qwords_lo[0] = request.pmode;
++            p.qwords_lo[2] = request.smode1;
++            p.qwords_lo[4] = request.smode2;
++            p.qwords_lo[12] = request.syncv;
++            p.qwords_lo[14] = request.dispfb1;
++            p.qwords_lo[16] = request.display1;
++            p.qwords_lo[18] = request.dispfb2;
++            p.qwords_lo[20] = request.display2;
++            p.qwords_lo[28] = request.bgcolor;
++            ParallelGS::VSyncInfo info{};
++            info.phase = request.field;
++            info.dst_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++            info.dst_stage = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
++            info.dst_access = VK_ACCESS_2_TRANSFER_READ_BIT;
++            info.crtc_offsets = true;
++            return interop.present(gs.vsync(info));
++        }
++
++        uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const override
++        {
++            Lock lock(mutex);
++            auto *mapped = const_cast<uint8_t *>(static_cast<const uint8_t *>(gs.map_vram_read(0, VramSize)));
++            ++readbacks;
++            return pixelAccess(psm).read(mapped, base, bw, x, y);
++        }
++
++        void WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value) override
++        {
++            Lock lock(mutex);
++            gs.map_vram_read(0, VramSize); // Preserve untouched pixels and packed-format lanes.
++            auto *mapped = static_cast<uint8_t *>(gs.map_vram_write(0, VramSize));
++            ++readbacks;
++            pixelAccess(psm).write(mapped, base, bw, x, y, value);
++            gs.end_vram_write(0, VramSize);
++        }
++
++        void SnapshotVram(std::vector<uint8_t> &out) const override
++        {
++            Lock lock(mutex);
++            auto *mapped = static_cast<const uint8_t *>(gs.map_vram_read(0, VramSize));
++            ++readbacks;
++            out.assign(mapped, mapped + VramSize);
++        }
++
++        bool ClearFramebuffer(const GSContext &ctx, uint32_t rgba) override
++        {
++            Lock lock(mutex);
++            if (!ctx.frame.fbw || (ctx.frame.psm != GS_PSM_CT32 && ctx.frame.psm != GS_PSM_CT24 &&
++                                   ctx.frame.psm != GS_PSM_CT16 && ctx.frame.psm != GS_PSM_CT16S))
++                return false;
++
++            gs.map_vram_read(0, VramSize); // FBMSK and untouched VRAM require current contents.
++            auto *mapped = static_cast<uint8_t *>(gs.map_vram_write(0, VramSize));
++            ++readbacks;
++            auto access = pixelAccess(ctx.frame.psm);
++
++            if (ctx.fba & 1)
++                rgba |= 0x80000000u;
++            if (bitsPerPixel(ctx.frame.psm) == 16)
++                rgba = ((rgba >> 3) & 31) | ((rgba >> 6) & 0x3e0) | ((rgba >> 9) & 0x7c00) | ((rgba >> 16) & 0x8000);
++
++            for (uint32_t y = ctx.scissor.y0; y <= ctx.scissor.y1; ++y)
++                for (uint32_t x = ctx.scissor.x0; x <= ctx.scissor.x1; ++x)
++                {
++                    auto old = access.read(mapped, ctx.frame.fbp * 32, ctx.frame.fbw, x, y);
++                    access.write(mapped, ctx.frame.fbp * 32, ctx.frame.fbw, x, y,
++                                 (rgba & ~ctx.frame.fbmsk) | (old & ctx.frame.fbmsk));
++                }
++            gs.end_vram_write(0, VramSize);
++            return true;
++        }
++
++        uint32_t ConsumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes) override
++        {
++            Lock lock(mutex);
++            if (!dst)
++                return 0;
++            auto count = uint32_t(std::min<size_t>(maxBytes, transfer.localToHostPendingBytes));
++            for (uint32_t i = 0; i < count; ++i)
++            {
++                if (fifoOffset == 16)
++                {
++                    gs.read_transfer_fifo(fifoTail.data(), 1);
++                    fifoOffset = 0;
++                }
++                dst[i] = fifoTail[fifoOffset++];
++            }
++            transfer.localToHostPendingBytes -= count;
++            return count;
++        }
++
++        GSTransferSnapshot GetTransferSnapshot() const override
++        {
++            Lock lock(mutex);
++            return transfer;
++        }
++
++        void ReadRegisterState(GSDebugSnapshot &s) const override
++        {
++            Lock lock(mutex);
++            const auto &r = gs.get_register_state();
++            for (unsigned i = 0; i < 2; ++i)
++            {
++                auto &c = s.ctx[i];
++                const auto &v = r.ctx[i];
++                auto f = v.frame.bits, t = v.tex0.bits, sc = v.scissor.bits, z = v.zbuf.bits;
++                c.frame = {uint32_t(f & 511), uint32_t((f >> 16) & 63), uint8_t((f >> 24) & 63), uint32_t(f >> 32)};
++                c.zbuf = {uint32_t(z & 511), uint8_t(((z >> 24) & 15) | 0x30), bool((z >> 32) & 1)};
++                c.scissor = {uint16_t(sc & 2047), uint16_t((sc >> 16) & 2047), uint16_t((sc >> 32) & 2047), uint16_t((sc >> 48) & 2047)};
++                c.xyoffset = {uint16_t(v.xyoffset.bits), uint16_t(v.xyoffset.bits >> 32)};
++                c.tex0 = {uint32_t(t & 16383), uint8_t((t >> 14) & 63), uint8_t((t >> 20) & 63), uint8_t((t >> 26) & 15),
++                          uint8_t((t >> 30) & 15), uint8_t((t >> 34) & 1), uint8_t((t >> 35) & 3), uint32_t((t >> 37) & 16383),
++                          uint8_t((t >> 51) & 15), uint8_t((t >> 55) & 1), uint8_t((t >> 56) & 31), uint8_t(t >> 61)};
++                c.tex1 = v.tex1.bits;
++                c.miptbp1 = v.miptbl_1_3.bits;
++                c.miptbp2 = v.miptbl_4_6.bits;
++                c.clamp = v.clamp.bits;
++                c.alpha = v.alpha.bits;
++                c.test = v.test.bits;
++                c.fba = v.fba.bits;
++            }
++
++            auto p = r.prim.bits;
++            s.prim = {GSPrimType(p & 7), bool(p & 8), bool(p & 16), bool(p & 32), bool(p & 64), bool(p & 128), bool(p & 256), bool(p & 512), bool(p & 1024)};
++            auto b = r.bitbltbuf.bits, t = r.trxpos.bits, a = r.texa.bits, c = r.texclut.bits;
++            s.texa = {uint8_t(a), bool(a & 0x8000), uint8_t(a >> 32)};
++            s.texclut = {uint8_t(c & 63), uint8_t((c >> 6) & 63), uint16_t((c >> 12) & 1023)};
++            s.scanmsk = r.scanmsk.bits;
++            s.dimx = r.dimx.bits;
++            s.dthe = r.dthe.bits;
++            s.colclamp = r.colclamp.bits;
++            s.bitbltbuf = {uint32_t(b & 16383), uint8_t((b >> 16) & 63), uint8_t((b >> 24) & 63),
++                           uint32_t((b >> 32) & 16383), uint8_t((b >> 48) & 63), uint8_t((b >> 56) & 63)};
++
++            s.trxpos = {uint16_t(t & 2047), uint16_t((t >> 16) & 2047), uint16_t((t >> 32) & 2047), uint16_t((t >> 48) & 2047), uint8_t((t >> 59) & 3)};
++            s.trxreg = {uint16_t(r.trxreg.bits & 4095), uint16_t((r.trxreg.bits >> 32) & 4095)};
++            s.trxdir = uint32_t(r.trxdir.bits & 3);
++        }
++    };
++}
++
++std::unique_ptr<GSRasterBackend> CreateParallelGSBackend(GSRegisters &registers)
++{
++    std::cerr << "[gs] paraLLEl-GS backend (Vulkan compute)" << std::endl;
++    return std::make_unique<ParallelBackend>(registers);
++}
+diff --git a/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp b/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
+index 98850c9..54065ef 100644
+--- a/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
++++ b/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
+@@ -47,7 +47,7 @@ void GifArbiter::drain()
+         auto &pkt = m_queue[i];
+         if (!pkt.data.empty())
+         {
+-            m_processFn(pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
++            m_processFn(pkt.pathId, pkt.data.data(), static_cast<uint32_t>(pkt.data.size()));
+         }
+     }
+     m_queue.clear();
 diff --git a/ps2xRuntime/src/lib/ipu/ps2_ipu.cpp b/ps2xRuntime/src/lib/ipu/ps2_ipu.cpp
 new file mode 100644
 index 0000000..93400ac
@@ -5148,10 +6514,20 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..81192ad 100644
+index 4eaf802..6b65116 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -14,9 +14,14 @@
+@@ -5,6 +5,9 @@
+ #include "game_overrides.h"
+ #include "ps2_runtime_macros.h"
+ #include "runtime/gs/gs_frontend.h"
++#ifdef PS2X_GS_PARALLEL
++#include "runtime/gs/gs_parallel_backend.h"
++#endif
+ #include "runtime/ee_scheduler.h"
+ #include "StackSizedThread.h"
+ #include "ThreadNaming.h"
+@@ -14,9 +17,14 @@
  #include "ps2_host_backend.h"
  #include "ps2_iop_host.h"
  #include "ps2x/iop/iop_subsystem.h"
@@ -5166,7 +6542,27 @@ index 4eaf802..81192ad 100644
  #include <stdexcept>
  #include <fstream>
  #include <algorithm>
-@@ -422,6 +427,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -402,7 +410,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+         s_lastPresentationTick = currentTick;
+         s_hasLatchedInitialFrame = true;
+     }
+-    else if (s_hasUploadedFrame)
++    // paraLLEl-GS keeps the frame on the GPU (shared GL texture): nothing to upload.
++    {
++        uint32_t gpuWidth = 0u, gpuHeight = 0u;
++        float aspect = 0.0f;
++        if (rt->gs().getLatchedGpuFrame(gpuWidth, gpuHeight, aspect))
++        {
++            outWidth = gpuWidth;
++            outHeight = gpuHeight;
++            return;
++        }
++    }
++    if (!needsLatch && s_hasUploadedFrame)
+     {
+         outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
+         outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
+@@ -422,6 +441,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
                                                     &sourceFbp,
                                                     &usedPreferredDisplaySource))
      {
@@ -5179,7 +6575,7 @@ index 4eaf802..81192ad 100644
          Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
          UpdateTexture(tex, blank.data);
          UnloadImage(blank);
-@@ -433,6 +444,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -433,6 +458,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
          return;
      }
  
@@ -5196,7 +6592,51 @@ index 4eaf802..81192ad 100644
      PS2_IF_AGRESSIVE_LOGS({
          static uint32_t s_uploadDebugCount = 0u;
          if (s_uploadDebugCount < 128u ||
-@@ -1104,6 +1125,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -559,6 +594,7 @@ PS2Runtime::~PS2Runtime()
+ 
+         if (IsWindowReady())
+         {
++            m_gs.shutdownBackend();
+             CloseWindow();
+         }
+ 
+@@ -686,8 +722,8 @@ bool PS2Runtime::syncCoreSubsystems()
+     }
+ 
+     m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
+-    m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
+-                                    { m_gs.processGIFPacket(data, size); });
++    m_gifArbiter.setProcessPacketFn([this](GifPathId path, const uint8_t *data, uint32_t size)
++                                    { m_gs.processGIFPacket(data, size, static_cast<uint32_t>(path)); });
+     m_memory.setGifArbiter(&m_gifArbiter);
+     m_memory.setGsDownloadCallback([this](uint8_t *dst, uint32_t maxBytes)
+                                    { return m_gs.consumeLocalToHostBytes(dst, maxBytes); });
+@@ -758,6 +794,24 @@ bool PS2Runtime::initialize(const char *title)
+         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
+         InitAudioDevice();
+         m_audioBackend.setAudioReady(IsAudioDeviceReady());
++#endif
++#ifdef PS2X_GS_PARALLEL
++        // paraLLEl-GS needs the window's GL context (Vulkan/GL interop); PS2X_GS_BACKEND=cpu keeps
++        // the software rasterizer, which is also the fallback when Vulkan is unavailable.
++        {
++            const char *backendName = std::getenv("PS2X_GS_BACKEND");
++            if (!backendName || std::strcmp(backendName, "cpu") != 0)
++            {
++                try
++                {
++                    m_gs.setRasterBackend(CreateParallelGSBackend(m_memory.gs()));
++                }
++                catch (const std::exception &e)
++                {
++                    std::cerr << "[gs] paraLLEl-GS unavailable, using the software GS: " << e.what() << std::endl;
++                }
++            }
++        }
+ #endif
+         SetTargetFPS(60);
+         if (m_debugUiInitCallback)
+@@ -1104,6 +1158,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
          paths.cdRoot = paths.elfDirectory;
          paths.mcRoot = paths.elfDirectory / "mc0";
      }
@@ -5206,7 +6646,7 @@ index 4eaf802..81192ad 100644
  
      setIoPaths(paths);
  }
-@@ -1450,6 +1474,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1507,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
      }
  
@@ -5218,7 +6658,7 @@ index 4eaf802..81192ad 100644
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -1458,6 +1487,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1458,6 +1520,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -5226,7 +6666,7 @@ index 4eaf802..81192ad 100644
          return false;
      }
  
-@@ -1469,6 +1499,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1469,6 +1532,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
  
          ctx->pc = targetPc;
@@ -5237,7 +6677,7 @@ index 4eaf802..81192ad 100644
          return false;
      }
  
-@@ -1496,6 +1530,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1496,6 +1563,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -5245,7 +6685,7 @@ index 4eaf802..81192ad 100644
      targetFn(rdram, ctx, this);
  
      if (isStopRequested() || ctx->pc == 0u)
-@@ -1503,12 +1538,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1503,12 +1571,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -5277,7 +6717,7 @@ index 4eaf802..81192ad 100644
  }
  
  uint32_t PS2Runtime::resolveRewrittenDirectBranch(uint8_t *rdram,
-@@ -2412,7 +2465,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2412,7 +2498,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -5291,7 +6731,7 @@ index 4eaf802..81192ad 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2621,6 +2679,200 @@ void PS2Runtime::run()
+@@ -2621,18 +2712,220 @@ void PS2Runtime::run()
  
              }
          });
@@ -5492,10 +6932,39 @@ index 4eaf802..81192ad 100644
          uint32_t presentWidth = FB_WIDTH;
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
-@@ -2641,6 +2893,78 @@ void PS2Runtime::run()
+ 
++        Texture2D presentationTexture = frameTex;
++        float aspectRatio = 0.0f;
++        std::shared_ptr<GSGpuFrame> gpuFrame = m_gs.getLatchedGpuFrame(presentWidth, presentHeight, aspectRatio);
++        if (gpuFrame)
++            presentationTexture = Texture2D{gpuFrame->AcquireTexture(), int(presentWidth), int(presentHeight), 1,
++                                            PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
++
+         BeginDrawing();
+         ClearBackground(BLACK);
+         const float srcWidth = static_cast<float>(std::max<uint32_t>(1u, presentWidth));
+         const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
+         const float screenWidth = static_cast<float>(GetScreenWidth());
+         const float screenHeight = static_cast<float>(GetScreenHeight());
+-        const float scale = std::min(screenWidth / srcWidth, screenHeight / srcHeight);
+-        const float dstWidth = srcWidth * scale;
++        const float displayWidth = aspectRatio > 0.0f ? srcHeight * aspectRatio : srcWidth;
++        const float scale = std::min(screenWidth / displayWidth, screenHeight / srcHeight);
++        const float dstWidth = displayWidth * scale;
+         const float dstHeight = srcHeight * scale;
+         const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
+         const Rectangle dstRect{
+@@ -2640,7 +2933,84 @@ void PS2Runtime::run()
+             (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
-         DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+-        DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
++        DrawTexturePro(presentationTexture, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
++        if (gpuFrame)
++        {
++            rlDrawRenderBatchActive();
++            gpuFrame->ReleaseTexture();
++        }
 +        // sfexa debug: PS2X_FRAME_DUMP=<folder> saves the presented frame (before the debug UI is
 +        // drawn over it) every 300 host frames, with a count of non-black pixels.
 +        {
@@ -5571,6 +7040,14 @@ index 4eaf802..81192ad 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
+@@ -2667,6 +3037,7 @@ void PS2Runtime::run()
+         m_debugUiInitialized = false;
+     }
+     UnloadTexture(frameTex);
++    m_gs.shutdownBackend();
+     CloseWindow();
+ 
+     RUNTIME_LOG("[run] exiting loop");
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index 732774a..794aee5 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp

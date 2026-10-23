@@ -21,6 +21,13 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   sceGsExecStoreImage and sceGsResetGraph staged GIF packets in `guestMalloc` memory, which is title
   RAM; SLUS_215.67 runs its own heap from the end of the ELF there, so every texture upload overwrote
   its heap root and the dirinfo.bin table. They now go to `memory().processGIFPacket(host buffer)`.
+- **paraLLEl-GS backend from upstream PR #285** (the GS part only; the PR is a WIP that also rewrites
+  VU and IOP code): `cmake/ParallelGS.cmake` fetches Arntzen-Software/parallel-gs (LGPL-3.0-or-later,
+  pinned commit, built as its own library) and `gs_parallel_backend.cpp` feeds it raw GIF packets
+  (with the GIF path) and register writes; `gs_gl_interop.cpp` shares the scanout image with raylib's
+  OpenGL context, so frames stay on the GPU. `PS2X_GS_BACKEND=cpu` at run time keeps the software
+  rasterizer (also the fallback if Vulkan/GL interop is unavailable); CMake `-DPS2X_GS_BACKEND=CPU`
+  builds without it.
 - **Upstream PR #270 merged by hand** (context differs after the PR set): `dispatchGuestBranch` counts
   unwinds to the scheduler (due checkpoint, J it cannot follow in place, non-local return) instead of
   treating `ctx->pc == entry` as a return. Sofdec's frame fetch recurses through a tail call
