@@ -1077,7 +1077,7 @@ index 0000000..c34edaf
 +    };
 +}
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
-index 00676ed..c465465 100644
+index 00676ed..2415fa8 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
 @@ -1,6 +1,9 @@
@@ -1104,7 +1104,20 @@ index 00676ed..c465465 100644
              Core &core = m_cores[(offset - kMasterBase) / kMasterStride];
              switch ((offset - kMasterBase) % kMasterStride)
              {
-@@ -458,6 +468,13 @@ namespace ps2x::iop::detail
+@@ -452,12 +462,26 @@ namespace ps2x::iop::detail
+             core.tsa = setAddressLow(core.tsa, value);
+             break;
+         case 0x1ACu:
++        {
++            static const bool spuStats = std::getenv("PS2X_SPU_STATS") != nullptr;
++            static uint64_t pioWrites = 0;
++            if (spuStats && (++pioWrites & 0xFFFu) == 1u)
++                std::fprintf(stderr, "[spu2:pio] core%d tsa=%05x writes=%llu" "%c", coreIndex, core.tsa,
++                             static_cast<unsigned long long>(pioWrites), 10);
++        }
+             checkIrq(core.tsa, 1u);
+             m_ram[core.tsa] = value;
+             core.tsa = (core.tsa + 1u) & kAddressMask;
              break;
          case 0x1B0u:
              core.admas = value;
@@ -1118,7 +1131,7 @@ index 00676ed..c465465 100644
              break;
          case 0x340u:
              core.endx &= 0xFF0000u;
-@@ -472,11 +489,20 @@ namespace ps2x::iop::detail
+@@ -472,11 +496,20 @@ namespace ps2x::iop::detail
  
      void IopSpu2::keyOn(Core &core, uint32_t mask)
      {
@@ -1139,7 +1152,7 @@ index 00676ed..c465465 100644
              voice.nax = voice.ssa;
              voice.counter = 0u;
              voice.blockLoaded = false;
-@@ -634,8 +660,13 @@ namespace ps2x::iop::detail
+@@ -634,8 +667,13 @@ namespace ps2x::iop::detail
          return output;
      }
  
@@ -1154,7 +1167,7 @@ index 00676ed..c465465 100644
          for (uint32_t frame = 0; frame < frames; ++frame)
          {
              int32_t coreOutL[2] = {0, 0};
-@@ -659,25 +690,94 @@ namespace ps2x::iop::detail
+@@ -659,31 +697,117 @@ namespace ps2x::iop::detail
                          dryR += (output * voice.volR.current) >> 15;
                  }
  
@@ -1238,6 +1251,10 @@ index 00676ed..c465465 100644
 +                        std::fprintf(stderr, "[spu2]   v%d.%d phase=%d env=%d pitch=%04x ssa=%05x nax=%05x lsa=%05x vol=%d/%d adsr=%04x/%04x\n",
 +                                     c, v, static_cast<int>(voice.phase), voice.envLevel, voice.pitch, voice.ssa, voice.nax,
 +                                     voice.lsax, voice.volL.current, voice.volR.current, voice.adsr1, voice.adsr2);
++                        std::fprintf(stderr, "[spu2]     ram@ssa=%04x %04x %04x %04x @nax=%04x %04x\n", m_ram[voice.ssa],
++                                     m_ram[(voice.ssa + 1u) & kAddressMask], m_ram[(voice.ssa + 2u) & kAddressMask],
++                                     m_ram[(voice.ssa + 3u) & kAddressMask], m_ram[voice.nax & ~7u],
++                                     m_ram[((voice.nax & ~7u) + 1u) & kAddressMask]);
 +                    }
 +                }
 +                sumVoices[0] = sumVoices[1] = sumInput[0] = sumInput[1] = sumOut[0] = sumOut[1] = 0.0;
@@ -1252,7 +1269,26 @@ index 00676ed..c465465 100644
      }
  
      void IopSpu2::dmaWrite(int coreIndex, const uint8_t *source, uint32_t bytes)
-@@ -695,6 +795,69 @@ namespace ps2x::iop::detail
+     {
+         Core &core = m_cores[coreIndex & 1];
+         const uint32_t halfwords = bytes / 2u;
++        {
++            static const bool spuStats = std::getenv("PS2X_SPU_STATS") != nullptr;
++            static int logged = 0;
++            if (spuStats && logged < 300)
++            {
++                ++logged;
++                uint32_t nonZero = 0;
++                for (uint32_t i = 0; i < bytes; ++i)
++                    nonZero += source[i] != 0u;
++                std::fprintf(stderr, "[spu2:upload] core%d tsa=%05x halfwords=%x nonzero=%u attr=%04x" "%c", coreIndex & 1,
++                             core.tsa, halfwords, nonZero, core.attr, 10);
++            }
++        }
+         checkIrq(core.tsa, halfwords);
+         for (uint32_t i = 0; i < halfwords; ++i)
+         {
+@@ -695,6 +819,69 @@ namespace ps2x::iop::detail
          core.statx |= 0x80u;
      }
  
