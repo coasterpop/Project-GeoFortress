@@ -4323,7 +4323,7 @@ index d7a5691..b6086d6 100644
                  if (!readEeRange(rdram, xfer.src, payload.data(), sizeBytes) || !runtime->writeIopMemory(xfer.dest, payload.data(), payload.size()))
                  {
 diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
-index 9614016..c5442f3 100644
+index 9614016..37f2378 100644
 --- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
 @@ -3,6 +3,23 @@
@@ -4371,6 +4371,48 @@ index 9614016..c5442f3 100644
          }
  
          RUNTIME_LOG("PS2 GsSetCrt: interlaced=" << interlaced
+@@ -489,24 +496,16 @@ namespace ps2_syscalls
+         const uint32_t stackSize = stackSizeSigned > 0
+                                        ? static_cast<uint32_t>(stackSizeSigned)
+                                        : 0u;
++        // stack == -1: the stack is the last stack_size bytes of RAM and grows down from the top.
++        // (It used to start at the bottom of that area, so it grew into the memory below it, which
++        // crt0-based heaps compute as RAM - stack_size - 0x1000 and hand out; SLUS_215.67 crashed
++        // after the inventory menu once its stack frames and heap blocks overlapped.)
++        uint32_t stackBase = 0u;
+         if (stack == 0xFFFFFFFFu)
+         {
+-            if (stackSizeSigned > 0)
+-            {
+-                const uint32_t requestedSize = static_cast<uint32_t>(stackSizeSigned);
+-                if (requestedSize < PS2_RAM_SIZE)
+-                {
+-                    sp = PS2_RAM_SIZE - requestedSize;
+-                }
+-                else
+-                {
+-                    sp = PS2_RAM_SIZE;
+-                }
+-            }
+-            else
+-            {
+-                sp = PS2_RAM_SIZE;
+-            }
++            sp = PS2_RAM_SIZE;
++            if (stackSizeSigned > 0 && static_cast<uint32_t>(stackSizeSigned) < PS2_RAM_SIZE)
++                stackBase = PS2_RAM_SIZE - static_cast<uint32_t>(stackSizeSigned);
+         }
+         else if (stack != 0u)
+         {
+@@ -523,7 +522,7 @@ namespace ps2_syscalls
+         sp &= ~0xFu;
+         if (stack == 0xFFFFFFFFu)
+         {
+-            initialStack = sp;
++            initialStack = stackBase != 0u ? stackBase : sp;
+         }
+         else if (stack != 0u)
+         {
 diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.h b/ps2xRuntime/src/lib/Kernel/Syscalls/System.h
 index c9b9991..adc5de9 100644
 --- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.h
