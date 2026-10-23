@@ -438,3 +438,18 @@
   earlier "audio stops at 0.58 s" was the same main-thread death.
 - PS2X_WATCH got `@seconds` and `~value` (report each host writer of that value once).
 
+## Run 20 (2026-10-23): title screen, main menu, New Game, first gameplay scene
+
+- After the intro movie: title screen ("Press START Button"), then the attract movie plays. Driven with
+  PS2X_PAD_SCRIPT (start, up, cross): main menu (New Game / Load / Options), the Load screen (empty
+  memory card), and New Game -> opening movie -> the first field scene with the tutorial window,
+  HUD and minimap, rendered by the software GS at ~17 vsync/s.
+- Stops were all functions missing from the map, reached by indirect calls:
+  - 0x27F370 (and 0x27F360/0x27F380): vtable entries that are one-word tail-call thunks `j target`.
+    find_code_pointers.py takes a `j` into code as a function shape (116 thunks).
+  - 0x28E1F0: FPU leaf in a handler table (0x44F4B8, three pointers per entry) whose `jr $ra` is its
+    28th instruction. A pointer target right after `jr $ra` + delay slot + zero padding is taken as a
+    function whatever its first instruction (57 targets).
+  - 0x1EFD10: stack-frame prologue right after a function that ends in a tail jump `j` + delay slot
+    (6 pointer + 2 code-ref targets).
+

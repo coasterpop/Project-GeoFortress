@@ -19,6 +19,8 @@ plus the tail of notes/log.md.
 - The game reaches: IOP bring-up → all 10 IRX → CRI file system → dirinfo.bin → DIRIMAGE.DAT reads,
   ADX streaming to the IOP, main loop, startup file list loaded (run 9: the sceGsExecLoadImage stub no
   longer overwrites the game heap), SFBGM.AFS header, SPU2 voice uploads, scene code running per frame.
+- Runs 19-20: movie fixed by upstream PR #270 (tail-call recursion unwound wrongly); title, menus and
+  the first gameplay scene work; 179 more indirect-call targets in pointer_functions.csv.
 - Runs 11-12: SIO2 + DualShock 2 on the IOP, SDL3 gamepads (DS4 over Bluetooth works), memory card
   options save works (sceMcReadFast/WriteFast). Logos play; the intro movie plays since run 19.
 - Run 11: SIO2 + DualShock 2 emulated on the IOP (the title's own pad modules run); the pad and memory card
@@ -33,8 +35,12 @@ plus the tail of notes/log.md.
   breakpoint on an EE word) — see patches/README.md.
 
 ## Next steps
-1. Intro movie: plays (run 19, video via the game's libmpeg on the runtime IPU, audio via CRI ADX on
-   the IOP/SPU2). Next: what follows the movie (title screen / menus), then compare with PCSX2.
+1. Reached (runs 19-20): intro movie (video + audio), title screen, attract movie, main menu, Load
+   screen, New Game -> opening movie -> first field scene with tutorial, combat works (damage numbers).
+   Gameplay runs at ~4 vsync/s (software GS). Visual bug to check against PCSX2: a dark translucent
+   rectangle left of the minimap in the field scene (frames_ng4 frame_122).
+   Unattended runs: PS2X_PAD_SCRIPT="212=start;222=start;232=up;240=cross;..." reaches the field
+   in ~8 min (scratchpad run_ng.ps1 in the session that wrote this).
 2. Speed / GS (decided 2026-10-22, same order as ico-recomp):
    - First: paraLLEl-GS (Vulkan compute GS emulation, LGPL-3.0-or-later; ico-recomp and BT3-Recomp ship
      it as default) as the GS backend, linked as a library, so graphics stop blocking other work.
