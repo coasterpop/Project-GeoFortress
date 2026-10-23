@@ -3611,10 +3611,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..2e343d3
+index 0000000..aa122f8
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,686 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -3624,6 +3624,7 @@ index 0000000..2e343d3
 +#include "gs_interface.hpp"
 +#include "thread_id.hpp"
 +#include <algorithm>
++#include <chrono>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <iostream>
@@ -3723,6 +3724,18 @@ index 0000000..2e343d3
 +        // sfexa debug (PS2X_GS_STATS): traffic between presents.
 +        uint64_t statGifPackets[4]{}, statGifBytes = 0, statRegWrites = 0, statPresents = 0;
 +        Vulkan::BufferHandle readbackBuffer;
++        // sfexa debug (PS2X_GS_STATS): host time spent per entry point between stats lines (us).
++        mutable uint64_t usGif = 0, usPresent = 0, usFinish = 0, usVram = 0, finishes = 0, vramOps = 0;
++        struct Timed
++        {
++            uint64_t &acc;
++            std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
++            explicit Timed(uint64_t &a) : acc(a) {}
++            ~Timed()
++            {
++                acc += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
++            }
++        };
 +        // sfexa debug: PS2X_PGS_TRACE=<present> logs the GIF tags and first loops of one frame.
 +        int traceLines = 0;
 +
@@ -3830,6 +3843,8 @@ index 0000000..2e343d3
 +
 +        bool on_finish(uint64_t) override
 +        {
++            Timed timed(usFinish);
++            ++finishes;
 +            gs.flush();
 +            interop.device().wait_idle();
 +            priv.csr.fetch_or(2);
@@ -3897,6 +3912,7 @@ index 0000000..2e343d3
 +                throw std::invalid_argument("parallel-gs: invalid GIF path or size");
 +            if (!data || !size)
 +                return;
++            Timed timed(usGif);
 +            // sfexa debug: report the first packets that arrive while their path is inside a GIF
 +            // packet (the previous packet ended early), with the previous packet of that path.
 +            {
@@ -4023,6 +4039,7 @@ index 0000000..2e343d3
 +        PresentationFrame Present(const GSPresentationRequest &request) override
 +        {
 +            Lock lock(mutex);
++            Timed timed(usPresent);
 +            gs.flush();
 +            auto &p = gs.get_priv_register_state();
 +            p.qwords_lo[0] = request.pmode;
@@ -4096,7 +4113,11 @@ index 0000000..2e343d3
 +                size_t nonZero = 0;
 +                for (size_t i = 0; i < VramSize / 4u; ++i)
 +                    nonZero += vram[i] != 0u;
-+                std::fprintf(stderr, "[gs:pgs] vram nonzero words=%zu\n", nonZero);
++                std::fprintf(stderr, "[gs:pgs] vram nonzero words=%zu; host ms: gif=%llu present=%llu finish=%llu (%llu) vram=%llu (%llu ops)\n",
++                             nonZero, (unsigned long long)(usGif / 1000), (unsigned long long)(usPresent / 1000),
++                             (unsigned long long)(usFinish / 1000), (unsigned long long)finishes,
++                             (unsigned long long)(usVram / 1000), (unsigned long long)vramOps);
++                usGif = usPresent = usFinish = usVram = finishes = vramOps = 0;
 +                std::fprintf(stderr,
 +                             "[gs:pgs] present=%llu gif p1=%llu p2=%llu p3=%llu bytes=%llu regs=%llu pmode=%llx "
 +                             "dispfb1=%llx display1=%llx dispfb2=%llx display2=%llx smode2=%llx scanout=%ux%u\n",
@@ -4147,6 +4168,8 @@ index 0000000..2e343d3
 +        uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const override
 +        {
 +            Lock lock(mutex);
++            Timed timed(usVram);
++            ++vramOps;
 +            auto *mapped = const_cast<uint8_t *>(static_cast<const uint8_t *>(gs.map_vram_read(0, VramSize)));
 +            ++readbacks;
 +            return pixelAccess(psm).read(mapped, base, bw, x, y);
@@ -4155,6 +4178,8 @@ index 0000000..2e343d3
 +        void WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value) override
 +        {
 +            Lock lock(mutex);
++            Timed timed(usVram);
++            ++vramOps;
 +            gs.map_vram_read(0, VramSize); // Preserve untouched pixels and packed-format lanes.
 +            auto *mapped = static_cast<uint8_t *>(gs.map_vram_write(0, VramSize));
 +            ++readbacks;
@@ -4165,6 +4190,8 @@ index 0000000..2e343d3
 +        void SnapshotVram(std::vector<uint8_t> &out) const override
 +        {
 +            Lock lock(mutex);
++            Timed timed(usVram);
++            ++vramOps;
 +            auto *mapped = static_cast<const uint8_t *>(gs.map_vram_read(0, VramSize));
 +            ++readbacks;
 +            out.assign(mapped, mapped + VramSize);
@@ -4173,6 +4200,8 @@ index 0000000..2e343d3
 +        bool ClearFramebuffer(const GSContext &ctx, uint32_t rgba) override
 +        {
 +            Lock lock(mutex);
++            Timed timed(usVram);
++            ++vramOps;
 +            if (!ctx.frame.fbw || (ctx.frame.psm != GS_PSM_CT32 && ctx.frame.psm != GS_PSM_CT24 &&
 +                                   ctx.frame.psm != GS_PSM_CT16 && ctx.frame.psm != GS_PSM_CT16S))
 +                return false;
