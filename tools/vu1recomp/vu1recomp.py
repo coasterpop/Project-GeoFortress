@@ -590,8 +590,6 @@ class Pair:
         lower_reads = any(r == ur for r, _ in self.lu.vf_read)
         self.suppress_lower_vf = ur != 0 and self.lu.vf_write[0] == ur
         self.branch = None if self.i_bit else branch_info(self.lower, pc)
-        if self.d_bit or self.t_bit:
-            raise Unsupported("D/T bit at %x" % pc)
         # vf0/vi0 written by the upper half are visible to the lower half until the pair ends.
         if self.uu.vf_write[0] == 0 and (u & 0x3F) <= 0x2F and FD(u) == 0 and DEST(u) and any(r == 0 for r, _ in self.lu.vf_read):
             raise Unsupported("upper writes vf0 read by lower at %x" % pc)
@@ -616,6 +614,14 @@ def emit_pair(p, out, delay_ctx=None):
     else:
         exp = "x.exportAt(0x%xu, false, 0u, true)" % p.pc
     o.append("if (x.cyc >= x.budgetEnd) { %s; return; }" % exp)
+    # D/T bits halt only when FBRST enables them; the interpreter handles that case from this pair on.
+    halt = []
+    if p.d_bit:
+        halt.append("s.dBitEnabled")
+    if p.t_bit:
+        halt.append("s.tBitEnabled")
+    if halt:
+        o.append("if (%s) { %s; return; }" % (" || ".join(halt), exp))
 
     # ready cycle (calculatePairReadyCycle)
     terms = []
