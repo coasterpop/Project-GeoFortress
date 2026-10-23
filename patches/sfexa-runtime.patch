@@ -877,7 +877,7 @@ index 0000000..c34edaf
 +    };
 +}
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
-index 00676ed..c5d251e 100644
+index 00676ed..e12bba6 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
 @@ -1,6 +1,9 @@
@@ -1007,7 +1007,7 @@ index 00676ed..c5d251e 100644
              }
              out[frame * 2u] = static_cast<int16_t>(coreOutL[1]);
              out[frame * 2u + 1u] = static_cast<int16_t>(coreOutR[1]);
-@@ -695,6 +776,51 @@ namespace ps2x::iop::detail
+@@ -695,6 +776,50 @@ namespace ps2x::iop::detail
          core.statx |= 0x80u;
      }
  
@@ -1027,8 +1027,7 @@ index 00676ed..c5d251e 100644
 +            for (int16_t x : v) std::fprintf(stderr, " %d", x);
 +            std::fprintf(stderr, " R:");
 +            if (bytes >= 528u) { std::memcpy(v, source + 512, 16); for (int16_t x : v) std::fprintf(stderr, " %d", x); }
-+            std::fprintf(stderr, "
-+");
++            std::fprintf(stderr, "\n");
 +        }
 +        core.statx |= 0x80u;
 +    }
