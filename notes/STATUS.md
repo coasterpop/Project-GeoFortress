@@ -46,8 +46,12 @@ plus the tail of notes/log.md.
   PS2X_VU1_AB / PS2X_HOST_PROF=callers. Then look at the cross-block JR bug.
 
 ## Game fixes backlog (original game bugs; patch/override, each behind an option)
-- Level-up / experience bug reported by the owner (details pending). Plan: find the EXP/level code with
-  PS2X_WATCH on the character's level/EXP fields, compare with the intended curve, fix via override.
+- EXP glitch ("EXP Freeze", GameFAQs board 934417 + Kamatari47 Supplemental Guide): from lead level
+  ~180-185, NPCs 2+ levels behind the lead get 1 EXP per kill; 3+ behind get reduced EXP and then freeze
+  too; typical result: four NPCs stuck at 197. Original workaround: keep all 8 NPCs within one level of
+  the lead. Separate, intended rule: normal EXP only while below the area level.
+  Plan: find the NPC EXP function (PS2X_WATCH on an NPC's EXP/level field during a kill), locate the
+  level-difference clamp, fix via override behind an option (original / fixed).
 
 ## Next steps
 1. Reached (runs 19-20): intro movie (video + audio), title screen, attract movie, main menu, Load
