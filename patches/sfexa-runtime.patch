@@ -3593,10 +3593,10 @@ index 0000000..6a4e2c2
 +};
 diff --git a/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
 new file mode 100644
-index 0000000..e6b863a
+index 0000000..455c08d
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,158 @@
 +// sfexa debug: PS2X_WATCH=<ee address> arms an x86 hardware write breakpoint on that RDRAM word
 +// in every host thread. Each hit reports the host RIP and the EE pc/ra (see ps2_runtime.cpp).
 +#if defined(_WIN32)
@@ -3734,8 +3734,7 @@ index 0000000..e6b863a
 +    (void)handler;
 +    DWORD old = 0;
 +    const BOOL ok = VirtualProtect(reinterpret_cast<void *>(first), last - first, PAGE_READONLY, &old);
-+    std::fprintf(stderr, "[sfexa:code-guard] armed ee 0x%x-0x%x ok=%d
-+", begin, end, ok ? 1 : 0);
++    std::fprintf(stderr, "[sfexa:code-guard] armed ee 0x%x-0x%x ok=%d" "%c", begin, end, ok ? 1 : 0, 10);
 +}
 +
 +void sfexaArmWriteWatch(uint8_t *rdram, uint32_t eeAddress)
@@ -8455,7 +8454,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..4714aa0 100644
+index 4eaf802..24b69c7 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -5,6 +5,10 @@
@@ -8787,7 +8786,7 @@ index 4eaf802..4714aa0 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2621,18 +2796,244 @@ void PS2Runtime::run()
+@@ -2621,18 +2796,243 @@ void PS2Runtime::run()
  
              }
          });
@@ -8973,8 +8972,7 @@ index 4eaf802..4714aa0 100644
 +                    const R5900Context *context = guardContext ? guardContext->load() : nullptr;
 +                    const uint32_t pc = context ? *reinterpret_cast<const volatile uint32_t *>(&context->pc) : 0u;
 +                    const uint32_t ra = context ? getRegU32(context, 31) : 0u;
-+                    std::fprintf(stderr, "[sfexa:watch] hit value=%08x rip=+%llx ee pc=%08x ra=%08x
-+", value,
++                    std::fprintf(stderr, "[sfexa:watch] hit value=%08x rip=+%llx ee pc=%08x ra=%08x" "%c", value,
 +                                 static_cast<unsigned long long>(hostRip), pc, ra);
 +                };
 +                sfexaArmCodeGuard(m_memory.getRDRAM(), 0x100000u, 0x3A5000u);
@@ -9034,7 +9032,7 @@ index 4eaf802..4714aa0 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,7 +3041,98 @@ void PS2Runtime::run()
+@@ -2640,7 +3040,98 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
@@ -9134,7 +9132,7 @@ index 4eaf802..4714aa0 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -2667,6 +3159,7 @@ void PS2Runtime::run()
+@@ -2667,6 +3158,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
