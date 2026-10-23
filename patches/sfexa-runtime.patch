@@ -2570,7 +2570,7 @@ index dcb05b1..e189ccb 100644
                  return fmt::format("ctx->f[{}] = FPU_ABS_S(ctx->f[{}]);", fd, fs);
              case COP1_S_MOV:
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index bbfce20..7f93671 100644
+index bbfce20..441958a 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -5,6 +5,19 @@ project(PS2Runtime VERSION 0.1.0 LANGUAGES CXX)
@@ -2647,7 +2647,7 @@ index bbfce20..7f93671 100644
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2_RUNTIME_LOGS=1
-@@ -508,11 +551,28 @@ target_include_directories(ps2_runtime PUBLIC
+@@ -508,11 +551,30 @@ target_include_directories(ps2_runtime PUBLIC
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
@@ -2663,7 +2663,9 @@ index bbfce20..7f93671 100644
 +# sfexa: symbols for the runtime library (not the generated code) so PS2X_HOST_PROF can name hot functions.
 +if(MSVC)
 +    target_compile_options(ps2_runtime PRIVATE "$<$<CONFIG:Release>:/Zi>")
-+    target_link_options(ps2EntryRunner PRIVATE "$<$<CONFIG:Release>:/DEBUG:FULL>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:ICF>")
++    # No /OPT:ICF: identical-function folding made linking take most of an hour and merged unrelated
++    # functions under one symbol in profiles.
++    target_link_options(ps2EntryRunner PRIVATE "$<$<CONFIG:Release>:/DEBUG:FULL>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:NOICF>")
 +    # The recompiled VU1 programs too (small files, built outside the unity batches).
 +    file(GLOB PS2X_VU1_PROGRAM_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/vu1_*.cpp")
 +    set_source_files_properties(${PS2X_VU1_PROGRAM_SOURCES} PROPERTIES
