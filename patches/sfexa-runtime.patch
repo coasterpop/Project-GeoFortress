@@ -3856,13 +3856,13 @@ index da6316f..dfb3d12 100644
  void EeScheduler::publishIdleDebugContext()
 diff --git a/ps2xRuntime/src/lib/Kernel/HostProfiler.cpp b/ps2xRuntime/src/lib/Kernel/HostProfiler.cpp
 new file mode 100644
-index 0000000..75c55a9
+index 0000000..68e890d
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/Kernel/HostProfiler.cpp
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,161 @@
 +// sfexa debug: PS2X_HOST_PROF=1 samples the host instruction pointer of the EE executor thread every
 +// millisecond and prints the 40 hottest functions (dbghelp symbols from the runner's PDB) every 10 s.
-+// PS2X_HOST_PROF=lines also splits them by source line.
++// PS2X_HOST_PROF=lines also splits them by source line; PS2X_HOST_PROF=callers adds two unwound callers.
 +#if defined(_WIN32)
 +#define WIN32_LEAN_AND_MEAN
 +#define NOMINMAX
@@ -3874,6 +3874,8 @@ index 0000000..75c55a9
 +#endif
 +
 +#include <algorithm>
++#include <array>
++#include <map>
 +#include <atomic>
 +#include <chrono>
 +#include <cstdint>
@@ -3890,7 +3892,32 @@ index 0000000..75c55a9
 +{
 +    std::atomic<bool> g_started{false};
 +
-+    void profilerLoop(DWORD threadId, bool lines)
++    // Two frames up from `context` (x64 unwind data; the sampled thread is suspended).
++    void unwindCallers(CONTEXT context, uint64_t callers[2])
++    {
++        for (int depth = 0; depth < 2; ++depth)
++        {
++            DWORD64 imageBase = 0;
++            PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
++            if (!function)
++            {
++                // Leaf function: the return address is at rsp.
++                context.Rip = *reinterpret_cast<DWORD64 *>(context.Rsp);
++                context.Rsp += 8;
++            }
++            else
++            {
++                PVOID handlerData = nullptr;
++                DWORD64 establisher = 0;
++                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context, &handlerData, &establisher, nullptr);
++            }
++            callers[depth] = context.Rip;
++            if (!context.Rip)
++                break;
++        }
++    }
++
++    void profilerLoop(DWORD threadId, bool lines, bool callers)
 +    {
 +        HANDLE thread = OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME | THREAD_QUERY_INFORMATION, FALSE, threadId);
 +        if (!thread)
@@ -3900,6 +3927,7 @@ index 0000000..75c55a9
 +        SymInitialize(process, nullptr, TRUE);
 +
 +        std::unordered_map<uint64_t, uint32_t> samples;
++        std::map<std::array<uint64_t, 3>, uint32_t> callerSamples;
 +        auto lastReport = std::chrono::steady_clock::now();
 +        timeBeginPeriod(1);
 +        for (;;)
@@ -3908,9 +3936,17 @@ index 0000000..75c55a9
 +            if (SuspendThread(thread) == static_cast<DWORD>(-1))
 +                break;
 +            CONTEXT context{};
-+            context.ContextFlags = CONTEXT_CONTROL;
++            context.ContextFlags = callers ? CONTEXT_FULL : CONTEXT_CONTROL;
 +            if (GetThreadContext(thread, &context))
++            {
 +                ++samples[context.Rip];
++                if (callers)
++                {
++                    uint64_t up[2] = {0, 0};
++                    unwindCallers(context, up);
++                    ++callerSamples[{context.Rip, up[0], up[1]}];
++                }
++            }
 +            ResumeThread(thread);
 +
 +            if (std::chrono::steady_clock::now() - lastReport < std::chrono::seconds(10))
@@ -3929,6 +3965,7 @@ index 0000000..75c55a9
 +                symbol->MaxNameLen = 511;
 +                DWORD64 displacement = 0;
 +                std::string name = SymFromAddr(process, rip, &displacement, symbol) ? symbol->Name : "?";
++
 +                if (lines)
 +                {
 +                    IMAGEHLP_LINE64 line{};
@@ -3941,6 +3978,23 @@ index 0000000..75c55a9
 +                    }
 +                }
 +                byName[name] += count;
++            }
++            if (callers)
++            {
++                // Replace the flat list with "function <- caller <- caller's caller".
++                byName.clear();
++                auto nameOf = [&](uint64_t address)
++                {
++                    auto *symbol = reinterpret_cast<SYMBOL_INFO *>(buffer);
++                    std::memset(buffer, 0, sizeof(buffer));
++                    symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
++                    symbol->MaxNameLen = 511;
++                    DWORD64 displacement = 0;
++                    return std::string(SymFromAddr(process, address, &displacement, symbol) ? symbol->Name : "?");
++                };
++                for (const auto &[key, count] : callerSamples)
++                    byName[nameOf(key[0]) + " <- " + nameOf(key[1]) + " <- " + nameOf(key[2])] += count;
++                callerSamples.clear();
 +            }
 +            std::vector<std::pair<std::string, uint32_t>> sorted(byName.begin(), byName.end());
 +            std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
@@ -3961,7 +4015,8 @@ index 0000000..75c55a9
 +        return;
 +    const DWORD threadId = GetCurrentThreadId();
 +    const bool lines = std::strcmp(spec, "lines") == 0;
-+    std::thread([threadId, lines] { profilerLoop(threadId, lines); }).detach();
++    const bool callers = std::strcmp(spec, "callers") == 0;
++    std::thread([threadId, lines, callers] { profilerLoop(threadId, lines, callers); }).detach();
 +}
 +#else
 +void sfexaStartHostProfiler() {}
