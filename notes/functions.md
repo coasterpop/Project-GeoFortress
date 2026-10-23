@@ -77,6 +77,13 @@
 | 0x00149EA8 | — | search-file wrapper around sceCdLayerSearchFile (checkpoints 0x8000/0x8001) | CRI ADX |
 | 0x00154C50 | — | ADX SIF transfer done-callback; `for(;;)` if the buffer is NULL | CRI ADX |
 | 0x00154E18 | — | sets up the ADX SIF transfer (IOP heap 0x8d0, EE buffer 0x3CB3C0 → 0x3CB120) | CRI ADX |
+| 0x0018D848 | — | SNDF bank load (EE): DTPK header via SIF, then streams sample data | SNDF |
+| 0x0018F030 | — | SNDF bank stream step: sceSifSetDma chunk, sceSdRemote(1, 0x80D0 VoiceTrans / 0x80F0 status) | SNDF |
+| 0x00118428 | sceSdRemote | libsdr (game code, not stubbed since run 23) -> sdrdrv RPC 0x80000701 | libsdr |
+| 0x001AC840 | — | heap bounds from _end/_stack/_stack_size (0x3CFB98..): end = RAM - stack_size - 0x1000 | game heap |
+| 0x001ACBD0 | — | heap init (sentinel block at end, heap+0x1C) | game heap |
+| 0x002200A0 | — | text buffer erase(k): memcpy(str, str+k, strlen-k) | UI text |
+| 0x0028C690 | — | registry remove(handle idx<<16|sub), table 0x4D17D0 | game |
 | 0x00134550 | — | ADX predictor coefficients: a = sqrt2 - cos(2pi*cutoff/rate), c = (a - sqrt((a+b)(a-b)))/b; writes c*8192 and -c*c*4096 as halfwords (uses EE `sqrt.s fd, ft`) | CRI ADX |
 | 0x001356B0 | — | stereo ADX frame decoder (encrypted-ADX scale key via `mtlo` + `madd rd`, LCG & 0x7FFF); coefficients from decoder struct +0x30/+0x32 (struct 0x3B9B00) | CRI ADX |
 | 0x00145438 | — | ADX decode driver: calls 0x135108 / 0x1359F8 with the decoder struct; output buffers ~0x18DD000..0x18E5500 go to the IOP by SIF DMA | CRI ADX |

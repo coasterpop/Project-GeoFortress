@@ -51,8 +51,12 @@ plus the tail of notes/log.md.
      Next: memcpy/memset hotspots, cost of exact arithmetic, the 2 images with D/T bits, faster hashing.
    - Sound (run 22): fixed. SPU2 AutoDMA input reworked (blocks pulled into the 0x2000/0x2400 input
      area, MMIX/BVOL/AVOL); the heavy distortion was the EE SQRT.S translation (upstream PR #382),
-     which broke CRI ADX's predictor coefficients. Open: the IOP clock runs ~1.3% fast, so the host
-     drops ~3000 samples per 5 s (gradual catch-up); find the root cause.
+     which broke CRI ADX's predictor coefficients. Run 23: IOP time capped to the host clock, AutoDMA
+     completion on pull (no clicks), sound effects via the game's own libsdr, SPU2 reverb. Output matches
+     the disc ADX (r=0.9999).
+   - Run 23: inventory crash fixed (main thread stack placement in SetupThread). Unattended runs:
+     scratchpad run_ng.ps1 -Fast (start, start, up, start, start, then cross) reaches the field in ~1 min;
+     -Repro opens and closes the menu (start, cross, circle, circle).
    - Later, when the rest works: our own GPU renderer, checked frame by frame against paraLLEl-GS and
      PCSX2.
 1a. Other runtime stubs that stage data in guestMalloc memory (Font.cpp, MPEG.cpp, Thread.cpp stacks)

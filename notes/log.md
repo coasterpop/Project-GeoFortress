@@ -518,3 +518,28 @@
   range); PS2X_AUDIO_DUMP=<file> (raw s16le stereo 48 kHz).
 - PCSX2 debug server notes: IOP memchecks are not supported; a breakpoint hit while a command is pending
   hangs that socket (reconnect, then read state / clear_breakpoints / resume).
+
+## Run 23 (2026-10-23): clean audio, sound effects, reverb, inventory crash
+- Audio clicks: the paced AutoDMA completion fired a full playback duration after the DMA start, leaving
+  the CRI ADX driver no slack (5 ms silences). The transfer now completes when the SPU2 pulls its last
+  block (one half-buffer before it plays). IOP time also followed the EE cycle estimate, which runs ~1.5%
+  ahead of real time: it is now capped at 20 ms ahead of the host clock (in=48000/s, no dropped samples).
+- Reference check: the intro movie / attract movie / field music decoded from the disc (reference ADX
+  decoder, Sofdec demux) match our output with r=0.9999, SNR 36 dB, flat spectrum to ~19 kHz.
+- No sound effects: config stubbed the game's libsdr (sceSdRemoteInit/sceSdRemote/sceSdTransToIOP)
+  with runtime fakes that reported VoiceTrans done. SNDF streams its DTPK sample banks through
+  sceSdRemote(rSdVoiceTrans 0x80D0) -> sdrdrv (SID 0x80000701) -> libsd VoiceTrans; nothing reached sound
+  RAM. Removed the stubs; bank 0 now fills 0x10000-0x7F7C0 like PCSX2 (savestate SPU2.bin check).
+- SPU2 reverb implemented (per-core unit at 24 kHz, ESA..EEA work area, 39-tap FIR, MMIX/VMIXEL wet
+  sends, EVOL). PS2X_SPU_REVERB=0 for A/B.
+- Field hang at 0x28C690 (J from 0x2813C0 into an unmapped function): 34 tail-jump targets past the end
+  of a mapped function added to manual_functions.csv (scan of all direct J in code).
+- Inventory crash (open menu, close -> [smc:unhonoured] / 32 MB memcpy): SetupThread with stack -1 put
+  sp at RAM - stack_size (0x1FF8000), so the main stack grew into the game heap, which crt0 ends at
+  RAM - stack_size - 0x1000 (0x1FF6FA0). Found with PS2X_CODE_GUARD (write-protects the EE program area:
+  writer 0x2200A0 erase(k) with strlen-k = -1 on a widget pointing into a dead stack frame), a stack walk
+  of the guard dump, and a watch on heap+0x1C (sentinel at 0x1FF6FA0). Fixed: sp = top of RAM.
+- Note: ps2ResolveGuestPointer (stub helpers) maps 0x40000000-0x7FFFFFFF to address 0 while generated
+  code masks with 0x1FFFFFF; only garbage pointers hit it, left as is.
+- New debug: PS2X_CODE_GUARD=<s>, PS2X_CODE_GUARD_DUMP=<file>, PS2X_SPU_STATS key-on/upload logs,
+  [iop:ee-code-write], [IOP:rpc] registrations, PS2X_SIF_DESTLOG, PS2X_IOP_WATCHREG.
