@@ -1,0 +1,825 @@
+#!/usr/bin/env python3
+"""Ahead-of-time recompiler for VU1 microprograms.
+
+Input: 16 KiB VU1 code memory images (vu1_<fnv64>.bin, saved by the runner with PS2X_VU1_DUMP).
+Output: one C++ file per image under the given directory (ROM-derived: never commit it). Each file
+defines a Vu1CompiledProgram registered by the image hash; the runtime runs it instead of the VU1
+interpreter whenever the VU1 code memory hashes to that value.
+
+The generated code must behave exactly like the interpreter (ps2xRuntime/src/lib/vu/ps2_vu1_*.cpp).
+The model is documented in ps2xRuntime/include/runtime/vu/vu1_exec.h; here:
+  - instruction usage (reads that stall, write latencies) mirrors decodeUpperUsage/decodeLowerUsage;
+  - a pair computes its upper result into temporaries, runs the lower instruction, then commits the
+    upper result (the interpreter's upperVfShadowReg / suppressedLowerVf rules);
+  - branches and the E bit execute their delay slot, as VU1Interpreter::run does.
+Anything outside the supported census raises an error at generation time; PS2X_VU1_VERIFY=1 checks
+the generated code against the interpreter run by run.
+
+Usage: vu1recomp.py <out_dir> <image.bin> [<image.bin> ...]
+"""
+import glob
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vu1isa  # noqa: E402
+
+LANES = "xyzw"
+
+
+def lane_bit(c):
+    return 1 << (3 - c)
+
+
+def lanes_of(dest):
+    return [c for c in range(4) if dest & lane_bit(c)]
+
+
+class Unsupported(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- instruction fields
+def DEST(i): return (i >> 21) & 0xF
+def FT(i): return (i >> 16) & 0x1F
+def FS(i): return (i >> 11) & 0x1F
+def FD(i): return (i >> 6) & 0x1F
+def VIT(i): return (i >> 16) & 0xF
+def VIS(i): return (i >> 11) & 0xF
+def VID(i): return (i >> 6) & 0xF
+
+
+def imm11(i):
+    v = i & 0x7FF
+    return v - 0x800 if v & 0x400 else v
+
+
+def imm15(i):
+    raw = ((i >> 21) & 0xF) << 11 | (i & 0x7FF)
+    return raw - 0x8000 if raw & 0x4000 else raw
+
+
+def imm5(i):
+    v = (i >> 6) & 0x1F
+    return v - 32 if v & 0x10 else v
+
+
+class Usage:
+    def __init__(self):
+        self.vf_read = []          # (reg, lanes)
+        self.vf_write = (0, 0)     # (reg, lanes)
+        self.vi_read = set()
+        self.vi_write = set()
+        self.acc_read = 0
+        self.acc_write = 0
+        self.latency = 0
+        self.vf_latency = 0
+        self.vi_latency = 0
+        self.pipeline = None
+        self.wait_q = False
+        self.wait_p = False
+        self.delays_branch = False
+
+    def rvf(self, reg, lanes):
+        if reg != 0 and lanes:
+            self.vf_read.append((reg, lanes))
+
+    def wvf(self, reg, lanes):
+        if reg != 0:
+            self.vf_write = (reg, lanes)
+
+
+# ---------------------------------------------------------------- upper instructions
+PRODUCT_SUM_OPS = set(range(0x08, 0x10)) | {0x21, 0x23, 0x25, 0x27, 0x29, 0x2D, 0x2E}
+PRODUCT_SUM_SPECIAL = set(range(0x08, 0x10)) | {0x21, 0x23, 0x25, 0x27, 0x29, 0x2D}
+
+
+def upper_usage(w):
+    u = Usage()
+    u.pipeline = "fmac"
+    u.latency = 4
+    op = w & 0x3F
+    dest, fs, ft, fd = DEST(w), FS(w), FT(w), FD(w)
+    if op <= 0x2F:
+        u.rvf(fs, dest)
+        u.wvf(fd, dest)
+        if op <= 0x1B:
+            u.rvf(ft, lane_bit(op & 3))
+        elif op >= 0x28:
+            u.rvf(ft, 0xE if op == 0x2E else dest)
+        if op in PRODUCT_SUM_OPS:
+            u.acc_read = dest
+        return u
+    if op >= 0x3C:
+        sp = (w & 3) | ((w >> 4) & 0x7C)
+        writes_acc = sp <= 0x0F or 0x18 <= sp <= 0x1C or sp == 0x1E or 0x20 <= sp <= 0x2A or 0x2C <= sp <= 0x2E
+        if writes_acc:
+            u.rvf(fs, dest)
+            if sp <= 0x1B:
+                u.rvf(ft, lane_bit(sp & 3))
+            elif 0x28 <= sp <= 0x2E:
+                u.rvf(ft, 0xE if sp == 0x2E else dest)
+            u.acc_write = dest
+            if sp in PRODUCT_SUM_SPECIAL:
+                u.acc_read = dest
+        elif 0x10 <= sp <= 0x17 or sp == 0x1D:
+            u.rvf(fs, dest)
+            u.wvf(ft, dest)
+        elif sp == 0x1F:
+            u.rvf(fs, 0xE)
+            u.rvf(ft, 0x1)
+        elif sp not in (0x2F, 0x30):
+            raise Unsupported("reserved upper %08x" % w)
+        return u
+    raise Unsupported("reserved upper %08x" % w)
+
+
+def vf(reg, c):
+    return "s.vf[%d][%d]" % (reg, c)
+
+
+def emit_upper(w, out):
+    """Code computing the upper result. Returns (commit lines, kind) where kind tells which register
+    the temporaries go to."""
+    op = w & 0x3F
+    dest, fs, ft, fd = DEST(w), FS(w), FT(w), FD(w)
+    L = lanes_of(dest)
+    commit = []
+    special = (w & 3) | ((w >> 4) & 0x7C) if op >= 0x3C else None
+
+    def fmac(kind, rhs, target, sticky_rhs=None, cross=False):
+        # kind: add sub mul madd msub; rhs(c) -> expression of the right operand for lane c
+        out.append("float t[4];")
+        out.append("uint32_t mac = 0, st = 0, ex = 0;")
+        for c in L:
+            a = "Vu1Exec::N(%s)" % vf(fs, c)
+            acc = "Vu1Exec::N(s.acc[%d])" % c
+            if kind in ("add", "sub", "mul"):
+                expr = "Vu1Exec::%s(%s, %s, t[%d])" % (kind, a, rhs(c), c)
+            else:
+                expr = "Vu1Exec::%s(%s, %s, %s, t[%d])" % (kind, acc, a, rhs(c), c)
+            out.append("{ const uint8_t f = %s; mac |= Vu1Exec::macBits(f, %du); st |= f; }" % (expr, lane_bit(c)))
+            if sticky_rhs is not None:
+                out.append("ex |= Vu1Exec::productSticky(%s, %s);" % (a, sticky_rhs(c)))
+        if L:
+            out.append("x.fmacFlags(mac, st, ex);")
+        for c in L:
+            if target == "acc":
+                commit.append("s.acc[%d] = t[%d];" % (c, c))
+            elif target != 0:
+                commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
+
+    def cross_fmac(kind, target, sticky):
+        left, right = (1, 2, 0, 3), (2, 0, 1, 3)
+        out.append("float t[4];")
+        out.append("uint32_t mac = 0, st = 0, ex = 0;")
+        for c in L:
+            if c == 3:
+                out.append("t[3] = 0.0f;")
+                out.append("{ const uint8_t f = Vu1Exec::exact(t[3], 0.0); mac |= Vu1Exec::macBits(f, %du); st |= f; }" % lane_bit(3))
+            else:
+                a = "Vu1Exec::N(%s)" % vf(fs, left[c])
+                b = "Vu1Exec::N(%s)" % vf(ft, right[c])
+                if kind == "msub":
+                    expr = "Vu1Exec::msub(Vu1Exec::N(s.acc[%d]), %s, %s, t[%d])" % (c, a, b, c)
+                else:
+                    expr = "Vu1Exec::mul(%s, %s, t[%d])" % (a, b, c)
+                out.append("{ const uint8_t f = %s; mac |= Vu1Exec::macBits(f, %du); st |= f; }" % (expr, lane_bit(c)))
+            if sticky:
+                out.append("ex |= Vu1Exec::productSticky(Vu1Exec::N(%s), Vu1Exec::N(%s));" % (vf(fs, left[c]), vf(ft, right[c])))
+        if L:
+            out.append("x.fmacFlags(mac, st, ex);")
+        for c in L:
+            if target == "acc":
+                commit.append("s.acc[%d] = t[%d];" % (c, c))
+            elif target != 0:
+                commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
+
+    def minmax(is_max, rhs, target):
+        out.append("float t[4];")
+        for c in L:
+            a = "Vu1Exec::N(%s)" % vf(fs, c)
+            out.append("{ const float a = %s, b = %s; t[%d] = (a %s b) ? a : b; }" % (a, rhs(c), c, ">" if is_max else "<"))
+        for c in L:
+            if target != 0:
+                commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
+
+    bc = lambda b: (lambda c: "Vu1Exec::N(%s)" % vf(ft, b))
+    vt = lambda c: "Vu1Exec::N(%s)" % vf(ft, c)
+    q = lambda c: "Vu1Exec::N(s.q)"
+    i = lambda c: "Vu1Exec::N(s.i)"
+
+    if op < 0x3C:
+        b = op & 3
+        if op <= 0x03: fmac("add", bc(b), fd)
+        elif op <= 0x07: fmac("sub", bc(b), fd)
+        elif op <= 0x0B: fmac("madd", bc(b), fd, sticky_rhs=bc(b))
+        elif op <= 0x0F: fmac("msub", bc(b), fd, sticky_rhs=bc(b))
+        elif op <= 0x13: minmax(True, bc(b), fd)
+        elif op <= 0x17: minmax(False, bc(b), fd)
+        elif op <= 0x1B: fmac("mul", bc(b), fd)
+        elif op == 0x1C: fmac("mul", q, fd)
+        elif op == 0x1D: minmax(True, i, fd)
+        elif op == 0x1E: fmac("mul", i, fd)
+        elif op == 0x1F: minmax(False, i, fd)
+        elif op == 0x20: fmac("add", q, fd)
+        elif op == 0x21: fmac("madd", q, fd, sticky_rhs=q)
+        elif op == 0x22: fmac("add", i, fd)
+        elif op == 0x23: fmac("madd", i, fd, sticky_rhs=i)
+        elif op == 0x24: fmac("sub", q, fd)
+        elif op == 0x25: fmac("msub", q, fd, sticky_rhs=q)
+        elif op == 0x26: fmac("sub", i, fd)
+        elif op == 0x27: fmac("msub", i, fd, sticky_rhs=i)
+        elif op == 0x28: fmac("add", vt, fd)
+        elif op == 0x29: fmac("madd", vt, fd, sticky_rhs=vt)
+        elif op == 0x2A: fmac("mul", vt, fd)
+        elif op == 0x2B: minmax(True, vt, fd)
+        elif op == 0x2C: fmac("sub", vt, fd)
+        elif op == 0x2D: fmac("msub", vt, fd, sticky_rhs=vt)
+        elif op == 0x2E: cross_fmac("msub", fd, True)
+        elif op == 0x2F: minmax(False, vt, fd)
+        else:
+            raise Unsupported("upper op %02x" % op)
+        return commit
+
+    sp = special
+    b = sp & 3
+    if sp <= 0x03: fmac("add", bc(b), "acc")
+    elif sp <= 0x07: fmac("sub", bc(b), "acc")
+    elif sp <= 0x0B: fmac("madd", bc(b), "acc", sticky_rhs=bc(b))
+    elif sp <= 0x0F: fmac("msub", bc(b), "acc", sticky_rhs=bc(b))
+    elif 0x10 <= sp <= 0x13:
+        div = {0x10: None, 0x11: "16.0f", 0x12: "4096.0f", 0x13: "32768.0f"}[sp]
+        out.append("float t[4];")
+        for c in L:
+            out.append("{ int32_t iv; std::memcpy(&iv, &%s, 4); t[%d] = static_cast<float>(iv)%s; }"
+                       % (vf(fs, c), c, (" / " + div) if div else ""))
+        for c in L:
+            if ft != 0:
+                commit.append("s.vf[%d][%d] = t[%d];" % (ft, c, c))
+    elif 0x14 <= sp <= 0x17:
+        scale = {0x14: "1.0f", 0x15: "16.0f", 0x16: "4096.0f", 0x17: "32768.0f"}[sp]
+        out.append("float t[4];")
+        for c in L:
+            out.append("{ const int32_t iv = Vu1Exec::floatToInt(Vu1Exec::N(%s), %s); std::memcpy(&t[%d], &iv, 4); }"
+                       % (vf(fs, c), scale, c))
+        for c in L:
+            if ft != 0:
+                commit.append("s.vf[%d][%d] = t[%d];" % (ft, c, c))
+    elif 0x18 <= sp <= 0x1B: fmac("mul", bc(b), "acc")
+    elif sp == 0x1C: fmac("mul", q, "acc")
+    elif sp == 0x1D:
+        out.append("float t[4];")
+        for c in L:
+            out.append("t[%d] = std::fabs(Vu1Exec::N(%s));" % (c, vf(fs, c)))
+        for c in L:
+            if ft != 0:
+                commit.append("s.vf[%d][%d] = t[%d];" % (ft, c, c))
+    elif sp == 0x1E: fmac("mul", i, "acc")
+    elif sp == 0x1F:
+        out.append("{ uint32_t wb; std::memcpy(&wb, &%s, 4);" % vf(ft, 3))
+        out.append("  const int32_t limit = (wb & 0x7F800000u) != 0u ? static_cast<int32_t>(wb & 0x7FFFFFFFu) : 0x007FFFFF;")
+        out.append("  auto over = [limit](float v, uint32_t m) { uint32_t b; std::memcpy(&b, &v, 4); b ^= m; int32_t o; std::memcpy(&o, &b, 4); return o > limit; };")
+        out.append("  uint32_t cf = 0;")
+        for c in range(3):
+            out.append("  if (over(%s, 0u)) cf |= 0x%02xu;" % (vf(fs, c), 1 << (2 * c)))
+            out.append("  if (over(%s, 0x80000000u)) cf |= 0x%02xu;" % (vf(fs, c), 2 << (2 * c)))
+        out.append("  x.clipFlags(cf); }")
+    elif sp == 0x20: fmac("add", q, "acc")
+    elif sp == 0x21: fmac("madd", q, "acc", sticky_rhs=q)
+    elif sp == 0x22: fmac("add", i, "acc")
+    elif sp == 0x23: fmac("madd", i, "acc", sticky_rhs=i)
+    elif sp == 0x24: fmac("sub", q, "acc")
+    elif sp == 0x25: fmac("msub", q, "acc", sticky_rhs=q)
+    elif sp == 0x26: fmac("sub", i, "acc")
+    elif sp == 0x27: fmac("msub", i, "acc", sticky_rhs=i)
+    elif sp == 0x28: fmac("add", vt, "acc")
+    elif sp == 0x29: fmac("madd", vt, "acc", sticky_rhs=vt)
+    elif sp == 0x2A: fmac("mul", vt, "acc")
+    elif sp == 0x2C: fmac("sub", vt, "acc")
+    elif sp == 0x2D: fmac("msub", vt, "acc", sticky_rhs=vt)
+    elif sp == 0x2E: cross_fmac("mul", "acc", False)
+    elif sp in (0x2F, 0x30):
+        pass
+    else:
+        raise Unsupported("upper special %02x" % sp)
+    return commit
+
+
+# ---------------------------------------------------------------- lower instructions
+def lower_usage(w):
+    u = Usage()
+    if w == 0 or w == 0x8000033C:
+        return u
+    hi = (w >> 25) & 0x7F
+    vT, vS, iT, iS, iD, dest = FT(w), FS(w), VIT(w), VIS(w), VID(w), DEST(w)
+
+    def rvi(r):
+        if r:
+            u.vi_read.add(r)
+
+    def wvi(r):
+        if r:
+            u.vi_write.add(r)
+
+    def set_(pipe, lat):
+        u.pipeline = pipe
+        u.latency = lat
+
+    if hi == 0x00: set_("lsu", 4); rvi(iS); u.wvf(vT, dest)
+    elif hi == 0x01: set_("lsu", 1); rvi(iT); u.rvf(vS, dest)
+    elif hi == 0x04: set_("lsu", 4); rvi(iS); wvi(iT)
+    elif hi == 0x05: set_("lsu", 1); rvi(iS); rvi(iT)
+    elif hi in (0x08, 0x09): set_("ialu", 1); u.delays_branch = True; rvi(iS); wvi(iT)
+    elif hi in (0x10, 0x12, 0x13): set_("ialu", 1); wvi(1)
+    elif hi == 0x11: set_("fmac", 4)
+    elif hi in (0x14, 0x16, 0x17): set_("ialu", 1); wvi(iT)
+    elif hi == 0x15: set_("fmac", 4)
+    elif hi in (0x18, 0x1A, 0x1B): set_("ialu", 1); rvi(iS); wvi(iT)
+    elif hi == 0x1C: set_("ialu", 1); wvi(iT)
+    elif hi == 0x20: set_("branch", 0)
+    elif hi == 0x21: set_("branch", 1); wvi(iT)
+    elif hi == 0x24: set_("branch", 0); rvi(iS)
+    elif hi == 0x25: set_("branch", 1); rvi(iS); wvi(iT)
+    elif hi in (0x28, 0x29): set_("branch", 0); rvi(iS); rvi(iT)
+    elif hi in (0x2C, 0x2D, 0x2E, 0x2F): set_("branch", 0); rvi(iS)
+    elif hi == 0x40:
+        direct = w & 0x3F
+        if direct in (0x30, 0x31, 0x34, 0x35):
+            set_("ialu", 1); u.delays_branch = True; rvi(iS); rvi(iT); wvi(iD)
+        elif direct == 0x32:
+            set_("ialu", 1); u.delays_branch = True; rvi(iS); wvi(iT)
+        elif direct < 0x3C:
+            raise Unsupported("reserved lower %08x" % w)
+        else:
+            sp = (w & 3) | ((w >> 4) & 0x7C)
+            if sp in (0x30, 0x31):
+                set_("fmac", 4); u.rvf(vS, 0xF if sp == 0x31 else dest); u.wvf(vT, dest)
+            elif sp in (0x34, 0x36):
+                set_("lsu", 4); u.vi_latency = 1; u.delays_branch = True; rvi(iS); wvi(iS); u.wvf(vT, dest)
+            elif sp in (0x35, 0x37):
+                set_("lsu", 1); u.delays_branch = True; rvi(iT); wvi(iT); u.rvf(vS, dest)
+            elif sp == 0x38:
+                set_("fdiv", 7); u.rvf(vS, lane_bit((w >> 21) & 3)); u.rvf(vT, lane_bit((w >> 23) & 3))
+            elif sp == 0x39:
+                set_("fdiv", 7); u.rvf(vT, lane_bit((w >> 23) & 3))
+            elif sp == 0x3A:
+                set_("fdiv", 13); u.rvf(vS, lane_bit((w >> 21) & 3)); u.rvf(vT, lane_bit((w >> 23) & 3))
+            elif sp == 0x3B:
+                u.pipeline = "fdiv"; u.wait_q = True
+            elif sp == 0x3C:
+                set_("ialu", 1); u.delays_branch = True; u.rvf(vS, lane_bit((w >> 21) & 3)); wvi(iT)
+            elif sp == 0x3D:
+                set_("fmac", 4); rvi(iS); u.wvf(vT, dest)
+            elif sp == 0x3E:
+                set_("lsu", 4); rvi(iS); wvi(iT)
+            elif sp == 0x3F:
+                set_("lsu", 1); rvi(iS); rvi(iT)
+            elif sp in (0x40, 0x41):
+                set_("fmac", 4); u.wvf(vT, dest)
+            elif sp in (0x42, 0x43):
+                set_("ialu", 1); u.rvf(vS, lane_bit((w >> 21) & 3))
+            elif sp == 0x64:
+                set_("fmac", 4); u.wvf(vT, dest)
+            elif sp in (0x68, 0x69):
+                set_("ialu", 1); wvi(iT)
+            elif sp == 0x6C:
+                set_("xgkick", 2); rvi(iS)
+            elif sp == 0x7B:
+                u.pipeline = "efu"; u.wait_p = True
+            else:
+                raise Unsupported("lower special %02x (EFU and others not in the census)" % sp)
+    else:
+        raise Unsupported("reserved lower %08x" % w)
+    return u
+
+
+def emit_lower(w, pc, out, vf_target_ok):
+    """Direct execution of the lower instruction. vf_target_ok(reg) tells whether its VF write lands
+    (False when the upper instruction of the pair writes the same register: the write is dropped)."""
+    if w == 0 or w == 0x8000033C:
+        return None
+    hi = (w >> 25) & 0x7F
+    vT, vS, iT, iS, iD, dest = FT(w), FS(w), VIT(w), VIS(w), VID(w), DEST(w)
+    L = lanes_of(dest)
+
+    def vfw(reg, c, expr):
+        if reg != 0 and vf_target_ok(reg):
+            out.append("s.vf[%d][%d] = %s;" % (reg, c, expr))
+
+    def viw(reg, expr):
+        if reg != 0:
+            out.append("s.vi[%d] = static_cast<int16_t>(%s);" % (reg, expr))
+
+    def load(addr_expr, reg):
+        out.append("{ const uint32_t a = (%s) & x.dataMask; float m[4]; std::memcpy(m, x.data + a, 16);" % addr_expr)
+        for c in L:
+            vfw(reg, c, "m[%d]" % c)
+        out.append("}")
+
+    def store(addr_expr, src):
+        out.append("{ const uint32_t a = (%s) & x.dataMask;" % addr_expr)
+        for c in L:
+            out.append("  std::memcpy(x.data + a + %d, &%s, 4);" % (4 * c, src(c)))
+        out.append("}")
+
+    def first_lane(dest):
+        for c in range(4):
+            if dest & lane_bit(c):
+                return c
+        return 3
+
+    imm = imm11(w)
+    if hi == 0x00:
+        load("static_cast<uint32_t>(s.vi[%d] + %d) * 16u" % (iS, imm), vT)
+    elif hi == 0x01:
+        store("static_cast<uint32_t>(s.vi[%d] + %d) * 16u" % (iT, imm), lambda c: vf(vS, c))
+    elif hi == 0x04:
+        out.append("{ const uint32_t a = (static_cast<uint32_t>(s.vi[%d] + %d) * 16u) & x.dataMask; uint32_t v; std::memcpy(&v, x.data + a + %d, 4);"
+                   % (iS, imm, 4 * first_lane(dest)))
+        viw(iT, "static_cast<int16_t>(v & 0xFFFFu)")
+        out.append("}")
+    elif hi == 0x05:
+        out.append("{ const uint32_t val = static_cast<uint16_t>(s.vi[%d] & 0xFFFF);" % iT)
+        store("static_cast<uint32_t>(s.vi[%d] + %d) * 16u" % (iS, imm), lambda c: "val")
+        out.append("}")
+    elif hi in (0x08, 0x09):
+        viw(iT, "s.vi[%d] %s %d" % (iS, "+" if hi == 0x08 else "-", imm15(w)))
+    elif hi == 0x10:
+        viw(1, "(s.clip & 0xFFFFFFu) == 0x%xu ? 1 : 0" % (w & 0xFFFFFF))
+    elif hi == 0x11:
+        out.append("x.fcset(0x%xu);" % (w & 0xFFFFFF))
+    elif hi == 0x12:
+        viw(1, "(s.clip & 0x%xu) != 0u ? 1 : 0" % (w & 0xFFFFFF))
+    elif hi == 0x13:
+        viw(1, "(s.clip | 0x%xu) == 0xFFFFFFu ? 1 : 0" % (w & 0xFFFFFF))
+    elif hi in (0x14, 0x15, 0x16, 0x17):
+        imm12 = (((w >> 21) & 1) << 11) | (w & 0x7FF)
+        if hi == 0x14: viw(iT, "(s.status & 0xFFFu) == 0x%xu ? 1 : 0" % imm12)
+        elif hi == 0x15: out.append("x.fsset(0x%xu);" % imm12)
+        elif hi == 0x16: viw(iT, "static_cast<int32_t>((s.status & 0xFFFu) & 0x%xu)" % imm12)
+        else: viw(iT, "static_cast<int32_t>((s.status & 0xFFFu) | 0x%xu)" % imm12)
+    elif hi == 0x18:
+        viw(iT, "(s.mac & 0xFFFFu) == static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) ? 1 : 0" % iS)
+    elif hi == 0x1A:
+        viw(iT, "static_cast<int32_t>(s.mac & static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])))" % iS)
+    elif hi == 0x1B:
+        viw(iT, "static_cast<int32_t>(s.mac | static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])))" % iS)
+    elif hi == 0x1C:
+        viw(iT, "static_cast<int32_t>(s.clip & 0x0FFFu)")
+    elif hi in (0x20, 0x21, 0x24, 0x25, 0x28, 0x29, 0x2C, 0x2D, 0x2E, 0x2F):
+        # Branch conditions and targets are evaluated by the caller (branch_condition); links here.
+        if hi in (0x21, 0x25):
+            viw(iT, "%d" % ((pc + 16) // 8))
+    elif hi == 0x40:
+        direct = w & 0x3F
+        if direct == 0x30: viw(iD, "s.vi[%d] + s.vi[%d]" % (iS, iT))
+        elif direct == 0x31: viw(iD, "s.vi[%d] - s.vi[%d]" % (iS, iT))
+        elif direct == 0x32: viw(iT, "s.vi[%d] + %d" % (iS, imm5(w)))
+        elif direct == 0x34: viw(iD, "s.vi[%d] & s.vi[%d]" % (iS, iT))
+        elif direct == 0x35: viw(iD, "s.vi[%d] | s.vi[%d]" % (iS, iT))
+        else:
+            sp = (w & 3) | ((w >> 4) & 0x7C)
+            if sp == 0x30:
+                out.append("{ float m[4]; std::memcpy(m, s.vf[%d], 16);" % vS)
+                for c in L:
+                    vfw(vT, c, "m[%d]" % c)
+                out.append("}")
+            elif sp == 0x31:
+                out.append("{ const float m[4] = {%s, %s, %s, %s};" % (vf(vS, 1), vf(vS, 2), vf(vS, 3), vf(vS, 0)))
+                for c in L:
+                    vfw(vT, c, "m[%d]" % c)
+                out.append("}")
+            elif sp == 0x34:
+                load("static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) * 16u" % iS, vT)
+                viw(iS, "s.vi[%d] + 1" % iS)
+            elif sp == 0x35:
+                store("static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) * 16u" % iT, lambda c: vf(vS, c))
+                viw(iT, "s.vi[%d] + 1" % iT)
+            elif sp == 0x36:
+                viw(iS, "s.vi[%d] - 1" % iS)
+                load("static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) * 16u" % iS, vT)
+            elif sp == 0x37:
+                viw(iT, "s.vi[%d] - 1" % iT)
+                store("static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) * 16u" % iT, lambda c: vf(vS, c))
+            elif sp == 0x38:
+                fsf, ftf = (w >> 21) & 3, (w >> 23) & 3
+                out.append("{ const float num = Vu1Exec::N(%s), den = Vu1Exec::N(%s); uint32_t di = 0; float r;" % (vf(vS, fsf), vf(vT, ftf)))
+                out.append("  if (den == 0.0f) { di = num == 0.0f ? 0x10u : 0x20u; r = std::signbit(num) != std::signbit(den) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max(); }")
+                out.append("  else r = num / den;")
+                out.append("  x.queueQ(Vu1Exec::normalizeResult(r), 7u, di); }")
+            elif sp == 0x39:
+                ftf = (w >> 23) & 3
+                out.append("{ const float v = Vu1Exec::N(%s); x.queueQ(std::sqrt(std::fabs(v)), 7u, v < 0.0f ? 0x10u : 0u); }" % vf(vT, ftf))
+            elif sp == 0x3A:
+                fsf, ftf = (w >> 21) & 3, (w >> 23) & 3
+                out.append("{ const float num = Vu1Exec::N(%s), rad = Vu1Exec::N(%s); const float den = std::sqrt(std::fabs(rad));" % (vf(vS, fsf), vf(vT, ftf)))
+                out.append("  uint32_t di = rad < 0.0f ? 0x10u : 0u; float r = 0.0f;")
+                out.append("  if (den != 0.0f) r = num / den; else { di = num == 0.0f ? 0x10u : 0x20u; r = std::signbit(num) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max(); }")
+                out.append("  x.queueQ(Vu1Exec::normalizeResult(r), 13u, di); }")
+            elif sp == 0x3B:
+                pass  # WAITQ: the stall is in the pair's ready cycle
+            elif sp == 0x3C:
+                comp = (w >> 21) & 3
+                out.append("{ uint32_t b; std::memcpy(&b, &%s, 4);" % vf(vS, comp))
+                viw(iT, "static_cast<int16_t>(b & 0xFFFFu)")
+                out.append("}")
+            elif sp == 0x3D:
+                out.append("{ const int32_t v = static_cast<int16_t>(s.vi[%d] & 0xFFFF); float m; std::memcpy(&m, &v, 4);" % iS)
+                for c in L:
+                    vfw(vT, c, "m")
+                out.append("}")
+            elif sp == 0x3E:
+                out.append("{ const uint32_t a = (static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) * 16u) & x.dataMask; uint32_t v; std::memcpy(&v, x.data + a + %d, 4);"
+                           % (iS, 4 * first_lane(dest)))
+                viw(iT, "static_cast<int16_t>(v & 0xFFFFu)")
+                out.append("}")
+            elif sp == 0x3F:
+                out.append("{ const uint32_t val = static_cast<uint16_t>(s.vi[%d] & 0xFFFF);" % iT)
+                store("static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) * 16u" % iS, lambda c: "val")
+                out.append("}")
+            elif sp == 0x64:
+                for c in L:
+                    vfw(vT, c, "s.p")
+            elif sp == 0x68:
+                viw(iT, "static_cast<int32_t>(s.top & 0x3FFu)")
+            elif sp == 0x69:
+                viw(iT, "static_cast<int32_t>(s.itop & 0x3FFu)")
+            elif sp == 0x6C:
+                out.append("x.xgkick(static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])));" % iS)
+            elif sp == 0x7B:
+                pass  # WAITP
+            else:
+                raise Unsupported("lower special %02x at %x" % (sp, pc))
+    else:
+        raise Unsupported("lower %08x at %x" % (w, pc))
+    return None
+
+
+def branch_info(w, pc):
+    """(kind, condition C++ or None, static target or None, dynamic target C++ or None)."""
+    hi = (w >> 25) & 0x7F
+    iS, iT = VIS(w), VIT(w)
+    tgt = (pc + 8 + imm11(w) * 8) & 0x3FFF
+    bv = lambda r: "static_cast<int16_t>(x.branchVi(%d))" % r
+    if hi in (0x20, 0x21):
+        return ("jump", None, tgt, None)
+    if hi in (0x24, 0x25):
+        return ("indirect", None, None, "(static_cast<uint32_t>(static_cast<uint16_t>(x.branchVi(%d))) * 8u) & 0x3FFFu" % iS)
+    cond = {0x28: "%s == %s" % (bv(iS), bv(iT)), 0x29: "%s != %s" % (bv(iS), bv(iT)),
+            0x2C: "%s < 0" % bv(iS), 0x2D: "%s > 0" % bv(iS), 0x2E: "%s <= 0" % bv(iS), 0x2F: "%s >= 0" % bv(iS)}.get(hi)
+    if cond:
+        return ("cond", cond, tgt, None)
+    return None
+
+
+# ---------------------------------------------------------------- pairs
+class Pair:
+    def __init__(self, code, pc):
+        self.pc = pc
+        self.lower = int.from_bytes(code[pc:pc + 4], "little")
+        self.upper = int.from_bytes(code[pc + 4:pc + 8], "little")
+        u = self.upper
+        self.i_bit = bool(u >> 31 & 1)
+        self.e_bit = bool(u >> 30 & 1)
+        self.d_bit = bool(u >> 28 & 1)
+        self.t_bit = bool(u >> 27 & 1)
+        self.uu = upper_usage(u)
+        self.lu = Usage() if self.i_bit else lower_usage(self.lower)
+        ur = self.uu.vf_write[0]
+        lower_reads = any(r == ur for r, _ in self.lu.vf_read)
+        self.suppress_lower_vf = ur != 0 and self.lu.vf_write[0] == ur
+        self.branch = None if self.i_bit else branch_info(self.lower, pc)
+        if self.d_bit or self.t_bit:
+            raise Unsupported("D/T bit at %x" % pc)
+        # vf0/vi0 written by the upper half are visible to the lower half until the pair ends.
+        if self.uu.vf_write[0] == 0 and (u & 0x3F) <= 0x2F and FD(u) == 0 and DEST(u) and any(r == 0 for r, _ in self.lu.vf_read):
+            raise Unsupported("upper writes vf0 read by lower at %x" % pc)
+        del lower_reads
+
+
+def emit_pair(p, out, delay_ctx=None):
+    """delay_ctx: None for a plain pair, ('branch', taken_expr, target_expr) when this copy is the delay
+    slot of a branch, ('ebit',) for the delay slot of an E-bit pair. Branch pairs leave the condition in
+    `taken` and the target in `target` (for the caller)."""
+    uu, lu = p.uu, p.lu
+    o = out
+    o.append("// %04x: %08x %08x  %s | %s%s" % (p.pc, p.upper, p.lower, vu1isa.upper_name(p.upper),
+                                               "LOI" if p.i_bit else vu1isa.lower_name(p.lower),
+                                               "  [E]" if p.e_bit else ""))
+    o.append("{")
+    # export arguments if the budget runs out before this pair
+    if delay_ctx is None:
+        exp = "x.exportAt(0x%xu)" % p.pc
+    elif delay_ctx[0] == "branch":
+        exp = "x.exportAt(0x%xu, %s, %s)" % (p.pc, delay_ctx[1], delay_ctx[2])
+    else:
+        exp = "x.exportAt(0x%xu, false, 0u, true)" % p.pc
+    o.append("if (x.cyc >= x.budgetEnd) { %s; return; }" % exp)
+
+    # ready cycle (calculatePairReadyCycle)
+    terms = []
+    for usage in (uu, lu):
+        for reg, lanes in usage.vf_read:
+            for c in lanes_of(lanes):
+                terms.append("x.vu.m_vfReady[%d][%d]" % (reg, c))
+        for reg in sorted(usage.vi_read):
+            terms.append("x.vu.m_viReady[%d]" % reg)
+        for c in lanes_of(usage.acc_read):
+            terms.append("x.vu.m_accReady[%d]" % c)
+    extra = []
+    if lu.pipeline == "fdiv" or lu.wait_q:
+        extra.append("if (x.qValid && x.qReady > r) r = x.qReady;")
+    if lu.pipeline == "efu":
+        extra.append("if (x.efuResourceReady > r) r = x.efuResourceReady;")
+    if lu.wait_p:
+        extra.append("{ const uint64_t e = x.efuPendingReady(); if (e > r) r = e; }")
+    if lu.pipeline == "xgkick":
+        extra.append("if (x.vu.m_xgkick.active && x.cyc + 1u > r) r = x.cyc + 1u;")
+    if terms or extra:
+        loop = lu.pipeline == "xgkick"
+        o.append("for (;;) {" if loop else "{")
+        o.append("uint64_t r = x.cyc;")
+        for t in terms:
+            o.append("if (%s > r) r = %s;" % (t, t))
+        o.extend(extra)
+        o.append("if (r >= x.budgetEnd) { x.advanceTo(x.budgetEnd); %s; return; }" % exp)
+        if loop:
+            o.append("if (r <= x.cyc) break;")
+            o.append("x.advanceTo(r); }")
+        else:
+            o.append("x.advanceTo(r); }")
+
+    # VI write by the lower half: old value for the branch hazard
+    vi_written = min(lu.vi_write) if lu.vi_write else 0
+    if vi_written:
+        o.append("const int32_t oldVi = s.vi[%d];" % vi_written)
+
+    # branch condition (evaluated before this pair's own VI write lands, with the previous pair's hazard)
+    if p.branch:
+        kind, cond, tgt, dyn = p.branch
+        if kind == "cond":
+            o.append("taken = %s;" % cond)
+            o.append("target = 0x%xu;" % tgt)
+        elif kind == "jump":
+            o.append("taken = true; target = 0x%xu;" % tgt)
+        else:
+            o.append("taken = true; target = %s;" % dyn)
+
+    # upper into temporaries, lower, upper commit
+    commit = emit_upper(p.upper, o)
+    if p.i_bit:
+        imm = p.lower
+        o.append("{ uint32_t b = 0x%08xu; float f; std::memcpy(&f, &b, 4); s.i = Vu1Exec::N(f); }" % imm)
+    else:
+        upper_reg = p.uu.vf_write[0]
+        emit_lower(p.lower, p.pc, o, lambda reg: not (p.suppress_lower_vf and reg == upper_reg))
+    o.extend(commit)
+
+    # ready cycles of the writes (markPairWrites)
+    lreg, llanes = lu.vf_write
+    if lreg and not p.suppress_lower_vf:
+        lat = lu.vf_latency or lu.latency
+        for c in lanes_of(llanes):
+            o.append("x.vu.m_vfReady[%d][%d] = x.cyc + %du;" % (lreg, c, lat))
+    ureg, ulanes = uu.vf_write
+    if ureg:
+        lat = uu.vf_latency or uu.latency
+        for c in lanes_of(ulanes):
+            o.append("x.vu.m_vfReady[%d][%d] = x.cyc + %du;" % (ureg, c, lat))
+    for reg in sorted(lu.vi_write):
+        o.append("x.vu.m_viReady[%d] = x.cyc + %du;" % (reg, lu.vi_latency or lu.latency))
+    for c in lanes_of(uu.acc_write):
+        o.append("x.vu.m_accReady[%d] = x.cyc + 1u;" % c)
+
+    # branch hazard record for the next pair (not after the delay slot of a taken branch)
+    if vi_written and lu.delays_branch:
+        if delay_ctx is not None and delay_ctx[0] == "branch":
+            o.append("if (!(%s)) { x.bvReg = %d; x.bvValue = oldVi; } else x.bvReg = 0;" % (delay_ctx[1], vi_written))
+        else:
+            o.append("x.bvReg = %d; x.bvValue = oldVi;" % vi_written)
+    else:
+        o.append("x.bvReg = 0;")
+    o.append("x.tick();")
+    o.append("}")
+
+
+def compile_image(code, name):
+    entries = {0}
+    for _ in range(16):
+        seen, dynamic, resumes = vu1isa.reachable(code, entries)
+        if resumes <= entries:
+            break
+        entries |= resumes
+    pcs = sorted(seen)
+    pairs = {pc: Pair(code, pc) for pc in pcs}
+
+    # Labels: every reachable pair can be entered (MSCAL/MSCNT entries, branch and JR targets).
+    o = []
+    o.append("void %s(Vu1Exec &x)" % name)
+    o.append("{")
+    o.append("VU1State &s = x.s;")
+    o.append("bool taken = false;")
+    o.append("uint32_t target = 0;")
+    o.append("(void)taken; (void)target;")
+    o.append("switch (s.pc)")
+    o.append("{")
+    for pc in pcs:
+        o.append("case 0x%xu: goto L_%04x;" % (pc, pc))
+    o.append("default: x.exportAt(s.pc); return;")
+    o.append("}")
+
+    def jump_to(target_expr, static_target):
+        if static_target is not None:
+            if static_target in pairs:
+                return "goto L_%04x;" % static_target
+            return "{ x.exportAt(0x%xu); return; }" % static_target
+        cases = " ".join("case 0x%xu: goto L_%04x;" % (pc, pc) for pc in pcs)
+        return "switch (%s) { %s default: x.exportAt(%s); return; }" % (target_expr, cases, target_expr)
+
+    for pc in pcs:
+        p = pairs[pc]
+        o.append("L_%04x:" % pc)
+        if p.branch:
+            emit_pair(p, o)
+            ds = pc + 8
+            if ds not in pairs:
+                raise Unsupported("delay slot of %x not decoded" % pc)
+            dp = pairs[ds]
+            if dp.branch or dp.e_bit:
+                raise Unsupported("branch or E bit in the delay slot of %x" % pc)
+            if p.e_bit:
+                raise Unsupported("E bit on branch pair %x" % pc)
+            kind, cond, tgt, dyn = p.branch
+            emit_pair(dp, o, ("branch", "taken", "target"))
+            if kind == "cond":
+                o.append("if (taken) %s" % jump_to("target", tgt))
+                nxt = pc + 16
+                o.append(("goto L_%04x;" % nxt) if nxt in pairs else "{ x.exportAt(0x%xu); return; }" % nxt)
+            elif kind == "jump":
+                o.append(jump_to("target", tgt))
+            else:
+                o.append(jump_to("target", None))
+        elif p.e_bit:
+            emit_pair(p, o)
+            ds = pc + 8
+            dp = pairs[ds]
+            if dp.branch or dp.e_bit:
+                raise Unsupported("branch or E bit in the E-bit delay slot of %x" % pc)
+            emit_pair(dp, o, ("ebit",))
+            o.append("x.finish(0x%xu);" % ((pc + 16) & 0x3FFF))
+            o.append("return;")
+        else:
+            emit_pair(p, o)
+            nxt = pc + 8
+            if nxt in pairs:
+                o.append("goto L_%04x;" % nxt)
+            else:
+                o.append("x.exportAt(0x%xu); return;" % nxt)
+    o.append("}")
+    return o, len(pcs)
+
+
+HEADER = """// Generated by tools/vu1recomp/vu1recomp.py from a VU1 code image of the game. Do not commit.
+#include "runtime/vu/vu1_exec.h"
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+// Built with the runtime's floating-point model (/fp:precise, no contraction), like the interpreter.
+namespace
+{
+"""
+
+
+def main():
+    if len(sys.argv) < 3:
+        print(__doc__)
+        sys.exit(2)
+    out_dir = sys.argv[1]
+    os.makedirs(out_dir, exist_ok=True)
+    ok = 0
+    paths = sorted(p for arg in sys.argv[2:] for p in glob.glob(arg))
+    for path in paths:
+        base = os.path.basename(path)
+        h = base[len("vu1_"):-len(".bin")]
+        code = open(path, "rb").read()
+        name = "vu1_%s" % h
+        try:
+            body, count = compile_image(code, name)
+        except Unsupported as e:
+            print("%s: not compiled: %s" % (base, e))
+            continue
+        lines = [HEADER] + ["    " + l for l in body] + [
+            "}", "",
+            "static Vu1ProgramRegistrar g_register_%s(0x%sull, %s);" % (h, h, name), ""]
+        with open(os.path.join(out_dir, "%s.cpp" % name), "w", newline="\n") as f:
+            f.write("\n".join(lines))
+        ok += 1
+        print("%s: %d pairs" % (base, count))
+    print("vu1recomp: %d of %d images compiled" % (ok, len(paths)))
+
+
+if __name__ == "__main__":
+    main()

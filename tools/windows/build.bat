@@ -80,6 +80,9 @@ echo [4/5] Cleaning Ghidra map and recompiling...
 pushd "%PROJ%"
 python tools\fix_ghidra_map.py config\ghidra\sfexa_functions.csv config\ghidra\sfexa_functions.fixed.csv --manual config\ghidra\manual_functions.csv --manual config\ghidra\pointer_functions.csv --manual config\ghidra\code_ref_functions.csv --elf game\SLUS_215.67 >>"%LOG%" 2>&1 || (popd & goto :fail)
 "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" config\sfexa.toml > notes\recomp.log 2>&1 || (popd & goto :fail)
+rem VU1 microprograms recompiled ahead of time from the code images in game\vu1 (saved by PS2X_VU1_DUMP).
+del /q generated\vu1_*.cpp 2>nul
+if exist game\vu1\*.bin python tools\vu1recomp\vu1recomp.py generated "game\vu1\*.bin" >> notes\recomp.log 2>&1 || (popd & goto :fail)
 popd
 
 echo     Syncing generated code into runtime...
