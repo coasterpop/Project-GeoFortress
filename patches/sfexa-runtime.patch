@@ -40,7 +40,7 @@ index 7c233c2..4614050 100644
          {
              (void)address;
 diff --git a/ps2xIOP/src/emulator/core/iop_cpu.cpp b/ps2xIOP/src/emulator/core/iop_cpu.cpp
-index 77d7084..22726a7 100644
+index 77d7084..24f71d3 100644
 --- a/ps2xIOP/src/emulator/core/iop_cpu.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_cpu.cpp
 @@ -1,3 +1,6 @@
@@ -50,7 +50,7 @@ index 77d7084..22726a7 100644
  #include "iop_cpu.h"
  #include "iop_memory.h"
  
-@@ -56,6 +59,73 @@ namespace ps2x::iop::detail
+@@ -56,6 +59,116 @@ namespace ps2x::iop::detail
      {
          const uint32_t pc = cpu.pc;
          const uint32_t instruction = m_memory.read32(pc);
@@ -82,6 +82,49 @@ index 77d7084..22726a7 100644
 +                    std::fprintf(stderr, "[iop:pchit]");
 +                    for (size_t i = 0; i < watched.size(); ++i)
 +                        std::fprintf(stderr, " %x=%llu", watched[i], static_cast<unsigned long long>(counts[i]));
++                    std::fprintf(stderr, "%c", 10);
++                }
++            }
++        }
++        // sfexa debug: PS2X_IOP_MIXDUMP=pc,accptr dumps the CRI mixer state (sources, volumes,
++        // accumulator) on every 256th execution of pc, 8 times.
++        {
++            static uint32_t dumpPc = 0, dumpAccPtr = 0;
++            static const bool dumpOn = []
++            {
++                const char *spec = std::getenv("PS2X_IOP_MIXDUMP");
++                if (!spec) return false;
++                char *end = nullptr;
++                dumpPc = static_cast<uint32_t>(std::strtoul(spec, &end, 16));
++                dumpAccPtr = (*end == ',') ? static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 16)) : 0u;
++                return true;
++            }();
++            static uint32_t hits = 0;
++            if (dumpOn && pc == dumpPc && (++hits & 0xFFu) == 0u && hits <= 0x800u)
++            {
++                const uint32_t sp = cpu.gpr[29];
++                std::fprintf(stderr, "[iop:mix] hit=%u s2=%x s3=%x s4=%x sp=%x src:", hits, cpu.gpr[18], cpu.gpr[19], cpu.gpr[20], sp);
++                for (uint32_t i = 0; i < 4; ++i)
++                    std::fprintf(stderr, " %x", m_memory.read32(sp + 0x198u + 4u * i));
++                std::fprintf(stderr, " vol:");
++                for (uint32_t i = 0; i < 8; ++i)
++                    std::fprintf(stderr, " %x", m_memory.read32(sp + 0x218u + 4u * i));
++                std::fprintf(stderr, "%c", 10);
++                for (uint32_t s = 0; s < 2; ++s)
++                {
++                    const uint32_t src = m_memory.read32(sp + 0x198u + 4u * s);
++                    if (src >= 0x200000u) continue;
++                    std::fprintf(stderr, "[iop:mix]  src%u:", s);
++                    for (uint32_t i = 0; i < 16; ++i)
++                        std::fprintf(stderr, " %d", static_cast<int16_t>(m_memory.read16(src + 2u * i)));
++                    std::fprintf(stderr, "%c", 10);
++                }
++                if (dumpAccPtr)
++                {
++                    const uint32_t acc = m_memory.read32(dumpAccPtr);
++                    std::fprintf(stderr, "[iop:mix]  acc@%x:", acc);
++                    for (uint32_t i = 0; i < 16; ++i)
++                        std::fprintf(stderr, " %d", static_cast<int32_t>(m_memory.read32(acc + 4u * i)));
 +                    std::fprintf(stderr, "%c", 10);
 +                }
 +            }
