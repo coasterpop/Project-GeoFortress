@@ -543,3 +543,18 @@
   code masks with 0x1FFFFFF; only garbage pointers hit it, left as is.
 - New debug: PS2X_CODE_GUARD=<s>, PS2X_CODE_GUARD_DUMP=<file>, PS2X_SPU_STATS key-on/upload logs,
   [iop:ee-code-write], [IOP:rpc] registrations, PS2X_SIF_DESTLOG, PS2X_IOP_WATCHREG.
+
+## Run 24 (2026-10-24): VU1 speed, Ninja, clang
+- VU1 AOT: helpers force-inlined; images with D/T bits compiled (export when FBRST enables them); the
+  second microprogram at 0x2000 compiled (region_starts); programs split into 64-pair chunk functions
+  with a dispatcher. Cross-block JR (0x2000 program -> low block) still exports to the interpreter: with
+  it compiled, PS2X_VU1_VERIFY reported vf13.x mismatches (open bug).
+- Profiling pitfalls: generated code had no PDB symbols, so samples landed on unrelated names
+  ("std::atomic<long>::operator long", std::array::operator[]); fixed with /Z7 and no PCH for vu1_*.cpp.
+  PS2X_VU1_AB=all A/B in one run: compiled ~2.5x faster than the interpreter.
+- Build: ReleaseMode.cmake used /GL + /LTCG (+ /OPT:ICF): link.exe regenerated code for the whole game
+  (20-40 min, partly single-threaded). New option PS2X_ENABLE_LTO (off in ninja/clang modes).
+  VsDevCmd telemetry kept the log file locked after vcvars64 (VSCMD_SKIP_SENDTELEMETRY=1).
+- clang-cl + Ninja + lld-link (VS components installed): field ~28-32 vsync/s vs ~16-20 for MSVC with
+  LTCG, VU1 verify 0 mismatches over 2.1M runs; incremental build + link in ~3 min. Now the default.
+- Runtime: M toggles audio mute, PS2X_AUDIO_MUTE=1 starts muted.
