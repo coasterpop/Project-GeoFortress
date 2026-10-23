@@ -9628,18 +9628,20 @@ index 732774a..596ef61 100644
  
              pos += qwCount * 16;
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 5c374b3..1d41d6a 100644
+index 5c374b3..ee7c516 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-@@ -3,6 +3,7 @@
+@@ -3,7 +3,9 @@
  #include "runtime/gs/gs_frontend.h"
  #include "runtime/ps2_memory.h"
  #include "ps2_vu1_detail.h"
 +#include "runtime/vu/vu1_exec.h"
  
++#include <unordered_map>
  #include <algorithm>
  #include <cfenv>
-@@ -12,6 +13,7 @@
+ #include <cmath>
+@@ -12,6 +14,7 @@
  #include <cstring>
  #include <filesystem>
  #include <limits>
@@ -9647,7 +9649,7 @@ index 5c374b3..1d41d6a 100644
  #include <ps2_log.h>
  
  namespace
-@@ -74,7 +76,15 @@ void VU1Interpreter::resetScheduler()
+@@ -74,7 +77,15 @@ void VU1Interpreter::resetScheduler()
      m_viWritePipeline = {};
      m_accWritePipeline = {};
      m_nextCommitCycle = UINT64_MAX;
@@ -9664,7 +9666,7 @@ index 5c374b3..1d41d6a 100644
      m_vfReady = {};
      m_viReady = {};
      m_accReady = {};
-@@ -959,6 +969,14 @@ void VU1Interpreter::finishXgkick()
+@@ -959,6 +970,14 @@ void VU1Interpreter::finishXgkick()
      if (!m_xgkick.active)
          return;
  
@@ -9679,7 +9681,7 @@ index 5c374b3..1d41d6a 100644
      if (m_activeMemory)
          m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
      else if (m_activeGs)
-@@ -972,7 +990,15 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
+@@ -972,7 +991,15 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
          return;
  
      const uint32_t sourceAddress = (qwordAddress * 16u) % m_activeVuDataSize;
@@ -9696,7 +9698,7 @@ index 5c374b3..1d41d6a 100644
      m_xgkick.active = true;
      m_xgkick.sourceAddress = sourceAddress;
      m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
-@@ -1675,6 +1701,43 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1675,6 +1702,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
      const uint64_t budgetEnd = m_cycle + maxCycles;
      bool programEnded = false;
@@ -9709,6 +9711,29 @@ index 5c374b3..1d41d6a 100644
 +    std::vector<uint8_t> referenceData;
 +    std::vector<std::vector<uint8_t>> referencePackets, compiledPackets;
 +    const uint32_t compiledStartPc = m_state.pc;
++    // sfexa debug: PS2X_VU1_STATS=1 counts how runs use the compiled program (every 20000 runs).
++    static const bool vu1Stats = std::getenv("PS2X_VU1_STATS") != nullptr;
++    static uint64_t statRuns = 0, statEnded = 0, statNoProgram = 0, statBranch = 0, statPending = 0, statExported = 0;
++    static std::unordered_map<uint32_t, uint64_t> statExportPcs;
++    if (vu1Stats)
++    {
++        ++statRuns;
++        if (!m_compiled)
++            ++statNoProgram;
++        else if (m_state.branchPending || m_state.ebit || m_state.haltAfterDelaySlot)
++            ++statBranch;
++        else if (pipelinesPending())
++            ++statPending;
++        if ((statRuns % 20000u) == 0u)
++        {
++            std::fprintf(stderr, "[vu1:stats] runs=%llu compiledEnded=%llu exported=%llu noProgram=%llu branchState=%llu pipelinesPending=%llu exportPcs:",
++                         (unsigned long long)statRuns, (unsigned long long)statEnded, (unsigned long long)statExported,
++                         (unsigned long long)statNoProgram, (unsigned long long)statBranch, (unsigned long long)statPending);
++            for (const auto &[pc, n] : statExportPcs)
++                std::fprintf(stderr, " %x=%llu", pc, (unsigned long long)n);
++            std::fprintf(stderr, "%c", 10);
++        }
++    }
 +    if (m_compiled && !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot &&
 +        m_cycle < budgetEnd && !pipelinesPending())
 +    {
@@ -9724,6 +9749,16 @@ index 5c374b3..1d41d6a 100644
 +        }
 +        Vu1Exec exec(*this, vuData, dataSize, budgetEnd);
 +        m_compiled(exec);
++        if (vu1Stats)
++        {
++            if (exec.ended)
++                ++statEnded;
++            else if (statExportPcs.size() < 64u || statExportPcs.count(m_state.pc))
++            {
++                ++statExported;
++                ++statExportPcs[m_state.pc];
++            }
++        }
 +        if (exec.ended)
 +        {
 +            if (reference)
@@ -9740,7 +9775,7 @@ index 5c374b3..1d41d6a 100644
      while (m_cycle < budgetEnd && !m_stopRequested)
      {
          commitReadyPipelines();
-@@ -1879,6 +1942,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1879,6 +1976,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          m_pendingHaltT = false;
      }
      m_state.cycles = m_cycle;
