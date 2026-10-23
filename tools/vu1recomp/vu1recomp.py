@@ -710,8 +710,21 @@ def emit_pair(p, out, delay_ctx=None):
     o.append("}")
 
 
+def region_starts(code):
+    """Start of every block of code separated by zeros: microprograms uploaded at their own address
+    (SLUS_215.67 keeps a second one at 0x2000) are entered by MSCAL/MSCNT there."""
+    starts = []
+    previous_zero = True
+    for pc in range(0, len(code), 8):
+        zero = code[pc:pc + 8] == bytes(8)
+        if not zero and previous_zero:
+            starts.append(pc)
+        previous_zero = zero
+    return starts
+
+
 def compile_image(code, name):
-    entries = {0}
+    entries = {0} | set(region_starts(code))
     for _ in range(16):
         seen, dynamic, resumes = vu1isa.reachable(code, entries)
         if resumes <= entries:
