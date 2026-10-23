@@ -9667,7 +9667,7 @@ index 732774a..596ef61 100644
  
              pos += qwCount * 16;
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 5c374b3..039ee3a 100644
+index 5c374b3..424a95b 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -3,7 +3,10 @@
@@ -9738,7 +9738,7 @@ index 5c374b3..039ee3a 100644
      m_xgkick.active = true;
      m_xgkick.sourceAddress = sourceAddress;
      m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
-@@ -1675,6 +1703,80 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1675,6 +1703,83 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
      const uint64_t budgetEnd = m_cycle + maxCycles;
      bool programEnded = false;
@@ -9775,8 +9775,11 @@ index 5c374b3..039ee3a 100644
 +        }
 +    }
 +    // sfexa debug: PS2X_VU1_AB=1 interprets programs entered at 0x2000 or above in every other 5 s window.
-+    static const bool abTest = std::getenv("PS2X_VU1_AB") != nullptr;
-+    const bool abSkip = abTest && m_state.pc >= 0x2000u &&
++    // PS2X_VU1_AB=all does the same for every program.
++    static const char *abSpec = std::getenv("PS2X_VU1_AB");
++    static const bool abTest = abSpec != nullptr;
++    static const bool abAll = abSpec && std::strcmp(abSpec, "all") == 0;
++    const bool abSkip = abTest && (abAll || m_state.pc >= 0x2000u) &&
 +                        ((std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 5) & 1) != 0;
 +    if (m_compiled && !abSkip && !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot &&
 +        m_cycle < budgetEnd && !pipelinesPending())
@@ -9819,7 +9822,7 @@ index 5c374b3..039ee3a 100644
      while (m_cycle < budgetEnd && !m_stopRequested)
      {
          commitReadyPipelines();
-@@ -1879,6 +1981,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1879,6 +1984,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          m_pendingHaltT = false;
      }
      m_state.cycles = m_cycle;
