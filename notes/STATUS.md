@@ -45,6 +45,16 @@ plus the tail of notes/log.md.
   the next pc across chunks, a small dispatcher loop), then re-verify (PS2X_VU1_VERIFY) and measure with
   PS2X_VU1_AB / PS2X_HOST_PROF=callers. Then look at the cross-block JR bug.
 
+## Upstream PR candidates (PS2Recomp; one PR each, after they settle; publish only with the owner's OK)
+- SetupThread: stack -1 = top stack_size bytes of RAM, sp at the top (heap/stack overlap).
+- SPU2: AutoDMA input via the core input area; transfer completes when the last block is pulled; IOP time
+  capped to the host clock; reverb units; MMIX/BVOL/AVOL.
+- IOP DMA completion leaves MADR past the data and the block count at 0.
+- EE SQRT.S ft operand (already upstream #382/#277: help them land).
+- VU1 AOT recompiler (tools/vu1recomp + Vu1Exec + verify mode), once chunking/JR are done.
+- Debug tooling: PS2X_CODE_GUARD, host profiler with callers, IOP watch/regdump switches.
+- Game-specific parts (config stubs, libsdr) stay here.
+
 ## Game fixes backlog (original game bugs; patch/override, each behind an option)
 - EXP glitch ("EXP Freeze", GameFAQs board 934417 + Kamatari47 Supplemental Guide): from lead level
   ~180-185, NPCs 2+ levels behind the lead get 1 EXP per kill; 3+ behind get reduced EXP and then freeze
