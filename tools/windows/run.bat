@@ -4,7 +4,10 @@ rem Project GeoFortress - run the recompiled game.
 rem Disc files are read from C:\sfexa\disc (folder of the ELF).
 rem Console output -> C:\sfexa\run.log (call trace C:\sfexa\disc\ps2_log.txt only with "build.bat trace")
 set "WS=C:\sfexa"
-set "EXE=%WS%\PS2Recomp\out\build\ps2xRuntime\Release\ps2EntryRunner.exe"
+rem clang build (build.bat default); "run.bat msbuild" runs the MSBuild one.
+set "EXE=%WS%\PS2Recomp\out\build-clang\ps2xRuntime\ps2EntryRunner.exe"
+if /i "%~1"=="msbuild" set "EXE=%WS%\PS2Recomp\out\build\ps2xRuntime\Release\ps2EntryRunner.exe"
+if /i "%~1"=="ninja" set "EXE=%WS%\PS2Recomp\out\build-ninja\ps2xRuntime\ps2EntryRunner.exe"
 if not exist "%EXE%" (
   echo [!] Not built yet. Run build.bat first.
   pause

@@ -13,14 +13,16 @@ set "LOG=%WS%\build.log"
 rem Per-function call trace (ps2_log.txt, hundreds of MB, slows the game a lot): off by default.
 rem Enable for debugging with:  build.bat trace
 set "TRACE=OFF"
-rem Optional runner build modes (any order):  build.bat [trace] [ninja] [clang]
+rem Runner build modes (any order):  build.bat [trace] [clang|ninja|msbuild]   (default: clang)
 rem   ninja: Ninja instead of MSBuild for ps2EntryRunner (out\build-ninja)
 rem   clang: clang-cl with Ninja (out\build-clang; needs the VS "C++ Clang" components)
-set "GEN=msbuild"
+rem Default since 2026-10-24: clang (VU1/EE code ~1.5x faster than MSVC, minutes-long links).
+set "GEN=clang"
 for %%A in (%*) do (
   if /i "%%A"=="trace" set "TRACE=ON"
-  if /i "%%A"=="ninja" if not "!GEN!"=="clang" set "GEN=ninja"
+  if /i "%%A"=="ninja" set "GEN=ninja"
   if /i "%%A"=="clang" set "GEN=clang"
+  if /i "%%A"=="msbuild" set "GEN=msbuild"
 )
 rem MSBuild keeps worker nodes alive after a build; they inherit the log handle
 rem and lock build.log ("file is used by another process"). Disable node reuse
