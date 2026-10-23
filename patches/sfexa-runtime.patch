@@ -3607,10 +3607,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..125f69c
+index 0000000..aaecebc
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,558 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -3993,6 +3993,11 @@ index 0000000..125f69c
 +            static const bool stats = std::getenv("PS2X_GS_STATS") != nullptr;
 +            if (stats && (++statPresents % 120u) == 1u)
 +            {
++                const auto *vram = static_cast<const uint32_t *>(gs.map_vram_read(0, VramSize));
++                size_t nonZero = 0;
++                for (size_t i = 0; i < VramSize / 4u; ++i)
++                    nonZero += vram[i] != 0u;
++                std::fprintf(stderr, "[gs:pgs] vram nonzero words=%zu\n", nonZero);
 +                std::fprintf(stderr,
 +                             "[gs:pgs] present=%llu gif p1=%llu p2=%llu p3=%llu bytes=%llu regs=%llu pmode=%llx "
 +                             "dispfb1=%llx display1=%llx dispfb2=%llx display2=%llx smode2=%llx scanout=%ux%u\n",
@@ -4004,6 +4009,34 @@ index 0000000..125f69c
 +                             (unsigned long long)request.display2, (unsigned long long)request.smode2,
 +                             scanout.image ? scanout.image->get_width() : 0u,
 +                             scanout.image ? scanout.image->get_height() : 0u);
++            }
++            // sfexa debug: PS2X_PGS_READBACK=1 copies the scanout to host memory and presents it like the
++            // software GS does (no GL interop), to tell interop problems from rendering problems.
++            static const bool readback = std::getenv("PS2X_PGS_READBACK") != nullptr;
++            if (readback && scanout.image)
++            {
++                auto &device = interop.device();
++                const uint32_t width = scanout.image->get_width(), height = scanout.image->get_height();
++                Vulkan::BufferCreateInfo info{};
++                info.size = VkDeviceSize(width) * height * 4u;
++                info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
++                info.domain = Vulkan::BufferDomain::CachedHost;
++                auto buffer = device.create_buffer(info);
++                auto cmd = device.request_command_buffer();
++                cmd->copy_image_to_buffer(*buffer, *scanout.image, 0, {}, {width, height, 1}, 0, 0,
++                                          {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1});
++                cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
++                             VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
++                Vulkan::Fence fence;
++                device.submit(cmd, &fence);
++                fence->wait();
++                const auto *pixels = static_cast<const uint8_t *>(device.map_host_buffer(*buffer, Vulkan::MEMORY_ACCESS_READ_BIT));
++                PresentationFrame frame;
++                frame.pixels.assign(pixels, pixels + info.size);
++                device.unmap_host_buffer(*buffer, Vulkan::MEMORY_ACCESS_READ_BIT);
++                frame.width = width;
++                frame.height = height;
++                return frame;
 +            }
 +            return interop.present(scanout);
 +        }
