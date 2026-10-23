@@ -2009,10 +2009,18 @@ index 3f00d01..b218b51 100644
      virtual void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) = 0;
  
 diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-index 4c3f641..3d6ed38 100644
+index 4c3f641..cab9f3f 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-@@ -105,8 +105,10 @@ public:
+@@ -2,6 +2,7 @@
+ #define PS2_GS_FRONTEND_H
+ 
+ #include <array>
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ #include <memory>
+@@ -105,8 +106,10 @@ public:
      void init(uint8_t *vram, uint32_t vramSize, struct GSRegisters *privRegs = nullptr);
      void reset();
      void setRasterBackend(std::unique_ptr<GSRasterBackend> backend);
@@ -2024,7 +2032,7 @@ index 4c3f641..3d6ed38 100644
      bool processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes);
      void uploadImageNative(uint64_t bitbltbuf,
                             uint64_t trxpos,
-@@ -119,9 +121,9 @@ public:
+@@ -119,9 +122,9 @@ public:
      const uint8_t *lockDisplaySnapshot(uint32_t &outSize);
      void unlockDisplaySnapshot();
      uint32_t getLastDisplayBaseBytes() const;
@@ -2036,19 +2044,23 @@ index 4c3f641..3d6ed38 100644
      }
      GSDebugSnapshot getDebugSnapshot() const;
      std::vector<GSDebugHistoryEntry> getDebugHistory() const;
-@@ -130,6 +132,7 @@ public:
+@@ -130,6 +133,9 @@ public:
      void setDebugHistoryPaused(bool paused);
      bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
      void latchHostPresentationFrame();
 +    std::shared_ptr<GSGpuFrame> getLatchedGpuFrame(uint32_t &width, uint32_t &height, float &aspectRatio) const;
++    // sfexa: presented frames whose pixels differ from the previous one (the FPS counter's "game").
++    uint64_t distinctFrameCount() const { return m_distinctFrames.load(std::memory_order_relaxed); }
      bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
                                            uint32_t &outWidth,
                                            uint32_t &outHeight,
-@@ -223,6 +226,8 @@ private:
+@@ -223,6 +229,10 @@ private:
      uint32_t m_preferredDisplayDestFbp = 0;
      bool m_hasPreferredDisplaySource = false;
      std::vector<uint8_t> m_hostPresentationFrame;
 +    std::shared_ptr<GSGpuFrame> m_hostPresentationGpuFrame;
++    std::atomic<uint64_t> m_distinctFrames{0};
++    uint64_t m_lastFrameHash = 0;
 +    float m_hostPresentationAspectRatio = 0.0f;
      uint32_t m_hostPresentationWidth = 0;
      uint32_t m_hostPresentationHeight = 0;
@@ -3588,7 +3600,7 @@ index 6c1facc..3671872 100644
      m_transferState.x = command.trxpos.dsax;
      m_transferState.y = command.trxpos.dsay;
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index abeef51..666cba4 100644
+index abeef51..cac403a 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 @@ -9,6 +9,38 @@
@@ -3666,7 +3678,31 @@ index abeef51..666cba4 100644
              m_hasHostPresentationFrame = false;
              m_hostPresentationWidth = m_hostPresentationHeight = 0u;
              return;
-@@ -607,6 +647,8 @@ void GS::latchHostPresentationFrame()
+@@ -599,6 +639,23 @@ void GS::latchHostPresentationFrame()
+     }
+ 
+     const bool hasFrame = static_cast<bool>(frame);
++    if (!frame.pixels.empty())
++    {
++        uint64_t hash = 1469598103934665603ull;
++        const size_t words = frame.pixels.size() / 8u;
++        const uint8_t *bytes = frame.pixels.data();
++        for (size_t i = 0; i < words; ++i)
++        {
++            uint64_t word;
++            std::memcpy(&word, bytes + i * 8u, 8);
++            hash = (hash ^ word) * 1099511628211ull;
++        }
++        if (hash != m_lastFrameHash)
++        {
++            m_lastFrameHash = hash;
++            m_distinctFrames.fetch_add(1, std::memory_order_relaxed);
++        }
++    }
+     const uint32_t displayFbp = frame.displayFbp;
+     const uint32_t sourceFbp = frame.sourceFbp;
+     const uint32_t width = frame.width;
+@@ -607,6 +664,8 @@ void GS::latchHostPresentationFrame()
      {
          std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
          m_hostPresentationFrame = std::move(frame.pixels);
@@ -3675,7 +3711,7 @@ index abeef51..666cba4 100644
          m_hostPresentationWidth = width;
          m_hostPresentationHeight = height;
          m_hostPresentationDisplayFbp = displayFbp;
-@@ -685,9 +727,15 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+@@ -685,9 +744,15 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
      return true;
  }
  
@@ -3692,7 +3728,7 @@ index abeef51..666cba4 100644
      if (!data || sizeBytes < 16 || !m_backend)
          return;
  
-@@ -792,6 +840,13 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+@@ -792,6 +857,13 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
      if (!validatePackedGifPacket(data, sizeBytes))
          return false;
  
@@ -3706,7 +3742,7 @@ index abeef51..666cba4 100644
      const bool processed = visitPackedGifPacket(data, sizeBytes, [&](const PackedGifPacketTag &tag)
                                                  {
          m_curQ = 1.0f;
-@@ -1114,6 +1169,21 @@ void GS::writeRegister(uint8_t regAddr, uint64_t value)
+@@ -1114,6 +1186,21 @@ void GS::writeRegister(uint8_t regAddr, uint64_t value)
  
  void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
  {
@@ -3728,7 +3764,7 @@ index abeef51..666cba4 100644
      const bool interestingReg =
          regAddr == GS_REG_PRIM ||
          regAddr == GS_REG_RGBAQ ||
-@@ -1666,12 +1736,17 @@ void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
+@@ -1666,12 +1753,17 @@ void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
  bool GS::clearFramebufferContext(uint32_t contextIndex, uint32_t rgba)
  {
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
@@ -3747,7 +3783,7 @@ index abeef51..666cba4 100644
      return m_backend && m_backend->ClearFramebuffer(activeContext(), rgba);
  }
  
-@@ -1783,3 +1858,31 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
+@@ -1783,3 +1875,31 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
          m_hasPreferredDisplaySource = true;
      }
  }
@@ -4218,10 +4254,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..aa122f8
+index 0000000..7207379
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,689 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -4667,7 +4703,10 @@ index 0000000..aa122f8
 +            // The host presents once per host frame, not once per field: scan the full frame
 +            // (INT=1, FFMD=0 games) instead of one field's lines with black lines between.
 +            info.force_progressive = true;
-+            info.anti_blur = true;
++            // No anti_blur: it keeps a single circuit, but PMODE's ALP blend still applies, against the
++            // background colour, so a game that merges both circuits one line apart (anti-flicker, like
++            // SF EXA's PMODE 0x7F23) came out at half brightness. Both circuits, as on hardware.
++            info.anti_blur = false;
 +            const ParallelGS::ScanoutResult scanout = gs.vsync(info);
 +            {
 +                static const long tracePresent = [] {
@@ -6307,6 +6346,83 @@ index 0000000..bbb9224
 +};
 +
 +#endif // PS2_IPU_H
+diff --git a/ps2xRuntime/src/lib/ps2_audio.cpp b/ps2xRuntime/src/lib/ps2_audio.cpp
+index 363b694..3cbd449 100644
+--- a/ps2xRuntime/src/lib/ps2_audio.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio.cpp
+@@ -2,6 +2,9 @@
+ #include "runtime/ps2_memory.h"
+ #include "ps2_host_backend.h"
+ #include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <vector>
+ 
+@@ -99,6 +102,13 @@ struct PS2AudioBackend::PcmStream
+ 
+     static PcmStream *active;
+ 
++    // sfexa debug: "[audio]" every 5 s (frames in/out, peak, underruns, dropped frames);
++    // PS2X_AUDIO_DUMP=<file> also writes what the SPU2 produced as raw s16le stereo 48 kHz.
++    uint64_t statPushed = 0, statPlayed = 0, statUnderruns = 0, statDropped = 0;
++    int statPeak = 0;
++    std::chrono::steady_clock::time_point statStart = std::chrono::steady_clock::now();
++    FILE *dump = nullptr;
++
+     static void callback(void *buffer, unsigned int frames)
+     {
+         int16_t *out = static_cast<int16_t *>(buffer);
+@@ -127,7 +137,9 @@ struct PS2AudioBackend::PcmStream
+         {
+             std::memset(out + available * 2u, 0, (frames - available) * 4u);
+             self->primed = false;
++            ++self->statUnderruns;
+         }
++        self->statPlayed += available;
+         self->readFrame = (self->readFrame + available) % kCapacityFrames;
+         self->queuedFrames -= available;
+     }
+@@ -162,6 +174,30 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+         PlayAudioStream(pcm.stream);
+     }
+     std::lock_guard<std::mutex> lock(pcm.mutex);
++    {
++        static const char *dumpPath = std::getenv("PS2X_AUDIO_DUMP");
++        if (dumpPath && !pcm.dump)
++            pcm.dump = std::fopen(dumpPath, "wb");
++        if (pcm.dump)
++            std::fwrite(samples, 4, frames, pcm.dump);
++        pcm.statPushed += frames;
++        for (size_t i = 0; i < frames * 2u; ++i)
++            pcm.statPeak = std::max(pcm.statPeak, std::abs(static_cast<int>(samples[i])));
++        const auto now = std::chrono::steady_clock::now();
++        if (now - pcm.statStart >= std::chrono::seconds(5))
++        {
++            const double secs = std::chrono::duration<double>(now - pcm.statStart).count();
++            std::fprintf(stderr, "[audio] in=%.0f/s out=%.0f/s peak=%d underruns=%llu dropped=%llu queued=%zu\n",
++                         pcm.statPushed / secs, pcm.statPlayed / secs, pcm.statPeak,
++                         static_cast<unsigned long long>(pcm.statUnderruns),
++                         static_cast<unsigned long long>(pcm.statDropped), pcm.queuedFrames);
++            pcm.statPushed = pcm.statPlayed = pcm.statUnderruns = pcm.statDropped = 0;
++            pcm.statPeak = 0;
++            pcm.statStart = now;
++            if (pcm.dump)
++                std::fflush(pcm.dump);
++        }
++    }
+     for (size_t i = 0; i < frames; ++i)
+     {
+         if (pcm.queuedFrames >= PcmStream::kCapacityFrames)
+@@ -177,6 +213,7 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+     if (pcm.queuedFrames > PcmStream::kMaxQueuedFrames)
+     {
+         const size_t drop = pcm.queuedFrames - PcmStream::kMaxQueuedFrames / 2u;
++        pcm.statDropped += drop;
+         pcm.readFrame = (pcm.readFrame + drop) % PcmStream::kCapacityFrames;
+         pcm.queuedFrames -= drop;
+     }
 diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
 index bbba44b..219d0d3 100644
 --- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
@@ -7371,7 +7487,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..c859015 100644
+index 4eaf802..5a7fd12 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -5,6 +5,10 @@
@@ -7899,7 +8015,7 @@ index 4eaf802..c859015 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,7 +2997,104 @@ void PS2Runtime::run()
+@@ -2640,7 +2997,98 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
@@ -7940,8 +8056,9 @@ index 4eaf802..c859015 100644
 +        }
 +        // sfexa: FPS counter, drawn after the frame dump so dumps stay clean. F3 toggles it,
 +        // PS2X_SHOW_FPS=0 starts it hidden; "[run:fps]" goes to the log every 5 s either way.
-+        //   game  - GS display buffer flips per second (DISPFB1/2 changes): frames the game finished
-+        //   vsync - emulated vertical blanks per second (59.94 when the guest keeps real time)
++        //   game  - presented frames per second whose picture changed (a game that draws off screen and
++        //           copies into one display buffer never flips DISPFB)
++        //   vsync - emulated vertical blanks per second (log only)
 +        //   host  - window refreshes per second
 +        {
 +            static bool showFps = []
@@ -7949,8 +8066,7 @@ index 4eaf802..c859015 100644
 +                const char *value = std::getenv("PS2X_SHOW_FPS");
 +                return !(value && value[0] == '0');
 +            }();
-+            static uint64_t lastDispfb = 0;
-+            static uint64_t flips = 0;
++            static uint64_t lastDistinct = 0;
 +            static uint64_t lastVsync = 0;
 +            static auto windowStart = std::chrono::steady_clock::now();
 +            static auto lastLog = windowStart;
@@ -7958,21 +8074,15 @@ index 4eaf802..c859015 100644
 +            static float vsyncRate = 0.0f;
 +            if (IsKeyPressed(KEY_F3))
 +                showFps = !showFps;
-+            const GSRegisters &gs = m_memory.gs();
-+            const uint64_t dispfb = gs.dispfb1 ^ (gs.dispfb2 << 1);
-+            if (dispfb != lastDispfb)
-+            {
-+                ++flips;
-+                lastDispfb = dispfb;
-+            }
 +            const auto now = std::chrono::steady_clock::now();
 +            const double elapsed = std::chrono::duration<double>(now - windowStart).count();
 +            if (elapsed >= 0.5)
 +            {
 +                const uint64_t vsync = m_eeScheduler->currentVSyncTick();
-+                gameFps = static_cast<float>(static_cast<double>(flips) / elapsed);
++                const uint64_t distinct = m_gs.distinctFrameCount();
++                gameFps = static_cast<float>(static_cast<double>(distinct - lastDistinct) / elapsed);
++                lastDistinct = distinct;
 +                vsyncRate = static_cast<float>(static_cast<double>(vsync - lastVsync) / elapsed);
-+                flips = 0;
 +                lastVsync = vsync;
 +                windowStart = now;
 +            }
@@ -7997,7 +8107,7 @@ index 4eaf802..c859015 100644
 +            if (showFps)
 +            {
 +                char text[96];
-+                std::snprintf(text, sizeof(text), "game %.1f  vsync %.1f  host %d", gameFps, vsyncRate, GetFPS());
++                std::snprintf(text, sizeof(text), "game %.1f  host %d", gameFps, GetFPS());
 +                DrawRectangle(4, 4, MeasureText(text, 20) + 12, 28, Fade(BLACK, 0.6f));
 +                DrawText(text, 10, 8, 20, LIME);
 +            }
@@ -8005,7 +8115,7 @@ index 4eaf802..c859015 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -2667,6 +3121,7 @@ void PS2Runtime::run()
+@@ -2667,6 +3115,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
