@@ -138,9 +138,7 @@ set "VSCMD_SKIP_SENDTELEMETRY=1"
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || goto :fail
 set "CL="
 cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% %COMPILERS% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
-echo     %TIME% start
-cmake --build "%BDIR%" --target ps2EntryRunner -j %SFEXA_JOBS% >>"%LOG%" 2>&1 || goto :fail
-echo     %TIME% done
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\ninja_progress.ps1" -BuildDir "%BDIR%" -Log "%LOG%" -Jobs %SFEXA_JOBS% || goto :fail
 echo.
 echo [OK] Built: %BDIR%\ps2xRuntime\ps2EntryRunner.exe
 pause
