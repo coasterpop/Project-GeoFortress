@@ -138,7 +138,7 @@ set "CL="
 rem clang mode: the VS-bundled clang-cl and lld-link (vcvars does not put the LLVM folder on PATH).
 set "COMPILERS="
 set "LLVM=%VSDIR%\VC\Tools\Llvm\x64\bin"
-if "%GEN%"=="clang" set "COMPILERS=-DCMAKE_C_COMPILER=%LLVM:\=/%/clang-cl.exe -DCMAKE_CXX_COMPILER=%LLVM:\=/%/clang-cl.exe -DCMAKE_LINKER=%LLVM:\=/%/lld-link.exe"
+if "%GEN%"=="clang" set COMPILERS=-DCMAKE_C_COMPILER="%LLVM:\=/%/clang-cl.exe" -DCMAKE_CXX_COMPILER="%LLVM:\=/%/clang-cl.exe" -DCMAKE_LINKER="%LLVM:\=/%/lld-link.exe"
 cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% %COMPILERS% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\ninja_progress.ps1" -BuildDir "%BDIR%" -Log "%LOG%" -Jobs %SFEXA_JOBS% || goto :fail
 echo.
