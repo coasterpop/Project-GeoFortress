@@ -3607,10 +3607,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..70cefa8
+index 0000000..e7dcf62
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,590 @@
+@@ -0,0 +1,622 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -3719,6 +3719,8 @@ index 0000000..70cefa8
 +        // sfexa debug (PS2X_GS_STATS): traffic between presents.
 +        uint64_t statGifPackets[4]{}, statGifBytes = 0, statRegWrites = 0, statPresents = 0;
 +        Vulkan::BufferHandle readbackBuffer;
++        // sfexa debug: PS2X_PGS_TRACE=<present> logs the GIF tags and first loops of one frame.
++        int traceLines = 0;
 +
 +        void observeRegister(uint8_t addr, uint64_t value)
 +        {
@@ -3769,6 +3771,14 @@ index 0000000..70cefa8
 +                {
 +                    std::memcpy(&state.tag, data + offset, 16);
 +                    state.reg = state.loop = 0;
++                    if (traceLines > 0)
++                    {
++                        --traceLines;
++                        std::fprintf(stderr, "[gs:trace] p%u tag nloop=%u eop=%u pre=%u prim=%03x flg=%u nreg=%u regs=%016llx\n",
++                                     path, unsigned(state.tag.NLOOP), unsigned(state.tag.EOP), unsigned(state.tag.PRE),
++                                     unsigned(state.tag.PRIM), unsigned(state.tag.FLG), unsigned(state.tag.NREG),
++                                     (unsigned long long)word(data + offset + 8));
++                    }
 +                    offset += 16;
 +                    continue;
 +                }
@@ -3786,6 +3796,13 @@ index 0000000..70cefa8
 +                    const uint64_t descriptors = word(reinterpret_cast<const uint8_t *>(&state.tag) + 8);
 +                    if (state.tag.FLG == 0 && ((descriptors >> (state.reg * 4)) & 15) == 14)
 +                        observeRegister(uint8_t(word(data + offset + 8) & 127), word(data + offset));
++                    if (traceLines > 0 && state.loop < 4u)
++                    {
++                        --traceLines;
++                        const unsigned desc = state.tag.FLG == 0 ? unsigned((descriptors >> (state.reg * 4)) & 15) : 0xffu;
++                        std::fprintf(stderr, "[gs:trace]   d=%x %016llx %016llx\n", desc,
++                                     (unsigned long long)word(data + offset + 8), (unsigned long long)word(data + offset));
++                    }
 +                    unsigned count = state.tag.FLG == 0 ? 1 : 2;
 +                    while (count-- && state.loop < state.tag.NLOOP)
 +                        if (++state.reg == nreg)
@@ -3995,6 +4012,21 @@ index 0000000..70cefa8
 +            info.force_progressive = true;
 +            info.anti_blur = true;
 +            const ParallelGS::ScanoutResult scanout = gs.vsync(info);
++            {
++                static const long tracePresent = [] {
++                    const char *v = std::getenv("PS2X_PGS_TRACE");
++                    return v ? std::strtol(v, nullptr, 10) : -1L;
++                }();
++                static long presents = 0;
++                ++presents;
++                if (presents == tracePresent)
++                {
++                    std::fprintf(stderr, "[gs:trace] ---- frame after present %ld\n", presents);
++                    traceLines = 6000;
++                }
++                else if (presents == tracePresent + 1)
++                    traceLines = 0;
++            }
 +            // sfexa debug: PS2X_PGS_FBDUMP=<dir> writes the DISPFB1 buffer as decoded from VRAM (raw
 +            // RGBA, fb_<n>_<fbp>_<psm>_<w>x<h>.rgba) every 300 presents.
 +            static const char *fbDumpDir = std::getenv("PS2X_PGS_FBDUMP");
