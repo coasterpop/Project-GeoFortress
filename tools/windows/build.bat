@@ -123,8 +123,6 @@ exit /b 0
 
 :ninja_build
 set "BDIR=%RECOMP%\out\build-%GEN%"
-set "COMPILERS="
-if "%GEN%"=="clang" set "COMPILERS=-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"
 echo [5/5] Building ps2EntryRunner with %GEN% (%BDIR%)...
 rem A separate log: build.log can still be held by processes of the earlier steps.
 set "LOG=%WS%\build_%GEN%.log"
@@ -137,6 +135,10 @@ rem the log locked ("file is being used by another process"): skip it, and do no
 set "VSCMD_SKIP_SENDTELEMETRY=1"
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || goto :fail
 set "CL="
+rem clang mode: the VS-bundled clang-cl and lld-link (vcvars does not put the LLVM folder on PATH).
+set "COMPILERS="
+set "LLVM=%VSDIR%\VC\Tools\Llvm\x64\bin"
+if "%GEN%"=="clang" set "COMPILERS=-DCMAKE_C_COMPILER=%LLVM:\=/%/clang-cl.exe -DCMAKE_CXX_COMPILER=%LLVM:\=/%/clang-cl.exe -DCMAKE_LINKER=%LLVM:\=/%/lld-link.exe"
 cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% %COMPILERS% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\ninja_progress.ps1" -BuildDir "%BDIR%" -Log "%LOG%" -Jobs %SFEXA_JOBS% || goto :fail
 echo.
