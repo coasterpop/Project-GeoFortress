@@ -3607,10 +3607,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..aaecebc
+index 0000000..4820f9d
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,562 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -3989,6 +3989,10 @@ index 0000000..aaecebc
 +            info.dst_stage = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 +            info.dst_access = VK_ACCESS_2_TRANSFER_READ_BIT;
 +            info.crtc_offsets = true;
++            // The host presents once per host frame, not once per field: scan the full frame
++            // (INT=1, FFMD=0 games) instead of one field's lines with black lines between.
++            info.force_progressive = true;
++            info.anti_blur = true;
 +            const ParallelGS::ScanoutResult scanout = gs.vsync(info);
 +            static const bool stats = std::getenv("PS2X_GS_STATS") != nullptr;
 +            if (stats && (++statPresents % 120u) == 1u)
@@ -6632,7 +6636,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..6b65116 100644
+index 4eaf802..5f72ebe 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -5,6 +5,9 @@
@@ -7072,15 +7076,22 @@ index 4eaf802..6b65116 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,7 +2933,84 @@ void PS2Runtime::run()
+@@ -2640,7 +2933,91 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
 -        DrawTexturePro(frameTex, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
++        // The GS scanout carries PS2 alpha (often 0): draw it opaque, without blending.
++        if (gpuFrame)
++        {
++            rlDrawRenderBatchActive();
++            rlDisableColorBlend();
++        }
 +        DrawTexturePro(presentationTexture, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
 +        if (gpuFrame)
 +        {
 +            rlDrawRenderBatchActive();
++            rlEnableColorBlend();
 +            gpuFrame->ReleaseTexture();
 +        }
 +        // sfexa debug: PS2X_FRAME_DUMP=<folder> saves the presented frame (before the debug UI is
@@ -7158,7 +7169,7 @@ index 4eaf802..6b65116 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -2667,6 +3037,7 @@ void PS2Runtime::run()
+@@ -2667,6 +3044,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
