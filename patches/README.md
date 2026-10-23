@@ -28,6 +28,10 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   OpenGL context, so frames stay on the GPU. `PS2X_GS_BACKEND=cpu` at run time keeps the software
   rasterizer (also the fallback if Vulkan/GL interop is unavailable); CMake `-DPS2X_GS_BACKEND=CPU`
   builds without it.
+  Also from #285: SetGsCrt programs SMODE1 (LC, CMOD) besides SMODE2 (paraLLEl-GS derives the
+  CRTC mode from them; without it every scanout was empty), and the sceGsResetGraph stub writes the
+  privileged registers directly instead of an A+D packet with alias addresses 0x41/0x42/0x59.. that
+  only the software frontend understood.
 - **Upstream PR #270 merged by hand** (context differs after the PR set): `dispatchGuestBranch` counts
   unwinds to the scheduler (due checkpoint, J it cannot follow in place, non-local return) instead of
   treating `ctx->pc == entry` as a return. Sofdec's frame fetch recurses through a tail call
