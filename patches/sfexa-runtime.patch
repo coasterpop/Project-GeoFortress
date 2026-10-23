@@ -40,7 +40,7 @@ index 7c233c2..4614050 100644
          {
              (void)address;
 diff --git a/ps2xIOP/src/emulator/core/iop_cpu.cpp b/ps2xIOP/src/emulator/core/iop_cpu.cpp
-index 77d7084..2fb4bf9 100644
+index 77d7084..22726a7 100644
 --- a/ps2xIOP/src/emulator/core/iop_cpu.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_cpu.cpp
 @@ -1,3 +1,6 @@
@@ -50,7 +50,7 @@ index 77d7084..2fb4bf9 100644
  #include "iop_cpu.h"
  #include "iop_memory.h"
  
-@@ -56,6 +59,38 @@ namespace ps2x::iop::detail
+@@ -56,6 +59,73 @@ namespace ps2x::iop::detail
      {
          const uint32_t pc = cpu.pc;
          const uint32_t instruction = m_memory.read32(pc);
@@ -83,6 +83,41 @@ index 77d7084..2fb4bf9 100644
 +                    for (size_t i = 0; i < watched.size(); ++i)
 +                        std::fprintf(stderr, " %x=%llu", watched[i], static_cast<unsigned long long>(counts[i]));
 +                    std::fprintf(stderr, "%c", 10);
++                }
++            }
++        }
++        // sfexa debug: PS2X_IOP_WATCH=start-end counts the store instructions (by pc) that write there.
++        {
++            static uint32_t watchStart = 0, watchEnd = 0;
++            static const bool watchOn = []
++            {
++                const char *spec = std::getenv("PS2X_IOP_WATCH");
++                if (!spec) return false;
++                char *end = nullptr;
++                watchStart = static_cast<uint32_t>(std::strtoul(spec, &end, 16));
++                watchEnd = (*end == '-') ? static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 16)) : watchStart + 4u;
++                return true;
++            }();
++            const uint32_t op = instruction >> 26u;
++            if (watchOn && op >= 0x28u && op <= 0x2Eu)
++            {
++                const uint32_t address = (cpu.gpr[(instruction >> 21u) & 31u] + static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(instruction & 0xFFFFu)))) & 0x1FFFFFu;
++                if (address >= watchStart && address < watchEnd)
++                {
++                    static std::vector<std::pair<uint32_t, uint64_t>> writers;
++                    static uint64_t total = 0;
++                    bool found = false;
++                    for (auto &w : writers)
++                        if (w.first == pc) { ++w.second; found = true; break; }
++                    if (!found && writers.size() < 32u)
++                        writers.push_back({pc, 1u});
++                    if ((++total & 0x3FFFu) == 1u)
++                    {
++                        std::fprintf(stderr, "[iop:watch] %llu stores, writers:", static_cast<unsigned long long>(total));
++                        for (const auto &w : writers)
++                            std::fprintf(stderr, " %x=%llu", w.first, static_cast<unsigned long long>(w.second));
++                        std::fprintf(stderr, " ra=%x%c", cpu.gpr[31], 10);
++                    }
 +                }
 +            }
 +        }
@@ -197,10 +232,16 @@ index 1005b80..d19d7ed 100644
  
          struct EventFlag
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
-index 8a71945..2aea8de 100644
+index 8a71945..a6b98c3 100644
 --- a/ps2xIOP/src/emulator/core/iop_memory.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
-@@ -37,6 +37,7 @@ namespace ps2x::iop::detail
+@@ -1,3 +1,5 @@
++#include <cstdio>
++#include <cstdlib>
+ #include "iop_memory.h"
+ 
+ #include <algorithm>
+@@ -37,6 +39,7 @@ namespace ps2x::iop::detail
          m_interruptControl = 1;
          m_dmaStart.reset();
          m_spu2.reset();
@@ -208,7 +249,7 @@ index 8a71945..2aea8de 100644
      }
  
      uint32_t IopMemory::physicalAddress(uint32_t address) noexcept
-@@ -53,6 +54,8 @@ namespace ps2x::iop::detail
+@@ -53,6 +56,8 @@ namespace ps2x::iop::detail
              return m_scratch[phys - ScratchBase];
          if (isSpu2Address(phys))
              return static_cast<uint8_t>(m_spu2.read16(phys - Spu2Base) >> ((phys & 1u) * 8u));
@@ -217,7 +258,7 @@ index 8a71945..2aea8de 100644
          const uint32_t value = readHardware32(phys & ~3u);
          return static_cast<uint8_t>(value >> ((phys & 3u) * 8u));
      }
-@@ -89,6 +92,8 @@ namespace ps2x::iop::detail
+@@ -89,6 +94,8 @@ namespace ps2x::iop::detail
          if (isSpu2Address(phys))
              return static_cast<uint32_t>(m_spu2.read16(phys - Spu2Base)) |
                     (static_cast<uint32_t>(m_spu2.read16(phys - Spu2Base + 2u)) << 16u);
@@ -226,7 +267,7 @@ index 8a71945..2aea8de 100644
          if ((phys & 3u) == 0u && isHardwareAddress(phys))
              return readHardware32(phys);
  
-@@ -119,6 +124,12 @@ namespace ps2x::iop::detail
+@@ -119,6 +126,12 @@ namespace ps2x::iop::detail
              m_spu2.write16(phys - Spu2Base, static_cast<uint16_t>((current & ~(0xFFu << shift)) | (static_cast<uint32_t>(value) << shift)));
              return;
          }
@@ -239,7 +280,7 @@ index 8a71945..2aea8de 100644
          const uint32_t aligned = phys & ~3u;
          uint32_t current = readHardware32(aligned);
          const uint32_t shift = (phys & 3u) * 8u;
-@@ -164,6 +175,12 @@ namespace ps2x::iop::detail
+@@ -164,6 +177,12 @@ namespace ps2x::iop::detail
              m_spu2.write16(phys - Spu2Base + 2u, static_cast<uint16_t>(value >> 16u));
              return;
          }
@@ -252,7 +293,7 @@ index 8a71945..2aea8de 100644
          if ((phys & 3u) == 0u)
          {
              writeHardware32(phys, value);
-@@ -286,21 +303,30 @@ namespace ps2x::iop::detail
+@@ -286,21 +305,37 @@ namespace ps2x::iop::detail
          const uint32_t blockCount = std::max<uint32_t>(blockControl >> 16u, 1u);
          const uint64_t transferWords = static_cast<uint64_t>(wordsPerBlock) * blockCount;
          startSpu2Dma(address, value);
@@ -280,13 +321,20 @@ index 8a71945..2aea8de 100644
          const uint32_t bytes = std::min<uint32_t>(wordsPerBlock * blockCount * 4u, RamSize - madr);
 -        if ((chcr & 1u) != 0u)
 +        m_spu2DmaEnd[core] = DmaEnd{true, madrRegister + wordsPerBlock * blockCount * 4u};
++        static const bool spuStats = std::getenv("PS2X_SPU_STATS") != nullptr;
++        static int madrLogs = 0;
++        if (spuStats && madrLogs < 6)
++        {
++            ++madrLogs;
++            std::fprintf(stderr, "[spu2:dma] core%d chcr=%08x madr=%08x bytes=%u%c", core, chcr, madrRegister, bytes, 10);
++        }
 +        if ((chcr & 1u) != 0u && m_spu2.autoDma(core))
 +            m_spu2.autoDmaWrite(core, m_ram.data() + madr, bytes);
 +        else if ((chcr & 1u) != 0u)
              m_spu2.dmaWrite(core, m_ram.data() + madr, bytes);
          else
          {
-@@ -309,6 +335,53 @@ namespace ps2x::iop::detail
+@@ -309,6 +344,53 @@ namespace ps2x::iop::detail
          }
      }
  
@@ -340,7 +388,7 @@ index 8a71945..2aea8de 100644
      std::optional<IopMemory::DmaStart> IopMemory::takeDmaStart() noexcept
      {
          std::optional<DmaStart> result = m_dmaStart;
-@@ -397,6 +470,16 @@ namespace ps2x::iop::detail
+@@ -397,6 +479,16 @@ namespace ps2x::iop::detail
          return largest;
      }
  
