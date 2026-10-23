@@ -3884,6 +3884,45 @@ index 2a71bb2..f224f5e 100644
      void mcCallMessageTypeSe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
      void mcCheckReadStartConfigFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
      void mcCheckReadStartSaveFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
+index d7a5691..b6086d6 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include <algorithm>
+ #include <bitset>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <limits>
+ #include <vector>
+@@ -741,6 +743,25 @@ namespace ps2_stubs
+                                                                     });
+                 }
+                 const uint32_t sizeBytes = static_cast<uint32_t>(xfer.size);
++                // sfexa debug: PS2X_SIF_DESTLOG=start-end logs the SetDma transfers into that IOP range.
++                {
++                    static uint32_t logStart = 0, logEnd = 0;
++                    static const bool logOn = []
++                    {
++                        const char *spec = std::getenv("PS2X_SIF_DESTLOG");
++                        if (!spec) return false;
++                        char *end = nullptr;
++                        logStart = static_cast<uint32_t>(std::strtoul(spec, &end, 16));
++                        logEnd = (*end == '-') ? static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 16)) : logStart + 4u;
++                        return true;
++                    }();
++                    static uint32_t logged = 0;
++                    if (logOn && xfer.dest < logEnd && xfer.dest + sizeBytes > logStart && logged < 64u)
++                    {
++                        ++logged;
++                        std::fprintf(stderr, "[sif:dest] ee=%x iop=%x size=%x attr=%x%c", xfer.src, xfer.dest, sizeBytes, xfer.attr, 10);
++                    }
++                }
+                 std::vector<uint8_t> payload(sizeBytes);
+                 if (!readEeRange(rdram, xfer.src, payload.data(), sizeBytes) || !runtime->writeIopMemory(xfer.dest, payload.data(), payload.size()))
+                 {
 diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
 index 9614016..c5442f3 100644
 --- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
@@ -7986,7 +8025,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..5a7fd12 100644
+index 4eaf802..e5f0324 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -5,6 +5,10 @@
@@ -8136,7 +8175,33 @@ index 4eaf802..5a7fd12 100644
              CloseWindow();
          }
  
-@@ -686,8 +779,8 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -658,6 +751,25 @@ bool PS2Runtime::readIopMemory(uint32_t address, void *destination, size_t size)
+ 
+ bool PS2Runtime::writeIopMemory(uint32_t address, const void *source, size_t size)
+ {
++    // sfexa debug: PS2X_SIF_DESTLOG=start-end also logs every host write into that IOP range.
++    {
++        static uint32_t logStart = 0, logEnd = 0;
++        static const bool logOn = []
++        {
++            const char *spec = std::getenv("PS2X_SIF_DESTLOG");
++            if (!spec) return false;
++            char *end = nullptr;
++            logStart = static_cast<uint32_t>(std::strtoul(spec, &end, 16));
++            logEnd = (*end == '-') ? static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 16)) : logStart + 4u;
++            return true;
++        }();
++        static uint32_t logged = 0;
++        if (logOn && address < logEnd && address + size > logStart && logged < 64u)
++        {
++            ++logged;
++            std::fprintf(stderr, "[iop:hostwrite] iop=%x size=%zx%c", address, size, 10);
++        }
++    }
+     return m_iopSubsystem && m_iopSubsystem->writeMemory(address, source, size);
+ }
+ 
+@@ -686,8 +798,8 @@ bool PS2Runtime::syncCoreSubsystems()
      }
  
      m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
@@ -8147,7 +8212,7 @@ index 4eaf802..5a7fd12 100644
      m_memory.setGifArbiter(&m_gifArbiter);
      m_memory.setGsDownloadCallback([this](uint8_t *dst, uint32_t maxBytes)
                                     { return m_gs.consumeLocalToHostBytes(dst, maxBytes); });
-@@ -702,9 +795,14 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -702,9 +814,14 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -8162,7 +8227,7 @@ index 4eaf802..5a7fd12 100644
                                       cpuContext->vu0_vpu_stat =
                                           (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                           (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
-@@ -720,6 +818,7 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -720,6 +837,7 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -8170,7 +8235,7 @@ index 4eaf802..5a7fd12 100644
                                       m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                    m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
                                                    m_gs, &m_memory, top, itop, 65536);
-@@ -758,6 +857,25 @@ bool PS2Runtime::initialize(const char *title)
+@@ -758,6 +876,25 @@ bool PS2Runtime::initialize(const char *title)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
          InitAudioDevice();
          m_audioBackend.setAudioReady(IsAudioDeviceReady());
@@ -8196,7 +8261,7 @@ index 4eaf802..5a7fd12 100644
  #endif
          SetTargetFPS(60);
          if (m_debugUiInitCallback)
-@@ -1104,6 +1222,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -1104,6 +1241,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
          paths.cdRoot = paths.elfDirectory;
          paths.mcRoot = paths.elfDirectory / "mc0";
      }
@@ -8206,7 +8271,7 @@ index 4eaf802..5a7fd12 100644
  
      setIoPaths(paths);
  }
-@@ -1450,6 +1571,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1590,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
      }
  
@@ -8218,7 +8283,7 @@ index 4eaf802..5a7fd12 100644
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -1458,6 +1584,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1458,6 +1603,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -8226,7 +8291,7 @@ index 4eaf802..5a7fd12 100644
          return false;
      }
  
-@@ -1469,6 +1596,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1469,6 +1615,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
  
          ctx->pc = targetPc;
@@ -8237,7 +8302,7 @@ index 4eaf802..5a7fd12 100644
          return false;
      }
  
-@@ -1496,6 +1627,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1496,6 +1646,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -8245,7 +8310,7 @@ index 4eaf802..5a7fd12 100644
      targetFn(rdram, ctx, this);
  
      if (isStopRequested() || ctx->pc == 0u)
-@@ -1503,12 +1635,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1503,12 +1654,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -8277,7 +8342,7 @@ index 4eaf802..5a7fd12 100644
  }
  
  uint32_t PS2Runtime::resolveRewrittenDirectBranch(uint8_t *rdram,
-@@ -2412,7 +2562,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2412,7 +2581,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -8291,7 +8356,7 @@ index 4eaf802..5a7fd12 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2621,18 +2776,220 @@ void PS2Runtime::run()
+@@ -2621,18 +2795,220 @@ void PS2Runtime::run()
  
              }
          });
@@ -8514,7 +8579,7 @@ index 4eaf802..5a7fd12 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,7 +2997,98 @@ void PS2Runtime::run()
+@@ -2640,7 +3016,98 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
@@ -8614,7 +8679,7 @@ index 4eaf802..5a7fd12 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -2667,6 +3115,7 @@ void PS2Runtime::run()
+@@ -2667,6 +3134,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
