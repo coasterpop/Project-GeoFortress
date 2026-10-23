@@ -482,4 +482,11 @@
 - New debug switches: PS2X_GS_STATS (paraLLEl traffic, scanout size, host ms per entry point),
   PS2X_PGS_FBDUMP (DISPFB1 buffer decoded from VRAM), PS2X_PGS_TRACE=<present>[,<n>] (GIF tags of
   n frames), `[gs:desync]` (GIF packets that arrive mid-tag), PS2X_VIF_PROF.
+- VU1 census (PS2X_VU1_DUMP, first field scene, images saved outside the repo in C:/sfexa/vu1dump):
+  8 distinct 16 KiB VU1 code images. Hot entries per 10 s: image ..dc70726 MSCNT@0x328 ~70k,
+  ..a5d0af6e MSCNT@0x328 ~55k, ..a9158600 MSCNT@0x4B8 ~37k, ..463fabe9 MSCNT@0x378 ~12k; MSCALs @0 a few
+  thousand. A small, stable set: ahead-of-time recompilation of the VU1 microprograms is feasible.
+- The VU1 interpreter is cycle-accurate (pipelines, hazards) with exact per-lane FMAC arithmetic
+  (calculateFmacExactResult); ~50 us per MSCNT run. Recompiling with the same exact math removes
+  decode/dispatch/hazard work only; 60 vsync/s needs about 10x.
 
