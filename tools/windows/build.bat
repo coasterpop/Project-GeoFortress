@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 rem ======================================================================
 rem Project GeoFortress - recompile SLUS_215.67 and build ps2EntryRunner.
 rem Incremental: only changed generated files are copied (robocopy),
@@ -13,7 +13,15 @@ set "LOG=%WS%\build.log"
 rem Per-function call trace (ps2_log.txt, hundreds of MB, slows the game a lot): off by default.
 rem Enable for debugging with:  build.bat trace
 set "TRACE=OFF"
-if /i "%~1"=="trace" set "TRACE=ON"
+rem Optional runner build modes (any order):  build.bat [trace] [ninja] [clang]
+rem   ninja: Ninja instead of MSBuild for ps2EntryRunner (out\build-ninja)
+rem   clang: clang-cl with Ninja (out\build-clang; needs the VS "C++ Clang" components)
+set "GEN=msbuild"
+for %%A in (%*) do (
+  if /i "%%A"=="trace" set "TRACE=ON"
+  if /i "%%A"=="ninja" if not "!GEN!"=="clang" set "GEN=ninja"
+  if /i "%%A"=="clang" set "GEN=clang"
+)
 rem MSBuild keeps worker nodes alive after a build; they inherit the log handle
 rem and lock build.log ("file is used by another process"). Disable node reuse
 rem and stop leftover nodes from a previous (closed) build window.
@@ -96,6 +104,8 @@ if exist "%PROJ%\overrides\*.cpp" (
 robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
 
+if not "%GEN%"=="msbuild" goto :ninja_build
+
 echo [5/5] Building ps2EntryRunner (first time: 30-60 min)...
 cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\build_progress.ps1" -Recomp "%RECOMP%" -Cfg %CFG% -Log "%LOG%"
@@ -108,6 +118,24 @@ if errorlevel 1 (
 echo.
 echo [OK] Built: %RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe
 echo     Now run run.bat
+pause
+exit /b 0
+
+:ninja_build
+set "BDIR=%RECOMP%\out\build-%GEN%"
+set "COMPILERS="
+if "%GEN%"=="clang" set "COMPILERS=-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"
+echo [5/5] Building ps2EntryRunner with %GEN% (%BDIR%)...
+rem Ninja needs the compiler environment that MSBuild sets up by itself.
+for /f "usebackq delims=" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VSDIR=%%I"
+call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >>"%LOG%" 2>&1 || goto :fail
+set "CL="
+cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% %COMPILERS% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
+echo     %TIME% start
+cmake --build "%BDIR%" --target ps2EntryRunner -j %SFEXA_JOBS% >>"%LOG%" 2>&1 || goto :fail
+echo     %TIME% done
+echo.
+echo [OK] Built: %BDIR%\ps2xRuntime\ps2EntryRunner.exe
 pause
 exit /b 0
 
