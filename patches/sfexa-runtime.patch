@@ -2570,7 +2570,7 @@ index dcb05b1..e189ccb 100644
                  return fmt::format("ctx->f[{}] = FPU_ABS_S(ctx->f[{}]);", fd, fs);
              case COP1_S_MOV:
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index bbfce20..46a1781 100644
+index bbfce20..f19b68c 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -5,6 +5,19 @@ project(PS2Runtime VERSION 0.1.0 LANGUAGES CXX)
@@ -2647,25 +2647,7 @@ index bbfce20..46a1781 100644
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2_RUNTIME_LOGS=1
-@@ -463,6 +506,17 @@ else()
-     )
- endif()
- 
-+# sfexa: recompiled VU1 microprograms are single functions of ~1000 instruction pairs; MSVC silently
-+# stops optimizing functions that large (C4883, off by default), which made them slower than the
-+# interpreter. Build them on their own with the huge-function limit lifted.
-+if(MSVC)
-+    file(GLOB PS2X_VU1_PROGRAM_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/vu1_*.cpp")
-+    set_source_files_properties(${PS2X_VU1_PROGRAM_SOURCES} PROPERTIES
-+        SKIP_UNITY_BUILD_INCLUSION TRUE
-+        COMPILE_OPTIONS "/d2OptimizeHugeFunctions;/w14883"
-+    )
-+endif()
-+
- if(PS2X_ENABLE_RUNNER_UNITY_BUILD)
-     set_target_properties(ps2EntryRunner PROPERTIES
-         UNITY_BUILD ON
-@@ -508,11 +562,21 @@ target_include_directories(ps2_runtime PUBLIC
+@@ -508,11 +551,21 @@ target_include_directories(ps2_runtime PUBLIC
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
