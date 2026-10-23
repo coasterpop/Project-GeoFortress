@@ -622,11 +622,11 @@ def emit_pair(p, out, delay_ctx=None):
     for usage in (uu, lu):
         for reg, lanes in usage.vf_read:
             for c in lanes_of(lanes):
-                terms.append("x.vu.m_vfReady[%d][%d]" % (reg, c))
+                terms.append("x.vfReady[%d][%d]" % (reg, c))
         for reg in sorted(usage.vi_read):
-            terms.append("x.vu.m_viReady[%d]" % reg)
+            terms.append("x.viReady[%d]" % reg)
         for c in lanes_of(usage.acc_read):
-            terms.append("x.vu.m_accReady[%d]" % c)
+            terms.append("x.accReady[%d]" % c)
     extra = []
     if lu.pipeline == "fdiv" or lu.wait_q:
         extra.append("if (x.qValid && x.qReady > r) r = x.qReady;")
@@ -635,7 +635,7 @@ def emit_pair(p, out, delay_ctx=None):
     if lu.wait_p:
         extra.append("{ const uint64_t e = x.efuPendingReady(); if (e > r) r = e; }")
     if lu.pipeline == "xgkick":
-        extra.append("if (x.vu.m_xgkick.active && x.cyc + 1u > r) r = x.cyc + 1u;")
+        extra.append("if (x.xgkickActive() && x.cyc + 1u > r) r = x.cyc + 1u;")
     if terms or extra:
         loop = lu.pipeline == "xgkick"
         o.append("for (;;) {" if loop else "{")
@@ -681,16 +681,16 @@ def emit_pair(p, out, delay_ctx=None):
     if lreg and not p.suppress_lower_vf:
         lat = lu.vf_latency or lu.latency
         for c in lanes_of(llanes):
-            o.append("x.vu.m_vfReady[%d][%d] = x.cyc + %du;" % (lreg, c, lat))
+            o.append("x.vfReady[%d][%d] = x.cyc + %du;" % (lreg, c, lat))
     ureg, ulanes = uu.vf_write
     if ureg:
         lat = uu.vf_latency or uu.latency
         for c in lanes_of(ulanes):
-            o.append("x.vu.m_vfReady[%d][%d] = x.cyc + %du;" % (ureg, c, lat))
+            o.append("x.vfReady[%d][%d] = x.cyc + %du;" % (ureg, c, lat))
     for reg in sorted(lu.vi_write):
-        o.append("x.vu.m_viReady[%d] = x.cyc + %du;" % (reg, lu.vi_latency or lu.latency))
+        o.append("x.viReady[%d] = x.cyc + %du;" % (reg, lu.vi_latency or lu.latency))
     for c in lanes_of(uu.acc_write):
-        o.append("x.vu.m_accReady[%d] = x.cyc + 1u;" % c)
+        o.append("x.accReady[%d] = x.cyc + 1u;" % c)
 
     # branch hazard record for the next pair (not after the delay slot of a taken branch)
     if vi_written and lu.delays_branch:
