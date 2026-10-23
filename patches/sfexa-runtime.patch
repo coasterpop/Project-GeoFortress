@@ -2570,7 +2570,7 @@ index dcb05b1..e189ccb 100644
                  return fmt::format("ctx->f[{}] = FPU_ABS_S(ctx->f[{}]);", fd, fs);
              case COP1_S_MOV:
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index bbfce20..5c40cd6 100644
+index bbfce20..7f93671 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -5,6 +5,19 @@ project(PS2Runtime VERSION 0.1.0 LANGUAGES CXX)
@@ -2647,7 +2647,7 @@ index bbfce20..5c40cd6 100644
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2_RUNTIME_LOGS=1
-@@ -508,11 +551,27 @@ target_include_directories(ps2_runtime PUBLIC
+@@ -508,11 +551,28 @@ target_include_directories(ps2_runtime PUBLIC
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
@@ -2668,7 +2668,8 @@ index bbfce20..5c40cd6 100644
 +    file(GLOB PS2X_VU1_PROGRAM_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/vu1_*.cpp")
 +    set_source_files_properties(${PS2X_VU1_PROGRAM_SOURCES} PROPERTIES
 +        SKIP_UNITY_BUILD_INCLUSION TRUE
-+        COMPILE_OPTIONS "$<$<CONFIG:Release>:/Zi>"
++        SKIP_PRECOMPILE_HEADERS TRUE
++        COMPILE_OPTIONS "$<$<CONFIG:Release>:/Z7>"
 +    )
 +endif()
 +
