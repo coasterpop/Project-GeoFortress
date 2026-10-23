@@ -3593,10 +3593,10 @@ index 0000000..6a4e2c2
 +};
 diff --git a/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
 new file mode 100644
-index 0000000..4b77191
+index 0000000..e6b863a
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,159 @@
 +// sfexa debug: PS2X_WATCH=<ee address> arms an x86 hardware write breakpoint on that RDRAM word
 +// in every host thread. Each hit reports the host RIP and the EE pc/ra (see ps2_runtime.cpp).
 +#if defined(_WIN32)
@@ -3697,6 +3697,47 @@ index 0000000..4b77191
 +    }
 +}
 +
++namespace
++{
++    std::atomic<uintptr_t> g_guardBegin{0};
++    std::atomic<uintptr_t> g_guardEnd{0};
++
++    LONG CALLBACK guardHandler(EXCEPTION_POINTERS *info)
++    {
++        if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION ||
++            info->ExceptionRecord->NumberParameters < 2 || info->ExceptionRecord->ExceptionInformation[0] != 1)
++            return EXCEPTION_CONTINUE_SEARCH;
++        const uintptr_t address = static_cast<uintptr_t>(info->ExceptionRecord->ExceptionInformation[1]);
++        if (address < g_guardBegin.load() || address >= g_guardEnd.load())
++            return EXCEPTION_CONTINUE_SEARCH;
++        // Report the writer, then let this page be written (one report per page).
++        const uint64_t rip = info->ContextRecord->Rip - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
++        const uint32_t ee = static_cast<uint32_t>(address - (g_guardBegin.load() - 0x100000u));
++        std::fprintf(stderr, "[sfexa:code-guard] write to ee 0x%08x ", ee);
++        if (g_sfexaWatchReport)
++            g_sfexaWatchReport(rip, ee);
++        DWORD old = 0;
++        VirtualProtect(reinterpret_cast<void *>(address & ~uintptr_t{0xFFF}), 0x1000, PAGE_READWRITE, &old);
++        return EXCEPTION_CONTINUE_EXECUTION;
++    }
++}
++
++// sfexa debug: makes the EE program area of RDRAM read-only, so the first write into each page
++// reports its host instruction and the EE pc (stray stores that corrupt recompiled code).
++void sfexaArmCodeGuard(uint8_t *rdram, uint32_t begin, uint32_t end)
++{
++    const uintptr_t first = (reinterpret_cast<uintptr_t>(rdram) + begin + 0xFFFu) & ~uintptr_t{0xFFF};
++    const uintptr_t last = (reinterpret_cast<uintptr_t>(rdram) + end) & ~uintptr_t{0xFFF};
++    g_guardBegin.store(reinterpret_cast<uintptr_t>(rdram) + 0x100000u);
++    g_guardEnd.store(reinterpret_cast<uintptr_t>(rdram) + end);
++    static PVOID handler = AddVectoredExceptionHandler(1, guardHandler);
++    (void)handler;
++    DWORD old = 0;
++    const BOOL ok = VirtualProtect(reinterpret_cast<void *>(first), last - first, PAGE_READONLY, &old);
++    std::fprintf(stderr, "[sfexa:code-guard] armed ee 0x%x-0x%x ok=%d
++", begin, end, ok ? 1 : 0);
++}
++
 +void sfexaArmWriteWatch(uint8_t *rdram, uint32_t eeAddress)
 +{
 +    if (const char *spec = std::getenv("PS2X_WATCH"))
@@ -3713,6 +3754,7 @@ index 0000000..4b77191
 +}
 +#else
 +void sfexaArmWriteWatch(uint8_t *, uint32_t) {}
++void sfexaArmCodeGuard(uint8_t *, uint32_t, uint32_t) {}
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 index da6316f..dfb3d12 100644
@@ -8413,7 +8455,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..e5f0324 100644
+index 4eaf802..4714aa0 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -5,6 +5,10 @@
@@ -8427,7 +8469,7 @@ index 4eaf802..e5f0324 100644
  #include "runtime/ee_scheduler.h"
  #include "StackSizedThread.h"
  #include "ThreadNaming.h"
-@@ -14,9 +18,14 @@
+@@ -14,9 +18,15 @@
  #include "ps2_host_backend.h"
  #include "ps2_iop_host.h"
  #include "ps2x/iop/iop_subsystem.h"
@@ -8439,10 +8481,11 @@ index 4eaf802..e5f0324 100644
 +// sfexa debug: Kernel/DebugWatch.cpp
 +extern void (*g_sfexaWatchReport)(uint64_t hostRip, uint32_t value);
 +void sfexaArmWriteWatch(uint8_t *rdram, uint32_t eeAddress);
++void sfexaArmCodeGuard(uint8_t *rdram, uint32_t begin, uint32_t end);
  #include <stdexcept>
  #include <fstream>
  #include <algorithm>
-@@ -51,6 +60,62 @@ static constexpr int HOST_WINDOW_HEIGHT = 544;
+@@ -51,6 +61,62 @@ static constexpr int HOST_WINDOW_HEIGHT = 544;
  static constexpr int HOST_WINDOW_WIDTH = FB_WIDTH;
  static constexpr int HOST_WINDOW_HEIGHT = DEFAULT_DISPLAY_HEIGHT;
  #endif
@@ -8505,7 +8548,7 @@ index 4eaf802..e5f0324 100644
  struct ElfHeader
  {
      uint32_t magic;
-@@ -402,7 +467,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -402,7 +468,18 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
          s_lastPresentationTick = currentTick;
          s_hasLatchedInitialFrame = true;
      }
@@ -8525,7 +8568,7 @@ index 4eaf802..e5f0324 100644
      {
          outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
          outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
-@@ -422,6 +498,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -422,6 +499,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
                                                     &sourceFbp,
                                                     &usedPreferredDisplaySource))
      {
@@ -8538,7 +8581,7 @@ index 4eaf802..e5f0324 100644
          Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
          UpdateTexture(tex, blank.data);
          UnloadImage(blank);
-@@ -433,6 +515,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -433,6 +516,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
          return;
      }
  
@@ -8555,7 +8598,7 @@ index 4eaf802..e5f0324 100644
      PS2_IF_AGRESSIVE_LOGS({
          static uint32_t s_uploadDebugCount = 0u;
          if (s_uploadDebugCount < 128u ||
-@@ -559,6 +651,7 @@ PS2Runtime::~PS2Runtime()
+@@ -559,6 +652,7 @@ PS2Runtime::~PS2Runtime()
  
          if (IsWindowReady())
          {
@@ -8563,7 +8606,7 @@ index 4eaf802..e5f0324 100644
              CloseWindow();
          }
  
-@@ -658,6 +751,25 @@ bool PS2Runtime::readIopMemory(uint32_t address, void *destination, size_t size)
+@@ -658,6 +752,25 @@ bool PS2Runtime::readIopMemory(uint32_t address, void *destination, size_t size)
  
  bool PS2Runtime::writeIopMemory(uint32_t address, const void *source, size_t size)
  {
@@ -8589,7 +8632,7 @@ index 4eaf802..e5f0324 100644
      return m_iopSubsystem && m_iopSubsystem->writeMemory(address, source, size);
  }
  
-@@ -686,8 +798,8 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -686,8 +799,8 @@ bool PS2Runtime::syncCoreSubsystems()
      }
  
      m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
@@ -8600,7 +8643,7 @@ index 4eaf802..e5f0324 100644
      m_memory.setGifArbiter(&m_gifArbiter);
      m_memory.setGsDownloadCallback([this](uint8_t *dst, uint32_t maxBytes)
                                     { return m_gs.consumeLocalToHostBytes(dst, maxBytes); });
-@@ -702,9 +814,14 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -702,9 +815,14 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -8615,7 +8658,7 @@ index 4eaf802..e5f0324 100644
                                       cpuContext->vu0_vpu_stat =
                                           (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                           (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
-@@ -720,6 +837,7 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -720,6 +838,7 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -8623,7 +8666,7 @@ index 4eaf802..e5f0324 100644
                                       m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                    m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
                                                    m_gs, &m_memory, top, itop, 65536);
-@@ -758,6 +876,25 @@ bool PS2Runtime::initialize(const char *title)
+@@ -758,6 +877,25 @@ bool PS2Runtime::initialize(const char *title)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
          InitAudioDevice();
          m_audioBackend.setAudioReady(IsAudioDeviceReady());
@@ -8649,7 +8692,7 @@ index 4eaf802..e5f0324 100644
  #endif
          SetTargetFPS(60);
          if (m_debugUiInitCallback)
-@@ -1104,6 +1241,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -1104,6 +1242,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
          paths.cdRoot = paths.elfDirectory;
          paths.mcRoot = paths.elfDirectory / "mc0";
      }
@@ -8659,7 +8702,7 @@ index 4eaf802..e5f0324 100644
  
      setIoPaths(paths);
  }
-@@ -1450,6 +1590,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1591,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
      }
  
@@ -8671,7 +8714,7 @@ index 4eaf802..e5f0324 100644
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -1458,6 +1603,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1458,6 +1604,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -8679,7 +8722,7 @@ index 4eaf802..e5f0324 100644
          return false;
      }
  
-@@ -1469,6 +1615,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1469,6 +1616,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
  
          ctx->pc = targetPc;
@@ -8690,7 +8733,7 @@ index 4eaf802..e5f0324 100644
          return false;
      }
  
-@@ -1496,6 +1646,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1496,6 +1647,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -8698,7 +8741,7 @@ index 4eaf802..e5f0324 100644
      targetFn(rdram, ctx, this);
  
      if (isStopRequested() || ctx->pc == 0u)
-@@ -1503,12 +1654,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1503,12 +1655,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -8730,7 +8773,7 @@ index 4eaf802..e5f0324 100644
  }
  
  uint32_t PS2Runtime::resolveRewrittenDirectBranch(uint8_t *rdram,
-@@ -2412,7 +2581,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2412,7 +2582,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -8744,7 +8787,7 @@ index 4eaf802..e5f0324 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2621,18 +2795,220 @@ void PS2Runtime::run()
+@@ -2621,18 +2796,244 @@ void PS2Runtime::run()
  
              }
          });
@@ -8913,6 +8956,30 @@ index 4eaf802..e5f0324 100644
 +                }
 +            }
 +        }
++        // sfexa debug: PS2X_CODE_GUARD=<seconds> write-protects the EE program area (0x100000-0x3A5000)
++        // that long after start-up and reports every page's first writer.
++        {
++            static const char *guardSpec = std::getenv("PS2X_CODE_GUARD");
++            static bool guardArmed = false;
++            static const auto guardStart = std::chrono::steady_clock::now();
++            if (guardSpec && !guardArmed &&
++                std::chrono::steady_clock::now() - guardStart >= std::chrono::seconds(std::strtol(guardSpec, nullptr, 10)))
++            {
++                guardArmed = true;
++                static std::atomic<const R5900Context *> *guardContext = nullptr;
++                guardContext = &m_sampleContext;
++                g_sfexaWatchReport = [](uint64_t hostRip, uint32_t value)
++                {
++                    const R5900Context *context = guardContext ? guardContext->load() : nullptr;
++                    const uint32_t pc = context ? *reinterpret_cast<const volatile uint32_t *>(&context->pc) : 0u;
++                    const uint32_t ra = context ? getRegU32(context, 31) : 0u;
++                    std::fprintf(stderr, "[sfexa:watch] hit value=%08x rip=+%llx ee pc=%08x ra=%08x
++", value,
++                                 static_cast<unsigned long long>(hostRip), pc, ra);
++                };
++                sfexaArmCodeGuard(m_memory.getRDRAM(), 0x100000u, 0x3A5000u);
++            }
++        }
 +        // sfexa debug: PS2X_PC_PROFILE=1 samples the running EE pc (generated code updates
 +        // ctx->pc per instruction) once per host frame; top 30 every 10 s.
 +        {
@@ -8967,7 +9034,7 @@ index 4eaf802..e5f0324 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,7 +3016,98 @@ void PS2Runtime::run()
+@@ -2640,7 +3041,98 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
@@ -9067,7 +9134,7 @@ index 4eaf802..e5f0324 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -2667,6 +3134,7 @@ void PS2Runtime::run()
+@@ -2667,6 +3159,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
