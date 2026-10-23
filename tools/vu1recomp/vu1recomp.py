@@ -758,10 +758,17 @@ def compile_image(code, name):
             if static_target in pairs:
                 return go(static_target)
             return "{ x.exportAt(0x%xu); return; }" % static_target
-        # JR/JALR stay inside the jumping program; a jump into another block goes to the interpreter.
+        # JR/JALR stay inside the jumping program; a jump into another block goes to the interpreter
+        # (with VU1RECOMP_CROSS_JR=1 it stays compiled and is recorded for PS2X_VU1_VERIFY reports).
         region = region_of(source_pc) if source_pc is not None else None
-        cases = " ".join("case 0x%xu: %s" % (pc, go(pc)) for pc in pcs
-                         if region is None or region_of(pc) == region)
+        cross = os.environ.get("VU1RECOMP_CROSS_JR") == "1"
+        parts = []
+        for pc in pcs:
+            if region is None or region_of(pc) == region:
+                parts.append("case 0x%xu: %s" % (pc, go(pc)))
+            elif cross:
+                parts.append("case 0x%xu: x.crossJr(0x%xu, 0x%xu); %s" % (pc, source_pc, pc, go(pc)))
+        cases = " ".join(parts)
         return "switch (%s) { %s default: x.exportAt(%s); return; }" % (target_expr, cases, target_expr)
 
     def block(pc):

@@ -3188,7 +3188,7 @@ index 0000000..8bc8486
 +
 +#endif
 diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
-index fca5e2b..5239d79 100644
+index fca5e2b..510bc4d 100644
 --- a/ps2xRuntime/include/runtime/ps2_vu1.h
 +++ b/ps2xRuntime/include/runtime/ps2_vu1.h
 @@ -3,9 +3,11 @@
@@ -3203,7 +3203,7 @@ index fca5e2b..5239d79 100644
  
  struct VU1State
  {
-@@ -62,7 +64,21 @@ public:
+@@ -62,7 +64,23 @@ public:
      VU1State &state() { return m_state; }
      const VU1State &state() const { return m_state; }
  
@@ -3217,6 +3217,8 @@ index fca5e2b..5239d79 100644
 +    // PS2X_VU1_VERIFY: XGKICK packets are recorded here (and not sent when m_captureOnly is set).
 +    std::vector<std::vector<uint8_t>> *m_packetCapture = nullptr;
 +    bool m_captureOnly = false;
++    // PS2X_VU1_VERIFY: the last jump of the compiled code across program blocks (source << 16 | target).
++    uint32_t m_lastCrossJr = 0;
 +    void verifyCompiledRun(const VU1Interpreter &reference, const std::vector<uint8_t> &referenceData,
 +                           const std::vector<std::vector<uint8_t>> &referencePackets,
 +                           const std::vector<std::vector<uint8_t>> &packets, const uint8_t *vuData,
@@ -3227,10 +3229,10 @@ index fca5e2b..5239d79 100644
          PipelineNone = 0,
 diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/runtime/vu/vu1_exec.h
 new file mode 100644
-index 0000000..01b0f44
+index 0000000..d050627
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/vu/vu1_exec.h
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,440 @@
 +// sfexa: execution context for VU1 microprograms recompiled ahead of time (tools/vu1recomp in the
 +// GeoFortress project). Generated code runs one program on the VU1Interpreter's own state and must
 +// produce exactly what the interpreter produces:
@@ -3568,6 +3570,8 @@ index 0000000..01b0f44
 +    }
 +
 +    bool xgkickActive() const { return vu.m_xgkick.active; }
++
++    VU1X_INLINE void crossJr(uint32_t source, uint32_t target) { vu.m_lastCrossJr = (source << 16) | target; }
 +
 +    void xgkick(uint32_t qwordAddress)
 +    {
@@ -9726,7 +9730,7 @@ index 732774a..596ef61 100644
  
              pos += qwCount * 16;
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index 5c374b3..424a95b 100644
+index 5c374b3..8afe8db 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -3,7 +3,10 @@
@@ -9797,7 +9801,7 @@ index 5c374b3..424a95b 100644
      m_xgkick.active = true;
      m_xgkick.sourceAddress = sourceAddress;
      m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
-@@ -1675,6 +1703,83 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1675,6 +1703,84 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
      const bool useVuRounding = std::fesetround(FE_TOWARDZERO) == 0;
      const uint64_t budgetEnd = m_cycle + maxCycles;
      bool programEnded = false;
@@ -9854,6 +9858,7 @@ index 5c374b3..424a95b 100644
 +            m_packetCapture = &compiledPackets;
 +        }
 +        Vu1Exec exec(*this, vuData, dataSize, budgetEnd);
++        m_lastCrossJr = 0;
 +        m_compiled(exec);
 +        if (vu1Stats)
 +        {
@@ -9881,7 +9886,7 @@ index 5c374b3..424a95b 100644
      while (m_cycle < budgetEnd && !m_stopRequested)
      {
          commitReadyPipelines();
-@@ -1879,6 +1984,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1879,6 +1985,76 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          m_pendingHaltT = false;
      }
      m_state.cycles = m_cycle;
@@ -9951,8 +9956,8 @@ index 5c374b3..424a95b 100644
 +    {
 +        ++mismatches;
 +        if (mismatches <= 40)
-+            std::fprintf(stderr, "[vu1:verify] MISMATCH run %llu start pc 0x%x: %s\n",
-+                         static_cast<unsigned long long>(runs), startPc, what);
++            std::fprintf(stderr, "[vu1:verify] MISMATCH run %llu start pc 0x%x: %s crossJr=%x->%x\n",
++                         static_cast<unsigned long long>(runs), startPc, what, m_lastCrossJr >> 16, m_lastCrossJr & 0xFFFFu);
 +    }
 +    if ((runs & 0xFFFFu) == 0u || runs == 1000u)
 +        std::fprintf(stderr, "[vu1:verify] %llu runs, %llu mismatches\n", static_cast<unsigned long long>(runs),
