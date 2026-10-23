@@ -89,6 +89,11 @@ def after_function_end(addr):
 def candidate(value, need_shape=True):
     if not (seg_start <= value < a.code_end) or value % 4 or value in func_starts or value in case_labels:
         return False
+    first = word(value)
+    if (word(value - 8) or 0) >> 26 == 0x02 and first is not None and (first >> 16) == 0x27BD and first & 0x8000:
+        # The previous function ends in a tail jump `j` + delay slot and this one opens with a
+        # stack frame (0x1EFD10 after the thunk-like 0x1EFCF0).
+        return True
     if word(value - 4) != 0 and word(value - 8) != JR_RA:
         return False
     if after_function_end(value):
