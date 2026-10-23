@@ -1077,7 +1077,7 @@ index 0000000..c34edaf
 +    };
 +}
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
-index 00676ed..2415fa8 100644
+index 00676ed..59a8a13 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
 @@ -1,6 +1,9 @@
@@ -1152,13 +1152,112 @@ index 00676ed..2415fa8 100644
              voice.nax = voice.ssa;
              voice.counter = 0u;
              voice.blockLoaded = false;
-@@ -634,8 +667,13 @@ namespace ps2x::iop::detail
+@@ -634,8 +667,112 @@ namespace ps2x::iop::detail
          return output;
      }
  
 -    void IopSpu2::generate(int16_t *out, uint32_t frames)
-+    uint32_t IopSpu2::generate(int16_t *out, uint32_t frames)
++    namespace
++    {
++        // The SPU2's 39-tap half-band filter, used to decimate the reverb input to 24 kHz and to
++        // interpolate its output back to 48 kHz (sum ~0x8000).
++        constexpr std::array<int32_t, 39> kReverbFir = {
++            -0x0001, 0x0000, 0x0002, 0x0000, -0x000A, 0x0000, 0x0023, 0x0000, -0x0067, 0x0000,
++            0x010A, 0x0000, -0x0268, 0x0000, 0x0534, 0x0000, -0x0B90, 0x0000, 0x2806, 0x4000,
++            0x2806, 0x0000, -0x0B90, 0x0000, 0x0534, 0x0000, -0x0268, 0x0000, 0x010A, 0x0000,
++            -0x0067, 0x0000, 0x0023, 0x0000, -0x000A, 0x0000, 0x0002, 0x0000, -0x0001};
++
++        int32_t firAt(const std::array<int32_t, 64> &history, uint32_t head)
++        {
++            int64_t sum = 0;
++            for (uint32_t k = 0; k < kReverbFir.size(); ++k)
++                sum += static_cast<int64_t>(kReverbFir[k]) * history[(head - k) & 63u];
++            return static_cast<int32_t>(sum >> 15);
++        }
++    }
++
++    void IopSpu2::stepReverb(int coreIndex, int32_t inL, int32_t inR, int32_t &outL, int32_t &outR)
      {
++        Core &core = m_cores[coreIndex];
++        Core::Reverb &rv = core.reverb;
++        rv.head = (rv.head + 1u) & 63u;
++        rv.inL[rv.head] = inL;
++        rv.inR[rv.head] = inR;
++        rv.outL[rv.head] = 0;
++        rv.outR[rv.head] = 0;
++        rv.odd = !rv.odd;
++
++        const uint32_t regBase = static_cast<uint32_t>(coreIndex) * kCoreStride / 2u;
++        auto reg = [&](uint32_t local) { return m_regs[regBase + local / 2u]; };
++        auto pair = [&](uint32_t local) { return (static_cast<uint32_t>(reg(local) & 0xFu) << 16u) | reg(local + 2u); };
++        const uint32_t masterBase = (kMasterBase + static_cast<uint32_t>(coreIndex) * kMasterStride) / 2u;
++        auto vol = [&](uint32_t offset) { return static_cast<int32_t>(static_cast<int16_t>(m_regs[masterBase + offset / 2u])); };
++
++        const uint32_t esa = pair(0x2E0u);
++        const uint32_t eea = (static_cast<uint32_t>(reg(0x33Cu) & 0xFu) << 16u) | 0xFFFFu;
++        // PS2X_SPU_REVERB=0 turns the reverb units off (A/B comparison).
++        static const bool reverbEnabled = []
++        {
++            const char *value = std::getenv("PS2X_SPU_REVERB");
++            return !value || std::strcmp(value, "0") != 0;
++        }();
++        if (reverbEnabled && rv.odd && (core.attr & 0x80u) != 0u && eea > esa)
++        {
++            const uint32_t size = eea - esa + 1u;
++            if (rv.position >= size)
++                rv.position = 0u;
++            auto at = [&](uint32_t offset) { return esa + (rv.position + offset) % size; };
++            auto rd = [&](uint32_t offset) { return static_cast<int32_t>(static_cast<int16_t>(m_ram[at(offset)])); };
++            auto wr = [&](uint32_t offset, int32_t value) { m_ram[at(offset)] = static_cast<uint16_t>(clamp16(value)); };
++            const uint32_t back = size - 1u; // one 24 kHz sample earlier
++
++            const int32_t lin = (vol(0x24u) * clamp16(firAt(rv.inL, rv.head))) >> 15;
++            const int32_t rin = (vol(0x26u) * clamp16(firAt(rv.inR, rv.head))) >> 15;
++            const int32_t vIir = vol(0x14u);
++            const int32_t vWall = vol(0x1Eu);
++            const uint32_t dApf1 = pair(0x2E4u), dApf2 = pair(0x2E8u);
++            const uint32_t mLSame = pair(0x2ECu), mRSame = pair(0x2F0u);
++            const uint32_t mLComb1 = pair(0x2F4u), mRComb1 = pair(0x2F8u), mLComb2 = pair(0x2FCu), mRComb2 = pair(0x300u);
++            const uint32_t dLSame = pair(0x304u), dRSame = pair(0x308u);
++            const uint32_t mLDiff = pair(0x30Cu), mRDiff = pair(0x310u);
++            const uint32_t mLComb3 = pair(0x314u), mRComb3 = pair(0x318u), mLComb4 = pair(0x31Cu), mRComb4 = pair(0x320u);
++            const uint32_t dLDiff = pair(0x324u), dRDiff = pair(0x328u);
++            const uint32_t mLApf1 = pair(0x32Cu), mRApf1 = pair(0x330u), mLApf2 = pair(0x334u), mRApf2 = pair(0x338u);
++
++            auto reflect = [&](uint32_t dst, int32_t in, uint32_t src)
++            {
++                const int32_t previous = rd(dst + back);
++                wr(dst, (((in + ((rd(src) * vWall) >> 15) - previous) * vIir) >> 15) + previous);
++            };
++            reflect(mLSame, lin, dLSame);
++            reflect(mRSame, rin, dRSame);
++            reflect(mLDiff, lin, dRDiff);
++            reflect(mRDiff, rin, dLDiff);
++
++            int32_t l = (vol(0x16u) * rd(mLComb1) + vol(0x18u) * rd(mLComb2) + vol(0x1Au) * rd(mLComb3) + vol(0x1Cu) * rd(mLComb4)) >> 15;
++            int32_t r = (vol(0x16u) * rd(mRComb1) + vol(0x18u) * rd(mRComb2) + vol(0x1Au) * rd(mRComb3) + vol(0x1Cu) * rd(mRComb4)) >> 15;
++            auto allPass = [&](int32_t value, uint32_t dst, uint32_t delay, int32_t coef)
++            {
++                const uint32_t tap = dst + size - (delay % size);
++                value = clamp16(value - ((coef * rd(tap)) >> 15));
++                wr(dst, value);
++                return clamp16(((value * coef) >> 15) + rd(tap));
++            };
++            l = allPass(l, mLApf1, dApf1, vol(0x20u));
++            r = allPass(r, mRApf1, dApf1, vol(0x20u));
++            l = allPass(l, mLApf2, dApf2, vol(0x22u));
++            r = allPass(r, mRApf2, dApf2, vol(0x22u));
++            // Zero-stuffed to 48 kHz; the interpolating FIR doubles its gain.
++            rv.outL[rv.head] = 2 * l;
++            rv.outR[rv.head] = 2 * r;
++            rv.position = (rv.position + 1u) % size;
++        }
++        outL = clamp16(firAt(rv.outL, rv.head));
++        outR = clamp16(firAt(rv.outR, rv.head));
++    }
++
++    uint32_t IopSpu2::generate(int16_t *out, uint32_t frames)
++    {
 +        // sfexa debug: PS2X_SPU_STATS=1 prints, every 5 s of output, the RMS of each core's dry voices,
 +        // sound data input and output, and every voice that is not off.
 +        static const bool spuStats = std::getenv("PS2X_SPU_STATS") != nullptr;
@@ -1167,10 +1266,25 @@ index 00676ed..2415fa8 100644
          for (uint32_t frame = 0; frame < frames; ++frame)
          {
              int32_t coreOutL[2] = {0, 0};
-@@ -659,31 +697,117 @@ namespace ps2x::iop::detail
+@@ -645,6 +782,8 @@ namespace ps2x::iop::detail
+                 Core &core = m_cores[c];
+                 int32_t dryL = 0;
+                 int32_t dryR = 0;
++                int32_t wetL = 0;
++                int32_t wetR = 0;
+                 int32_t previous = 0;
+                 for (int v = 0; v < 24; ++v)
+                 {
+@@ -657,33 +796,143 @@ namespace ps2x::iop::detail
+                         dryL += (output * voice.volL.current) >> 15;
+                     if ((core.vmixr & (1u << v)) != 0u)
                          dryR += (output * voice.volR.current) >> 15;
-                 }
- 
++                    if ((core.vmixel & (1u << v)) != 0u)
++                        wetL += (output * voice.volL.current) >> 15;
++                    if ((core.vmixer & (1u << v)) != 0u)
++                        wetR += (output * voice.volR.current) >> 15;
++                }
++
 +                // Sound data input (AutoDMA): one L/R pair per output sample from the core's input
 +                // area; the playing halfword can raise IRQA like any other sound RAM access.
 +                int32_t inputL = 0;
@@ -1198,8 +1312,8 @@ index 00676ed..2415fa8 100644
 +                        else if (core.inputPos == 0u)
 +                            pullAutoDmaBlock(core, base, 1u);
 +                    }
-+                }
-+
+                 }
+ 
                  // MMIX: bit set routes the source to the dry output
 -                // (0x800/0x400 voices L/R, 0x80/0x40 memory input, 0x8/0x4 external = core 0).
 +                // (0x800/0x400 voices L/R, 0x80/0x40 sound data input, 0x8/0x4 external = core 0).
@@ -1218,7 +1332,27 @@ index 00676ed..2415fa8 100644
                      if ((core.mmix & 0x4u) != 0u)
 -                        mixR += (coreOutR[0] * core.bvolR) >> 15;
 +                        mixR += (coreOutR[0] * core.avolR) >> 15;
++                }
++                // MMIX wet bits send the same sources to the reverb unit
++                // (0x200/0x100 voices, 0x20/0x10 sound data input, 0x2/0x1 external = core 0).
++                int32_t sendL = (core.mmix & 0x200u) != 0u ? wetL : 0;
++                int32_t sendR = (core.mmix & 0x100u) != 0u ? wetR : 0;
++                if ((core.mmix & 0x20u) != 0u)
++                    sendL += (inputL * core.bvolL) >> 15;
++                if ((core.mmix & 0x10u) != 0u)
++                    sendR += (inputR * core.bvolR) >> 15;
++                if (c == 1)
++                {
++                    if ((core.mmix & 0x2u) != 0u)
++                        sendL += (coreOutL[0] * core.avolL) >> 15;
++                    if ((core.mmix & 0x1u) != 0u)
++                        sendR += (coreOutR[0] * core.avolR) >> 15;
                  }
++                int32_t reverbL = 0;
++                int32_t reverbR = 0;
++                stepReverb(c, clamp16(sendL), clamp16(sendR), reverbL, reverbR);
++                mixL += (reverbL * core.evolL) >> 15;
++                mixR += (reverbR * core.evolR) >> 15;
                  core.mvolL.tick();
                  core.mvolR.tick();
                  coreOutL[c] = clamp16((clamp16(mixL) * core.mvolL.current) >> 15);
@@ -1288,7 +1422,7 @@ index 00676ed..2415fa8 100644
          checkIrq(core.tsa, halfwords);
          for (uint32_t i = 0; i < halfwords; ++i)
          {
-@@ -695,6 +819,69 @@ namespace ps2x::iop::detail
+@@ -695,6 +944,69 @@ namespace ps2x::iop::detail
          core.statx |= 0x80u;
      }
  
@@ -1359,7 +1493,7 @@ index 00676ed..2415fa8 100644
      {
          Core &core = m_cores[coreIndex & 1];
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
-index ff51b9f..376c330 100644
+index ff51b9f..4ad4107 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.h
 +++ b/ps2xIOP/src/emulator/core/iop_spu2.h
 @@ -2,13 +2,15 @@
@@ -1374,8 +1508,8 @@ index ff51b9f..376c330 100644
      // SPU2 sound processor: two cores of 24 ADPCM voices each, 2 MB of sound RAM, the
      // register file at 0x1F900000 and DMA channels 4/7. Produces 48 kHz stereo output.
 -    // Reverb, noise and the AutoDMA (PCM block streaming) input are not emulated yet.
-+    // AutoDMA (PCM block streaming) input is mixed as sound data input; reverb and noise are not
-+    // emulated yet.
++    // AutoDMA (PCM block streaming) input is mixed as sound data input. Each core runs its reverb
++    // unit at 24 kHz in its sound RAM work area (ESA..EEA). Noise is not emulated yet.
      class IopSpu2
      {
      public:
@@ -1412,7 +1546,7 @@ index ff51b9f..376c330 100644
      private:
          enum class Phase : uint8_t
          {
-@@ -116,6 +134,17 @@ namespace ps2x::iop::detail
+@@ -116,6 +134,30 @@ namespace ps2x::iop::detail
              int16_t bvolR = 0;
              int16_t evolL = 0;
              int16_t evolR = 0;
@@ -1427,14 +1561,30 @@ index ff51b9f..376c330 100644
 +            std::deque<AutoDmaRegion> inputRegions;
 +            uint32_t inputPos = 0u;
 +            bool inputStarted = false;
++
++            // Reverb: the work area position, the 48 kHz input history for the 2:1 decimating FIR,
++            // the zero-stuffed 24 kHz output history for the interpolating FIR, and the phase.
++            struct Reverb
++            {
++                uint32_t position = 0u;
++                std::array<int32_t, 64> inL{};
++                std::array<int32_t, 64> inR{};
++                std::array<int32_t, 64> outL{};
++                std::array<int32_t, 64> outR{};
++                uint32_t head = 0u;
++                bool odd = false;
++            } reverb;
          };
  
          void writeVoiceParam(Core &core, Voice &voice, uint32_t reg, uint16_t value);
-@@ -131,10 +160,12 @@ namespace ps2x::iop::detail
+@@ -131,10 +173,15 @@ namespace ps2x::iop::detail
          [[nodiscard]] int32_t sampleVoice(Core &core, int voiceIndex, int32_t previousOutput);
          void tickEnvelope(Voice &voice);
          void checkIrq(uint32_t begin, uint32_t count);
 +        void pullAutoDmaBlock(Core &core, uint32_t base, uint32_t half);
++        // Runs one 48 kHz step of a core's reverb: `inL`/`inR` is the wet send, the result the
++        // unit's output before EVOL.
++        void stepReverb(int coreIndex, int32_t inL, int32_t inR, int32_t &outL, int32_t &outR);
  
          std::vector<uint16_t> m_ram;
          std::array<uint16_t, RegisterBytes / 2u> m_regs{};
