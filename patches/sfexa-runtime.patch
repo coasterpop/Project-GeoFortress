@@ -2760,6 +2760,62 @@ index 0000000..2ba7736
 +set_property(TARGET parallel-gs PROPERTY SOURCES "${gs_sources}")
 +
 +target_sources(parallel-gs PRIVATE "${patched_interface}")
+diff --git a/ps2xRuntime/cmake/ReleaseMode.cmake b/ps2xRuntime/cmake/ReleaseMode.cmake
+index 92ef0d5..67252d2 100644
+--- a/ps2xRuntime/cmake/ReleaseMode.cmake
++++ b/ps2xRuntime/cmake/ReleaseMode.cmake
+@@ -1,5 +1,9 @@
+ include(CheckIPOSupported)
+ 
++# sfexa: link-time optimization (MSVC /GL + /LTCG, clang LTO). With the recompiled game it moves code
++# generation into the linker, which then takes most of the build; off for day-to-day builds.
++option(PS2X_ENABLE_LTO "Whole-program optimization for Release builds" ON)
++
+ check_ipo_supported(RESULT IPO_SUPPORTED OUTPUT IPO_ERROR)
+ 
+ function(EnableFastReleaseMode TargetName)
+@@ -10,7 +14,7 @@ function(EnableFastReleaseMode TargetName)
+                 /O2 # speed
+                 /Ob2 # inline aggressively
+                 /Oi # intrinsics
+-                /GL # whole program opt
++                $<$<BOOL:${PS2X_ENABLE_LTO}>:/GL> # whole program opt
+                 /Gy # function-level linking
+                 /Gw # global data in COMDAT
+                 /GF # string pooling
+@@ -19,22 +23,28 @@ function(EnableFastReleaseMode TargetName)
+                 /DNDEBUG
+                 /arch:AVX2 # Advanced Vector Extensions 2
+                 /GS- # Disable Buffer Security Check (faster)
+-                /Qspectre- # Disable Spectre mitigations (faster)
+             >
+         )
++        # clang-cl rejects /Qspectre- (it adds no Spectre mitigations by default anyway).
++        if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
++            target_compile_options(${TargetName} PRIVATE $<$<CONFIG:Release>:/Qspectre-> # Disable Spectre mitigations (faster)
++            )
++        endif()
+ 
+         if(TARGET ${TargetName})
+             target_link_options(${TargetName} PRIVATE
+                 $<$<CONFIG:Release>:
+-                    /LTCG # link-time code generation
++                    $<$<BOOL:${PS2X_ENABLE_LTO}>:/LTCG> # link-time code generation
+                     /OPT:REF # remove unreferenced
+-                    /OPT:ICF # fold identical COMDATs
++                    $<$<BOOL:${PS2X_ENABLE_LTO}>:/OPT:ICF> # fold identical COMDATs
+                 >
+             )
+         endif()
+     endif()
+ 
+-    if(IPO_SUPPORTED)
++    if(NOT PS2X_ENABLE_LTO)
++        message("> Link-time optimization off for: ${TargetName}")
++    elseif(IPO_SUPPORTED)
+         set_property(TARGET ${TargetName} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+     else()
+         message(WARNING "Interprocedural optimization not supported: ${ipo_error}")
 diff --git a/ps2xRuntime/include/ps2_call_list.h b/ps2xRuntime/include/ps2_call_list.h
 index 803ac58..87f1886 100644
 --- a/ps2xRuntime/include/ps2_call_list.h
