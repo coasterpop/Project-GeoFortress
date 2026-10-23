@@ -8454,7 +8454,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..24b69c7 100644
+index 4eaf802..32f12e7 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -5,6 +5,10 @@
@@ -8786,7 +8786,7 @@ index 4eaf802..24b69c7 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2621,18 +2796,243 @@ void PS2Runtime::run()
+@@ -2621,18 +2796,263 @@ void PS2Runtime::run()
  
              }
          });
@@ -8966,14 +8966,34 @@ index 4eaf802..24b69c7 100644
 +            {
 +                guardArmed = true;
 +                static std::atomic<const R5900Context *> *guardContext = nullptr;
++                static const uint8_t *guardRam = nullptr;
 +                guardContext = &m_sampleContext;
++                guardRam = m_memory.getRDRAM();
 +                g_sfexaWatchReport = [](uint64_t hostRip, uint32_t value)
 +                {
 +                    const R5900Context *context = guardContext ? guardContext->load() : nullptr;
 +                    const uint32_t pc = context ? *reinterpret_cast<const volatile uint32_t *>(&context->pc) : 0u;
 +                    const uint32_t ra = context ? getRegU32(context, 31) : 0u;
 +                    std::fprintf(stderr, "[sfexa:watch] hit value=%08x rip=+%llx ee pc=%08x ra=%08x" "%c", value,
-+                                 static_cast<unsigned long long>(hostRip), pc, ra);
++                                 static_cast<unsigned long long>(hostRip), pc, ra, 10);
++                    if (context)
++                    {
++                        std::fprintf(stderr, "[sfexa:code-guard]  v0=%x v1=%x a0=%x a1=%x a2=%x a3=%x t0=%x s0=%x s1=%x s2=%x s3=%x sp=%x" "%c",
++                                     getRegU32(context, 2), getRegU32(context, 3), getRegU32(context, 4), getRegU32(context, 5),
++                                     getRegU32(context, 6), getRegU32(context, 7), getRegU32(context, 8), getRegU32(context, 16),
++                                     getRegU32(context, 17), getRegU32(context, 18), getRegU32(context, 19), getRegU32(context, 29), 10);
++                        // PS2X_CODE_GUARD_DUMP=<file>: EE RAM at the first stray write.
++                        static bool dumped = false;
++                        if (const char *dumpPath = std::getenv("PS2X_CODE_GUARD_DUMP"); dumpPath && !dumped && guardRam)
++                        {
++                            dumped = true;
++                            if (FILE *out = std::fopen(dumpPath, "wb"))
++                            {
++                                std::fwrite(guardRam, 1, 32u * 1024u * 1024u, out);
++                                std::fclose(out);
++                            }
++                        }
++                    }
 +                };
 +                sfexaArmCodeGuard(m_memory.getRDRAM(), 0x100000u, 0x3A5000u);
 +            }
@@ -9032,7 +9052,7 @@ index 4eaf802..24b69c7 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,7 +3040,98 @@ void PS2Runtime::run()
+@@ -2640,7 +3060,98 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
@@ -9132,7 +9152,7 @@ index 4eaf802..24b69c7 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -2667,6 +3158,7 @@ void PS2Runtime::run()
+@@ -2667,6 +3178,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
