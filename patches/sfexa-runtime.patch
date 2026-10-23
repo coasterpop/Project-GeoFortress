@@ -3607,10 +3607,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..2b0dfbe
+index 0000000..80564db
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,628 @@
+@@ -0,0 +1,636 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -3893,6 +3893,14 @@ index 0000000..2b0dfbe
 +                throw std::invalid_argument("parallel-gs: invalid GIF path or size");
 +            if (!data || !size)
 +                return;
++            if (traceLines > 0)
++            {
++                --traceLines;
++                const auto state = gs.get_gif_path(path);
++                std::fprintf(stderr, "[gs:trace] packet p%u size=%u state loop=%u/%u flg=%u reg=%u first=%016llx %016llx\n",
++                             path, size, unsigned(state.loop), unsigned(state.tag.NLOOP), unsigned(state.tag.FLG),
++                             unsigned(state.reg), (unsigned long long)word(data + 8), (unsigned long long)word(data));
++            }
 +            observeGIF(path, data, size);
 +            ++statGifPackets[path];
 +            statGifBytes += size;
