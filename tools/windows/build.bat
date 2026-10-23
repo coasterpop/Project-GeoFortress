@@ -127,7 +127,8 @@ set "COMPILERS="
 if "%GEN%"=="clang" set "COMPILERS=-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"
 echo [5/5] Building ps2EntryRunner with %GEN% (%BDIR%)...
 rem Ninja needs the compiler environment that MSBuild sets up by itself.
-for /f "usebackq delims=" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VSDIR=%%I"
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+for /f "usebackq delims=" %%I in (`"%VSWHERE%" -latest -property installationPath`) do set "VSDIR=%%I"
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >>"%LOG%" 2>&1 || goto :fail
 set "CL="
 cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% %COMPILERS% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
