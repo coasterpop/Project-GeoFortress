@@ -2570,7 +2570,7 @@ index dcb05b1..e189ccb 100644
                  return fmt::format("ctx->f[{}] = FPU_ABS_S(ctx->f[{}]);", fd, fs);
              case COP1_S_MOV:
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index bbfce20..f19b68c 100644
+index bbfce20..5c40cd6 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -5,6 +5,19 @@ project(PS2Runtime VERSION 0.1.0 LANGUAGES CXX)
@@ -2647,7 +2647,7 @@ index bbfce20..f19b68c 100644
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2_RUNTIME_LOGS=1
-@@ -508,11 +551,21 @@ target_include_directories(ps2_runtime PUBLIC
+@@ -508,11 +551,27 @@ target_include_directories(ps2_runtime PUBLIC
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
@@ -2664,6 +2664,12 @@ index bbfce20..f19b68c 100644
 +if(MSVC)
 +    target_compile_options(ps2_runtime PRIVATE "$<$<CONFIG:Release>:/Zi>")
 +    target_link_options(ps2EntryRunner PRIVATE "$<$<CONFIG:Release>:/DEBUG:FULL>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:ICF>")
++    # The recompiled VU1 programs too (small files, built outside the unity batches).
++    file(GLOB PS2X_VU1_PROGRAM_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/vu1_*.cpp")
++    set_source_files_properties(${PS2X_VU1_PROGRAM_SOURCES} PROPERTIES
++        SKIP_UNITY_BUILD_INCLUSION TRUE
++        COMPILE_OPTIONS "$<$<CONFIG:Release>:/Zi>"
++    )
 +endif()
 +
  if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_VITA AND NOT PS2X_IS_ANDROID)
@@ -7383,7 +7389,7 @@ index 0000000..bbb9224
 +
 +#endif // PS2_IPU_H
 diff --git a/ps2xRuntime/src/lib/ps2_audio.cpp b/ps2xRuntime/src/lib/ps2_audio.cpp
-index 363b694..421d55a 100644
+index 363b694..484a1f2 100644
 --- a/ps2xRuntime/src/lib/ps2_audio.cpp
 +++ b/ps2xRuntime/src/lib/ps2_audio.cpp
 @@ -2,6 +2,9 @@
@@ -7410,7 +7416,7 @@ index 363b694..421d55a 100644
      static void callback(void *buffer, unsigned int frames)
      {
          int16_t *out = static_cast<int16_t *>(buffer);
-@@ -127,7 +137,9 @@ struct PS2AudioBackend::PcmStream
+@@ -127,9 +137,18 @@ struct PS2AudioBackend::PcmStream
          {
              std::memset(out + available * 2u, 0, (frames - available) * 4u);
              self->primed = false;
@@ -7419,8 +7425,17 @@ index 363b694..421d55a 100644
 +        self->statPlayed += available;
          self->readFrame = (self->readFrame + available) % kCapacityFrames;
          self->queuedFrames -= available;
++        // sfexa: PS2X_AUDIO_MUTE=1 silences the device only (pacing, [audio] stats and dumps unchanged).
++        static const bool mute = [] {
++            const char *v = std::getenv("PS2X_AUDIO_MUTE");
++            return v && std::strcmp(v, "0") != 0;
++        }();
++        if (mute)
++            std::memset(out, 0, static_cast<size_t>(frames) * 4u);
      }
-@@ -162,8 +174,41 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+ };
+ 
+@@ -162,8 +181,41 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
          PlayAudioStream(pcm.stream);
      }
      std::lock_guard<std::mutex> lock(pcm.mutex);
@@ -7462,7 +7477,7 @@ index 363b694..421d55a 100644
          if (pcm.queuedFrames >= PcmStream::kCapacityFrames)
          {
              pcm.readFrame = (pcm.readFrame + 1u) % PcmStream::kCapacityFrames;
-@@ -177,6 +222,7 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+@@ -177,6 +229,7 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
      if (pcm.queuedFrames > PcmStream::kMaxQueuedFrames)
      {
          const size_t drop = pcm.queuedFrames - PcmStream::kMaxQueuedFrames / 2u;
