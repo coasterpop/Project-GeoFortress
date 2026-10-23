@@ -2011,7 +2011,7 @@ index 654f7fe..e311031 100644
      private:
          [[nodiscard]] static bool readElf(const ElfReader &read, uint32_t address, std::vector<uint8_t> &bytes);
 diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
-index 1cc5c6e..29f7d3e 100644
+index 1cc5c6e..cdac5b4 100644
 --- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
 +++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
 @@ -1,3 +1,5 @@
@@ -2158,7 +2158,16 @@ index 1cc5c6e..29f7d3e 100644
          case 6: // sceSifGetSreg(index)
              setV0(cpu.gpr[4] < m_sregs.size() ? m_sregs[cpu.gpr[4]] : 0u);
              return true;
-@@ -249,9 +308,18 @@ namespace ps2x::iop::detail
+@@ -225,6 +284,8 @@ namespace ps2x::iop::detail
+             server.callbackBuffer = m_memory.read32(stackPointer + 20u);
+             server.queue = m_memory.read32(stackPointer + 24u);
+             m_servers[server.sid] = server;
++            std::fprintf(stderr, "[IOP:rpc] register sid=0x%08x function=0x%x buffer=0x%x" "%c", server.sid, server.function,
++                         server.buffer, 10);
+             if (server.serverData != 0u)
+             {
+                 m_memory.write32(server.serverData + 0x20u, server.sid);
+@@ -249,9 +310,18 @@ namespace ps2x::iop::detail
              m_kernel.sleepCurrent(cpu);
              setV0(0);
              return true;
@@ -2220,6 +2229,34 @@ index 1ef0862..96661e5 100644
          bool m_sifInitialized = false;
          // SIF software registers: written by the EE's SIF_CMD_SET_SREG,
          // read by sceSifGetSreg.
+diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
+index 21f35cf..646554d 100644
+--- a/ps2xIOP/src/iop_subsystem.cpp
++++ b/ps2xIOP/src/iop_subsystem.cpp
+@@ -6,6 +6,7 @@
+ #include "module_factories.h"
+ #include "ps2x/iop/ps2_path.h"
+ 
++#include <cstdio>
+ #include <sstream>
+ #include <unordered_map>
+ #include <unordered_set>
+@@ -206,6 +207,15 @@ namespace ps2x::iop
+         detail::IopService *hle = route != m_impl->routes.end() ? route->second : nullptr;
+ 
+         RpcResult emulated = m_impl->emulator.handleRpc(request);
++        {
++            static int logged = 0;
++            if (request.sid == 0x80000701u && logged < 20)
++            {
++                ++logged;
++                std::fprintf(stderr, "[IOP:rpc] sid=0x80000701 fno=0x%x guest=%d hle=%d" "%c", request.function,
++                             emulated.handled ? 1 : 0, hle ? 1 : 0, 10);
++            }
++        }
+         if (emulated.handled || !hle)
+         {
+             return emulated;
 diff --git a/ps2xIOP/tests/iop_compatibility_tests.cpp b/ps2xIOP/tests/iop_compatibility_tests.cpp
 index 48ec3ba..6d22266 100644
 --- a/ps2xIOP/tests/iop_compatibility_tests.cpp
