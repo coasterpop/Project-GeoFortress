@@ -3607,10 +3607,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..e7dcf62
+index 0000000..2b0dfbe
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,622 @@
+@@ -0,0 +1,628 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -4019,12 +4019,18 @@ index 0000000..e7dcf62
 +                }();
 +                static long presents = 0;
 +                ++presents;
-+                if (presents == tracePresent)
++                // "<present>[,<count>]": trace <count> frames (default 1).
++                static const long traceCount = [] {
++                    const char *v = std::getenv("PS2X_PGS_TRACE");
++                    const char *comma = v ? std::strchr(v, ',') : nullptr;
++                    return comma ? std::strtol(comma + 1, nullptr, 10) : 1L;
++                }();
++                if (tracePresent >= 0 && presents >= tracePresent && presents < tracePresent + traceCount)
 +                {
 +                    std::fprintf(stderr, "[gs:trace] ---- frame after present %ld\n", presents);
 +                    traceLines = 6000;
 +                }
-+                else if (presents == tracePresent + 1)
++                else if (presents == tracePresent + traceCount)
 +                    traceLines = 0;
 +            }
 +            // sfexa debug: PS2X_PGS_FBDUMP=<dir> writes the DISPFB1 buffer as decoded from VRAM (raw
