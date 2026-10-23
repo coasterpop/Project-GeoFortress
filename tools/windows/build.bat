@@ -132,7 +132,10 @@ set "LOG=%WS%\build_%GEN%.log"
 rem Ninja needs the compiler environment that MSBuild sets up by itself.
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 for /f "usebackq delims=" %%I in (`"%VSWHERE%" -latest -property installationPath`) do set "VSDIR=%%I"
-call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >>"%LOG%" 2>&1 || goto :fail
+rem VsDevCmd starts a telemetry process in the background that inherits redirected handles and keeps
+rem the log locked ("file is being used by another process"): skip it, and do not redirect vcvars.
+set "VSCMD_SKIP_SENDTELEMETRY=1"
+call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || goto :fail
 set "CL="
 cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% %COMPILERS% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
 echo     %TIME% start
