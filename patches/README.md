@@ -33,6 +33,10 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   CRTC mode from them; without it every scanout was empty), and the sceGsResetGraph stub writes the
   privileged registers directly instead of an A+D packet with alias addresses 0x41/0x42/0x59.. that
   only the software frontend understood.
+  PATH2 packets cut by a VIF1 DIRECT boundary were re-sent under a synthetic tag (the software
+  frontend needs whole packets); a GS that keeps GIF path state (paraLLEl-GS, the real GIF) then saw
+  an extra tag inside an IMAGE transfer and PATH2 fell out of step for good (title screen black).
+  With paraLLEl-GS the continuation now goes out as plain data (`setGifPathsKeepState`).
 - **Upstream PR #270 merged by hand** (context differs after the PR set): `dispatchGuestBranch` counts
   unwinds to the scheduler (due checkpoint, J it cannot follow in place, non-local return) instead of
   treating `ctx->pc == entry` as a return. Sofdec's frame fetch recurses through a tail call

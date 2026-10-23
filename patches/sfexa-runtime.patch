@@ -2132,7 +2132,7 @@ index 2012083..f82d3e0 100644
      void setProcessPacketFn(ProcessPacketFn fn) { m_processFn = std::move(fn); }
  
 diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
-index a2b22be..723340c 100644
+index a2b22be..6416729 100644
 --- a/ps2xRuntime/include/runtime/ps2_memory.h
 +++ b/ps2xRuntime/include/runtime/ps2_memory.h
 @@ -9,6 +9,8 @@
@@ -2161,16 +2161,19 @@ index a2b22be..723340c 100644
      uint64_t gifCopyCount() const { return m_gifCopyCount.load(std::memory_order_relaxed); }
      uint64_t gsWriteCount() const { return m_gsWriteCount.load(std::memory_order_relaxed); }
      uint64_t vifWriteCount() const { return m_vifWriteCount.load(std::memory_order_relaxed); }
-@@ -368,6 +373,8 @@ public:
+@@ -368,6 +373,11 @@ public:
      void processVIF0Data(const uint8_t *data, uint32_t sizeBytes);
      void processVIF1Data(uint32_t srcPhysAddr, uint32_t sizeBytes);
      void processVIF1Data(const uint8_t *data, uint32_t sizeBytes);
 +    void forwardPath2Payload(const uint8_t *payload, uint32_t bytes, bool directHl);
 +    void continuePath2Packet(const uint8_t *data, uint32_t sizeBytes, bool directHl);
++    // The GS backend keeps GIF path state across packets (paraLLEl-GS, like the real GIF): a PATH2 packet
++    // cut off by a DIRECT then continues as plain data instead of a re-tagged packet.
++    void setGifPathsKeepState(bool keepState) { m_gifPathsKeepState = keepState; }
      void processPendingTransfers();
      std::vector<uint32_t> consumeCompletedDmacCauses();
      std::vector<uint32_t> consumeCompletedIntcCauses();
-@@ -440,8 +447,13 @@ public:
+@@ -440,8 +450,14 @@ public:
      uint8_t *m_vu1Code = nullptr;
      uint8_t *m_vu1Data = nullptr;
      bool m_path3Masked = false;
@@ -2183,10 +2186,11 @@ index a2b22be..723340c 100644
 +    uint32_t m_path2CutDoneRegs = 0u; // PACKED/REGLIST registers of the cut packet already sent
 +    uint32_t m_path2CutRemainingBytes = 0u;
 +    bool m_path2CutDirectHl = false;
++    bool m_gifPathsKeepState = false;
      std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
  
      struct PendingTransfer
-@@ -494,6 +506,7 @@ public:
+@@ -494,6 +510,7 @@ public:
  
      std::array<EeTimer, 4> m_eeTimers{};
      bool tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr);
@@ -2194,7 +2198,7 @@ index a2b22be..723340c 100644
      void completeDmacChannel(uint32_t channelBase, uint32_t cause);
      void transferVif1ToMemory();
      void queueCompletedDmacCause(uint32_t cause);
-@@ -504,6 +517,16 @@ public:
+@@ -504,6 +521,16 @@ public:
      uint32_t mfifoWrap(uint32_t address);
      void drainMfifo();
      bool m_mfifoDraining = false;
@@ -6731,7 +6735,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..5f72ebe 100644
+index 4eaf802..36e5d78 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -5,6 +5,9 @@
@@ -6828,7 +6832,7 @@ index 4eaf802..5f72ebe 100644
      m_memory.setGifArbiter(&m_gifArbiter);
      m_memory.setGsDownloadCallback([this](uint8_t *dst, uint32_t maxBytes)
                                     { return m_gs.consumeLocalToHostBytes(dst, maxBytes); });
-@@ -758,6 +794,24 @@ bool PS2Runtime::initialize(const char *title)
+@@ -758,6 +794,25 @@ bool PS2Runtime::initialize(const char *title)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
          InitAudioDevice();
          m_audioBackend.setAudioReady(IsAudioDeviceReady());
@@ -6843,6 +6847,7 @@ index 4eaf802..5f72ebe 100644
 +                try
 +                {
 +                    m_gs.setRasterBackend(CreateParallelGSBackend(m_memory.gs()));
++                    m_memory.setGifPathsKeepState(true);
 +                }
 +                catch (const std::exception &e)
 +                {
@@ -6853,7 +6858,7 @@ index 4eaf802..5f72ebe 100644
  #endif
          SetTargetFPS(60);
          if (m_debugUiInitCallback)
-@@ -1104,6 +1158,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -1104,6 +1159,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
          paths.cdRoot = paths.elfDirectory;
          paths.mcRoot = paths.elfDirectory / "mc0";
      }
@@ -6863,7 +6868,7 @@ index 4eaf802..5f72ebe 100644
  
      setIoPaths(paths);
  }
-@@ -1450,6 +1507,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1508,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
      }
  
@@ -6875,7 +6880,7 @@ index 4eaf802..5f72ebe 100644
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -1458,6 +1520,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1458,6 +1521,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -6883,7 +6888,7 @@ index 4eaf802..5f72ebe 100644
          return false;
      }
  
-@@ -1469,6 +1532,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1469,6 +1533,10 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
  
          ctx->pc = targetPc;
@@ -6894,7 +6899,7 @@ index 4eaf802..5f72ebe 100644
          return false;
      }
  
-@@ -1496,6 +1563,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1496,6 +1564,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -6902,7 +6907,7 @@ index 4eaf802..5f72ebe 100644
      targetFn(rdram, ctx, this);
  
      if (isStopRequested() || ctx->pc == 0u)
-@@ -1503,12 +1571,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1503,12 +1572,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -6934,7 +6939,7 @@ index 4eaf802..5f72ebe 100644
  }
  
  uint32_t PS2Runtime::resolveRewrittenDirectBranch(uint8_t *rdram,
-@@ -2412,7 +2498,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2412,7 +2499,12 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -6948,7 +6953,7 @@ index 4eaf802..5f72ebe 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2621,18 +2712,220 @@ void PS2Runtime::run()
+@@ -2621,18 +2713,220 @@ void PS2Runtime::run()
  
              }
          });
@@ -7171,7 +7176,7 @@ index 4eaf802..5f72ebe 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,7 +2933,91 @@ void PS2Runtime::run()
+@@ -2640,7 +2934,91 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
@@ -7264,7 +7269,7 @@ index 4eaf802..5f72ebe 100644
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -2667,6 +3044,7 @@ void PS2Runtime::run()
+@@ -2667,6 +3045,7 @@ void PS2Runtime::run()
          m_debugUiInitialized = false;
      }
      UnloadTexture(frameTex);
@@ -7273,7 +7278,7 @@ index 4eaf802..5f72ebe 100644
  
      RUNTIME_LOG("[run] exiting loop");
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-index 732774a..794aee5 100644
+index 732774a..99b6030 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 +++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 @@ -1,6 +1,12 @@
@@ -7322,7 +7327,7 @@ index 732774a..794aee5 100644
  
              const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
              const uint8_t flg = static_cast<uint8_t>((tagLo >> 58) & 0x3u);
-@@ -50,31 +66,124 @@ namespace
+@@ -50,31 +66,130 @@ namespace
  
              uint64_t payloadBytes = 0u;
              if (flg == 0u) // PACKED
@@ -7392,9 +7397,16 @@ index 732774a..794aee5 100644
 +        return;
 +    const bool completes = sizeBytes == m_path2CutRemainingBytes;
 +    m_path2CutRemainingBytes -= sizeBytes;
++    if (m_gifPathsKeepState)
++    {
++        // The GIF goes on with the tag it already has: hand over the data as it is.
++        submitGifPacket(GifPathId::Path2, data, sizeBytes, true, directHl);
++        return;
++    }
 +    const uint64_t eop = completes ? (m_path2CutTagLo & (1ull << 15)) : 0ull;
 +    const uint8_t flg = static_cast<uint8_t>((m_path2CutTagLo >> 58) & 0x3u);
-+
+ 
+-        return 0u;
 +    auto send = [&](uint64_t tagLo, uint64_t tagHi, const uint8_t *src, uint32_t bytes)
 +    {
 +        std::vector<uint8_t> packet(16u + ((bytes + 15u) & ~15u), 0u); // REGLIST data padded to a quadword
@@ -7409,9 +7421,8 @@ index 732774a..794aee5 100644
 +        send(static_cast<uint64_t>((sizeBytes / 16u) & 0x7FFFu) | eop | (static_cast<uint64_t>(kGifFmtImage) << 58),
 +             0u, data, sizeBytes);
 +        return;
-+    }
- 
--        return 0u;
+     }
++
 +    uint32_t nreg = static_cast<uint32_t>((m_path2CutTagLo >> 60) & 0xFu);
 +    if (nreg == 0u)
 +        nreg = 16u;
@@ -7433,7 +7444,7 @@ index 732774a..794aee5 100644
 +                 (static_cast<uint64_t>(nreg & 0xFu) << 60),
 +             rotatedRegs, data, loops * nreg * regBytes);
 +        data += loops * nreg * regBytes;
-     }
++    }
 +    if (leftover != 0u)
 +        send(1ull | eop | fmt | (static_cast<uint64_t>(leftover) << 60), rotatedRegs, data, leftover * regBytes);
 +    m_path2CutDoneRegs += regs;
@@ -7464,7 +7475,7 @@ index 732774a..794aee5 100644
  }
  
  void PS2Memory::processVIF0Data(uint32_t srcPhys, uint32_t sizeBytes)
-@@ -317,30 +426,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -317,30 +432,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
              return;
          }
  
@@ -7504,7 +7515,7 @@ index 732774a..794aee5 100644
              continue;
          }
  
-@@ -352,6 +448,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -352,6 +454,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
          uint16_t imm = cmd & 0xFFFF;
          uint8_t num = (cmd >> 16) & 0xFF;
          const bool irq = (cmd & 0x80000000u) != 0u;
@@ -7517,7 +7528,7 @@ index 732774a..794aee5 100644
  
          // Track most-recent command for VIFn_CODE emulation.
          vif1_regs.code = cmd;
-@@ -360,6 +462,22 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -360,6 +468,22 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
          {
              vif1_regs.stat |= (1u << 11) | (1u << 10); // INT, VIS
              m_vif1IrqStallPending = true;
@@ -7540,7 +7551,7 @@ index 732774a..794aee5 100644
              queueIntcCause(5u); // INTC_VIF1
          }
  
-@@ -514,15 +632,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -514,15 +638,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
  
              if (qwCount > 0)
              {
