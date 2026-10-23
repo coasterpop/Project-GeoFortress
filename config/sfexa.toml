@@ -137,9 +137,9 @@ stubs = [
   # sfexa: the SDK DB names 0x116C58 sceCdLayerSearchFile (no runtime handler). Same arguments as
   # sceCdSearchFile plus the DVD layer in a2 (ignored). Without this the game binds SID 0x80000597 forever.
   "sceCdSearchFile@0x00116C58",
-  "sceSdRemoteInit@0x001182D0",
-  "sceSdTransToIOP@0x00118380",
-  "sceSdRemote@0x00118428",
+  # sfexa: libsdr (sceSdRemoteInit 0x1182D0, sceSdTransToIOP 0x118380, sceSdRemote 0x118428) is not
+  # stubbed: the game's own code calls the IOP sdrdrv RPC server (SID 0x80000701), which runs libsd.
+  # The runtime stubs only faked completion, so SNDF's sample banks never reached sound RAM (no SE).
   "sceMcInit@0x001187B0",
   "sceMcEnd@0x00118A48",
   "sceMcChangeThreadPriority@0x00118B08",
