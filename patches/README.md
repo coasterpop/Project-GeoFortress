@@ -17,6 +17,10 @@ Applied after the PR set. Fixes found on this game (upstream candidates) — det
   sound data input (MMIX 0x80/0x40, volume BVOL; mirrored into the 0x2000/0x2400 input area with IRQA
   checks). Before, it was written to sound RAM at TSA and never mixed: no movie/BGM audio (CRI ADX),
   and stray writes into sound RAM. The external input (core 0 into core 1) now uses AVOL, not BVOL.
+  The data is pulled 256 samples at a time as playback reaches each half of the input area (the
+  driver keeps filling its ring after starting the DMA), and a finished SPU2 DMA leaves MADR past the
+  data and BCR's block count at 0 like the hardware: libsd's looping block transfer restarts the
+  channel without rewriting MADR and expects the next half of its buffer.
 - **SPU2 AutoDMA pacing** (`iop_memory.cpp`, `iop_spu2.h`): with ADMAS set, a RAM→SPU2 transfer completes
   after one 48 kHz sample per word instead of at bus speed (CRI ADX starved the IOP).
 - **EE thread priority 0 is legal** (`EeScheduler.cpp`): CreateThread / ChangeThreadPriority accept 0..127.

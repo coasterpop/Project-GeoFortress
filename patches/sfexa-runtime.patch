@@ -147,7 +147,7 @@ index 1005b80..d19d7ed 100644
  
          struct EventFlag
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
-index 8a71945..7660aea 100644
+index 8a71945..2aea8de 100644
 --- a/ps2xIOP/src/emulator/core/iop_memory.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
 @@ -37,6 +37,7 @@ namespace ps2x::iop::detail
@@ -202,7 +202,7 @@ index 8a71945..7660aea 100644
          if ((phys & 3u) == 0u)
          {
              writeHardware32(phys, value);
-@@ -286,9 +303,14 @@ namespace ps2x::iop::detail
+@@ -286,21 +303,30 @@ namespace ps2x::iop::detail
          const uint32_t blockCount = std::max<uint32_t>(blockControl >> 16u, 1u);
          const uint64_t transferWords = static_cast<uint64_t>(wordsPerBlock) * blockCount;
          startSpu2Dma(address, value);
@@ -218,18 +218,25 @@ index 8a71945..7660aea 100644
          };
      }
  
-@@ -300,7 +322,9 @@ namespace ps2x::iop::detail
+     void IopMemory::startSpu2Dma(uint32_t chcrAddress, uint32_t chcr)
+     {
+         const int core = chcrAddress == kDmaSpu1Chcr ? 1 : 0;
+-        const uint32_t madr = physicalAddress(readHardware32(chcrAddress - 8u)) & (RamSize - 1u);
++        const uint32_t madrRegister = readHardware32(chcrAddress - 8u);
++        const uint32_t madr = physicalAddress(madrRegister) & (RamSize - 1u);
+         const uint32_t bcr = readHardware32(chcrAddress - 4u);
          const uint32_t wordsPerBlock = std::max<uint32_t>(bcr & 0xFFFFu, 1u);
          const uint32_t blockCount = std::max<uint32_t>(bcr >> 16u, 1u);
          const uint32_t bytes = std::min<uint32_t>(wordsPerBlock * blockCount * 4u, RamSize - madr);
 -        if ((chcr & 1u) != 0u)
++        m_spu2DmaEnd[core] = DmaEnd{true, madrRegister + wordsPerBlock * blockCount * 4u};
 +        if ((chcr & 1u) != 0u && m_spu2.autoDma(core))
 +            m_spu2.autoDmaWrite(core, m_ram.data() + madr, bytes);
 +        else if ((chcr & 1u) != 0u)
              m_spu2.dmaWrite(core, m_ram.data() + madr, bytes);
          else
          {
-@@ -309,6 +333,42 @@ namespace ps2x::iop::detail
+@@ -309,6 +335,53 @@ namespace ps2x::iop::detail
          }
      }
  
@@ -269,10 +276,21 @@ index 8a71945..7660aea 100644
 +        m_dmaStart = DmaStart{IopSio2::Irq, delay};
 +    }
 +
++    void IopMemory::completeDma(int irq)
++    {
++        const int core = irq == kDmaSpu0Irq ? 0 : irq == kDmaSpu1Irq ? 1 : -1;
++        if (core < 0 || !m_spu2DmaEnd[core].pending)
++            return;
++        const uint32_t chcrAddress = core == 0 ? kDmaSpu0Chcr : kDmaSpu1Chcr;
++        m_hardware[chcrAddress - 8u] = m_spu2DmaEnd[core].madr;
++        m_hardware[chcrAddress - 4u] = readHardware32(chcrAddress - 4u) & 0xFFFFu;
++        m_spu2DmaEnd[core].pending = false;
++    }
++
      std::optional<IopMemory::DmaStart> IopMemory::takeDmaStart() noexcept
      {
          std::optional<DmaStart> result = m_dmaStart;
-@@ -397,6 +457,16 @@ namespace ps2x::iop::detail
+@@ -397,6 +470,16 @@ namespace ps2x::iop::detail
          return largest;
      }
  
@@ -290,7 +308,7 @@ index 8a71945..7660aea 100644
      {
          const auto block = std::find_if(m_allocations.begin(), m_allocations.end(),
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.h b/ps2xIOP/src/emulator/core/iop_memory.h
-index cb1914f..d98b069 100644
+index cb1914f..adf184b 100644
 --- a/ps2xIOP/src/emulator/core/iop_memory.h
 +++ b/ps2xIOP/src/emulator/core/iop_memory.h
 @@ -8,6 +8,7 @@
@@ -324,7 +342,16 @@ index cb1914f..d98b069 100644
          [[nodiscard]] std::optional<Allocation> allocationContaining(uint32_t address) const;
  
          [[nodiscard]] uint32_t interruptStatus() const noexcept { return m_interruptStatus; }
-@@ -75,12 +82,14 @@ namespace ps2x::iop::detail
+@@ -70,17 +77,23 @@ namespace ps2x::iop::detail
+         void setInterruptControl(uint32_t value) noexcept { m_interruptControl = value & 1u; }
+ 
+         [[nodiscard]] std::optional<DmaStart> takeDmaStart() noexcept;
++        // The transfer behind a DMA interrupt has ended: MADR points past the data and BCR's block
++        // count is 0, as the hardware leaves them (libsd's looping block transfers restart a channel
++        // without rewriting MADR and expect it to continue with the next half of the buffer).
++        void completeDma(int irq);
+         [[nodiscard]] std::span<const uint8_t> ram() const noexcept { return m_ram; }
+ 
          [[nodiscard]] static uint32_t physicalAddress(uint32_t address) noexcept;
  
          [[nodiscard]] IopSpu2 &spu2() noexcept { return m_spu2; }
@@ -339,9 +366,16 @@ index cb1914f..d98b069 100644
          [[nodiscard]] static bool isSpu2Address(uint32_t phys) noexcept { return phys >= Spu2Base && phys < Spu2End; }
  
          std::vector<uint8_t> m_ram;
-@@ -93,5 +102,6 @@ namespace ps2x::iop::detail
+@@ -92,6 +105,13 @@ namespace ps2x::iop::detail
+         uint32_t m_interruptMask = 0;
          uint32_t m_interruptControl = 1;
          std::optional<DmaStart> m_dmaStart;
++        struct DmaEnd
++        {
++            bool pending = false;
++            uint32_t madr = 0;
++        };
++        DmaEnd m_spu2DmaEnd[2];
          IopSpu2 m_spu2;
 +        mutable IopSio2 m_sio2; // DATA_IN reads pop its FIFO
      };
@@ -1210,7 +1244,7 @@ index 2c8d8f7..72528e1 100644
              if (const auto block = m_memory.allocationContaining(a0))
                  setV0(block->address);
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
-index 97de9f0..a03cab9 100644
+index 97de9f0..796bd0b 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
 @@ -22,6 +22,8 @@
@@ -1386,7 +1420,18 @@ index 97de9f0..a03cab9 100644
                  return;
  
              servicingDmaInterrupts = true;
-@@ -606,7 +700,7 @@ namespace ps2x::iop::detail
+@@ -594,7 +688,10 @@ namespace ps2x::iop::detail
+             try
+             {
+                 for (const int irq : completed)
++                {
++                    memory.completeDma(irq);
+                     (void)intrman.dispatchInterrupt(irq, *this);
++                }
+             }
+             catch (...)
+             {
+@@ -606,7 +703,7 @@ namespace ps2x::iop::detail
  
          void servicePendingGuestCallbacks()
          {
@@ -1395,7 +1440,7 @@ index 97de9f0..a03cab9 100644
                  return;
  
              std::vector<ScheduledGuestCallback> callbacks;
-@@ -721,8 +815,10 @@ namespace ps2x::iop::detail
+@@ -721,8 +818,10 @@ namespace ps2x::iop::detail
                      advanceSpu();
                      servicePendingDmaInterrupts();
                      servicePendingGuestCallbacks();
@@ -1407,7 +1452,7 @@ index 97de9f0..a03cab9 100644
                      if (!next)
                      {
                          uint64_t nextWake = kernel.nextWakeCycle(target);
-@@ -736,6 +832,21 @@ namespace ps2x::iop::detail
+@@ -736,6 +835,21 @@ namespace ps2x::iop::detail
                      }
                      const uint64_t before = totalCycles;
                      runCpu(next->cpu, static_cast<uint32_t>(std::min<uint64_t>(kDefaultSlice, target - totalCycles)));
@@ -1429,7 +1474,7 @@ index 97de9f0..a03cab9 100644
                      if (next->nestedSavedCpu && next->cpu.pc == kRpcReturnSentinel)
                      {
                          // An RPC server returned on its loop thread: hand its
-@@ -763,8 +874,7 @@ namespace ps2x::iop::detail
+@@ -763,8 +877,7 @@ namespace ps2x::iop::detail
          ModuleLoadResult loadImage(std::string path, std::span<const uint8_t> image, const void *arguments, uint32_t argumentSize)
          {
              ModuleLoadResult result{true, -1, -1};
@@ -1439,7 +1484,7 @@ index 97de9f0..a03cab9 100644
              if (!loaded)
              {
                  if (loaded.error == IopImageLoadError::InvalidElf)
-@@ -856,6 +966,7 @@ namespace ps2x::iop::detail
+@@ -856,6 +969,7 @@ namespace ps2x::iop::detail
              kernel.terminateThreadsInRange(it->second.base, it->second.size);
              rpc.removeServersInRange(it->second.base, it->second.size);
              imports.eraseRange(it->second.base, it->second.size);
@@ -1447,7 +1492,7 @@ index 97de9f0..a03cab9 100644
              modules.erase(it);
              kernel.cleanupDeadThreads();
              if (result)
-@@ -884,7 +995,6 @@ namespace ps2x::iop::detail
+@@ -884,7 +998,6 @@ namespace ps2x::iop::detail
          std::map<int, uint64_t> pendingDmaInterrupts;
          std::multimap<uint64_t, ScheduledGuestCallback> pendingGuestCallbacks;
          uint32_t nextModuleId = 1;
@@ -1455,7 +1500,7 @@ index 97de9f0..a03cab9 100644
          uint64_t totalCycles = 0;
          uint64_t spuCycle = 0;
          std::vector<int16_t> spuBuffer;
-@@ -903,6 +1013,9 @@ namespace ps2x::iop::detail
+@@ -903,6 +1016,9 @@ namespace ps2x::iop::detail
          CpuState *activeCpu = nullptr;
          std::string lastError;
          bool servicingDmaInterrupts = false;
@@ -1465,7 +1510,7 @@ index 97de9f0..a03cab9 100644
          bool servicingGuestCallbacks = false;
          uint32_t callDepth = 0u;
          GuestCallback secrMcCommandHandler;
-@@ -953,6 +1066,62 @@ namespace ps2x::iop::detail
+@@ -953,6 +1069,62 @@ namespace ps2x::iop::detail
          iopCycles += m_impl->realtimeCatchUp(iopCycles);
          if (iopCycles)
              m_impl->runCycles(iopCycles);
