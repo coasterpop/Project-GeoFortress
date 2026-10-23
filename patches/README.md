@@ -12,6 +12,11 @@ windows.h, so MSVC failed).
 
 ## Our own runtime patch: `sfexa-runtime.patch`
 Applied after the PR set. Fixes found on this game (upstream candidates) — details in notes/log.md, run 8:
+- **SPU2 AutoDMA input** (`iop_spu2.cpp`, `iop_memory.cpp`): with ADMAS set, DMA data (blocks of 256
+  left then 256 right samples) is queued and played one L/R pair per output sample through the core's
+  sound data input (MMIX 0x80/0x40, volume BVOL; mirrored into the 0x2000/0x2400 input area with IRQA
+  checks). Before, it was written to sound RAM at TSA and never mixed: no movie/BGM audio (CRI ADX),
+  and stray writes into sound RAM. The external input (core 0 into core 1) now uses AVOL, not BVOL.
 - **SPU2 AutoDMA pacing** (`iop_memory.cpp`, `iop_spu2.h`): with ADMAS set, a RAM→SPU2 transfer completes
   after one 48 kHz sample per word instead of at bus speed (CRI ADX starved the IOP).
 - **EE thread priority 0 is legal** (`EeScheduler.cpp`): CreateThread / ChangeThreadPriority accept 0..127.

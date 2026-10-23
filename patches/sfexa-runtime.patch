@@ -147,7 +147,7 @@ index 1005b80..d19d7ed 100644
  
          struct EventFlag
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
-index 8a71945..460b5bf 100644
+index 8a71945..7660aea 100644
 --- a/ps2xIOP/src/emulator/core/iop_memory.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
 @@ -37,6 +37,7 @@ namespace ps2x::iop::detail
@@ -218,7 +218,18 @@ index 8a71945..460b5bf 100644
          };
      }
  
-@@ -309,6 +331,42 @@ namespace ps2x::iop::detail
+@@ -300,7 +322,9 @@ namespace ps2x::iop::detail
+         const uint32_t wordsPerBlock = std::max<uint32_t>(bcr & 0xFFFFu, 1u);
+         const uint32_t blockCount = std::max<uint32_t>(bcr >> 16u, 1u);
+         const uint32_t bytes = std::min<uint32_t>(wordsPerBlock * blockCount * 4u, RamSize - madr);
+-        if ((chcr & 1u) != 0u)
++        if ((chcr & 1u) != 0u && m_spu2.autoDma(core))
++            m_spu2.autoDmaWrite(core, m_ram.data() + madr, bytes);
++        else if ((chcr & 1u) != 0u)
+             m_spu2.dmaWrite(core, m_ram.data() + madr, bytes);
+         else
+         {
+@@ -309,6 +333,42 @@ namespace ps2x::iop::detail
          }
      }
  
@@ -261,7 +272,7 @@ index 8a71945..460b5bf 100644
      std::optional<IopMemory::DmaStart> IopMemory::takeDmaStart() noexcept
      {
          std::optional<DmaStart> result = m_dmaStart;
-@@ -397,6 +455,16 @@ namespace ps2x::iop::detail
+@@ -397,6 +457,16 @@ namespace ps2x::iop::detail
          return largest;
      }
  
@@ -865,11 +876,133 @@ index 0000000..c34edaf
 +        std::array<uint8_t, 2> m_lastLarge{};
 +    };
 +}
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+index 00676ed..ba6811a 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
++++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+@@ -458,6 +458,14 @@ namespace ps2x::iop::detail
+             break;
+         case 0x1B0u:
+             core.admas = value;
++            if ((value & 3u) == 0u)
++            {
++                // AutoDMA off: drop what is still queued for the sound data input.
++                core.inputL.clear();
++                core.inputR.clear();
++                core.inputPartial.clear();
++                core.inputPos = 0u;
++            }
+             break;
+         case 0x340u:
+             core.endx &= 0xFF0000u;
+@@ -659,16 +667,42 @@ namespace ps2x::iop::detail
+                         dryR += (output * voice.volR.current) >> 15;
+                 }
+ 
++                // Sound data input (AutoDMA): one L/R pair per output sample from the core's input
++                // area; the playing halfword can raise IRQA like any other sound RAM access.
++                int32_t inputL = 0;
++                int32_t inputR = 0;
++                if (autoDma(c))
++                {
++                    const uint32_t base = 0x2000u + 0x400u * static_cast<uint32_t>(c);
++                    if (!core.inputL.empty())
++                    {
++                        m_ram[base + core.inputPos] = static_cast<uint16_t>(core.inputL.front());
++                        m_ram[base + 0x200u + core.inputPos] = static_cast<uint16_t>(core.inputR.front());
++                        inputL = core.inputL.front();
++                        inputR = core.inputR.front();
++                        core.inputL.pop_front();
++                        core.inputR.pop_front();
++                    }
++                    checkIrq(base + core.inputPos, 1u);
++                    checkIrq(base + 0x200u + core.inputPos, 1u);
++                    core.inputPos = (core.inputPos + 1u) & 0x1FFu;
++                }
++
+                 // MMIX: bit set routes the source to the dry output
+-                // (0x800/0x400 voices L/R, 0x80/0x40 memory input, 0x8/0x4 external = core 0).
++                // (0x800/0x400 voices L/R, 0x80/0x40 sound data input, 0x8/0x4 external = core 0).
++                // BVOL scales the sound data input, AVOL the external input.
+                 int32_t mixL = (core.mmix & 0x800u) != 0u ? dryL : 0;
+                 int32_t mixR = (core.mmix & 0x400u) != 0u ? dryR : 0;
++                if ((core.mmix & 0x80u) != 0u)
++                    mixL += (inputL * core.bvolL) >> 15;
++                if ((core.mmix & 0x40u) != 0u)
++                    mixR += (inputR * core.bvolR) >> 15;
+                 if (c == 1)
+                 {
+                     if ((core.mmix & 0x8u) != 0u)
+-                        mixL += (coreOutL[0] * core.bvolL) >> 15;
++                        mixL += (coreOutL[0] * core.avolL) >> 15;
+                     if ((core.mmix & 0x4u) != 0u)
+-                        mixR += (coreOutR[0] * core.bvolR) >> 15;
++                        mixR += (coreOutR[0] * core.avolR) >> 15;
+                 }
+                 core.mvolL.tick();
+                 core.mvolR.tick();
+@@ -695,6 +729,29 @@ namespace ps2x::iop::detail
+         core.statx |= 0x80u;
+     }
+ 
++    void IopSpu2::autoDmaWrite(int coreIndex, const uint8_t *source, uint32_t bytes)
++    {
++        Core &core = m_cores[coreIndex & 1];
++        core.inputPartial.insert(core.inputPartial.end(), source, source + bytes);
++        constexpr size_t kBlockBytes = 1024u; // 256 L samples, then 256 R samples
++        size_t offset = 0;
++        for (; offset + kBlockBytes <= core.inputPartial.size(); offset += kBlockBytes)
++        {
++            const uint8_t *block = core.inputPartial.data() + offset;
++            for (uint32_t i = 0; i < 256u; ++i)
++            {
++                int16_t left;
++                int16_t right;
++                std::memcpy(&left, block + i * 2u, 2);
++                std::memcpy(&right, block + 512u + i * 2u, 2);
++                core.inputL.push_back(left);
++                core.inputR.push_back(right);
++            }
++        }
++        core.inputPartial.erase(core.inputPartial.begin(), core.inputPartial.begin() + static_cast<std::ptrdiff_t>(offset));
++        core.statx |= 0x80u;
++    }
++
+     void IopSpu2::dmaRead(int coreIndex, uint8_t *destination, uint32_t bytes)
+     {
+         Core &core = m_cores[coreIndex & 1];
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
-index ff51b9f..a8790bb 100644
+index ff51b9f..157aa6e 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.h
 +++ b/ps2xIOP/src/emulator/core/iop_spu2.h
-@@ -34,6 +34,9 @@ namespace ps2x::iop::detail
+@@ -2,13 +2,15 @@
+ 
+ #include <array>
+ #include <cstdint>
++#include <deque>
+ #include <vector>
+ 
+ namespace ps2x::iop::detail
+ {
+     // SPU2 sound processor: two cores of 24 ADPCM voices each, 2 MB of sound RAM, the
+     // register file at 0x1F900000 and DMA channels 4/7. Produces 48 kHz stereo output.
+-    // Reverb, noise and the AutoDMA (PCM block streaming) input are not emulated yet.
++    // AutoDMA (PCM block streaming) input is mixed as sound data input; reverb and noise are not
++    // emulated yet.
+     class IopSpu2
+     {
+     public:
+@@ -26,6 +28,9 @@ namespace ps2x::iop::detail
+         void write16(uint32_t offset, uint16_t value);
+ 
+         void dmaWrite(int core, const uint8_t *source, uint32_t bytes);
++        // AutoDMA data: blocks of 256 left samples then 256 right samples, played one pair per
++        // output sample through the core's sound data input.
++        void autoDmaWrite(int core, const uint8_t *source, uint32_t bytes);
+         void dmaRead(int core, uint8_t *destination, uint32_t bytes);
+ 
+         // Mixes `frames` stereo samples into `out` (interleaved L/R).
+@@ -34,6 +39,9 @@ namespace ps2x::iop::detail
          // True once after a voice, DMA or data-port access hit an enabled IRQA.
          [[nodiscard]] bool takeIrq() noexcept;
  
@@ -879,6 +1012,19 @@ index ff51b9f..a8790bb 100644
      private:
          enum class Phase : uint8_t
          {
+@@ -116,6 +124,12 @@ namespace ps2x::iop::detail
+             int16_t bvolR = 0;
+             int16_t evolL = 0;
+             int16_t evolR = 0;
++            // AutoDMA: samples queued by DMA, the bytes of an incomplete L/R block, and the play
++            // position in the core's input area of sound RAM (0x2000 + 0x400 * core, L then R).
++            std::deque<int16_t> inputL;
++            std::deque<int16_t> inputR;
++            std::vector<uint8_t> inputPartial;
++            uint32_t inputPos = 0u;
+         };
+ 
+         void writeVoiceParam(Core &core, Voice &voice, uint32_t reg, uint16_t value);
 diff --git a/ps2xIOP/src/emulator/imports/iop_sysmem.cpp b/ps2xIOP/src/emulator/imports/iop_sysmem.cpp
 index 2c8d8f7..72528e1 100644
 --- a/ps2xIOP/src/emulator/imports/iop_sysmem.cpp
