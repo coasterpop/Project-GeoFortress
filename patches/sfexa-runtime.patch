@@ -3607,10 +3607,10 @@ index 0000000..002fa40
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..80564db
+index 0000000..2e343d3
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,636 @@
+@@ -0,0 +1,657 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -3893,6 +3893,27 @@ index 0000000..80564db
 +                throw std::invalid_argument("parallel-gs: invalid GIF path or size");
 +            if (!data || !size)
 +                return;
++            // sfexa debug: report the first packets that arrive while their path is inside a GIF
++            // packet (the previous packet ended early), with the previous packet of that path.
++            {
++                static int midReports = 0;
++                static std::vector<uint8_t> previous[4];
++                const auto state = gs.get_gif_path(path);
++                if (state.loop != state.tag.NLOOP && midReports < 6)
++                {
++                    ++midReports;
++                    std::fprintf(stderr, "[gs:desync] p%u packet size=%u arrives mid-tag loop=%u/%u flg=%u nreg=%u reg=%u; previous size=%zu:",
++                                 path, size, unsigned(state.loop), unsigned(state.tag.NLOOP), unsigned(state.tag.FLG),
++                                 unsigned(state.tag.NREG), unsigned(state.reg), previous[path].size());
++                    for (size_t i = 0; i < previous[path].size() && i < 96; i += 8)
++                        std::fprintf(stderr, " %016llx", (unsigned long long)word(previous[path].data() + i));
++                    std::fprintf(stderr, " | now:");
++                    for (size_t i = 0; i < size && i < 48; i += 8)
++                        std::fprintf(stderr, " %016llx", (unsigned long long)word(data + i));
++                    std::fprintf(stderr, "\n");
++                }
++                previous[path].assign(data, data + size);
++            }
 +            if (traceLines > 0)
 +            {
 +                --traceLines;
