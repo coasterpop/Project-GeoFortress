@@ -558,3 +558,9 @@
 - clang-cl + Ninja + lld-link (VS components installed): field ~28-32 vsync/s vs ~16-20 for MSVC with
   LTCG, VU1 verify 0 mismatches over 2.1M runs; incremental build + link in ~3 min. Now the default.
 - Runtime: M toggles audio mute, PS2X_AUDIO_MUTE=1 starts muted.
+- Cross-block JR found with PS2X_VU1_VERIFY traces (VU1RECOMP_TRACE=1): not the JR itself but
+  vu1recomp sign-extending the IADDIU/ISUBIU 15-bit immediate (IADDIU vi1, vi0, 0x47FF became -1 at
+  0x2038, IBLEZ at 0x2060 went the wrong way). Then runs ended one cycle early: Vu1Exec::finish now waits
+  for register writes in flight like flushPipelines. Result: 0 mismatches over 2.1M runs, every run
+  compiled (the 0x2000 subroutine is called by JALR at 0x2C0 and returns by JR at 0x2A00), field
+  ~46-48 vsync/s (clang, before the finish fix; final measurement pending).

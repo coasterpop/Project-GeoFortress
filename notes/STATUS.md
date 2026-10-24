@@ -34,16 +34,13 @@ plus the tail of notes/log.md.
 - `PS2X_FRAME_DUMP`, `PS2X_GS_STATS`, `PS2X_PC_PROFILE`, `PS2X_PEEK`, `PS2X_WATCH` (hardware write
   breakpoint on an EE word) — see patches/README.md.
 
-## Resume point (2026-10-24, VU1 speed work in progress)
-- Field: ~28 vsync/s with VU1 helpers force-inlined and 8/8 images compiled (entry 0 only).
-- vu1recomp now also compiles the second microprogram at 0x2000 (region_starts); JR across blocks still
-  exports to the interpreter (cross-block JR produced vf13 mismatches; 0 mismatches with the restriction).
-- Problem: with ~900 pairs per image the generated functions exceed MSVC's huge-function limit and are
-  built unoptimized (std::array::operator[] calls in the profile; field ~12 vsync/s).
-  /d2OptimizeHugeFunctions makes cl.exe run for >15 min per file (reverted).
-- Next: make vu1recomp split each program into chunk functions (~64 pairs; goto inside a chunk, return
-  the next pc across chunks, a small dispatcher loop), then re-verify (PS2X_VU1_VERIFY) and measure with
-  PS2X_VU1_AB / PS2X_HOST_PROF=callers. Then look at the cross-block JR bug.
+## Resume point (2026-10-24)
+- Default build: clang-cl + Ninja + lld-link, no LTO (tools/windows/build.bat; `msbuild` for the old path).
+- VU1 AOT complete for all 8 images incl. the 0x2000 subroutine and cross-block JALR/JR; verify: 0
+  mismatches. Field ~46-48 vsync/s (was ~12-20). Last clean (no-trace) build + perf run was interrupted:
+  rebuild (build.bat) and measure first.
+- Next candidates: VIF1/VU1 on a separate thread (EE/VU1 parallelism like the hardware); remaining VU1
+  per-instruction cycle bookkeeping; EXP Freeze fix; graphics options menu (anti_blur).
 
 ## Upstream PR candidates (PS2Recomp; one PR each, after they settle; publish only with the owner's OK)
 - SetupThread: stack -1 = top stack_size bytes of RAM, sp at the top (heap/stack overlap).
