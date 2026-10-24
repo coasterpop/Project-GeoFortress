@@ -564,3 +564,7 @@
   for register writes in flight like flushPipelines. Result: 0 mismatches over 2.1M runs, every run
   compiled (the 0x2000 subroutine is called by JALR at 0x2C0 and returns by JR at 0x2A00), field
   ~46-48 vsync/s (clang, before the finish fix; final measurement pending).
+- Clean clang build with the finish fix (incremental, 150 s), -Fast run 240 s: field ~40-48 vsync/s
+  (game ~20-23 fps) with vif1ms ~3.6 s per 5 s window and vu1ms ~5-12 ms. A scene with the full-screen
+  red blur effect (camp, rider in the foreground, frame dump frame_47) drops to ~8 vsync/s (game 4 fps),
+  vif1ms ~4.5-4.8 s: VIF1/GS path, not VU1 code, is the bottleneck there.

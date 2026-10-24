@@ -37,8 +37,8 @@ plus the tail of notes/log.md.
 ## Resume point (2026-10-24)
 - Default build: clang-cl + Ninja + lld-link, no LTO (tools/windows/build.bat; `msbuild` for the old path).
 - VU1 AOT complete for all 8 images incl. the 0x2000 subroutine and cross-block JALR/JR; verify: 0
-  mismatches. Field ~46-48 vsync/s (was ~12-20). Last clean (no-trace) build + perf run was interrupted:
-  rebuild (build.bat) and measure first.
+  mismatches. Field ~40-48 vsync/s (was ~12-20), clean build measured. Full-screen blur scenes
+  drop to ~8 vsync/s with VIF1 time ~4.5 s per 5 s: profile the VIF1/GS path there next.
 - Next candidates: VIF1/VU1 on a separate thread (EE/VU1 parallelism like the hardware); remaining VU1
   per-instruction cycle bookkeeping; EXP Freeze fix; graphics options menu (anti_blur).
 
