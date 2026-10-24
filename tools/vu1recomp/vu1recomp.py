@@ -606,6 +606,8 @@ def emit_pair(p, out, delay_ctx=None):
                                                "LOI" if p.i_bit else vu1isa.lower_name(p.lower),
                                                "  [E]" if p.e_bit else ""))
     o.append("{")
+    if os.environ.get("VU1RECOMP_TRACE") == "1":
+        o.append("x.trace(0x%xu);" % p.pc)
     # export arguments if the budget runs out before this pair
     if delay_ctx is None:
         exp = "x.exportAt(0x%xu)" % p.pc
