@@ -568,3 +568,19 @@
   (game ~20-23 fps) with vif1ms ~3.6 s per 5 s window and vu1ms ~5-12 ms. A scene with the full-screen
   red blur effect (camp, rider in the foreground, frame dump frame_47) drops to ~8 vsync/s (game 4 fps),
   vif1ms ~4.5-4.8 s: VIF1/GS path, not VU1 code, is the bottleneck there.
+
+## Run 25 (2026-10-24): VIF1/VU1 on their own host thread (PS2X_VIF1_THREAD=1, off by default)
+- Profile of the blur scene (PS2X_VIF_PROF/PS2X_VU1_STATS): ~3.1 s of each 5 s is VU1 microcode run from
+  MSCNT, ~0.37 s DIRECT; vu1ms in [run:fps] does not include MSCNT runs. So the bottleneck is VU1 itself,
+  not the VIF1 unpack or the GS.
+- Change (sfexa-runtime.patch): VIF1 DMA data is queued to a worker thread that runs VIF1 + VU1 + PATH1/2
+  GIF; the EE waits for it (waitVif1Idle) on GIF/VIF1 register access, VIF1 FIFO, VU1 memory mapping,
+  GS privileged registers, GIF DMA and gs() access. VIF1 DMA completes at kick time (deviation: an i-bit
+  stall would see the DMA already done; not used by this game).
+- Cold start, run_ng -Fast 180 s, blur/field scenes: on ~7-13 vsync/s (mostly 9.4-9.7), off ~8 vsync/s
+  (flat). No crash or hang; vif1ms stays ~4.5 s per 5 s in both, i.e. the worker is busy almost all the
+  time and the EE mostly waits for it: gain ~15-20%, noisy. Kept opt-in until graphics are checked frame by
+  frame against the off path.
+- Next: make VU1 itself faster in these scenes (the AOT code of the blur image, cycle bookkeeping), the
+  thread only hides the EE share.
+- Frames (run 25): vt_on dumped 20 frames, vt_off 35; dumps are time-based, so pairs are matched by scene, not pixel-diffed. vt_on frames 10/14/17/20 (field fight with tutorial box and damage numbers, forest, village, blur light shafts) look correct, same as the matching vt_off scenes (e.g. village: on 17 / off 20). No missing geometry, flicker or torn HUD seen.

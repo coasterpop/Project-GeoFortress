@@ -38,8 +38,10 @@ plus the tail of notes/log.md.
 - Default build: clang-cl + Ninja + lld-link, no LTO (tools/windows/build.bat; `msbuild` for the old path).
 - VU1 AOT complete for all 8 images incl. the 0x2000 subroutine and cross-block JALR/JR; verify: 0
   mismatches. Field ~40-48 vsync/s (was ~12-20), clean build measured. Full-screen blur scenes
-  drop to ~8 vsync/s with VIF1 time ~4.5 s per 5 s: profile the VIF1/GS path there next.
-- Next candidates: VIF1/VU1 on a separate thread (EE/VU1 parallelism like the hardware); remaining VU1
+  drop to ~8 vsync/s; run 25: the cost there is VU1 microcode started by MSCNT (~3.1 s per 5 s; vu1ms
+  excludes MSCNT). PS2X_VIF1_THREAD=1 runs VIF1/VU1 on their own thread: ~8 -> ~9.5 vsync/s, opt-in,
+  frames not yet compared with the off path.
+- Next candidates: faster VU1 code for the blur image; compare PS2X_VIF1_THREAD frames, then default it on; remaining VU1
   per-instruction cycle bookkeeping; EXP Freeze fix; graphics options menu (anti_blur).
 
 ## Upstream PR candidates (PS2Recomp; one PR each, after they settle; publish only with the owner's OK)
