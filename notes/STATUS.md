@@ -37,12 +37,14 @@ plus the tail of notes/log.md.
 ## Resume point (2026-10-24)
 - Default build: clang-cl + Ninja + lld-link, no LTO (tools/windows/build.bat; `msbuild` for the old path).
 - VU1 AOT complete for all 8 images incl. the 0x2000 subroutine and cross-block JALR/JR; verify: 0
-  mismatches. Field ~40-48 vsync/s (was ~12-20), clean build measured. Full-screen blur scenes
-  drop to ~8 vsync/s; run 25: the cost there is VU1 microcode started by MSCNT (~3.1 s per 5 s; vu1ms
-  excludes MSCNT). PS2X_VIF1_THREAD=1 runs VIF1/VU1 on their own thread: ~8 -> ~9.5 vsync/s, opt-in,
-  frames not yet compared with the off path.
-- Next candidates: faster VU1 code for the blur image; compare PS2X_VIF1_THREAD frames, then default it on; remaining VU1
-  per-instruction cycle bookkeeping; EXP Freeze fix; graphics options menu (anti_blur).
+  mismatches. Field ~40-48 vsync/s (was ~12-20), clean build measured.
+- Run 26: the blur scenes were slow (~8 vsync/s) because 8 VU1 images had no AOT program and ran in the
+  interpreter. 13 images (21 in total now) dumped (PS2X_VU1_DUMP) into game\vu1 and compiled. The VIF1 thread is
+  on by default (PS2X_VIF1_THREAD=0 turns it off). Field / blur / dialogue scenes ~53-57 vsync/s (game
+  ~20-24 fps), every VU1 run compiled; verify 0 mismatches over 4.85M runs. If "[run:vu1] no compiled
+  program" appears in a new scene: dump, copy the .bin to game\vu1, rebuild.
+- Next candidates: Vu1Exec per-instruction cycle bookkeeping and the XGKICK per-byte copy (vif1ms still
+  ~4.2 s per 5 s: game fps is capped by VIF1/VU1); EXP Freeze fix; graphics options menu (anti_blur).
 
 ## Upstream PR candidates (PS2Recomp; one PR each, after they settle; publish only with the owner's OK)
 - SetupThread: stack -1 = top stack_size bytes of RAM, sp at the top (heap/stack overlap).

@@ -584,3 +584,29 @@
 - Next: make VU1 itself faster in these scenes (the AOT code of the blur image, cycle bookkeeping), the
   thread only hides the EE share.
 - Frames (run 25): vt_on dumped 20 frames, vt_off 35; dumps are time-based, so pairs are matched by scene, not pixel-diffed. vt_on frames 10/14/17/20 (field fight with tutorial box and damage numbers, forest, village, blur light shafts) look correct, same as the matching vt_off scenes (e.g. village: on 17 / off 20). No missing geometry, flicker or torn HUD seen.
+
+## Run 26 (2026-10-24): all VU1 images compiled ahead of time; blur scenes ~8 -> ~36-46 vsync/s
+- Host profile of the blur scene (PS2X_HOST_PROF, thread off): ~75% in the VU1 interpreter
+  (calculatePairReadyCycle 34%, commitReadyPipelines 15%, VU1Interpreter::run 6.5%, ...). PS2X_VU1_STATS:
+  noProgram grew ~240k per window: 9 code images had no AOT program, the hottest fd634147c057a335
+  (MSCNT@0x328). Earlier dumps (game\vu1) had only the 8 images seen before the blur scenes.
+- Fix: PS2X_VU1_DUMP over a full -Fast run -> 16 images; copied to game\vu1 (owner's data, not committed);
+  vu1recomp: 8 of 8 new images compiled. No runtime code change (build.bat already compiles game\vu1\*.bin).
+  c334413d85c15d85 was listed once in an earlier run but not dumped or seen again.
+- Cold start, run_ng -Fast, PS2X_VU1_STATS=1:
+  - thread off, 180 s: field/blur ~36 vsync/s (game 16-20 fps), was ~8; noProgram=0 over 19.5M runs.
+  - PS2X_VIF1_THREAD=1, 180 s: ~42-46 vsync/s (game 19-22 fps), noProgram=0.
+  - PS2X_VU1_VERIFY=1, 240 s: 0 mismatches over 590k+ verified runs (incl. the new images), no crash.
+  - Frames (aot_on frame_25, aot_off frame_35, village with light shafts): identical-looking, correct.
+- Rule: when a new scene logs "[run:vu1] no compiled program for image X", dump it with PS2X_VU1_DUMP,
+  copy the .bin to game\vu1 and rebuild.
+- vif1ms stays ~3.9 s (off) / ~4.3 s (on) per 5 s: VIF1+VU1 is still the busiest path; next targets are
+  Vu1Exec per-instruction cycle bookkeeping and the XGKICK per-byte copy.
+- Follow-up (run 26b): PS2X_VIF1_THREAD now defaults to on (sfexa-runtime.patch, ps2_memory.cpp;
+  PS2X_VIF1_THREAD=0 turns it off). First cold run with the default: thread started, but a dialogue scene
+  with a blurred background (Toma, frame_14) ran at ~11 vsync/s with 5 more uncompiled images
+  (30ccbb672866ea31, 5a3fb8bf8deb467d, 5e23d974f4d7813c, c29e179a15130bed, c334413d85c15d85). Dumped,
+  added to game\vu1 (21 images), compiled 5 of 5.
+- Cold start, default settings, 200 s: ~53-57 vsync/s (game 20-24 fps) through field and Memory Stone
+  tutorial (frame_34 correct), noProgram=0 over 18M runs. PS2X_VU1_VERIFY=1, 240 s: 0 mismatches over
+  4.85M runs, no crash. vif1ms ~4.2 s per 5 s: VIF1/VU1 is still the limit for game fps.
