@@ -3233,10 +3233,10 @@ index fca5e2b..07387f4 100644
          PipelineNone = 0,
 diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/runtime/vu/vu1_exec.h
 new file mode 100644
-index 0000000..44ca0a5
+index 0000000..d4b3c35
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/vu/vu1_exec.h
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,455 @@
 +// sfexa: execution context for VU1 microprograms recompiled ahead of time (tools/vu1recomp in the
 +// GeoFortress project). Generated code runs one program on the VU1Interpreter's own state and must
 +// produce exactly what the interpreter produces:
@@ -3591,7 +3591,17 @@ index 0000000..44ca0a5
 +    // ---- leaving the compiled code ----
 +    void finish(uint32_t nextPc)
 +    {
-+        while (pending())
++        // Like VU1Interpreter::flushPipelines: the program ends once every register write in flight
++        // has landed (the compiled code applies them at issue, their ready cycles still count).
++        uint64_t lastWrite = 0;
++        for (const auto &reg : vfReady)
++            for (const uint64_t ready : reg)
++                lastWrite = std::max(lastWrite, ready);
++        for (const uint64_t ready : viReady)
++            lastWrite = std::max(lastWrite, ready);
++        for (const uint64_t ready : accReady)
++            lastWrite = std::max(lastWrite, ready);
++        while (pending() || cyc < lastWrite)
 +            tick();
 +        s.pc = nextPc;
 +        s.ebit = false;
