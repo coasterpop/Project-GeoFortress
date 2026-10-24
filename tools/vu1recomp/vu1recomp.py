@@ -55,8 +55,8 @@ def imm11(i):
 
 
 def imm15(i):
-    raw = ((i >> 21) & 0xF) << 11 | (i & 0x7FF)
-    return raw - 0x8000 if raw & 0x4000 else raw
+    # IADDIU/ISUBIU take an unsigned 15-bit immediate (0..0x7FFF), like the interpreter.
+    return ((i >> 21) & 0xF) << 11 | (i & 0x7FF)
 
 
 def imm5(i):
@@ -760,10 +760,11 @@ def compile_image(code, name):
             if static_target in pairs:
                 return go(static_target)
             return "{ x.exportAt(0x%xu); return; }" % static_target
-        # JR/JALR stay inside the jumping program; a jump into another block goes to the interpreter
-        # (with VU1RECOMP_CROSS_JR=1 it stays compiled and is recorded for PS2X_VU1_VERIFY reports).
+        # JR/JALR may jump into another program block (JALR calls of the 0x2000 subroutine and its JR
+        # back); such jumps are recorded for PS2X_VU1_VERIFY reports. VU1RECOMP_CROSS_JR=0 sends them
+        # to the interpreter instead.
         region = region_of(source_pc) if source_pc is not None else None
-        cross = os.environ.get("VU1RECOMP_CROSS_JR") == "1"
+        cross = os.environ.get("VU1RECOMP_CROSS_JR", "1") == "1"
         parts = []
         for pc in pcs:
             if region is None or region_of(pc) == region:
