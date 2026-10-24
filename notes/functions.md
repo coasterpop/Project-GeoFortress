@@ -168,3 +168,10 @@
 | 0x0017C5F8 | — | SFD module 2 func 0xB: pick a due frame (0x17CFF0), writes sfd+0x1004 video time | CRI |
 | 0x00184D10 | — | SFD: current time (audio clock callback sfd+0x1064, else EE timer via 0x18CC10) | CRI |
 | 0x0018CC10 | — | CRI: 64-bit time from an EE timer COUNT (table 0x44D880, timer [0x3CF59C]) | CRI |
+
+## VU1 microcode (run 27)
+- 21 VU1 code images (game\vu1, hashed by vu1recomp). Each has a main program from 0x0000 and a shared
+  subroutine block from 0x2000 (called by JALR at 0x2C0, returns by JR). The only flag reads are in the
+  0x2000 block: FMAND at 0x2090, 0x21C8, 0x2208, 0x2278, 0x32C8, 0x32F0, 0x37A0, 0x3850 and FCGET at 0x21D0,
+  0x2210, 0x2280, 0x3538. No FSAND/FSEQ/FSOR/FMEQ/FMOR/FCEQ/FCAND/FCOR anywhere.
+- The game calls sceGsSyncPath(0) 3 times per frame (90 per second at 30 fps).

@@ -610,3 +610,114 @@
 - Cold start, default settings, 200 s: ~53-57 vsync/s (game 20-24 fps) through field and Memory Stone
   tutorial (frame_34 correct), noProgram=0 over 18M runs. PS2X_VU1_VERIFY=1, 240 s: 0 mismatches over
   4.85M runs, no crash. vif1ms ~4.2 s per 5 s: VIF1/VU1 is still the limit for game fps.
+
+## Run 27 (2026-10-24): stable 30 fps in gameplay (emulated); live control; VU1 flag liveness
+- Live control (PS2X_CONTROL, tools/windows/ctl.ps1): the runner reads pad.txt (buttons, sticks, waits) and
+  saves a 320 px shot.png on request. run_ng.ps1 -Load copies the reference save C:\sfexa\memsave (made by
+  a -Fast run at the village Memory Stone; owner's data, not committed) and drives Title -> Load -> slot 1.
+  village.ps1 = load + walk. In this game the left stick walks, the d-pad does not.
+- Profiling (PS2X_HOST_PROF=owncallers on the EE, PS2X_HOST_PROF_VIF1 on the VIF1 thread):
+  - EE 64-75% waiting in waitVif1Idle <- readIORegister(VIF1_STAT) <- sceGsSyncPath (the game syncs 3x per
+    frame); the wait is correct, the VIF1/VU1/GS thread was too slow.
+  - The profiler itself hung the game (user report "runtime fell"): it took heap locks while the sampled
+    thread was suspended. Fixed: only GetThreadContext + unwind (SEH-guarded) while suspended.
+  - PS2X_GS_STATS costs ~15% of the VIF1 thread (string-keyed counters): off for measurements.
+- Fixes (sfexa-runtime.patch), village walk, game fps before -> after:
+  1. paraLLEl-GS frame contexts 2 -> 4: every submit (pressure flush, present) waited for the GPU work of
+     the context it reused (13.6% of the VIF1 thread). 25.3 -> 28.5.
+  2. Present waits for the scanout copy outside the GS lock and shows the copy made one present earlier
+     (two readback slots): the VIF1 thread no longer blocks on the window thread; host 30 -> 54-60 Hz.
+  3. vu1recomp flag liveness: FMACs whose MAC flags no FMAND can see (walking back from each read until an
+     FMAC >= 4 pairs back; program ends, JR/JALR and exits count as reads) compute value + clamp only (no
+     double check, no flag queue). 64-97 of 91-121 FMACs per image. All 21 images read only FMAND/FCGET (in
+     the shared 0x2000 code); status/clip stay exact. vif1ms 4.2 -> 3.5 s per 5 s, vsync 60.
+- Measurements (cold start, defaults):
+  - village walk (village.ps1): vsync5 = 60.0, eeframes = 90 (30 fps), game5 = 28.5-30.
+  - run_ng -Fast 200 s (intro, tutorial, field, dialogues): every gameplay window vsync5 59.9-60.2,
+    eeframes 89.6-90.4 (30 fps); menus/movies 180 (60 fps). Before this run the same blur scenes ran at
+    ~8 vsync/s (run 25) and ~36 (run 26).
+  - game5 (frames shown) stays ~29.3 of 30: the 60 Hz window loop is not locked to the emulated vsync, so
+    about one game frame per second is never presented (display only; the game itself runs at 30).
+  - PS2X_VU1_VERIFY=1 (village walk): 0 mismatches over 1.1M runs (flags excluded for programs without
+    full flags, values/VI/memory/XGKICK packets compared).
+  - PS2X_VU1_VERIFY=1 run_ng -Fast 240 s (cold start, New Game -> field): 0 mismatches over ~4.0M runs.
+
+## Run 28 (2026-10-24): presentation locked to the emulated vsync; VU1 code ~36% faster
+- Owner report: "not even close to a stable 30 fps", "a bottleneck somewhere else". Run 27 measured only
+  the village load point; walking into denser views (cliffs, more NPCs/animals) dropped to 19-27 fps with
+  the VIF1 thread saturated (~4.1-4.3 s busy per 5 s, ~83%; the rest is EE-only work between syncs).
+- Presentation / frame pacing (sfexa-runtime.patch):
+  - The window loop no longer runs on raylib's own 60 fps timer: the EE scheduler wakes it on every
+    emulated VBlank (sfexaNotifyVBlank -> condition variable, 50 ms timeout keeps the window live), so each
+    field is latched exactly once. PS2X_PRESENT_PACING=0 restores the timer.
+  - [run:fps] gains missed= (emulated ticks the window skipped) and presents= (window frames); host= is now
+    counted by the loop itself (GetFPS assumes raylib's timer). Result: presents = 300 per 5 s, missed = 0,
+    game5 = 29.9-30.1 wherever the emulation holds 60 vsync (was ~29.3 shown with the timer).
+  - [run:host-hitch] / [gs:present-hitch] (stderr): a host frame or GS present > 50 ms, by step. Seen only
+    around loads (save -> field): GL swap 324-484 ms, paraLLEl-GS flush 74 ms. Not fixed yet.
+- VIF1/VU1 thread (village load point, same 42,300 VU1 runs per 5 s: vif1ms 2.97 s -> 1.89 s):
+  1. XGKICK runs lazily in the compiled code (Vu1Exec::syncKick): caught up to the current cycle only
+     before a store into VU memory, at the XGKICK stall/next XGKICK and when leaving the code, instead of
+     one progressXgkick call per cycle; progressXgkick copies a qword with one memcpy. (4.2 -> 3.0 s at
+     the first view tested.)
+  2. vu1recomp stall_bounds: forward analysis of max(ready - cycle) per register lane over the whole
+     image; an interlock check is emitted only where a write can still be in flight (vf checks 18,413 ->
+     2,818; vi/acc writes have latency 1 and never stall). The compiled code is entered only with every
+     write landed (VU1Interpreter::run checks the ready arrays, else the interpreter runs that slice), and
+     JR/JALR reach only entries and BAL/JALR return addresses in compiled code (others go to the
+     interpreter). VU1RECOMP_ALL_STALLS=1 keeps every check.
+  3. FMACs without flags on 2+ lanes compute all four lanes with SSE (Vu1Exec::V4, N4 = vector
+     normalize); FMACs with flags use Vu1Exec::fmacExact4 (AVX: exact result in double, flags from compare
+     masks; a product of two floats is exact in double, so FMA contraction cannot change it).
+     VU1RECOMP_VECTOR=0 = per lane. 2.41 -> 2.19 (with 4) -> 1.89 s.
+  4. Vu1Exec::nextDue: tick() compares one cycle instead of testing flags/Q/P queues; advanceTo and finish
+     jump to the next commit instead of ticking through stalls.
+  5. DMA chain buffers are reused (thread-local pool) instead of a new growing vector per chain (EE side).
+- Measurements (cold start, defaults):
+  - village walk, denser views: game5 29.9-30.1, VIF1 ~2.8 s busy per 5 s at ~62,000 VU1 runs (was 27 fps
+    at 4.3 s); run_ng -Fast 240 s: every gameplay window 29.9-30.1, missed 0.
+  - PS2X_VIF1_THREAD=0 still holds 30 (vif1ms 1.87 s).
+  - PS2X_VU1_VERIFY=1 (village walk) after each step: 0 mismatches (0.9M, 1.5M, 1.77M, 1.1M, 1.1M runs);
+    also with VU1RECOMP_EXACT_FLAGS=1 (mac/status/clip compared, fmacExact4 on every FMAC): 0 of 1.1M.
+- Noise noticed, not new: thousands of "[ee:dormant-at-0] thread -1 from 0x0" lines per run on stderr
+  (already in runs before 27).
+
+## Run 29 (2026-10-24): heavy field 23 -> 28.5-30 fps; GS thread; window refresh at the monitor rate
+- Owner report: (1) frame pacing in the RivaTuner overlay jumps between 30 and 60, (2) the open field past
+  the village (also where New Game starts, run_ng -Fast) is heavier than every scene measured before:
+  89,000-118,000 VU1 runs per 5 s, 23-24 fps, (3) the build needs AVX2 (/arch:AVX2 from upstream
+  ReleaseMode.cmake, PR #107), too high for weak PCs - not done yet.
+- Reference save C:\sfexa\memsave_heavy (village.ps1 -Save): loads at the village Memory Stone; the field
+  is east along the cliff path (frames of the owner's walk, frames_route2_*).
+- VIF1/VU1 thread, field, vif1 ms per frame ~37 -> ~30 (fps 23-24 -> 27.8):
+  1. vu1recomp flag liveness counts stall cycles: a MAC flag write stays visible to an FMAND until 4 cycles
+     after it, and a stalled pair delays it by up to the stall bound of its reads (max_stall, from
+     stall_bounds; fdiv/efu/xgkick/WAITQ/WAITP pairs count as unbounded). 77c8: flagged FMACs 27 -> 23.
+  2. VIF UNPACK fast path into VU1 memory (cl >= wl, every format except V3 with vn != 3 split rows):
+     whole-run decode, mask/row/col applied only when set.
+  3. Overheads: MXCSR rounding mode in VU1Interpreter::run instead of fegetround/fesetround; PS2X_GS_STATS
+     checks cached; paraLLEl-GS stats timers only with PS2X_GS_STATS; observeGIF skips tags without A+D;
+     GIF arbiter passes a packet straight through when nothing is queued; Vu1Exec::finish no longer ticks
+     while an XGKICK drains.
+- GS thread (PS2X_GS_THREAD, now default): GIF packets processing (paraLLEl-GS command stream, FINISH waits)
+  moved off the VIF1 thread: field 27-28 -> 29.2-30 fps at ~116,000 VU1 runs per 5 s.
+- Window pacing (owner: host 30-60 in RivaTuner):
+  - Cause 1: the window presented once per emulated VBlank; VBlanks come in bursts when the EE waits for VIF1.
+    Now the swap waits for the monitor (vsync) and shows the newest latched frame (PS2X_PRESENT_PACING).
+  - Cause 2: the window then still ran at ~110-118 Hz on a 239 Hz monitor (and at 30 with the first GS
+    thread build): each refresh went through PS2Runtime::gs(), which waits until the VIF1 thread has drained
+    its queue (busy ~80% here), and latched the frame itself (GPU sync + readback while the GS thread works).
+    Now the GS thread latches the frame in queue order at every emulated VBlank (the EE scheduler queues the
+    request through gsNoVif1Wait()), and the window only copies the newest latched frame (latchCount).
+    hostms showed the wait: upload 4.0 s per 5 s before, 0.05 s after.
+  - Frame textures: ring of 3 (no measurable change, kept).
+  - Periodic spikes in the overlay were PS2X_FRAME_DUMP (PNG every 300 window frames, ~46 ms each), a
+    test-run setting only.
+- Measurements (defaults, field):
+  - heavy save, field: game5 28.4-28.6 (29.2-30 in earlier runs at a similar spot), host 240 (monitor 239 Hz),
+    owner: fps and frame time graph fine now.
+  - Host CPU: GS thread 86%, VIF1 82%, EE 35%, window 13% (~2.2 cores; was ~1.2 without the GS thread);
+    owner sees the CPU package at > 65 W. Next: GS thread cost (packet copies into the queue, 60 latches/s
+    with GPU sync + readback).
+  - Cold start run_ng -Fast 100 s (New Game -> field): no errors, game5 26.3-26.6 at ~104,000 VU1 runs, host 240.
+  - PS2X_VU1_VERIFY=1 run_ng -Fast 200 s (cold start, New Game -> field): 0 mismatches over ~4.46M runs.

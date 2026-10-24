@@ -34,7 +34,7 @@ plus the tail of notes/log.md.
 - `PS2X_FRAME_DUMP`, `PS2X_GS_STATS`, `PS2X_PC_PROFILE`, `PS2X_PEEK`, `PS2X_WATCH` (hardware write
   breakpoint on an EE word) — see patches/README.md.
 
-## Resume point (2026-10-24)
+## Resume point (2026-10-24, run 29)
 - Default build: clang-cl + Ninja + lld-link, no LTO (tools/windows/build.bat; `msbuild` for the old path).
 - VU1 AOT complete for all 8 images incl. the 0x2000 subroutine and cross-block JALR/JR; verify: 0
   mismatches. Field ~40-48 vsync/s (was ~12-20), clean build measured.
@@ -43,8 +43,21 @@ plus the tail of notes/log.md.
   on by default (PS2X_VIF1_THREAD=0 turns it off). Field / blur / dialogue scenes ~53-57 vsync/s (game
   ~20-24 fps), every VU1 run compiled; verify 0 mismatches over 4.85M runs. If "[run:vu1] no compiled
   program" appears in a new scene: dump, copy the .bin to game\vu1, rebuild.
-- Next candidates: Vu1Exec per-instruction cycle bookkeeping and the XGKICK per-byte copy (vif1ms still
-  ~4.2 s per 5 s: game fps is capped by VIF1/VU1); EXP Freeze fix; graphics options menu (anti_blur).
+- Run 27: gameplay runs at a stable 30 fps in emulation (vsync5 60.0, eeframes 90 = 3 sceGsSyncPath per
+  frame) in the village and the whole -Fast route: paraLLEl-GS 4 frame contexts, present readback outside
+  the GS lock (one frame late), vu1recomp flag liveness. The window shows ~29.3 of them (host loop not locked
+  to the emulated vsync). Live control: tools/windows/run_ng.ps1 -Load (reference save C:\sfexa\memsave),
+  ctl.ps1 press/shot/log/stop, village.ps1. Walk with the left stick (lup/ldown/lleft/lright).
+- Run 28: the window presents once per emulated VBlank (shown fps = 30.0, missed 0); VU1 compiled code
+  ~36% faster (lazy XGKICK, stall_bounds, SSE/AVX FMACs, nextDue). Dense village views 19-27 -> 30 fps,
+  VIF1 ~56% busy there. Verify 0 mismatches (also with VU1RECOMP_EXACT_FLAGS=1).
+- Run 29: the open field (New Game start, heavy save C:\sfexa\memsave_heavy) 23 -> 28.5-30 fps: flag liveness
+  with stall cycles, VIF UNPACK fast path, overhead trims, GS thread (default; PS2X_GS_THREAD=0 off). The
+  window syncs to the monitor (240 Hz) and shows the frame the GS thread latches each emulated VBlank.
+- Next candidates: host CPU load (~2.2 cores, GS thread 86%: queue copies, per-VBlank latch with GPU
+  sync); AVX2 build requirement (/arch:AVX2 from upstream ReleaseMode.cmake) -> SSE4.1 option for weak
+  PCs; field still 26-28.5 in places; load hitches; "[ee:dormant-at-0] thread -1" stderr spam; EXP Freeze
+  fix; graphics options menu (anti_blur).
 
 ## Upstream PR candidates (PS2Recomp; one PR each, after they settle; publish only with the owner's OK)
 - SetupThread: stack -1 = top stack_size bytes of RAM, sp at the top (heap/stack overlap).

@@ -11,7 +11,9 @@ The model is documented in ps2xRuntime/include/runtime/vu/vu1_exec.h; here:
   - instruction usage (reads that stall, write latencies) mirrors decodeUpperUsage/decodeLowerUsage;
   - a pair computes its upper result into temporaries, runs the lower instruction, then commits the
     upper result (the interpreter's upperVfShadowReg / suppressedLowerVf rules);
-  - branches and the E bit execute their delay slot, as VU1Interpreter::run does.
+  - branches and the E bit execute their delay slot, as VU1Interpreter::run does;
+  - interlock checks that can never fire are left out (stall_bounds), FMACs on 2+ lanes use SSE/AVX
+    (Vu1Exec::V4, fmacExact4), XGKICK is caught up lazily before stores (Vu1Exec::syncKick).
 Anything outside the supported census raises an error at generation time; PS2X_VU1_VERIFY=1 checks
 the generated code against the interpreter run by run.
 
@@ -138,6 +140,192 @@ def vf(reg, c):
     return "s.vf[%d][%d]" % (reg, c)
 
 
+# Flag pipelines the image being compiled needs (compile_image sets them). An image that never reads the
+# MAC/status flags (FMEQ/FMAND/FMOR/FSEQ/FSAND/FSOR) gets FMAC code without flags: the same float
+# expression, clamped like the interpreter's results (denormal -> signed zero, overflow -> signed max),
+# no flag queue. Likewise CLIP is dropped when nothing reads the clip flags (FCEQ/FCAND/FCOR/FCGET).
+# VU1RECOMP_EXACT_FLAGS=1 keeps every flag.
+FLAGS = {"mac_status": True, "clip": True}
+MAC_STATUS_READS = {0x14, 0x16, 0x17, 0x18, 0x1A, 0x1B}
+STATUS_READS = {0x14, 0x16, 0x17}
+MAC_READS = {0x18, 0x1A, 0x1B}
+CLIP_READS = {0x10, 0x12, 0x13, 0x1C}
+# Pairs whose FMAC flags no MAC read can observe (flag_liveness), and whether the pair being emitted is one.
+LEAN_PCS = set()
+CURRENT = {"lean": False}
+# pc -> {(kind, index): bound} from stall_bounds; empty: every read is checked
+STALL_BOUNDS = {}
+# FMACs without flags on two or more lanes compute all four lanes with SSE (VU1RECOMP_VECTOR=0: per lane)
+VECTOR = os.environ.get("VU1RECOMP_VECTOR", "1") == "1"
+FLAG_LATENCY = 4  # an FMAC's flags land 4 cycles after issue; every pair takes at least one cycle
+
+
+def writes_mac(w):
+    """The upper instruction queues MAC/status flags (fmac/cross_fmac in emit_upper)."""
+    if not lanes_of(DEST(w)):
+        return False
+    op = w & 0x3F
+    if op < 0x3C:
+        return not (0x10 <= op <= 0x17 or op in (0x1D, 0x1F, 0x2B, 0x2F))
+    sp = (w & 3) | ((w >> 4) & 0x7C)
+    return sp <= 0x0F or 0x18 <= sp <= 0x1C or sp == 0x1E or 0x20 <= sp <= 0x2E
+
+
+def max_stall(p):
+    """Upper bound of the cycles pair p can stall before it issues (FLAG_LATENCY: unknown), from the same
+    interlock terms emit_pair checks."""
+    bound = STALL_BOUNDS.get(p.pc)
+    if bound is None:
+        return FLAG_LATENCY
+    lu, uu = p.lu, p.uu
+    if lu.pipeline in ("fdiv", "efu", "xgkick") or lu.wait_q or lu.wait_p:
+        return FLAG_LATENCY
+    keys = []
+    for usage in (uu, lu):
+        keys += [("vf", (reg, c)) for reg, lanes in usage.vf_read for c in lanes_of(lanes)]
+        keys += [("vi", reg) for reg in usage.vi_read]
+        keys += [("acc", c) for c in lanes_of(usage.acc_read)]
+    return min(FLAG_LATENCY, max([0] + [bound.get(k, 0) for k in keys]))
+
+
+def flag_liveness(pairs):
+    """Pairs whose MAC flags some MAC read (FMEQ/FMAND/FMOR) can see. A read sees the newest FMAC that has
+    landed (issued at least FLAG_LATENCY cycles before the read). Walking back from each read with the
+    least and the most cycles since each pair (one per pair; the most adds max_stall), an FMAC that cannot
+    have landed yet is skipped, one that may have landed is kept, and the walk ends at the first one that
+    has surely landed. Program ends, dynamic jumps (JR/JALR: the code there may read), exits to the
+    interpreter and D/T halts count as reads, so the flags are exact wherever execution leaves the code
+    that was analysed."""
+    succ = {pc: set() for pc in pairs}
+    exits = set()
+
+    def link(src, dst):
+        if dst in pairs:
+            succ[src].add(dst)
+        else:
+            exits.add(src)
+
+    for pc, p in pairs.items():
+        if p.d_bit or p.t_bit:
+            exits.add(pc)
+        if p.branch:
+            kind, cond, tgt, dyn = p.branch
+            ds = pc + 8
+            link(pc, ds)
+            if kind == "cond":
+                link(ds, tgt)
+                link(ds, pc + 16)
+            elif kind == "jump":
+                link(ds, tgt)
+            else:
+                exits.add(ds)
+            link(ds, ds + 8)  # if the delay slot is also entered on its own
+        elif p.e_bit:
+            link(pc, pc + 8)
+            exits.add(pc + 8)
+        else:
+            link(pc, pc + 8)
+    preds = {pc: set() for pc in pairs}
+    for src, dsts in succ.items():
+        for dst in dsts:
+            preds[dst].add(src)
+
+    reads = {pc for pc, p in pairs.items() if not p.i_bit and ((p.lower >> 25) & 0x7F) in MAC_READS}
+    stall = {pc: max_stall(p) for pc, p in pairs.items()}
+    live = set()
+    for start in reads | exits:
+        # (pair, least cycles, most cycles) from that pair's issue to the read's issue; after an exit any
+        # number of cycles may pass before the next read.
+        stack, seen = [(start, 0, 0 if start in reads else FLAG_LATENCY)], set()
+        while stack:
+            node, low, high = stack.pop()
+            if (node, low, high) in seen:
+                continue
+            seen.add((node, low, high))
+            if writes_mac(pairs[node].upper) and high >= FLAG_LATENCY:
+                live.add(node)
+                if low >= FLAG_LATENCY:
+                    continue
+            for prev in preds[node]:
+                stack.append((prev, min(low + 1, FLAG_LATENCY), min(high + 1 + stall[node], FLAG_LATENCY)))
+    return {pc for pc, p in pairs.items() if writes_mac(p.upper)} - live
+
+
+def pair_writes(p):
+    """(kind, index, latency) of the register ready cycles a pair sets, as emit_pair writes them."""
+    w = []
+    lreg, llanes = p.lu.vf_write
+    if lreg and not p.suppress_lower_vf:
+        w += [("vf", (lreg, c), p.lu.vf_latency or p.lu.latency) for c in lanes_of(llanes)]
+    ureg, ulanes = p.uu.vf_write
+    if ureg:
+        w += [("vf", (ureg, c), p.uu.vf_latency or p.uu.latency) for c in lanes_of(ulanes)]
+    w += [("vi", reg, p.lu.vi_latency or p.lu.latency) for reg in p.lu.vi_write]
+    w += [("acc", c, 1) for c in lanes_of(p.uu.acc_write)]
+    return w
+
+
+def stall_bounds(pairs, dynamic_targets):
+    """For every pair, an upper bound of (ready cycle - current cycle) per register read when the pair
+    issues: a read whose bound is 0 can never stall, so its interlock check is left out. Every pair takes
+    at least one cycle (tick), so a write of latency L leaves at most L - 1 after its pair, one less per
+    pair after that. The compiled code is entered from outside only with every write landed (bound 0);
+    dynamic jumps (JR/JALR) reach only dynamic_targets, which take the join of all their sources."""
+    succ = {pc: set() for pc in pairs}
+    dyn_sources = set()
+    for pc, p in pairs.items():
+        def link(src, dst):
+            if dst in pairs:
+                succ[src].add(dst)
+        if p.branch:
+            kind, cond, tgt, dyn = p.branch
+            ds = pc + 8
+            link(pc, ds)
+            if kind == "cond":
+                link(ds, tgt)
+                link(ds, pc + 16)
+            elif kind == "jump":
+                link(ds, tgt)
+            else:
+                dyn_sources.add(ds)
+            link(ds, ds + 8)  # the delay slot entered on its own runs on
+        elif p.e_bit:
+            link(pc, pc + 8)
+        else:
+            link(pc, pc + 8)
+    writes = {pc: pair_writes(p) for pc, p in pairs.items()}
+    bound_in = {pc: {} for pc in pairs}
+
+    def out_of(pc):
+        out = {k: v - 1 for k, v in bound_in[pc].items() if v > 1}
+        for kind, idx, lat in writes[pc]:
+            if lat > 1:
+                out[(kind, idx)] = max(out.get((kind, idx), 0), lat - 1)
+            else:
+                out.pop((kind, idx), None)
+        return out
+
+    def merge(dst, src):
+        changed = False
+        for k, v in src.items():
+            if v > dst.get(k, 0):
+                dst[k] = v
+                changed = True
+        return changed
+
+    work = list(pairs)
+    while work:
+        pc = work.pop()
+        out = out_of(pc)
+        targets = set(succ[pc])
+        if pc in dyn_sources:
+            targets |= dynamic_targets
+        for nxt in targets:
+            if merge(bound_in[nxt], out):
+                work.append(nxt)
+    return bound_in
+
+
 def emit_upper(w, out):
     """Code computing the upper result. Returns (commit lines, kind) where kind tells which register
     the temporaries go to."""
@@ -147,8 +335,57 @@ def emit_upper(w, out):
     commit = []
     special = (w & 3) | ((w >> 4) & 0x7C) if op >= 0x3C else None
 
+    def plain(kind, a, b, acc=None):
+        # The expression Vu1Exec::add/sub/mul/madd/msub computes before its flag checks.
+        return {"add": "%s + %s" % (a, b), "sub": "%s - %s" % (a, b), "mul": "%s * %s" % (a, b),
+                "madd": "%s + %s * %s" % (acc, a, b), "msub": "%s - %s * %s" % (acc, a, b)}[kind]
+
     def fmac(kind, rhs, target, sticky_rhs=None, cross=False):
         # kind: add sub mul madd msub; rhs(c) -> expression of the right operand for lane c
+        if (not FLAGS["mac_status"] or CURRENT["lean"]) and len(L) > 1 and VECTOR:
+            # all four lanes in one go (the unused ones are computed and dropped: no flags to disturb)
+            out.append("float t[4];")
+            vec = {"add": "Vu1Exec::add4(a, b)", "sub": "Vu1Exec::sub4(a, b)", "mul": "Vu1Exec::mul4(a, b)",
+                   "madd": "Vu1Exec::add4(acc, Vu1Exec::mul4(a, b))",
+                   "msub": "Vu1Exec::sub4(acc, Vu1Exec::mul4(a, b))"}[kind]
+            out.append("{ const Vu1Exec::V4 a = Vu1Exec::N4(Vu1Exec::load4(s.vf[%d])), b = %s;" % (fs, rhs.vec))
+            if kind in ("madd", "msub"):
+                out.append("  const Vu1Exec::V4 acc = Vu1Exec::N4(Vu1Exec::load4(s.acc));")
+            out.append("  Vu1Exec::store4(t, Vu1Exec::N4(%s)); }" % vec)
+            for c in L:
+                if target == "acc":
+                    commit.append("s.acc[%d] = t[%d];" % (c, c))
+                elif target != 0:
+                    commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
+            return
+        if not FLAGS["mac_status"] or CURRENT["lean"]:
+            out.append("float t[4];")
+            for c in L:
+                expr = plain(kind, "Vu1Exec::N(%s)" % vf(fs, c), rhs(c), "Vu1Exec::N(s.acc[%d])" % c)
+                out.append("t[%d] = Vu1Exec::normalizeResult(%s);" % (c, expr))
+            for c in L:
+                if target == "acc":
+                    commit.append("s.acc[%d] = t[%d];" % (c, c))
+                elif target != 0:
+                    commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
+            return
+        if len(L) > 1 and VECTOR:
+            # four lanes with flags: Vu1Exec::fmacExact4 (exact result in double precision, flag masks)
+            out.append("float t[4];")
+            out.append("uint32_t mac = 0, st = 0, ex = 0;")
+            out.append("{ const Vu1Exec::V4 a = Vu1Exec::N4(Vu1Exec::load4(s.vf[%d])), b = %s;" % (fs, rhs.vec))
+            acc_v = "Vu1Exec::N4(Vu1Exec::load4(s.acc))" if kind in ("madd", "msub") else "a"
+            lanes = sum(1 << c for c in L)
+            ex_arg = "&ex" if sticky_rhs is not None else "nullptr"
+            out.append("  Vu1Exec::fmacExact4<Vu1Exec::k%s>(t, a, b, %s, 0x%xu, mac, st, %s); }"
+                       % (kind.capitalize(), acc_v, lanes, ex_arg))
+            out.append("x.fmacFlags(mac, st, ex);")
+            for c in L:
+                if target == "acc":
+                    commit.append("s.acc[%d] = t[%d];" % (c, c))
+                elif target != 0:
+                    commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
+            return
         out.append("float t[4];")
         out.append("uint32_t mac = 0, st = 0, ex = 0;")
         for c in L:
@@ -171,6 +408,22 @@ def emit_upper(w, out):
 
     def cross_fmac(kind, target, sticky):
         left, right = (1, 2, 0, 3), (2, 0, 1, 3)
+        if not FLAGS["mac_status"] or CURRENT["lean"]:
+            out.append("float t[4];")
+            for c in L:
+                if c == 3:
+                    out.append("t[3] = 0.0f;")
+                else:
+                    a = "Vu1Exec::N(%s)" % vf(fs, left[c])
+                    b = "Vu1Exec::N(%s)" % vf(ft, right[c])
+                    expr = plain(kind, a, b, "Vu1Exec::N(s.acc[%d])" % c)
+                    out.append("t[%d] = Vu1Exec::normalizeResult(%s);" % (c, expr))
+            for c in L:
+                if target == "acc":
+                    commit.append("s.acc[%d] = t[%d];" % (c, c))
+                elif target != 0:
+                    commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
+            return
         out.append("float t[4];")
         out.append("uint32_t mac = 0, st = 0, ex = 0;")
         for c in L:
@@ -204,10 +457,18 @@ def emit_upper(w, out):
             if target != 0:
                 commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
 
-    bc = lambda b: (lambda c: "Vu1Exec::N(%s)" % vf(ft, b))
-    vt = lambda c: "Vu1Exec::N(%s)" % vf(ft, c)
-    q = lambda c: "Vu1Exec::N(s.q)"
-    i = lambda c: "Vu1Exec::N(s.i)"
+    class Rhs:
+        """Right operand: rhs(c) is lane c, rhs.vec all four lanes."""
+        def __init__(self, lane, vec):
+            self.lane, self.vec = lane, vec
+
+        def __call__(self, c):
+            return self.lane(c)
+
+    bc = lambda b: Rhs(lambda c: "Vu1Exec::N(%s)" % vf(ft, b), "Vu1Exec::splat(Vu1Exec::N(%s))" % vf(ft, b))
+    vt = Rhs(lambda c: "Vu1Exec::N(%s)" % vf(ft, c), "Vu1Exec::N4(Vu1Exec::load4(s.vf[%d]))" % ft)
+    q = Rhs(lambda c: "Vu1Exec::N(s.q)", "Vu1Exec::splat(Vu1Exec::N(s.q))")
+    i = Rhs(lambda c: "Vu1Exec::N(s.i)", "Vu1Exec::splat(Vu1Exec::N(s.i))")
 
     if op < 0x3C:
         b = op & 3
@@ -276,6 +537,8 @@ def emit_upper(w, out):
             if ft != 0:
                 commit.append("s.vf[%d][%d] = t[%d];" % (ft, c, c))
     elif sp == 0x1E: fmac("mul", i, "acc")
+    elif sp == 0x1F and not FLAGS["clip"]:
+        pass  # CLIP: nothing in this image reads the clip flags
     elif sp == 0x1F:
         out.append("{ uint32_t wb; std::memcpy(&wb, &%s, 4);" % vf(ft, 3))
         out.append("  const int32_t limit = (wb & 0x7F800000u) != 0u ? static_cast<int32_t>(wb & 0x7FFFFFFFu) : 0x007FFFFF;")
@@ -418,7 +681,8 @@ def emit_lower(w, pc, out, vf_target_ok):
         out.append("}")
 
     def store(addr_expr, src):
-        out.append("{ const uint32_t a = (%s) & x.dataMask;" % addr_expr)
+        # an XGKICK in flight reads VU memory as it goes: catch it up before the store lands
+        out.append("{ x.syncKick(); const uint32_t a = (%s) & x.dataMask;" % addr_expr)
         for c in L:
             out.append("  std::memcpy(x.data + a + %d, &%s, 4);" % (4 * c, src(c)))
         out.append("}")
@@ -625,16 +889,25 @@ def emit_pair(p, out, delay_ctx=None):
     if halt:
         o.append("if (%s) { %s; return; }" % (" || ".join(halt), exp))
 
-    # ready cycle (calculatePairReadyCycle)
+    # ready cycle (calculatePairReadyCycle); reads that can never stall here are left out (stall_bounds)
+    bound = STALL_BOUNDS.get(p.pc)
     terms = []
+
+    def can_stall(key):
+        return bound is None or bound.get(key, 0) > 0
+
     for usage in (uu, lu):
         for reg, lanes in usage.vf_read:
             for c in lanes_of(lanes):
-                terms.append("x.vfReady[%d][%d]" % (reg, c))
+                if can_stall(("vf", (reg, c))):
+                    terms.append("x.vfReady[%d][%d]" % (reg, c))
         for reg in sorted(usage.vi_read):
-            terms.append("x.viReady[%d]" % reg)
+            if can_stall(("vi", reg)):
+                terms.append("x.viReady[%d]" % reg)
         for c in lanes_of(usage.acc_read):
-            terms.append("x.accReady[%d]" % c)
+            if can_stall(("acc", c)):
+                terms.append("x.accReady[%d]" % c)
+    terms = list(dict.fromkeys(terms))
     extra = []
     if lu.pipeline == "fdiv" or lu.wait_q:
         extra.append("if (x.qValid && x.qReady > r) r = x.qReady;")
@@ -675,7 +948,9 @@ def emit_pair(p, out, delay_ctx=None):
             o.append("taken = true; target = %s;" % dyn)
 
     # upper into temporaries, lower, upper commit
+    CURRENT["lean"] = p.pc in LEAN_PCS
     commit = emit_upper(p.upper, o)
+    CURRENT["lean"] = False
     if p.i_bit:
         imm = p.lower
         o.append("{ uint32_t b = 0x%08xu; float f; std::memcpy(&f, &b, 4); s.i = Vu1Exec::N(f); }" % imm)
@@ -741,6 +1016,29 @@ def compile_image(code, name):
     pcs = sorted(seen)
     pairs = {pc: Pair(code, pc) for pc in pcs}
 
+    lower_ops = {(p.lower >> 25) & 0x7F for p in pairs.values() if not p.i_bit}
+    exact_flags = os.environ.get("VU1RECOMP_EXACT_FLAGS") == "1"
+    FLAGS["mac_status"] = exact_flags or bool(lower_ops & MAC_STATUS_READS)
+    FLAGS["clip"] = exact_flags or bool(lower_ops & CLIP_READS)
+    # JR/JALR go only to entries and return addresses in the compiled code (anything else is exported to
+    # the interpreter), which lets stall_bounds leave out interlock checks that can never fire.
+    # VU1RECOMP_ALL_STALLS=1 keeps every check.
+    dynamic_targets = set(entries) & set(pairs)
+    for pc, p in pairs.items():
+        if not p.i_bit and ((p.lower >> 25) & 0x7F) in (0x21, 0x25) and pc + 16 in pairs:  # BAL, JALR
+            dynamic_targets.add(pc + 16)
+    STALL_BOUNDS.clear()
+    if os.environ.get("VU1RECOMP_ALL_STALLS") != "1":
+        STALL_BOUNDS.update(stall_bounds(pairs, dynamic_targets))
+
+    # Only MAC reads: FMACs no read can see skip their flags (flag_liveness uses the stall bounds). Status
+    # reads see the sticky bits of every FMAC, so any of them keeps all flags.
+    LEAN_PCS.clear()
+    if FLAGS["mac_status"] and not exact_flags and not (lower_ops & STATUS_READS):
+        LEAN_PCS.update(flag_liveness(pairs))
+    compile_image.lean = len(LEAN_PCS)
+    compile_image.writers = sum(1 for p in pairs.values() if writes_mac(p.upper))
+
     # Every reachable pair can be entered (MSCAL/MSCNT entries, branch and JR targets). The code is split
     # into chunk functions of CHUNK pairs: MSVC stops optimizing functions of ~1000 pairs (C4883).
     # Inside a chunk jumps are gotos; a jump to another chunk returns the target pc to the dispatcher.
@@ -767,6 +1065,8 @@ def compile_image(code, name):
         cross = os.environ.get("VU1RECOMP_CROSS_JR", "1") == "1"
         parts = []
         for pc in pcs:
+            if STALL_BOUNDS and pc not in dynamic_targets:
+                continue
             if region is None or region_of(pc) == region:
                 parts.append("case 0x%xu: %s" % (pc, go(pc)))
             elif cross:
@@ -845,6 +1145,8 @@ def compile_image(code, name):
     for k in range(0, len(table), 8):
         o.append("    " + ", ".join(table[k:k + 8]) + ",")
     o.append("};")
+    if not (FLAGS["mac_status"] and FLAGS["clip"]) or LEAN_PCS:
+        o.append("x.flagsUntracked = true;")
     o.append("uint32_t pc = x.s.pc;")
     o.append("for (;;)")
     o.append("{")
@@ -896,7 +1198,9 @@ def main():
         with open(os.path.join(out_dir, "%s.cpp" % name), "w", newline="\n") as f:
             f.write("\n".join(lines))
         ok += 1
-        print("%s: %d pairs" % (base, count))
+        dropped = [k for k in ("mac_status", "clip") if not FLAGS[k]]
+        print("%s: %d pairs, %d of %d FMACs without flags%s" % (base, count, compile_image.lean, compile_image.writers,
+                                                                ("; no " + "/".join(dropped) + " flags") if dropped else ""))
     print("vu1recomp: %d of %d images compiled" % (ok, len(paths)))
 
 

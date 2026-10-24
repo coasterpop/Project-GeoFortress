@@ -135,7 +135,7 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_PC_PROFILE=1` — samples the running EE pc/ra once per host frame; top 30 every 10 s.
 - `PS2X_PEEK=493a00:40,*45120c+10:20` — dumps EE words every 120 host frames (`*addr` = through the
   pointer stored at addr, `+off` and `:len` in hex).
-- `PS2X_HOST_PROF=1|lines` — samples the host IP of the EE thread every 1 ms and prints the hottest
+- `PS2X_HOST_PROF=1|lines|callers` — samples the host IP of the EE thread every 1 ms and prints the hottest
   runtime functions every 10 s (the runtime library is built with /Zi, the runner links a PDB).
 - `[ee:dormant-at-0]` (always on, stderr) — an EE thread that branches to address 0 outside an interrupt
   invocation (null function pointer, clobbered `$ra`) used to go dormant silently; now logs the branch
@@ -151,6 +151,35 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_RAM_DUMP=C:/sfexa/ee.bin@90` — writes all 32 MiB of EE RAM once, N seconds after start (diff it
   against `tools/pine.py save 0 2000000 pcsx2.bin`).
 - `PS2X_VIF1_THREAD=0` — keep VIF1/VU1/PATH1-2 GIF on the EE thread. By default (since run 26) they run on their own host thread, in parallel with the EE (run 25).
+- `[run:fps]` also prints `game5`/`vsync5` (averages over the 5 s interval) and `eeframes` = sceGsSyncPath(0)
+  calls per second (SLUS_215.67 calls it 3 times per frame: 90 = 30 fps).
+- `PS2X_HOST_PROF=owncallers` — like `callers`, but the 4 callers shown are the nearest frames inside the
+  runner (skips ntdll/C runtime: shows who waits). `PS2X_HOST_PROF_VIF1=1|lines|callers|owncallers` samples
+  the VIF1/VU1 thread instead (`[host:prof:vif1]`).
+- With `PS2X_GS_STATS=1` also `vif1wait:<r|w>:<address>` = host us the EE waited for the VIF1 thread per register.
+  The stats themselves cost ~15% of the VIF1 thread: leave them off when measuring speed.
+- `PS2X_CONTROL=C:/sfexa/ctl` — live control for tools (`tools/windows/ctl.ps1`): lines in `pad.txt`
+  (`cross`, `start+cross 300`, `ldown 3000` = left stick down for 3 s, `wait 500`) are pressed in order;
+  creating `shot.req` saves the next frame as `shot.png` (`PS2X_CONTROL_SHOT_WIDTH`, default 320 px).
+- `PS2X_FRAME_DUMP_EVERY=<host frames>` — interval of `PS2X_FRAME_DUMP` (default 300).
+- `PS2X_PGS_FRAME_CONTEXTS=<n>` — Vulkan frame contexts of paraLLEl-GS (default 4; was 2, which made the
+  VIF1/GS thread wait for the GPU on every other submit). `PS2X_PGS_READBACK_SYNC=1` — present the current
+  scanout (waits for the GPU); by default the frame copied one present earlier is shown (two readback slots,
+  the copy waits outside the GS lock).
+- GS thread (default since run 29; `PS2X_GS_THREAD=0` keeps it inline): GIF packets from the VIF1 thread and
+  the EE are copied into a queue (16 MB cap) and processed in order on their own host thread; every other GS
+  entry point waits for the queue first. The presentation frame is latched there too, once per emulated
+  VBlank (queued by the EE scheduler), so the window never waits for GS or VIF1 work.
+- Window pacing `PS2X_PRESENT_PACING`: default = vsync with the monitor (the window refreshes at the monitor
+  rate and shows the newest latched frame); `1` = once per emulated VBlank (run 28; uneven when the EE
+  stalls); `0` = raylib's 60 fps timer. `[run:fps]` `missed` = emulated ticks the window skipped (VBlank
+  pacing), `presents` = window frames, `host` = window frames per second, `hostms(rest/upload/draw/swap)` =
+  window loop time per step over the interval.
+- `[run:host-hitch]` / `[gs:present-hitch]` (stderr, always on) — a host frame or GS present that took more
+  than 50 ms, split by step (upload/draw/swap, flush/sync/present).
+- VU1 compiled code (tools/vu1recomp): the runtime enters it only with every register write landed;
+  `VU1RECOMP_ALL_STALLS=1` (generation time) keeps every interlock check, `VU1RECOMP_VECTOR=0` computes FMACs
+  lane by lane instead of SSE/AVX.
 - `PS2X_MC_ROOT=C:/sfexa/memcards` — memory card slot 1/2 folders (`mc0`/`mc1`) outside the disc folder.
 - `PS2X_SIO2_LOG=1` — every SIO2 transfer (port, command word, TX/RX bytes, PIO/DMA state), dmacman calls,
   and `[pad:input]` lines (gamepad 0 name, every host button change).
