@@ -33,8 +33,11 @@ plus the tail of notes/log.md.
 - `set PS2X_IOP_DUMP=1`: IOP threads / semaphores / event flags every 5 s.
 - `PS2X_FRAME_DUMP`, `PS2X_GS_STATS`, `PS2X_PC_PROFILE`, `PS2X_PEEK`, `PS2X_WATCH` (hardware write
   breakpoint on an EE word) — see patches/README.md.
+- `PS2X_HOST_PROF[_VIF1|_GS]=1|lines|callers|owncallers`: sampling profiler of the EE / VIF1 / GS thread
+  (plus that thread's CPU share); every run prints "[host:thread] ... tid N" for per-thread CPU tools.
+- `PS2X_GS_BATCH=0`: wake the GS thread for every GIF packet (old behaviour, for comparison).
 
-## Resume point (2026-10-24, run 29)
+## Resume point (2026-10-24, run 30)
 - Default build: clang-cl + Ninja + lld-link, no LTO (tools/windows/build.bat; `msbuild` for the old path).
 - VU1 AOT complete for all 8 images incl. the 0x2000 subroutine and cross-block JALR/JR; verify: 0
   mismatches. Field ~40-48 vsync/s (was ~12-20), clean build measured.
@@ -54,8 +57,12 @@ plus the tail of notes/log.md.
 - Run 29: the open field (New Game start, heavy save C:\sfexa\memsave_heavy) 23 -> 28.5-30 fps: flag liveness
   with stall cycles, VIF UNPACK fast path, overhead trims, GS thread (default; PS2X_GS_THREAD=0 off). The
   window syncs to the monitor (240 Hz) and shows the frame the GS thread latches each emulated VBlank.
-- Next candidates: host CPU load (~2.2 cores, GS thread 86%: queue copies, per-VBlank latch with GPU
-  sync); AVX2 build requirement (/arch:AVX2 from upstream ReleaseMode.cmake) -> SSE4.1 option for weak
+- Run 30: host CPU - the GS queue wakes the GS thread per 32 KB batch (and on latch / wait / CSR poll)
+  instead of per packet (~200,000/s): GS thread 35% -> 12-14%, total ~1.05 -> ~0.8 cores at 30 fps
+  (village and New Game field); PS2X_GS_BATCH=0 = old behaviour. Cold-start card C:\sfexa\memtest must be
+  empty (recreated this session).
+- Next candidates: host CPU in the heaviest field spot (re-measure; VIF1 / EE threads next, ~27% each
+  in lighter scenes); AVX2 build requirement (/arch:AVX2 from upstream ReleaseMode.cmake) -> SSE4.1 option for weak
   PCs; field still 26-28.5 in places; load hitches; "[ee:dormant-at-0] thread -1" stderr spam; EXP Freeze
   fix; graphics options menu (anti_blur).
 

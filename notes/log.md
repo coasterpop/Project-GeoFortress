@@ -721,3 +721,32 @@
     with GPU sync + readback).
   - Cold start run_ng -Fast 100 s (New Game -> field): no errors, game5 26.3-26.6 at ~104,000 VU1 runs, host 240.
   - PS2X_VU1_VERIFY=1 run_ng -Fast 200 s (cold start, New Game -> field): 0 mismatches over ~4.46M runs.
+
+## Run 30 (2026-10-24): host CPU - GS queue wakes the GS thread per batch, not per packet
+- Cold-start memory card: C:\sfexa\memtest (run_ng's PS2X_MC_ROOT) was deleted in a cleanup by mistake and
+  recreated empty (mc0, mc1); the game creates its options file on the first boot and run_ng -Fast reaches
+  the field as before. A copy of memsave with only the options file (C:\sfexa\memtest_opt) gets stuck in an
+  MC GetInfo loop at pc 0x1b2ba0 instead - keep the cold-start card empty.
+- Measuring: HostProfiler prints each runner thread's id once at start ("[host:thread] host:prof:gs tid N",
+  also :vif1 and the EE thread) so Get-Process thread CPU maps to them; with PS2X_HOST_PROF_GS each 10 s
+  block also gives the sampled thread's own CPU and kernel share, and "[gs:queue]" items/s + sleeps/s.
+  The sampler pauses its thread every ms, so CPU numbers are taken without it (Get-Process threads).
+- Finding: the GS queue carried ~205,000 GIF packets/s (~52 MB/s) in the field, and the GS thread went to
+  sleep ~160,000 times/s: every packet woke it (notify_one) and every processed packet notified the idle
+  CV. The samples show this as "waiting" (ZwWaitForAlertByThreadId 66%, SleepConditionVariableSRW 22%),
+  but each wake/sleep pair costs CPU on both sides.
+- Change (gs_frontend.cpp, sfexa-runtime.patch): producers append packets to the newest queued batch (up to
+  64 KB; each part keeps its size and GIF path, processed one by one as before), and only wake a sleeping
+  GS thread once 32 KB are queued. The GS thread also wakes for a latch request (every emulated VBlank),
+  waitGsIdle, a queue-full producer, a guest read of a GS privileged register (CSR FINISH/SIGNAL polls go
+  through sfexaKickGsThread), or after a 4 ms timeout; it then drains the whole queue. The idle CV is
+  notified only when someone waits on it. PS2X_GS_BATCH=0 wakes it for every packet again (comparison).
+- Measurements (Get-Process per-thread CPU, 15 s windows, same build, PS2X_GS_BATCH=1 vs 0):
+  - memsave_heavy at the village Memory Stone (~42,000 VU1 runs per 5 s, 30 fps both):
+    total 1.07 -> 0.81 cores; GS 35% -> 14%, VIF1 31% -> 27%, EE 28% -> 27%.
+  - run_ng -Fast, New Game field at 50-95 s (~28,000 VU1 runs per 5 s, 30 fps both):
+    total 1.03-1.09 -> 0.78-0.81 cores; GS 35% -> 11-12%.
+  - Not re-measured: the heaviest field spot (~100,000+ VU1 runs per 5 s, where run 29 saw GS 86% / VIF1
+    82% / ~2.2 cores); today's -Fast route stopped at a lighter spot and the live walk east from the
+    Memory Stone got stuck on the cliff path.
+- PS2X_VU1_VERIFY=1 run_ng -Fast 120 s: 0 mismatches over ~1.57M runs. Cold start -Fast: no errors.
