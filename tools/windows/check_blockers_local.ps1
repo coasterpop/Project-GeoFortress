@@ -1,11 +1,13 @@
-param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu)
+param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards)
 $ErrorActionPreference = 'Stop'
 # GPT6: a second runner shares control files and invalidates captures.
 if (Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue) {
     throw 'ps2EntryRunner is already running; leave its window and captures intact.'
 }
 $env:PS2X_AUDIO_MUTE = '1'
-$env:PS2X_MC_ROOT = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers'
+if (!$KeepCards -or !$env:PS2X_MC_ROOT) {
+    $env:PS2X_MC_ROOT = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers'
+}
 Remove-Item Env:PS2X_PAD_SCRIPT -ErrorAction SilentlyContinue
 $env:PS2X_RUN_TICK = '1'
 # GPT6: preserve an invalid split before corruption; this optional override never changes guest logic.

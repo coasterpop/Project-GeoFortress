@@ -93,7 +93,17 @@ def main():
     result = subprocess.call(['cmd', '/c', str(ROOT / 'tools/windows/build_blockers_local.cmd')],
                              cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW |
                              subprocess.BELOW_NORMAL_PRIORITY_CLASS)
-    print(f'[GPT6:vu-auto] build exit={result}; no runner started', flush=True)
+    print(f'[GPT6:vu-auto] build exit={result}', flush=True)
+    if result:
+        sys.exit(result)
+    # GPT6: release queue ownership before the new launch starts its own watcher.
+    lock.close()
+    tag = time.strftime('vu_auto_%Y%m%d_%H%M%S_gpt6')
+    print(f'[GPT6:vu-auto] starting rebuilt runner tag={tag}', flush=True)
+    result = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                              '-File', str(ROOT / 'tools/windows/check_blockers_local.ps1'),
+                              '-Profile', '-KeepCards', '-Tag', tag],
+                             cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
     sys.exit(result)
 
 

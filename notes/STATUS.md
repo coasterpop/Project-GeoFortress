@@ -1,5 +1,12 @@
 # Current state (resume point)
 
+## Automatic restart enabled (2026-10-25, GPT6; run 48)
+- GPT6: 360-image automatic build completed successfully (exit 0). Ready runner started
+  as run_fps360_auto_gpt6, PID 21008. Watcher now restarts immediately after a successful
+  coverage rebuild, per owner request; supersedes earlier no-restart policy. Unique logs,
+  inherited memory cards preserved on automatic restart; no buttons/timer/parallel runner.
+  Queue ownership released before launching the next watcher. FPS validation pending.
+
 ## Additional VU coverage and automatic additions (2026-10-25, GPT6; run 47)
 - GPT6: run_image_lifetime_gpt6 ended by window close, no captured heap failure. Median
   game5 29.9943, dips to 7.39861; six observed hashes lacked AOT C++. All six are now
