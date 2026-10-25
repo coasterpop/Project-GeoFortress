@@ -9,6 +9,10 @@
   spans; this does not establish release ordering or exclude intervening reuse.
   Added bounded 8192-event acquisition/release history to opt-in heap capture; dumps only
   at first invalid split, leaves guest logic unchanged. Incremental build passed (exit 0).
+  Cold start run_image_lifetime_gpt6 (PID 25296): advancing counters, latest startup
+  interval game5=49.19 / vsync5=59.99; no allocation failure in inspected prefix.
+  This is startup/movie/menu validation only, not a successful replay of the blocker.
+  Published implementation and run-44/45/46 notes in commit 7eed7e8 (main).
 - Latest user report: crash after run_fps222_gpt6. Log shows allocator search looping at
   0x1A1440, DMA/GIF counters frozen, then window close; no native exception established.
 - Added automatic one-shot hang snapshots (watch_runner_hang.py) and enabled existing
@@ -31,8 +35,8 @@
   in inspected run_fps222 prefix, but subsequent allocator hang invalidates a stability claim.
   expand_vu_overlays.py: ranges 0x4E0..0x627 and 0x628..0x6AF, preserve outer bytes, full hash
   dispatch unchanged. Withheld-image prediction 8/8; all 222 compile/link successfully.
-- Latest published commit remains 5ddf418. Current run-44 notes, overlay/build changes and
-  hang watcher are LOCAL / UNCOMMITTED. Other old experiments remain separate; never stage all.
+- Former publication checkpoint was 5ddf418; superseded by 7eed7e8 above. Other old
+  experiments remain separate and uncommitted; never stage all.
 - Owner requests autonomous work, minimal token use, GPT6-labelled notes, no scripted buttons,
   no close timer, no parallel runner. Resume by reading this checkpoint, not the whole journal.
 
