@@ -1,0 +1,17 @@
+@echo off
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0backup_runner.ps1"
+if errorlevel 1 exit /b 1
+rem GPT6: regenerate every locally captured image before the incremental source sync.
+"%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\vu1recomp\vu1recomp.py C:\sfexa\Project-GeoFortress\generated "C:\sfexa\Project-GeoFortress\game\vu1\*.bin"
+if errorlevel 1 exit /b 1
+set VSCMD_SKIP_SENDTELEMETRY=1
+call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
+if errorlevel 1 exit /b 1
+robocopy C:\sfexa\Project-GeoFortress\generated C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp /XF main.cpp /NFL /NDL /NJH /NJS /NP > C:\sfexa\build_blockers_sync.log
+if errorlevel 8 exit /b 1
+robocopy C:\sfexa\Project-GeoFortress\overrides C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp /NFL /NDL /NJH /NJS /NP >> C:\sfexa\build_blockers_sync.log
+if errorlevel 8 exit /b 1
+robocopy C:\sfexa\Project-GeoFortress\generated C:\sfexa\PS2Recomp\ps2xRuntime\include *.h /NFL /NDL /NJH /NJS /NP >> C:\sfexa\build_blockers_sync.log
+if errorlevel 8 exit /b 1
+cmake --build C:\sfexa\PS2Recomp\out\build-clang --target ps2EntryRunner -j 12 > C:\sfexa\build_blockers_runner.log 2>&1
+exit /b %errorlevel%

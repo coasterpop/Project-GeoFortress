@@ -1,5 +1,60 @@
 # Current state (resume point)
 
+## FPS repair result (2026-10-25, GPT6; run 43 follow-up)
+- Captured missing VU1 programs and rebuilt: formerly slow images now run at approximately
+  30 game FPS / 60 vsync in the 44-image validation, versus approximately 4-5 FPS beforehand.
+  MSCNT processing falls from 4.45 s to approximately 0.75-1.24 s per five-second interval.
+- Added five more encountered variants: final successful build contains 49 saved/compiled images.
+  Local game-derived images/generated C++ remain ignored, never committed. Incremental build
+  regenerates the full local corpus; unsupported/empty generation now fails explicitly.
+- Interpreter comparison reached 786432 runs / zero mismatches for reached programs; not an
+  exhaustive comparison of every new image. Final run_fps_final_gpt6 (PID 18444 at launch)
+  has no sampling/opcode/verification overhead or hardware watches; no automated game input.
+  Final run reached all nine formerly slow image hashes, zero interpreter-fallback reports;
+  last four measured intervals game5=29.9931-29.9951, vsync5=59.9863-59.9903.
+- Black-screen/heap corruption and unwanted sound remain unresolved; this repair targets the
+  confirmed VU1 interpreter bottleneck. Prior investigation sections below are historical.
+
+## VU1 coverage fix built (2026-10-25, GPT6; run 43)
+- Low FPS reproduced without hardware watches: approximately 4 FPS; MSCNT takes 4.45 s/5 s.
+  VIF1 thread uses approximately 91% CPU, dominated by VU1 interpreter scheduling/pipelines.
+- Captured 23 missing image variants, including all nine hashes from the failed run. Local
+  ignored corpus now contains 44 images; all compiled and included in a successful runner build.
+  Old executable preserved as ps2EntryRunner.previous.20261025_193434_625.exe.
+- Comparison run reported at least 327680 runs / zero mismatches for reached programs;
+  not proof that every new variant was compared. Verification deliberately lowers FPS.
+- Current performance validation: run_fps_aot_fixed_gpt6, PID 28580 at launch, no verification,
+  hardware watches, scripted inputs or close timer. Await measured post-fix route/coverage results.
+- Black-screen/heap corruption and unwanted sound remain separate unresolved issues.
+
+## Measured FPS follow-up (2026-10-25, GPT6)
+- Full log extraction confirms game5 falls from approximately 30 to approximately 5 FPS,
+  minimum 2.40; host loop remains approximately 230 Hz. This supersedes the tail-only
+  statement below that no numeric FPS measurement was captured.
+- VIF1 processing reaches 4.69 seconds per five-second interval. Nine unknown VU1 images
+  switch to interpretation near the onset. Legitimate new code versus corruption is unresolved.
+- vu1ms omits MSCNT continuation time, so its low value cannot rule out VU1 interpretation.
+- Prepared check_blockers_local.ps1 -Profile for opcode timing, VIF1 sampling and image dumps
+  without inherited hardware watchpoints. Not launched; no FPS fix verified. Last run exited
+  normally after a window-close request.
+
+## Latest route / audio / performance result (2026-10-25, GPT6; run 42)
+- Owner reports passing the previously failing section without a hang in run_heaproot_gpt6.
+  This is a successful traversal, not confirmation that the corruption blocker is fixed.
+- New reports: a menu-selection-like sound while Toma swings his sword or stands idle, then
+  a frame-rate drop. Both remain unresolved; no new runner build or gameplay fix was made.
+- Latest audio intervals contain underruns and dropped frames (up to 7 underruns and 2245
+  dropped frames per reported interval). Audio starvation is confirmed; its relationship to
+  the unwanted sound and FPS drop is not established. No measured FPS value was captured.
+- Latest inspected tail still advances EE/DMA/GIF counters. One synchronous compute compile
+  took 8499.300 us and succeeded; this alone does not explain a sustained slowdown.
+- Elevated process inspection was not executed: automatic approval review failed due to a
+  usage limit. Live process CPU/thread state therefore remains unverified.
+- Next: correlate frame timing with audio starvation and diagnostic overhead; identify actual
+  SPU2 key-on events before attributing the menu-like sound to a guest sound command.
+- GPT6: fixed an unescaped HTML `<s>` placeholder in notes/log.md by formatting it as inline code;
+  it caused unintended strikethrough on GitHub. No newly discovered guest addresses this round.
+
 ## Resource-heap investigation (2026-10-25, GPT6; run 41)
 - Owner resumed blocker work and requested no manual assistance. No gameplay buttons were pressed.
 - Captured black-screen RAM has a damaged resource-heap descriptor at 0x493640: base 0x89BE80,

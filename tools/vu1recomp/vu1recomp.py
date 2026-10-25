@@ -1202,6 +1202,9 @@ def main():
         print("%s: %d pairs, %d of %d FMACs without flags%s" % (base, count, compile_image.lean, compile_image.writers,
                                                                 ("; no " + "/".join(dropped) + " flags") if dropped else ""))
     print("vu1recomp: %d of %d images compiled" % (ok, len(paths)))
+    # GPT6: do not silently ship an incomplete AOT set and fall back to slow interpretation.
+    if not paths or ok != len(paths):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
