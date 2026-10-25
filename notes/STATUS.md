@@ -1,5 +1,17 @@
 # Current state (resume point)
 
+## Session outcome (2026-10-25, GPT6; runs 34-40)
+- Gameplay blocker remains unresolved: corrupt character/dialogue textures, black screens and one
+  exit after EE code corruption. No verified improvement over the starting runner; regression
+  versus that runner has not been measured. Diagnostic builds must not be treated as stable.
+- DIRECT/DIRECTHL continuation tests pass, but the change did not fix the owner's route.
+- DMA capture proves malformed bytes already exist in EE RAM 0x01314E70 before VIF parsing.
+  A later run hit a different pixel IRQ (0x800B121B); the writer remains unidentified.
+- Local source/patch/script experiments remain uncommitted separately from this notes checkpoint.
+  Runner backups and ignored RAM captures are retained locally. No rollback has been performed.
+- Further builds/experiments stopped after owner feedback. Automatic monitoring was deleted.
+  Last launched runner: PID 22596; its window was not closed as part of stopping monitoring.
+
 Update this file at the end of each working session. To start a new session: read this file
 plus the tail of notes/log.md.
 
@@ -43,6 +55,17 @@ plus the tail of notes/log.md.
   (EE RAM after 8 consecutive updates).
 
 ## Resume point (2026-10-25, GPT6; after run 33)
+- GPT6 (run 35): identified VIF1 stalled on texture word 0x800C1017. Fixed DIRECT/DIRECTHL continuation
+  across input buffers, including partial qwords, in sfexa-runtime.patch. Regression: 18 split variants
+  pass; suite 572/578 (six unchanged baseline failures). Final build passed, run_vif_direct_fixed launched;
+  owner's manual route check pending;
+  check_blockers_local.ps1 now has no automated buttons and no close timer.
+- GPT6 (run 34): rebuilt the clang runner with eight missing argument-setting tail-call entries,
+  including 0x2D8160 (JALR from 0x2D8368). Cold start with a copy of memsave reached 3D; original failing
+  route awaits the owner's manual check. check_blockers_local.ps1 leaves the game running without a timer.
+- GPT6: manual check hit a different blocker: corrupted dialogue textures, then black after repeated
+  Start skips. No missing-target; scene 2 / state 0x24 keeps ticking, loader done, transition script
+  remains active (nested VM PC 0x17564A8; native 0x10A -> dialogue update). See run 34; live RAM captured.
 - GPT6: checkpoint of the existing runs 31-33 work; no new gameplay run in this session. Native 60 fps
   remains experimental and off by default (PS2X_60FPS=1). Next: the half-tick early boar charge start
   (0x1D1430 / 0x1F7640), then tick-by-tick checks of player actions, camera, object classes and effects.
@@ -138,3 +161,22 @@ plus the tail of notes/log.md.
   → copy to config/ghidra/sfexa_functions.csv.
 - Cloud (while the session is alive): /root/PS2Recomp (Linux build, -msse4.2), /root/run (ELF + sparse
   placeholders for DIRIMAGE.DAT / sfbgm.afs), run via xvfb-run.
+
+### Black-screen follow-up (2026-10-25, GPT6)
+Owner reproduced black screen after run 35. Blocker remains open. Manual-only diagnostic runner restarted; awaiting reproduction with process left open for memory inspection.
+
+
+### Run 36 (2026-10-25, GPT6)
+Live black-screen snapshot confirms repeated VIF1 pixel-as-IRQ stall (CODE 800C1017, STAT C00), despite DIRECT continuation fix. Bounded input capture added and diagnostic runner built/launched; awaiting manual reproduction to locate original stream boundary loss.
+
+
+### Run 37 (2026-10-25, GPT6)
+Offline replay of captured command boundaries matches IRQ C22B6000 at offset 4B234. CBUF allocator marker appears where next VIF commands were expected. DMA source mapping diagnostic built and launched; no gameplay fix claimed.
+
+
+### Run 38 (2026-10-25, GPT6)
+Previous black-screen section passed with corrupt character textures. Later exit is confirmed overwritten EE code: instruction 102D48 changed 0C043198 -> 1E1E3C42. Existing write-watch and code guard enabled in fresh manual run to locate writer. Root cause unresolved.
+
+
+### Run 39 (2026-10-25, GPT6)
+DMA provenance confirms bad VIF bytes originate in EE RAM 01314E70 before transfer (REF tag 006C0620 -> 01313640). Watching buffer writes and previous corrupted instruction in run_sourcewatch_gpt6.log. Autonomous quiet heartbeat enabled; manual navigation still required.

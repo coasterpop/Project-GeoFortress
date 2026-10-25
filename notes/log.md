@@ -856,3 +856,90 @@
 - Validation: runtime patch parses with git apply --numstat; ctl.ps1 passes the PowerShell parser.
   No new build or cold-start gameplay run in this documentation / checkpoint session; run 33 results
   are historical evidence, not a fresh validation of this checkpoint.
+
+## Run 34 (2026-10-25, GPT6): missing tail-call entries; manual verification pending
+- Latest run.log stopped at JALR 0x2D8368 -> 0x2D8160, then game5 / eeframes fell to zero.
+  find_code_pointers.py missed argument-setting thunks (lui aN, hi; j target; addiu aN, aN, lo).
+  Added that shape and bounded these thunks after the delay slot; regenerated the pointer and fixed maps.
+- Eight new entries: 0x113500, 0x113708, 0x2D8160..0x2D81A0 (step 0x10), 0x3214E0. Checked all eight
+  against ELF instructions / map ends; 0x3214F0 stays separate. Coverage: 560542/642341 words (87.27%).
+- Recompilation succeeded (same 38 errors in data at 0x43ED80); clang runner build succeeded.
+  Cold start with a fresh card stayed in MC GetInfo; a second cold start with a copy of memsave reached
+  a 3D scene (~30 fps in the last instantaneous samples), no missing-target reported during the test.
+  Original failing route has not yet been reproduced; the owner is walking to that location manually.
+- Owner: keep previous runners for rollback. tools/windows/backup_runner.ps1 saves a dated exe beside
+  its DLLs before subsequent builds (build.bat and build_blockers_local.cmd).
+- Owner: no automatic window close. Removed the 100-second close / kill timer from
+  tools/windows/check_blockers_local.ps1; it now returns the PID and leaves the window running.
+- Manual run (run_blockers_manual.log/.err): owner reports corrupted dialogue textures, then a black
+  screen after rapidly skipping all dialogue with Start. No missing-target in this run; EE updates
+  continue (~180 sceGsSyncPath/s), vsync ~60, game5=0 and vu1calls=0 after the transition.
+- Two read-only RAM snapshots (tools/windows/dump_runner_ram.py, generated/ram_black*.bin) while the
+  same process stays alive: scene 0x495800=2, game state [0xC657C0+0x14]=0x24, scene timer advances;
+  loader 0x493A00=3. Transition script manager 0x4C4DC0 remains state 3; nested VM context 0x175ED40
+  stays at PC 0x17564A8. Script native 0x0A maps to 0x207EF0 (yield one update); preceding native
+  0x10A maps to 0x20ED70 -> 0x220910 (thunk to text/dialogue update 0x220290).
+  This is a separate live script wait, not the earlier missing 0x2D8160 dispatch. Root cause of the
+  dialogue corruption / wait remains under investigation; do not claim the original route verified.
+- GPT6: owner requests manual input only in check_blockers_local.ps1. Removed all scripted button
+  sequences (including save-load navigation / Start skips) and clear inherited PS2X_PAD_SCRIPT at launch;
+  -DialogTrace enables diagnostics without pressing buttons. Existing processes retain their launch settings.
+
+## Run 35 (2026-10-25, GPT6): VIF DIRECT continuation across input buffers
+- Owner also reports corrupted letters / dialogue frames and character sprites. Diagnostic Start-skip run
+  (run_dialog_skip_gpt6) returned from dialogue state 0x24 to gameplay 0x1C several times, then went black
+  in menu state 0x1D (UI state 0 at 0x4C5D80). No missing-target; live GIF capture contained only the two
+  PATH3 framebuffer copy / clear packets, no UI draws.
+- Read-only inspection of PS2Memory (field offsets obtained with the build's clang-cl): VIF1 STAT=0xC00,
+  CODE=0x800C1017, stalled=1, PATH2 cut remainder=0. Held data starts with RGBA-like texture words:
+  the VIF parser has consumed pixels as commands and stalled on their high bit. Saved RAM / GIF / VRAM
+  snapshots under generated/; closed the stalled diagnostic process after preserving them.
+- Runtime defect: DIRECT/DIRECTHL clamped its requested qword count to the current input buffer and
+  forgot the rest. A later buffer was parsed as VIFcodes unless the separate cut-GIF heuristic happened
+  to recover it. Fix: persist the DIRECT byte count and mode, forward only payload until that count is
+  exhausted, retain sub-qword fragments, delay an i-bit stall until the payload completes, clear the
+  continuation on initialization / FBRST reset. Saved in sfexa-runtime.patch.
+- Regression test: DIRECT and DIRECTHL split at 0/4/8/12/16/20/32/48/60 payload bytes; an RGBA word with
+  the interrupt bit set must remain pixels, bytes arrive once, and the following MARK must execute.
+  Before: fails (lost bytes, bogus VIF stall, missing MARK). After: all 18 variants pass.
+- Local suite (sync VIF1/GS, CPU GS): 571/578 -> 572/578. Six pre-existing failures unchanged (three FPU,
+  TEX0 dimensions, load/store image packet ownership, SetupThread metadata). Test-only link workaround
+  /FORCE:MULTIPLE for duplicate MatrixIdentity/MatrixMultiply in raylib/SDL; runner uses normal linking.
+- PS2X_DIALOG_TRACE=1 adds entry-only dialogue/state probes in the game override (no timing/logic fix).
+  Previous runners saved beside their DLLs. Final clang runner build succeeded; exported patch checked
+  by applying it to the reconstructed base and comparing all four modified files exactly.
+- Started run_vif_direct_fixed (manual input only, copied reference card, no close timer, dialogue trace
+  enabled). Owner's route confirmation pending; this run is not yet evidence that every UI defect is gone.
+
+### Run 35 follow-up (2026-10-25, GPT6)
+- Owner confirms the black screen persists with the DIRECT continuation fix; it is not a verified fix for the gameplay blocker.
+- Previous runner already exited before live inspection. Last log still shows EE/DMA activity but zero VU1 calls. Started a fresh manual-only run, run_black_followup_gpt6.log, for a live memory snapshot. Updated diagnostic offsets against the current compiler record layout (PS2Memory size 1888).
+
+
+### Run 36 black-screen snapshot (2026-10-25, GPT6)
+- Owner reproduced corrupt dialogue textures and black screen in PID 18400. Read-only live snapshot: VIF1 STAT=0xC00, CODE=0x800C1017, stalled=1, GIF continuation remaining=0; stalled queue already 903565076 bytes, beginning with pixel-like RGBA data. Previous DIRECT continuation fix does not resolve this route.
+- Saved generated/ram_black_followup.bin and control GIF/frame captures. Closed the captured process to release the executable; preserved runner backups. Added opt-in PS2X_VIF_CAPTURE bounded history (64 blocks, max 512 KiB each), dumped on VIF IRQ with command offset metadata. Runtime patch reconstruction verified; runner build passed. Fresh manual-only diagnostic run: run_vif_capture_gpt6.log. Root boundary loss remains under investigation.
+
+
+### Run 37 captured VIF stream (2026-10-25, GPT6)
+- Bounded capture saved 64 input blocks (29174584 bytes). Offline command walk independently reaches the same IRQ as runtime: CODE C22B6000 at stream offset 4B234 in a 3278D8-byte input block. At 4B1DC a valid UNPACK 6C020200 consumes 32 bytes; offset 4B200 contains 55424300/00040046/0D188000/3152B100 instead of the expected next command sequence. This differs from the earlier pixel IRQ but confirms the parser encounters non-command data.
+- CBUF marker 46554243 is used by guest buffer allocation wrappers (for example 1AACF4/1AAD04 -> 1A15F0). It is a source/provenance lead, not proof of an allocator bug. RAM snapshot from the same process saved as generated/ram_capture_same.bin. Added opt-in DMA source-span and RAM capture on matching header bytes (max eight records), preserved backups, rebuilt runner, verified runtime patch reconstruction. Manual-only source diagnostic launched as run_dma_sources_gpt6.log.
+
+
+### Run 38 exit on overwritten code (2026-10-25, GPT6)
+- Owner passed the previous black-screen section, still with corrupt character textures, then reported an exit at the next section. The log shows a caught execution error, not a Windows native crash: JAL at 0x00102D48 changed from 0x0C043198 (target 0x10C660) to 0x1E1E3C42. Runtime rejected the invalid rewritten branch and shut down cleanly. VU1 calls were still active shortly before exit.
+- No matching DMA source capture files were produced in this run. Confirmed EE code corruption; relationship to texture and VIF corruption remains unproven. Existing hardware write watch now targets 0x102D48; existing code-page guard enabled after 15 seconds with first-write RAM dump. Manual-only runner restarted as run_codewatch_gpt6.log; no rebuild or behavioral bypass.
+
+
+### Run 39 DMA provenance (2026-10-25, GPT6)
+- Black screen again; DMA capture succeeded. Input stream offset 4B200 maps to EE RAM 01314E70, inside source span 01313640+2E60 referenced by DMA tag 006C0620 (raw tag QWC=02E6, ID=REF, ADDR=01313640). Snapshot already contains malformed 55424300/00040046/0D188000/3152B100 at 01314E70 before VIF parsing. Source corruption is confirmed; DMA address alignment is valid for this span.
+- Code guard did not report code writes before this black screen. Saved live RAM despite split protected regions after adjusting the read-only snapshot scanner. Closed captured stalled process and restarted one manual runner with hardware watches on 01314E70, 01314E74 and 00102D48. No repair claimed.
+- Owner requested autonomous monitoring. Enabled thread heartbeat geofortress-runner once per minute, quiet while unchanged and reporting actionable new captures/errors. Manual game inputs remain disabled in scripts.
+
+
+### Run 40 monitoring result and session outcome (2026-10-25, GPT6)
+- Source-watch run initially recorded valid writes to 01314E70/74 (20000000/00000040 at EE PCs 1301C4/1301D8), then later valid command writes at 130110/130128. These observations did not identify a corrupting writer.
+- Monitoring subsequently detected VIF1 IRQ 800B121B at input offset 3E2A8, with no DIRECT or GIF continuation outstanding, zero VU1 calls and a growing stalled queue. Saved generated/ram_sourcewatch_black.bin and generated/vif_sourcewatch_capture.bin. Offline walk reproduces the IRQ; a CBUF-like header occurs at stream offset 3E260 with a different preceding byte, so the narrow DMA marker trigger did not capture this instance.
+- Blocker remains unresolved. No confirmed overall improvement; regression versus the starting runner has not been measured. Owner reported excessive token expenditure and dissatisfaction. Further experiments/builds stopped; geofortress-runner heartbeat deleted. No automatic rollback, no claim that the remaining diagnostic runner is stable.
+- Notes had only been saved locally during runs 34-40, not committed/pushed. This notes-only checkpoint publishes the actual unresolved outcome; implementation experiments remain separate local changes.
+

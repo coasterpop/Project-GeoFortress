@@ -213,3 +213,22 @@
 | 0x1BD760 / 0x1BE210 / 0x1CDC80 / 0x1FA330 | Area load: spawns characters (0x1BD890 per spawn list entry), character setup, starts its script via 0x1C7F50 -> 0x204BF0 |
 | 0x204A30 / 0x204C60 / 0x204DE0 | Script context start+run / tick / end (VM 0x205350) |
 | 0x31A340 | Script table set: tab[i][j] = v (dims at +4, data at +0x10) |
+
+## Tail-call entries (2026-10-25, GPT6)
+| Address | Purpose |
+|---|---|
+| 0x2D8160 / 0x2D8170 / 0x2D8180 / 0x2D8190 / 0x2D81A0 | Argument-setting thunks: lui a1,0x44; j 0x2D4450; addiu a1,a1,lo in the delay slot. a1 = 0x43B400 / 0x43B430 / 0x43B460 / 0x43B490 / 0x43B4B0. First entry called indirectly from 0x2D8368; previously swallowed by PTR_FUN_002d8150 |
+| 0x113500 / 0x113708 | Same thunk shape, tail-jump to 0x1165B8 with a1 = 0x442AF8 / 0x442B48 |
+| 0x3214E0 | Same thunk shape, tail-jump to 0x3214F0 with a1 = 0x43F820; ends after the delay slot, preserving the separate 0x3214F0 function |
+
+## Dialogue / menu investigation (2026-10-25, GPT6)
+| Address | Purpose |
+|---|---|
+| 0x20ED70 / 0x220910 / 0x220290 | Script native 0x10A pops a text object, calls its update through a tail thunk, pushes whether it remains active |
+| 0x207EF0 | Script native 0x0A: yields one update through 0x205220(1) |
+| 0x23B190 / 0x23C380 | Menu dispatch / menu state 0 handler; game state 0x1D calls it, UI index at 0x4C5D80 |
+
+### Buffer marker investigation (2026-10-25, GPT6)
+- 0x1A15F0: guest allocation wrapper; rounds requested size to allocator alignment, calls 1A1430 and 1A1480, writes caller-provided marker at raw block start (1A162C), returns data after aligned header.
+- 0x1AACF4/0x1AAD04: constructs marker 0x46554243 (CBUF) for allocation through 0x1A15F0. Marker bytes occur in captured malformed VIF stream; relation to corruption is still being investigated.
+
