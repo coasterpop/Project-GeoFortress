@@ -36,8 +36,16 @@ plus the tail of notes/log.md.
 - `PS2X_HOST_PROF[_VIF1|_GS]=1|lines|callers|owncallers`: sampling profiler of the EE / VIF1 / GS thread
   (plus that thread's CPU share); every run prints "[host:thread] ... tid N" for per-thread CPU tools.
 - `PS2X_GS_BATCH=0`: wake the GS thread for every GIF packet (old behaviour, for comparison).
+- `PS2X_WATCH="a+b+c+d@N"`: up to 4 words at once, each (word, writer) reported once.
+- 60 fps (overrides/sfexa_60fps.cpp): `PS2X_60FPS=1` (experimental), `PS2X_60FPS_GATE=addr,...` (gate more
+  functions to the 30 Hz tick), `PS2X_60FPS_TRACE=addr[r],...` (one line per tick), `PS2X_60FPS_TRACE_RANGE=addr,bytes`,
+  `PS2X_60FPS_CALLERS=addr`, `<ctl>/fdump.req`
+  (EE RAM after 8 consecutive updates).
 
-## Resume point (2026-10-24, run 30)
+## Resume point (2026-10-25, GPT6; after run 33)
+- GPT6: checkpoint of the existing runs 31-33 work; no new gameplay run in this session. Native 60 fps
+  remains experimental and off by default (PS2X_60FPS=1). Next: the half-tick early boar charge start
+  (0x1D1430 / 0x1F7640), then tick-by-tick checks of player actions, camera, object classes and effects.
 - Default build: clang-cl + Ninja + lld-link, no LTO (tools/windows/build.bat; `msbuild` for the old path).
 - VU1 AOT complete for all 8 images incl. the 0x2000 subroutine and cross-block JALR/JR; verify: 0
   mismatches. Field ~40-48 vsync/s (was ~12-20), clean build measured.
@@ -115,7 +123,9 @@ plus the tail of notes/log.md.
    ChangeThreadPriority return value (check open PRs first).
 3. Throttle the per-frame `[sceDmaSend]` log lines (thousands per minute).
 3a. Revisit conflicting upstream PRs (#359 vfprintf first). Check upstream PRs before writing new fixes.
-4. 60 fps — plan in notes/60fps.md (start after reaching gameplay).
+4. 60 fps (native, no interpolation — owner's decision) — notes/60fps.md "Direction", log.md run 33:
+   scripts / timers / regen / animations / physics / boar charge speed match 30 fps tick by tick; next is
+   the charge starting half a tick early, then player actions, camera, object classes, effects.
 4b. Accuracy metrics — plan in notes/accuracy.md; track tools/coverage.py after each map change.
 5. Consider upstreaming the sceSifLoadModuleBuffer IOP-RAM fix to PS2Recomp.
 

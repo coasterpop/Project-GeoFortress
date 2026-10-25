@@ -750,3 +750,109 @@
     82% / ~2.2 cores); today's -Fast route stopped at a lighter spot and the live walk east from the
     Memory Stone got stuck on the cliff path.
 - PS2X_VU1_VERIFY=1 run_ng -Fast 120 s: 0 mismatches over ~1.57M runs. Cold start -Fast: no errors.
+
+## Run 31 (2026-10-24): 60 fps experiment (PS2X_60FPS=1, overrides/sfexa_60fps.cpp)
+- PCSX2 patch database (PCSX2/pcsx2_patches): SLUS-21567_C3F67CAF.pnach has only a widescreen hack
+  (0x1ABBD8/0x1ABBE0 FOV words, 0x2B9560 minimap); no 60 fps patch for any region.
+- Frame pacing: the VSync callback 0x1A1DE0 counts VBlanks at gp-0x6DF8; the main loop's frame wait 0x1A23F0
+  spins until the count reaches the frame interval gp-0x7FEC. Set by 0x1A2660 (state machine 0x1B6DF0:
+  1 in menus / some events, 2 in the field and battles), read by 0x1A2650 in 34 places as the frame's
+  time step (timers subtract it, durations divide by it, speeds multiply by n/60).
+- Override (game override, off by default): PS2X_60FPS=1 registers a host 0x1A2660 that clamps the
+  interval to 1. Results:
+  - field and battle run at game5 60 (VU1 runs per 5 s double, ~54,000 on the -Fast route); our host keeps up.
+  - walking speed is right: same position after a 3 s stick hold at 30 and 60 (memsave_heavy, village).
+  - NOT right yet: the -Fast route's tutorial battle (player mostly standing, cross every 20 frames) ends
+    in GAME OVER after ~15-20 s of battle at 60 vs ~50 s at 30 (frames_d30_162719 / frames_d60_162859):
+    some battle logic counts frames (enemy attack rate, contact damage per frame or invulnerability
+    frames). Needs finding before 60 fps can be offered.
+- Battle at 60 fps (run 31b). Player HP found by RAM snapshots (new: ctl.ps1 ram -> PS2X_CONTROL ram.req):
+  0xC65E14 (copy 0xC661EC; actor struct, HP +0x14 / max +0x10 of the block at actor+0x480) in the -Fast
+  tutorial battle (160 max). PS2X_WATCH (now with t= seconds and PS2X_WATCH_MAX) at 30 vs 60 fps:
+  the HP write sequence is identical value for value (damage -4/-3 from 0x22ECE8 in the hit calculator
+  0x22DA80, regen +1 from 0x1C8D98), but every event comes at exactly half the wall time at 60 fps
+  (regen every 1.566 s -> 0.783 s; first hits 2.90/3.10/3.33 s -> 1.45/1.55/1.67 s).
+  => the battle simulation (enemy AI and attack cadence, regen) advances once per update, not by the
+  interval; only some systems (walking, the 34 readers of 0x1A2650) scale by it.
+- Regen 0x1C8D10: accumulator (+0x166C of the 0x1B2D40 block + 0x2A40) += 0x2E3240() each update,
+  HP += int(int(acc * 0.001) * 1/30) - hard-coded 30 updates/s (0x3D088889). Only 7 such 1/30 constants
+  (13 functions) and 11 1/60 ones exist; the frame-counting parts (AI timers, motion playback) are not
+  greppable and have to be found one by one (next: the motion/animation frame advance).
+
+## Run 32 (2026-10-24): 60 fps, finding frame-locked code systematically
+- Main loop 0x1A3F10: 0x1A2320 frame begin, 0x1A3BB0, 0x1A4090 (pad 0x1A3F80 twice, scene update
+  0x1B2BA0 -> scene table 0x3CFC40, 16 bytes per scene: init / enter / update / exit; scene 2 = game,
+  update 0x1B6DF0), 0x1A3BE0, 0x1A2360 frame end + wait 0x1A23F0 (also counts frames at gp-0x6DF4).
+  Gameplay state 0x1C of 0x1B6DF0 (jump table 0x44DC10) = 0x1B85A0: ~100 subsystem calls, logic first
+  (pad/AI/characters 0x1C4FE0/objects 0x1BDA40/scripts 0x1B9B30 ...), drawing after (0x1C5280 ...).
+- Method (new debug tools, all in overrides/sfexa_60fps.cpp or the runtime patch):
+  - <ctl>/fdump.req: EE RAM at the end of 8 consecutive updates (hook on 0x1A2360). fdiff8: words with
+    a constant per-update step at 30 fps; same step at 60 fps = frame-locked, half step = time-scaled.
+    Tutorial battle, before fixes: 34 frame-locked words (ints +1/-1, floats +1.0 / 0.25 / 1/600).
+  - PS2X_WATCH="a+b+c+d@N": up to 4 words at once (DR0-DR3), each (word, writer) reported once.
+  - PS2X_60FPS_TRACE=addr[r],...: one line per game tick keyed by the scene state timer, so 30 and 60 fps
+    runs line up tick by tick (r = float).
+- 60 fps mode now keeps the requested interval and ticks at it:
+  - gated functions run on every 2nd update only (the game's 30 Hz), seeing step 2: scene state timer
+    0x1B6D50, script tick 0x1B9B30 (event + enemy scripts; the VM 0x205350 does var += n per update),
+    status/regen 0x1C8D10, status durations 0x2270D0, facial expressions 0x1D7FF0, effect managers
+    0x292010 / 0x291580 / 0x293000 / 0x292AA0. PS2X_60FPS_GATE=addr,... adds more for experiments.
+  - motion playback 0x196E40 (frame += speed) and blending 0x1963F0 (blend += rate) advance by
+    speed * step / requested: animations keep their speed and end on time, drawn at 60.
+  - 0x1A2650 returns the requested interval inside gated code.
+- Results (tutorial battle, -Fast route, cold start):
+  - state tick counts now match 30 fps (state 0x1C: 886 ticks in both runs, state 44: 321 vs 324);
+    regen every 1.567 s (30 fps: 1.566 s, before: 0.783 s); fdump: 34 -> ~13 frame-locked words left
+    (the rest: global counters 0x3CBCAC / gp-0x6DF4, thread stats, and enemy-side ones).
+  - NOT matching yet: character movement. Per-tick trace of the boar (character 12 at 0xC6DA80, pos
+    +0x520): 30 fps walks 20.26 units per tick from tick 66; 60 fps steps once at tick 60, waits ~40 ticks,
+    then runs 38.5 per tick (2x). Position writers (0x1BEA50, 0x1C6040, 0x1CDE20, 0x1D03E0, 0x1F7060,
+    0x1F8280) and the action handlers (0x1D1430 -> 0x1F7640 / 0x1F9750 ...) move a per-update distance
+    with sub-stepped collision and keep their own per-update counters: dozens of action functions.
+  - Cold start at 60: game5 59.99, no errors, battle reached.
+- Conclusion: scaling every system by the step can only approximate the original (action timers,
+  per-update RNG and collision sub-steps would all need patching). Exact behaviour needs the whole
+  logic at the game's 30 Hz and 60 Hz drawing by interpolation (node matrices of model instances:
+  instance +0x10, stride 0x60/0xA0/0xE0 by type +0xC, drawn by 0x1914B0; camera; positions +0x520).
+
+## Run 33 (2026-10-24): native 60 fps, step 2 (owner: no interpolation, same game at 60 updates/s)
+- Runtime finding: a recompiled function does not always return to its host caller. A due EE scheduler
+  checkpoint or a jump into another function unwinds the host stack, and the guest resumes later from
+  ctx->pc (dispatchGuestBranch). Wrappers that "undo after the call" silently broke for non-leaf functions
+  (gating depth, scaled fields). Fix in overrides/sfexa_60fps.cpp: wrappers point the guest return address
+  at a return pad (0x1B6D38, nop padding between two functions, own function-table slot) and undo their
+  changes there, when the guest really returns (callFramed / Frame stack).
+- New native-60 pieces (all in the override, PS2X_60FPS=1):
+  - character physics 0x1C6040 (block chara+0x720: gravity +0x18 = 4.2, damping +0x1C = 0.86, vy +0x34,
+    speed +0x14 with 0.93 ground friction, direction +0x30/+0x38): each update moves half of the tick's
+    displacement through the game's collision code; velocities change once per tick with the game's own
+    gravity / damping / friction, so positions and velocities at every tick equal 30 fps.
+  - attack move 0x1F7060 (distance = attack +0x84 * motion speed (chara+0x20 -> +0x1C) * chara+0x554 per
+    update): motion speed scaled for the call -> the boar's charge is 20.26 units per tick as at 30 fps.
+  - enemy move 0x1F8280 (f12 > 0 = distance per update) scaled; enemy move action 0x1F9750 step counter
+    (block +0x6F0: +6 steps / +8 duration) advances per tick.
+  - event object update 0x1BC3A0 (class 0x190, descriptor 0x3CFCE0) gated: it ticks a script.
+  - fade / caption manager 0x1DFB90 (gp-0x6D08): level +0x1C moves by half the rate per update (smooth),
+    step counter +0x10 (calls 0x1E01F0 per step) and counter +0x28 advance per tick. Scripts wait on it: the
+    boar's script started 6 ticks early because of it (found by gating halves of the state 0x1C calls).
+- New debug tools: PS2X_60FPS_TRACE_RANGE=addr,bytes (changed words of a range per tick),
+  PS2X_60FPS_CALLERS=addr (first 200 calls: return address, a0, scene state / timer, tick, gated depth).
+- Result (tutorial battle, -Fast, tick traces 30 vs 60): scene timer, scripts, boar activation tick,
+  boar AI counters, motion frames (0.5 per tick), charge speed and HP regen match. Still diverging: the
+  charge starts one update (half a tick) early at 60, so the boar runs exactly 7.17 units (half a step)
+  ahead, and later contacts / hits drift from there (973 of 1037 ticks differ in the trace; before this
+  run the boar ran 2x).
+- Next: find what starts the charge on a non-tick update (action change 0x1D1430 / 0x1F7640 decided per
+  update; the decision functions must run on ticks only while movement stays per update), then repeat the
+  trace comparison until positions match at every tick; then the player's actions, camera, object system
+  (0x278900 classes), effects.
+
+## Checkpoint (2026-10-25, GPT6): save the native 60 fps experiment after run 33
+- Reviewed C:\sfexa layout and notes; preserve the accumulated runs 31-33 changes: game override,
+  runtime watch / RAM-dump diagnostics, ctl.ps1 ram command and the updated function map.
+- Updated STATUS.md resume point and notes/60fps.md: native 60 without interpolation remains the owner's
+  direction; next is the half-tick early boar charge start (0x1D1430 / 0x1F7640), then player actions,
+  camera, object classes and effects. Existing run records retain their dates and measurements.
+- Validation: runtime patch parses with git apply --numstat; ctl.ps1 passes the PowerShell parser.
+  No new build or cold-start gameplay run in this documentation / checkpoint session; run 33 results
+  are historical evidence, not a fresh validation of this checkpoint.

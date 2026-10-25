@@ -91,9 +91,14 @@
 | 0x0018CF30 | — | binds SNDF ("SNDF" 0x534E4446, "SFSV" 0x53465356) RPC servers, spins until bound | blocker 4 |
 | 0x001A1AF0 | — | IOP bring-up: SifInitRpc, sceCdInit, RebootIop loop, SyncIop, iopheap, fileio | game code |
 | 0x001A1B90 | — | loads IRX modules from \MODULES.BIN (DMA to IOP RAM + LoadModuleBuffer) | game code |
-| 0x001A1DE0 | — | VSync callback (registered via sceGsSyncVCallback) | game code |
+| 0x001A1DE0 | — | VSync callback (registered via sceGsSyncVCallback): optional hook gp-0x6DF0, play time 0x1B2960, VBlank counter gp-0x6DF8 += 1 | game code |
 | 0x001A21D0 | — | early system init (calls 0x1a2480, 0x1a1af0, GS/DMA reset) | game code |
 | 0x001A2480 | — | returns pointer to the global game state struct 0x481650 (BSS) | game code |
+| 0x001A23F0 | — | frame wait: spins until the VBlank counter gp-0x6DF8 reaches the frame interval gp-0x7FEC, clears it, swaps buffers | game code (60 fps) |
+| 0x001A2650 | — | GetFrameInterval: lw v0, gp-0x7FEC (1 = 60 fps, 2 = 30 fps); 34 callers use it as the time step (timers subtract it, 20/n, 180/n, n*1/60) | game code (60 fps) |
+| 0x001A2660 | — | SetFrameInterval(a0): sw a0, gp-0x7FEC; the state machine 0x1B6DF0 sets 1 (menus, some events) or 2 (field, battle; also 0x1B6960) | game code (60 fps) |
+| 0x001C8D10 | — | HP regen per update: acc += 0x2E3240(), HP += int(int(acc*0.001)/30) (assumes 30 updates/s); HP at actor+0x480+0x14, max +0x10 | game code (60 fps) |
+| 0x0022DA80 | — | hit/damage calculator; writes target HP at 0x22ECE8 (sw a0, 0x14(s0)), clamps to [0, max] | game code |
 | 0x001A3F10 | — | called from entry after FlushCache; likely main | game code |
 | 0x001ADCF0 | — | loads dirinfo.bin via ADXF (open 0x1372c8, size 0x138600, read 0x137ff8, wait status 3); table pointer at gp-0x6D64 | game code |
 | 0x001ADDD0 | — | game CD layer init; registers sceCdCallback(0x1ae480) | game code |
@@ -175,3 +180,36 @@
   0x2000 block: FMAND at 0x2090, 0x21C8, 0x2208, 0x2278, 0x32C8, 0x32F0, 0x37A0, 0x3850 and FCGET at 0x21D0,
   0x2210, 0x2280, 0x3538. No FSAND/FSEQ/FSOR/FMEQ/FMOR/FCEQ/FCAND/FCOR anywhere.
 - The game calls sceGsSyncPath(0) 3 times per frame (90 per second at 30 fps).
+
+## 60 fps investigation (run 32)
+| Address | Purpose |
+|---|---|
+| 0x1A3F10 | Main loop: 0x1A2320 frame begin, 0x1A3BB0, 0x1A4090 (pad 0x1A3F80 x2, scene update 0x1B2BA0), 0x1A3BE0, 0x1A2360 frame end + wait |
+| 0x1A2360 | Frame end: kicks DMA, calls the frame wait 0x1A23F0 (which also counts frames at gp-0x6DF4) |
+| 0x1B2BA0 | Scene update: scene table 0x3CFC40 (16 bytes: init / enter / update / exit), scene index 0x495800; scene 2 = game (0x1B67C0 / 0x1B6960 / 0x1B6DF0 / 0x1B8E00) |
+| 0x1B6DF0 | Game state machine, jump table 0x44DC10 (0x2E states); state 0x1C = field / battle gameplay at 0x1B85A0 |
+| 0x1B6D20 / 0x1B6D40 / 0x1B6D50 / 0x1B6DA0 | Scene state struct (gp-0x6D3C, 0xC657C0): set state (+0x14, resets +0x1C) / get state / timer +1 per update (cap 100000) / get timer |
+| 0x196EE0 | Motion update(motion, flags): flags 1 = apply pose (0x196D50 / 0x196730), 2 = advance (0x196E40, blend 0x1963F0) |
+| 0x196E40 | Motion advance: frame +0x18 += speed +0x1C; clip length at (+0x4)->+0x10; loop flag +0xD bit 0; returns 1 at the end of a non-looping clip |
+| 0x1963F0 | Motion blend advance: blend +0x20 += rate +0x24; at 1 applies the target pose to the nodes and clears +0xD bit 1 |
+| 0x1B9AD0 / 0x1B9B30 / 0x1B9B80 | Event script init / per-update tick / end (context at scene struct +0xA4); also enemy scripts via 0x288B10/20/30 |
+| 0x205350 / 0x205470 | Script VM: runs a context; 0x205470 executes opcodes (0x3B.. = assignment ops: =, +=, -=, *=, /=, %=, &=, |= on int and float variables) |
+| 0x1C4FE0 | Character update: array gp-0x6D30 (0xC65980), stride 0xAC0, active flag +0xAB0, type +0xA (3 player, 2 enemy, 0 NPC); position +0x520 (vec4), copy +0x890 |
+| 0x1C5280 / 0x1C48E0 | Character draw pass / per-character draw (material animation 0x1A5560 with time +0x2C, model 0x1914B0) |
+| 0x1D7FF0 | Facial expression timers (actor +0x81C: 30 / 10 / 20-update steps, 180-update idle cycle) |
+| 0x1C8D10 | Per-character status update incl. HP regen (called for 0x148 entries, stride 0xAC0) |
+| 0x2270D0 | Status effect durations: 6 halfword timers -1 per update |
+| 0x278900 | Object system update: groups in order table 0x437C20, calls class +4 (update) per object (0x285C60), then message 1 to groups 5/7/6/8/9/0xD; class descriptors e.g. 0x437180 (5 function pointers + sizes) |
+| 0x2854C0 | Object manager tail: effect managers 0x292010 / 0x291580 / 0x293000 / 0x292AA0 (singletons gp-0x6BCC / 0x6BD0 / 0x6BC4 / 0x6BC8) |
+| 0x1D1430 | Character action handler (actions 0x1F7640, 0x1F9750, ...): move a per-update distance with sub-stepped collision (0x1F7060, 0x1F8280) |
+| 0x1914B0 | Draw model instance (a0 instance: +0xE node count, +0x10 nodes, stride 0x60 / 0xA0 / 0xE0 by type +0xC; node +0x30 translation) |
+| 0x1C6040 | Character physics(a0, chara): if chara+0x5B6 == 2, block chara+0x720: vy +0x34 -= gravity +0x18, y += vy with ground collision, vy *= damping +0x1C; x/z += dir +0x30/+0x38 * speed +0x14 (sub-stepped, 0x1C3BC0), speed *= 0.93 on the ground |
+| 0x1F7640 / 0x1F7060 | Enemy attack action / attack move: distance per update = attack data +0x84 * motion speed (chara+0x20 -> +0x1C) * chara+0x554, sub-stepped in 10-unit steps |
+| 0x1F9750 / 0x1F8280 | Enemy move action (sub-state chara+0x6F0, jump table 0x44E180; step counter +0x6F6, duration +0x6F8) / mover (f12 = distance per update, else speed from 0x1D2800) |
+| 0x1D2800 | Character move speed per update: 20 * 2 * stat / 100 |
+| 0x1BF6E0 | Set character motion (-> 0x192F00 sets clip on the motion object) |
+| 0x1BC390..0x1BC470 | Event object class 0x190 (descriptor 0x3CFCE0): init / update (ticks its script with 0x204C60) / end / draw |
+| 0x1DFB90 | Fade / caption manager (gp-0x6D08): step counter +0x10 up to +0x14 (0x1E01F0 per step), level +0x1C += rate +0x20, counter +0x28 toward +0x2C |
+| 0x1BD760 / 0x1BE210 / 0x1CDC80 / 0x1FA330 | Area load: spawns characters (0x1BD890 per spawn list entry), character setup, starts its script via 0x1C7F50 -> 0x204BF0 |
+| 0x204A30 / 0x204C60 / 0x204DE0 | Script context start+run / tick / end (VM 0x205350) |
+| 0x31A340 | Script table set: tab[i][j] = v (dims at +4, data at +0x10) |

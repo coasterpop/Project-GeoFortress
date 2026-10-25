@@ -4034,10 +4034,10 @@ index 0000000..24e634b
 +};
 diff --git a/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
 new file mode 100644
-index 0000000..455c08d
+index 0000000..a04d911
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/Kernel/DebugWatch.cpp
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,196 @@
 +// sfexa debug: PS2X_WATCH=<ee address> arms an x86 hardware write breakpoint on that RDRAM word
 +// in every host thread. Each hit reports the host RIP and the EE pc/ra (see ps2_runtime.cpp).
 +#if defined(_WIN32)
@@ -4059,7 +4059,9 @@ index 0000000..455c08d
 +#if defined(_WIN32)
 +namespace
 +{
-+    std::atomic<uintptr_t> g_watchHost{0};
++    // Up to 4 words (x86 DR0-DR3).
++    std::atomic<uintptr_t> g_watchHosts[4]{};
++    std::atomic<int> g_watchCount{0};
 +    std::atomic<int> g_watchHits{0};
 +    // Report only writes that leave this value (-1: every write).
 +    std::atomic<int64_t> g_watchFilter{-1};
@@ -4068,11 +4070,30 @@ index 0000000..455c08d
 +    {
 +        if (info->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP)
 +            return EXCEPTION_CONTINUE_SEARCH;
-+        if ((info->ContextRecord->Dr6 & 1u) == 0u)
++        const uint64_t dr6 = info->ContextRecord->Dr6 & 0xFu;
++        if (dr6 == 0u)
 +            return EXCEPTION_CONTINUE_SEARCH;
 +        info->ContextRecord->Dr6 = 0;
-+        const uintptr_t host = g_watchHost.load();
++        const int slot = (dr6 & 1u) ? 0 : (dr6 & 2u) ? 1 : (dr6 & 4u) ? 2 : 3;
++        const uintptr_t host = g_watchHosts[slot].load();
 +        const uint32_t value = host ? *reinterpret_cast<const volatile uint32_t *>(host) : 0u;
++        if (g_watchCount.load() > 1)
++        {
++            // Several words: report each (word, writing host instruction) pair once.
++            const uint64_t rip = info->ContextRecord->Rip - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
++            static uint64_t seen[1024];
++            static int seenCount = 0;
++            const uint64_t key = (rip << 2) | static_cast<uint64_t>(slot);
++            for (int i = 0; i < seenCount; ++i)
++                if (seen[i] == key)
++                    return EXCEPTION_CONTINUE_EXECUTION;
++            if (seenCount < 1024)
++                seen[seenCount++] = key;
++            std::fprintf(stderr, "[sfexa:watch] word %d ", slot);
++            if (g_sfexaWatchReport)
++                g_sfexaWatchReport(rip, value);
++            return EXCEPTION_CONTINUE_EXECUTION;
++        }
 +        const int64_t filter = g_watchFilter.load();
 +        if (filter >= 0 && value != static_cast<uint32_t>(filter))
 +            return EXCEPTION_CONTINUE_EXECUTION;
@@ -4092,15 +4113,22 @@ index 0000000..455c08d
 +                g_sfexaWatchReport(rip, value);
 +            return EXCEPTION_CONTINUE_EXECUTION;
 +        }
++        // PS2X_WATCH_MAX=<n>: report that many writes (default 40), then disarm.
++        static const int maxHits = []
++        {
++            const char *v = std::getenv("PS2X_WATCH_MAX");
++            const int n = v ? std::atoi(v) : 0;
++            return n > 0 ? n : 40;
++        }();
 +        const int hit = ++g_watchHits;
-+        if (hit <= 40 && g_sfexaWatchReport)
++        if (hit <= maxHits && g_sfexaWatchReport)
 +            g_sfexaWatchReport(info->ContextRecord->Rip - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr)), value);
-+        if (hit >= 40)
-+            info->ContextRecord->Dr7 &= ~uint64_t{3};
++        if (hit >= maxHits)
++            info->ContextRecord->Dr7 &= ~uint64_t{0xFF};
 +        return EXCEPTION_CONTINUE_EXECUTION;
 +    }
 +
-+    void armAllThreads(uintptr_t host)
++    void armAllThreads()
 +    {
 +        const DWORD self = GetCurrentThreadId();
 +        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -4123,9 +4151,14 @@ index 0000000..455c08d
 +                context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
 +                if (GetThreadContext(thread, &context))
 +                {
-+                    context.Dr0 = host;
-+                    // L0 enable, RW0 = 01 (write), LEN0 = 11 (4 bytes).
-+                    context.Dr7 = (context.Dr7 & ~uint64_t{0xF0003}) | 1u | (1u << 16) | (3u << 18);
++                    DWORD64 *dr[4] = {&context.Dr0, &context.Dr1, &context.Dr2, &context.Dr3};
++                    for (int i = 0; i < g_watchCount.load(); ++i)
++                    {
++                        *dr[i] = g_watchHosts[i].load();
++                        // Li enable, RWi = 01 (write), LENi = 11 (4 bytes).
++                        context.Dr7 = (context.Dr7 & ~((uint64_t{0xF} << (16 + 4 * i)) | (uint64_t{3} << (2 * i)))) |
++                                      (uint64_t{1} << (2 * i)) | (uint64_t{0xD} << (16 + 4 * i));
++                    }
 +                    if (SetThreadContext(thread, &context))
 +                        ++armed;
 +                }
@@ -4134,7 +4167,7 @@ index 0000000..455c08d
 +            CloseHandle(thread);
 +        }
 +        CloseHandle(snapshot);
-+        std::fprintf(stderr, "[sfexa:watch] armed %d threads on host %p\n", armed, reinterpret_cast<void *>(host));
++        std::fprintf(stderr, "[sfexa:watch] armed %d threads on %d word(s)\n", armed, g_watchCount.load());
 +    }
 +}
 +
@@ -4183,13 +4216,18 @@ index 0000000..455c08d
 +    if (const char *spec = std::getenv("PS2X_WATCH"))
 +        if (const char *tilde = std::strchr(spec, '~'))
 +            g_watchFilter.store(static_cast<int64_t>(std::strtoul(tilde + 1, nullptr, 16)));
-+    const uintptr_t host = reinterpret_cast<uintptr_t>(rdram + (eeAddress & 0x01FFFFFCu));
-+    g_watchHost.store(host);
++    // "a+b+c+d" watches up to 4 words (the first one is eeAddress).
++    int count = 0;
++    g_watchHosts[count++].store(reinterpret_cast<uintptr_t>(rdram + (eeAddress & 0x01FFFFFCu)));
++    if (const char *spec = std::getenv("PS2X_WATCH"))
++        for (const char *plus = std::strchr(spec, '+'); plus && count < 4; plus = std::strchr(plus + 1, '+'))
++            g_watchHosts[count++].store(reinterpret_cast<uintptr_t>(rdram + (std::strtoul(plus + 1, nullptr, 16) & 0x01FFFFFCu)));
++    g_watchCount.store(count);
 +    static PVOID handler = AddVectoredExceptionHandler(1, watchHandler);
 +    (void)handler;
 +    // A helper thread arms every other thread, including the caller.
-+    std::thread([host]
-+                { armAllThreads(host); })
++    std::thread([]
++                { armAllThreads(); })
 +        .join();
 +}
 +#else
@@ -9888,7 +9926,7 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..a29b251 100644
+index 4eaf802..603a4dc 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -5,6 +5,10 @@
@@ -10387,7 +10425,7 @@ index 4eaf802..a29b251 100644
      UnloadImage(blank);
  
      std::atomic<bool> gameThreadFinished{false};
-@@ -2621,9 +2869,272 @@ void PS2Runtime::run()
+@@ -2621,9 +2869,274 @@ void PS2Runtime::run()
  
              }
          });
@@ -10515,7 +10553,7 @@ index 4eaf802..a29b251 100644
 +                }
 +            }
 +        }
-+        // sfexa debug: PS2X_WATCH="4d9d20=6e6d0008" arms a host write breakpoint on that EE word once
++        // sfexa debug: PS2X_WATCH="4d9d20=6e6d0008" (or "a+b+c+d@N" for up to 4 words, each writer reported once) arms a host write breakpoint on that EE word once
 +        // it holds the given value (immediately without "="), re-armed every 120 host frames.
 +        // "@N" (e.g. "494fa0@90") waits N seconds of host time before arming.
 +        // "~V" (e.g. "1ff7c70@20~0") reports only writes that leave the value V.
@@ -10545,7 +10583,9 @@ index 4eaf802..a29b251 100644
 +                        const R5900Context *context = sampleContext ? sampleContext->load() : nullptr;
 +                        const uint32_t pc = context ? *reinterpret_cast<const volatile uint32_t *>(&context->pc) : 0u;
 +                        const uint32_t ra = context ? getRegU32(context, 31) : 0u;
-+                        std::fprintf(stderr, "[sfexa:watch] hit value=%08x rip=+%llx ee pc=%08x ra=%08x tid=%lu\n", value,
++                        static const auto origin = std::chrono::steady_clock::now();
++                        std::fprintf(stderr, "[sfexa:watch] t=%.3f hit value=%08x rip=+%llx ee pc=%08x ra=%08x tid=%lu\n",
++                                     std::chrono::duration<double>(std::chrono::steady_clock::now() - origin).count(), value,
 +                                     static_cast<unsigned long long>(hostRip), pc, ra,
 +                                     static_cast<unsigned long>(std::hash<std::thread::id>{}(std::this_thread::get_id()) & 0xFFFFu));
 +                    };
@@ -10661,7 +10701,7 @@ index 4eaf802..a29b251 100644
  
          BeginDrawing();
          ClearBackground(BLACK);
-@@ -2631,8 +3142,9 @@ void PS2Runtime::run()
+@@ -2631,8 +3144,9 @@ void PS2Runtime::run()
          const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
          const float screenWidth = static_cast<float>(GetScreenWidth());
          const float screenHeight = static_cast<float>(GetScreenHeight());
@@ -10673,7 +10713,7 @@ index 4eaf802..a29b251 100644
          const float dstHeight = srcHeight * scale;
          const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
          const Rectangle dstRect{
-@@ -2640,12 +3152,180 @@ void PS2Runtime::run()
+@@ -2640,12 +3154,196 @@ void PS2Runtime::run()
              (screenHeight - dstHeight) * 0.5f,
              dstWidth,
              dstHeight};
@@ -10720,6 +10760,22 @@ index 4eaf802..a29b251 100644
 +                    std::remove(path.c_str());
 +                    std::rename(temp.c_str(), path.c_str());
 +                    std::remove(request.c_str());
++                }
++                // <folder>/ram.req writes the 32 MiB of EE RAM to <folder>/ram.bin (RAM searches, e.g. for HP).
++                const std::string ramRequest = std::string(controlDir) + "/ram.req";
++                if (FILE *file = std::fopen(ramRequest.c_str(), "rb"))
++                {
++                    std::fclose(file);
++                    const std::string temp = std::string(controlDir) + "/ram_tmp.bin";
++                    const std::string path = std::string(controlDir) + "/ram.bin";
++                    if (FILE *out = std::fopen(temp.c_str(), "wb"))
++                    {
++                        std::fwrite(m_memory.getRDRAM(), 1, PS2_RAM_SIZE, out);
++                        std::fclose(out);
++                        std::remove(path.c_str());
++                        std::rename(temp.c_str(), path.c_str());
++                    }
++                    std::remove(ramRequest.c_str());
 +                }
 +            }
 +        }
@@ -10855,7 +10911,7 @@ index 4eaf802..a29b251 100644
  
          if (WindowShouldClose())
          {
-@@ -2666,7 +3346,10 @@ void PS2Runtime::run()
+@@ -2666,7 +3364,10 @@ void PS2Runtime::run()
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }
