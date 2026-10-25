@@ -6,7 +6,13 @@ if (Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue) {
 }
 $env:PS2X_AUDIO_MUTE = '1'
 if (!$KeepCards -or !$env:PS2X_MC_ROOT) {
-    $env:PS2X_MC_ROOT = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers'
+    # GPT6: use the existing owner-save working copy; never silently select the empty card.
+    $referenceCards = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers_reference'
+    if (Test-Path "$referenceCards/mc0") {
+        $env:PS2X_MC_ROOT = $referenceCards
+    } else {
+        $env:PS2X_MC_ROOT = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers'
+    }
 }
 Remove-Item Env:PS2X_PAD_SCRIPT -ErrorAction SilentlyContinue
 $env:PS2X_RUN_TICK = '1'

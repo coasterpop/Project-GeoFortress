@@ -1,5 +1,11 @@
 # Current state (resume point)
 
+## Memory-card selection corrected (2026-10-25, GPT6; run 49)
+- GPT6: saves were hidden by wrong launch directory, not deleted: eight gsave.dat files
+  G00..G07 remain under generated/mc_blockers_reference/mc0. Fresh launcher now selects
+  this existing working copy by default. Restart tag fps360_saves_gpt6; no -LoadReference,
+  save copying or overwriting. Automatic restart preserves inherited card directory.
+
 ## Automatic restart enabled (2026-10-25, GPT6; run 48)
 - GPT6: 360-image automatic build completed successfully (exit 0). Ready runner started
   as run_fps360_auto_gpt6, PID 21008. Watcher now restarts immediately after a successful
