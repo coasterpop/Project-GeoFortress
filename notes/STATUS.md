@@ -1,5 +1,18 @@
 # Current state (resume point)
 
+## Additional VU coverage and automatic additions (2026-10-25, GPT6; run 47)
+- GPT6: run_image_lifetime_gpt6 ended by window close, no captured heap failure. Median
+  game5 29.9943, dips to 7.39861; six observed hashes lacked AOT C++. All six are now
+  included. 100 captured images + 158 overlay candidates = 258 exact registrations;
+  generator and native incremental build/link passed. Rare-dip elimination unproven.
+- GPT6: cold start run_fps258_auto_gpt6, PID 23624, counters advancing. No scripted input,
+  close timer or second runner. Helper error log empty in inspected startup prefix.
+- GPT6: diagnostic launcher always dumps images and starts watch_vu_coverage.py. Each
+  new valid image is retained and missing C++ generated at below-normal priority. After
+  that runner exits, changed coverage triggers the safe local build. No automatic game
+  restart; active executable remains unchanged. Logs: generated/vu_auto_<Tag>.log/.err.
+  Watcher never modifies disc files. Source generation alone does not update a live runner.
+
 ## Compact resume checkpoint (2026-10-25, GPT6)
 - GPT6 continuation: compare_buffer_heaps.py validates both original-base chains and maps
   active image records (table 0x493680, count 0x493684, stride 0x30). First failure:

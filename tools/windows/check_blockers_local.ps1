@@ -18,10 +18,11 @@ if ($Profile) {
     Remove-Item Env:PS2X_WATCH -ErrorAction SilentlyContinue
     $env:PS2X_VIF_PROF = '1'
     $env:PS2X_HOST_PROF_VIF1 = '1'
-    $vuDump = Join-Path $PSScriptRoot '../../generated/vu1_profile'
-    New-Item -ItemType Directory -Force $vuDump | Out-Null
-    $env:PS2X_VU1_DUMP = (Resolve-Path $vuDump).Path
 }
+# GPT6: always retain unknown images and update coverage for the next launch.
+$vuDump = Join-Path $PSScriptRoot '../../generated/vu1_profile'
+New-Item -ItemType Directory -Force $vuDump | Out-Null
+$env:PS2X_VU1_DUMP = (Resolve-Path $vuDump).Path
 if ($LoadReference) {
     $env:PS2X_MC_ROOT = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers_reference'
     New-Item -ItemType Directory -Force $env:PS2X_MC_ROOT | Out-Null
@@ -42,4 +43,7 @@ $watchPython = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-r
 $watchScript = Join-Path $PSScriptRoot 'watch_runner_hang.py'
 $watchPrefix = "C:/sfexa/Project-GeoFortress/generated/hang_$Tag"
 Start-Process -FilePath $watchPython -ArgumentList @('-u', $watchScript, "C:/sfexa/run_$Tag.log", $env:PS2X_CONTROL, $watchPrefix) -WindowStyle Hidden -RedirectStandardOutput "$watchPrefix.log" -RedirectStandardError "$watchPrefix.err" | Out-Null
+$vuWatchScript = Join-Path $PSScriptRoot 'watch_vu_coverage.py'
+$vuWatchLog = "C:/sfexa/Project-GeoFortress/generated/vu_auto_$Tag"
+Start-Process -FilePath $watchPython -ArgumentList @('-u', $vuWatchScript, "$($p.Id)") -WindowStyle Hidden -RedirectStandardOutput "$vuWatchLog.log" -RedirectStandardError "$vuWatchLog.err" | Out-Null
 # Manual verification: leave the runner running until the owner closes its window.
