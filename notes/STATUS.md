@@ -1,5 +1,21 @@
 # Current state (resume point)
 
+## Resource-heap investigation (2026-10-25, GPT6; run 41)
+- Owner resumed blocker work and requested no manual assistance. No gameplay buttons were pressed.
+- Captured black-screen RAM has a damaged resource-heap descriptor at 0x493640: base 0x89BE80,
+  size 0x380000, head 0x1040, tail 0x31315B31. Its original list at the base remains traversable
+  (621 blocks, largest free block 0xB6940); ordinary exhaustion is not established.
+- Three unaligned CBUF headers in the DMA source belong to the rogue list rooted below the ELF;
+  the link from 0xD1880 points to 0x31314E71, physically 0x1314E71. This connects allocator-list
+  corruption to the captured DMA corruption; the initial invalid write/search result is unknown.
+- Replayed original ELF allocator instructions offline: healthy 0x1000 request succeeds; marking
+  free blocks occupied in a disposable snapshot makes the same request return 0x40 and changes
+  the heap head to exactly 0x1040, matching the failed runs. This proves a failure mechanism,
+  not the trigger in actual gameplay. See tools/windows/replay_buffer_alloc.py.
+- Cold start run_heaproot_gpt6 (PID 25316 at launch) has a valid heap head/tail; RAM snapshot saved.
+  No new runner build. Added opt-in first-invalid-split capture override, syntax checked only;
+  it is not included in the running executable. No verified gameplay fix yet.
+
 ## Session outcome (2026-10-25, GPT6; runs 34-40)
 - Gameplay blocker remains unresolved: corrupt character/dialogue textures, black screens and one
   exit after EE code corruption. No verified improvement over the starting runner; regression

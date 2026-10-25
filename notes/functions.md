@@ -231,4 +231,6 @@
 ### Buffer marker investigation (2026-10-25, GPT6)
 - 0x1A15F0: guest allocation wrapper; rounds requested size to allocator alignment, calls 1A1430 and 1A1480, writes caller-provided marker at raw block start (1A162C), returns data after aligned header.
 - 0x1AACF4/0x1AAD04: constructs marker 0x46554243 (CBUF) for allocation through 0x1A15F0. Marker bytes occur in captured malformed VIF stream; relation to corruption is still being investigated.
+- GPT6 (run 41): 0x493640 resource-heap descriptor: base +0, size +4, head +8, tail +0xC, alignment +0x10; initialized by 0x1A15A0 from 0x1AB490. Run 39 base=0x89BE80, size=0x380000, alignment=0x40, but head=0x1040 and tail=0x31315B31.
+- GPT6 (run 41): 0x1A1430 searches the resource list from the front; returns zero when no suitable free block is found. 0x1A1480 splits the selected block without a null check; 0x1A13E0 writes its links and can replace the descriptor head at 0x1A1410. 0x1A15F0 then writes the marker at 0x1A162C and returns raw block + aligned header, so a zero candidate can become the invalid data pointer 0x40. Original-instruction offline replay reproduces this; actual gameplay trigger remains unknown.
 
