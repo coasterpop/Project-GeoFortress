@@ -234,3 +234,14 @@
 - GPT6 (run 41): 0x493640 resource-heap descriptor: base +0, size +4, head +8, tail +0xC, alignment +0x10; initialized by 0x1A15A0 from 0x1AB490. Run 39 base=0x89BE80, size=0x380000, alignment=0x40, but head=0x1040 and tail=0x31315B31.
 - GPT6 (run 41): 0x1A1430 searches the resource list from the front; returns zero when no suitable free block is found. 0x1A1480 splits the selected block without a null check; 0x1A13E0 writes its links and can replace the descriptor head at 0x1A1410. 0x1A15F0 then writes the marker at 0x1A162C and returns raw block + aligned header, so a zero candidate can become the invalid data pointer 0x40. Original-instruction offline replay reproduces this; actual gameplay trigger remains unknown.
 
+### VU1 overlay coverage (2026-10-25, GPT6; run 44)
+- VU code byte offsets 0x628..0x6AF: two observed 136-byte variants; complete blocks found at original USA ELF file offsets 0x259848 and 0x2A89DC. Nine latest uncompiled images differ from earlier images only in this region (89 differing bytes), causing repeated interpreter slowdowns. These offsets are not EE function addresses.
+- VU code byte offsets 0x4E0..0x627: three observed variants. Combining those and the two later blocks with 37 observed outer-code images yields 222 exact full-image candidates; dispatch still compares the full original FNV hash. Eight withheld observed images were predicted exactly; this is bounded coverage of observed fragments, not proof of every future scene's coverage.
+
+### First real resource-pool failure (2026-10-25, GPT6; run 45)
+- 0x1A9740: requests an IBUF allocation through 0x1A15F0 at 0x1A97B0, return 0x1A97B8; size comes from 0x1A9070. First captured failure requests 0x1000 with only 1856 bytes free in a valid resource list. Parent stack returns: 0x1A98BC -> 0x1AAA5C -> 0x1AAB64. IBUF purpose/lifetime and the reason for transient exhaustion still require analysis.
+
+
+### Image lifetime mapping (2026-10-25, GPT6; run 46)
+- GPT6: 0x493680 image table pointer, 0x493684 capacity, stride 0x30. Record +0x18 payload, +0x1C owner, +0x20 flags, +0x22 signed reference count. 0x1A9880 looks up/references an existing image or invokes 0x1A9740; 0x1A98D0 decrements references and releases IBUF at zero. 0x1A9F60 releases slot image/palette; 0x1AA9F0 calls it before acquiring replacements.
+- GPT6: owner descriptors 0x4D16E0 / 0x4D1710 carry literal TMPI / FILD labels at +0xC; both dominate first-failure IBUF usage. Their exact asset/loading roles remain unresolved.

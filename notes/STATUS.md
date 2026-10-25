@@ -1,5 +1,71 @@
 # Current state (resume point)
 
+## Compact resume checkpoint (2026-10-25, GPT6)
+- GPT6 continuation: compare_buffer_heaps.py validates both original-base chains and maps
+  active image records (table 0x493680, count 0x493684, stride 0x30). First failure:
+  TMPI owner 0x4D16E0 holds 1508352 IBUF bytes / 200 records; FILD 0x4D1710 holds
+  1653248 / 57. Later 132096 / 11 and 393216 / 42 respectively. No duplicate active
+  (owner, 16-byte identity) pairs. 2636288 formerly allocated IBUF bytes lie in later free
+  spans; this does not establish release ordering or exclude intervening reuse.
+  Added bounded 8192-event acquisition/release history to opt-in heap capture; dumps only
+  at first invalid split, leaves guest logic unchanged. Incremental build passed (exit 0).
+- Latest user report: crash after run_fps222_gpt6. Log shows allocator search looping at
+  0x1A1440, DMA/GIF counters frozen, then window close; no native exception established.
+- Added automatic one-shot hang snapshots (watch_runner_hang.py) and enabled existing
+  PS2X_BUFFER_HEAP_CAPTURE in check_blockers_local.ps1. No game inputs or timer-based close.
+- Reproduced in run_heaploop_gpt6, PID 24184. First invalid split captured BEFORE corruption:
+  generated/heap_first_heaploop_gpt6.bin, request 0x1000, candidate zero, heap 0x493640,
+  valid head 0x89BE80 / tail 0xC1BA40, 746 valid blocks, only 1856 free bytes. Actual resource
+  pool exhaustion now confirmed; this supersedes earlier uncertainty based on later snapshots.
+- Original-ELF offline replay of this actual snapshot, WITHOUT fault injection, returns 0x40,
+  changes head to 0x1040 and writes below the heap. Failed caller saved at SP 0x1FFFD40:
+  0x1A97B8 inside 0x1A9740; stack also contains 0x1A98BC / 0x1AAA5C / 0x1AAB64.
+  Occupied payload: IBUF 3169792 bytes, CBUF 364608; 28 blocks of 0x10000, 196 of 0x1000.
+- Automatic later snapshot generated/hang_heaploop_gpt6_ram.bin: head 0x3C00, tail 0xFFFFFC00;
+  original base chain now has 2750528 free bytes. Later frees do not repair the corrupted roots.
+  Frame saved as hang_heaploop_gpt6_shot.png. Both snapshots and logs remain ignored/local.
+- Closed the stalled PID 24184 normally AFTER saving snapshots. No runner intentionally left
+  running. Next: determine why IBUF allocations reach transient pool exhaustion (lifetime /
+  release order / allocation sizing); do not claim a crash fix or enlarge the pool blindly.
+- FPS work: 222 exact VU1 images built (74 captured + 148 overlay combinations); zero fallback
+  in inspected run_fps222 prefix, but subsequent allocator hang invalidates a stability claim.
+  expand_vu_overlays.py: ranges 0x4E0..0x627 and 0x628..0x6AF, preserve outer bytes, full hash
+  dispatch unchanged. Withheld-image prediction 8/8; all 222 compile/link successfully.
+- Latest published commit remains 5ddf418. Current run-44 notes, overlay/build changes and
+  hang watcher are LOCAL / UNCOMMITTED. Other old experiments remain separate; never stage all.
+- Owner requests autonomous work, minimal token use, GPT6-labelled notes, no scripted buttons,
+  no close timer, no parallel runner. Resume by reading this checkpoint, not the whole journal.
+
+## Exact VU overlay coverage built (2026-10-25, GPT6; run 44)
+- Four requested images are covered. Continued traversal exposed more image combinations;
+  intermediate 56/65-image builds still fell to approximately 5/2 FPS. They were insufficient.
+- Latest differences isolate to VU code overlay 0x628..0x6AF. Two observed blocks occur verbatim
+  in the ELF; adjacent 0x4E0..0x627 has three variants. Preserve 37 outer-code variants and
+  precompile combinations: 74 captured + 148 candidates = 222 exact full-image registrations.
+- expand_vu_overlays.py validates length/hash, preserves all outer bytes, bounds growth, and
+  emits only ignored generated data. Runtime still matches its exact full-image hash.
+- Prediction test: all 8 withheld later images recovered exactly from 65 earlier images plus
+  one overlay representative. All 222 images generated and runner linked successfully.
+- Current normal cold run_fps222_gpt6, PID 22740 at launch. No automatic input, close timer,
+  hardware watch, sampler or interpreter verification. Final performance validation pending.
+
+## Continued rare-dip repair (2026-10-25, GPT6; run 44 follow-up)
+- Requested four VU images compiled and reached in the 53-image run. Three additional images
+  then fell back to interpretation, with game5 minimum 16.5972; rare dips remained.
+- Added all three as well: local corpus and successful build now 56/56. Normal cold validation
+  run_fps56_gpt6, PID 18012 at launch, no buttons, timer, watchpoints or profiler.
+- Build imports local VU dumps automatically; unchanged generated C++ preserves timestamps.
+  Do not claim rare dips fixed until the later formerly slow image set has been reached.
+
+## Four more VU1 images built; rare dips under validation (2026-10-25, GPT6; run 44)
+- Later run 43 exposed four more uncompiled hashes, with residual game5 dips to 26.59 and
+  short-window game approximately 22. Earlier zero-fallback observation covered only its prefix.
+- Added all four images locally; successful build now contains 53 compiled VU1 images.
+- Current cold validation run_fps53_gpt6, PID 6244 at launch. No scripted input, close timer,
+  hardware watch, sampler or interpreter comparison. Early gameplay approximately 29.99 FPS.
+- Rare-dip resolution still requires reaching all four target hashes and checking later intervals.
+  Independent texture/heap corruption and unwanted sound remain unresolved.
+
 ## FPS repair result (2026-10-25, GPT6; run 43 follow-up)
 - Captured missing VU1 programs and rebuilt: formerly slow images now run at approximately
   30 game FPS / 60 vsync in the 44-image validation, versus approximately 4-5 FPS beforehand.

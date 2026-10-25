@@ -46,6 +46,11 @@ rem VS 2026 needs CMake 4.2 or newer.
 > "%LOG%" echo build started %DATE% %TIME%
 
 echo [1/5] Updating project...
+rem Keep the previous executable beside its DLLs for comparison / rollback.
+set "PREVIOUS_EXE=%RECOMP%\out\build-%GEN%\ps2xRuntime\ps2EntryRunner.exe"
+if "%GEN%"=="msbuild" set "PREVIOUS_EXE=%RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0backup_runner.ps1" -Exe "%PREVIOUS_EXE%" >>"%LOG%" 2>&1
+if errorlevel 1 goto :fail
 rem Local clone is a mirror: drop changes to tracked files (build outputs) so pull never conflicts.
 rem Untracked files (game\, generated\) are kept.
 git -C "%PROJ%" reset --hard HEAD >>"%LOG%" 2>&1
@@ -92,7 +97,10 @@ python tools\fix_ghidra_map.py config\ghidra\sfexa_functions.csv config\ghidra\s
 "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" config\sfexa.toml > notes\recomp.log 2>&1 || (popd & goto :fail)
 rem VU1 microprograms recompiled ahead of time from the code images in game\vu1 (saved by PS2X_VU1_DUMP).
 del /q generated\vu1_*.cpp 2>nul
-if exist game\vu1\*.bin python tools\vu1recomp\vu1recomp.py generated "game\vu1\*.bin" >> notes\recomp.log 2>&1 || (popd & goto :fail)
+rem GPT6: cover observed overlay combinations with exact full-image registrations.
+if exist generated\vu1_profile\*.bin copy /Y generated\vu1_profile\*.bin game\vu1\ >nul
+if exist game\vu1\*.bin python tools\windows\expand_vu_overlays.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
+if exist game\vu1\*.bin python tools\vu1recomp\vu1recomp.py generated "game\vu1\*.bin" "generated\vu1_overlay_candidates\*.bin" >> notes\recomp.log 2>&1 || (popd & goto :fail)
 popd
 
 echo     Syncing generated code into runtime...

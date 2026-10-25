@@ -1195,8 +1195,16 @@ def main():
         lines = [HEADER] + ["    " + l for l in body] + [
             "}", "",
             "static Vu1ProgramRegistrar g_register_%s(0x%sull, %s);" % (h, h, name), ""]
-        with open(os.path.join(out_dir, "%s.cpp" % name), "w", newline="\n") as f:
-            f.write("\n".join(lines))
+        output_path = os.path.join(out_dir, "%s.cpp" % name)
+        content = "\n".join(lines)
+        previous = None
+        if os.path.exists(output_path):
+            with open(output_path, "r") as f:
+                previous = f.read()
+        # GPT6: preserve timestamps so adding an image only rebuilds new VU programs.
+        if previous != content:
+            with open(output_path, "w", newline="\n") as f:
+                f.write(content)
         ok += 1
         dropped = [k for k in ("mac_status", "clip") if not FLAGS[k]]
         print("%s: %d pairs, %d of %d FMACs without flags%s" % (base, count, compile_image.lean, compile_image.writers,

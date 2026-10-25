@@ -1,9 +1,15 @@
 param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu)
 $ErrorActionPreference = 'Stop'
+# GPT6: a second runner shares control files and invalidates captures.
+if (Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue) {
+    throw 'ps2EntryRunner is already running; leave its window and captures intact.'
+}
 $env:PS2X_AUDIO_MUTE = '1'
 $env:PS2X_MC_ROOT = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers'
 Remove-Item Env:PS2X_PAD_SCRIPT -ErrorAction SilentlyContinue
 $env:PS2X_RUN_TICK = '1'
+# GPT6: preserve an invalid split before corruption; this optional override never changes guest logic.
+$env:PS2X_BUFFER_HEAP_CAPTURE = "C:/sfexa/Project-GeoFortress/generated/heap_first_$Tag.bin"
 if ($VerifyVu) {
     $env:PS2X_VU1_VERIFY = '1'
 }
@@ -32,4 +38,8 @@ if ($Profile) {
 $env:PS2X_CONTROL = (Resolve-Path $control).Path
 $p = Start-Process -FilePath 'C:/sfexa/PS2Recomp/out/build-clang/ps2xRuntime/ps2EntryRunner.exe' -ArgumentList 'C:/sfexa/disc/SLUS_215.67' -WorkingDirectory 'C:/sfexa/Project-GeoFortress/generated' -WindowStyle Hidden -RedirectStandardOutput "C:/sfexa/run_$Tag.log" -RedirectStandardError "C:/sfexa/run_$Tag.err" -PassThru
 "runner pid $($p.Id)"
+$watchPython = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
+$watchScript = Join-Path $PSScriptRoot 'watch_runner_hang.py'
+$watchPrefix = "C:/sfexa/Project-GeoFortress/generated/hang_$Tag"
+Start-Process -FilePath $watchPython -ArgumentList @('-u', $watchScript, "C:/sfexa/run_$Tag.log", $env:PS2X_CONTROL, $watchPrefix) -WindowStyle Hidden -RedirectStandardOutput "$watchPrefix.log" -RedirectStandardError "$watchPrefix.err" | Out-Null
 # Manual verification: leave the runner running until the owner closes its window.

@@ -1,8 +1,13 @@
 @echo off
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0backup_runner.ps1"
 if errorlevel 1 exit /b 1
+rem GPT6: retain newly dumped images locally; never commit the disc-derived corpus.
+if exist C:\sfexa\Project-GeoFortress\generated\vu1_profile\*.bin powershell -NoProfile -Command "Copy-Item C:\sfexa\Project-GeoFortress\generated\vu1_profile\*.bin C:\sfexa\Project-GeoFortress\game\vu1 -Force -ErrorAction Stop"
+if errorlevel 1 exit /b 1
 rem GPT6: regenerate every locally captured image before the incremental source sync.
-"%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\vu1recomp\vu1recomp.py C:\sfexa\Project-GeoFortress\generated "C:\sfexa\Project-GeoFortress\game\vu1\*.bin"
+"%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\windows\expand_vu_overlays.py
+if errorlevel 1 exit /b 1
+"%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\vu1recomp\vu1recomp.py C:\sfexa\Project-GeoFortress\generated "C:\sfexa\Project-GeoFortress\game\vu1\*.bin" "C:\sfexa\Project-GeoFortress\generated\vu1_overlay_candidates\*.bin"
 if errorlevel 1 exit /b 1
 set VSCMD_SKIP_SENDTELEMETRY=1
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
