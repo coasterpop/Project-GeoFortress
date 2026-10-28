@@ -1178,3 +1178,20 @@
   accepted transition coverage, cached packet-trace setting and current launcher.
   Failed voice-bank retry source and unsuccessful stack-sampler experiment are
   excluded from the fix commit; unrelated root files527340/527340+703340 untouched.
+
+## Authorized current-build cleanup (2026-10-28, GPT6)
+- GPT6: owner authorized removal of obsolete artifacts while retaining the current
+  corrected build. Preserved compact JSON results and a representative transition
+  capture before deleting bulk recordings. Every resolved target was checked to
+  remain inside the project; reparse targets and protected directories excluded.
+- GPT6: removed1960files /4688332951logical bytes from352targets: obsolete capture
+  batches, RAM dumps, old logs/objects and two unsuccessful experiment sources.
+  Root527340/527340+703340 were subsequently inspected: both contained only the
+  obsolete watch-request path, so owner-authorized cleanup removed these too.
+- GPT6: post-cleanup SHA256 verification passes18488/18488protected files,
+  including current EXE/DLLs, all game/VU inputs, generated code, cards and test
+  fixtures. Runner1932 remains live; disc unchanged. Detailed local manifest and
+  results: generated/cleanup_plan_gpt6.json, cleanup_result_gpt6.json and
+  cleanup_verification_gpt6.json. Compact evidence: generated/verified_fixes_gpt6.
+- GPT6: current GS transition regression re-ran successfully after cleanup:
+  alpha0/64/128, full-width restore(error<=1) and opaque color(min255) all pass.

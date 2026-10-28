@@ -1,5 +1,17 @@
 # Current state (resume point)
 
+## Current-build artifacts preserved; obsolete captures removed (2026-10-28, GPT6)
+- GPT6: owner authorized cleanup after retaining everything needed by the current
+  build. Removed1960files /4688332951logical bytes from352explicit project targets:
+  obsolete audio/transition/RAM dumps, duplicate captures, old logs/object files,
+  disabled voice-bank retry and unsuccessful actor-stack sampler. Two22-byte
+  root artifacts were confirmed to contain only an obsolete watch-request path.
+- GPT6: all18488protected SHA256 hashes match after cleanup: current EXE/DLLs,
+  game/VU data, generated sources, cards, production fixtures and current fixes.
+  Runner1932 stayed open. Current control files and compact verification records
+  in generated/verified_fixes_gpt6 retained. No disc files touched.
+- GPT6: post-cleanup GS transition replay passes all fade/restore/color cases.
+
 ## Repeated cold-start FPS drop (2026-10-28, GPT6)
 - GPT6: restart_20261028_213751_gpt6 repeated4.8-5FPS with VIF1~4.1s/5s.
   External GS sampling found12/30 stacks in environment search under
