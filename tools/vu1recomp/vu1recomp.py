@@ -430,6 +430,10 @@ def emit_upper(w, out):
             return "Vu1Exec::load4(s.acc)"
         return "Vu1Exec::N4(Vu1Exec::load4(s.acc))"
 
+    def arith(expr):
+        # Operands of an FMAC without flags: denormals-are-zero does N()'s denormal half (Vu1Exec::NI).
+        return expr.replace("Vu1Exec::N4(", "Vu1Exec::NI4(").replace("Vu1Exec::N(", "Vu1Exec::NI(")
+
     def plain(kind, a, b, acc=None):
         # The expression Vu1Exec::add/sub/mul/madd/msub computes before its flag checks.
         return {"add": "%s + %s" % (a, b), "sub": "%s - %s" % (a, b), "mul": "%s * %s" % (a, b),
@@ -443,10 +447,10 @@ def emit_upper(w, out):
             vec = {"add": "Vu1Exec::add4(a, b)", "sub": "Vu1Exec::sub4(a, b)", "mul": "Vu1Exec::mul4(a, b)",
                    "madd": "Vu1Exec::add4(acc, Vu1Exec::mul4(a, b))",
                    "msub": "Vu1Exec::sub4(acc, Vu1Exec::mul4(a, b))"}[kind]
-            out.append("{ const Vu1Exec::V4 a = %s, b = %s;" % (nv4(fs), rhs.vec))
+            out.append(arith("{ const Vu1Exec::V4 a = %s, b = %s;" % (nv4(fs), rhs.vec)))
             if kind in ("madd", "msub"):
-                out.append("  const Vu1Exec::V4 acc = %s;" % nacc4())
-            out.append("  Vu1Exec::store4(t, Vu1Exec::N4(%s)); }" % vec)
+                out.append(arith("  const Vu1Exec::V4 acc = %s;" % nacc4()))
+            out.append("  Vu1Exec::store4(t, Vu1Exec::NR4(%s)); }" % vec)
             for c in L:
                 if target == "acc":
                     commit.append("s.acc[%d] = t[%d];" % (c, c))
@@ -456,8 +460,8 @@ def emit_upper(w, out):
         if not FLAGS["mac_status"] or CURRENT["lean"]:
             out.append("float t[4];")
             for c in L:
-                expr = plain(kind, nv(fs, c), rhs(c), nacc(c))
-                out.append("t[%d] = Vu1Exec::normalizeResult(%s);" % (c, expr))
+                expr = arith(plain(kind, nv(fs, c), rhs(c), nacc(c)))
+                out.append("t[%d] = Vu1Exec::NR(%s);" % (c, expr))
             for c in L:
                 if target == "acc":
                     commit.append("s.acc[%d] = t[%d];" % (c, c))
@@ -511,8 +515,8 @@ def emit_upper(w, out):
                 else:
                     a = nv(fs, left[c])
                     b = nv(ft, right[c])
-                    expr = plain(kind, a, b, nacc(c))
-                    out.append("t[%d] = Vu1Exec::normalizeResult(%s);" % (c, expr))
+                    expr = arith(plain(kind, a, b, nacc(c)))
+                    out.append("t[%d] = Vu1Exec::NR(%s);" % (c, expr))
             for c in L:
                 if target == "acc":
                     commit.append("s.acc[%d] = t[%d];" % (c, c))

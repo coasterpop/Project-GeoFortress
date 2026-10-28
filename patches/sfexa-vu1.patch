@@ -64,29 +64,53 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
      }
  #else
      struct V4
-@@ -334,19 +333,8 @@
+@@ -334,19 +333,38 @@
              mac |= lane << 12;
          return mac;
      }
 -    VU1X_INLINE static float normalizeResult(float value)
--    {
--        uint32_t bits;
--        std::memcpy(&bits, &value, 4);
++    // Denormal -> signed zero, exponent 0xFF -> signed max: the same mapping as N() (a zero stays itself).
++    VU1X_INLINE static float normalizeResult(float value) { return N(value); }
++    // N() of an add, sub or multiply (or acc +- a * b) of normalized operands. On x64 VU1Interpreter::run
++    // sets MXCSR to chop rounding with flush-to-zero: such a result is never denormal (flushed to signed
++    // zero) or infinite (chop overflow gives the signed max), which is all N() would change.
++    // N() of an operand that only feeds an add, sub or multiply: with denormals-are-zero in MXCSR the
++    // operation reads a denormal as the signed zero N() would give, so only inf/NaN -> signed max is left.
++#if defined(_M_X64) || defined(__x86_64__)
++    VU1X_INLINE static float NR(float value) { return value; }
++    VU1X_INLINE static V4 NR4(V4 value) { return value; }
++    VU1X_INLINE static float NI(float value)
+     {
+         uint32_t bits;
+         std::memcpy(&bits, &value, 4);
 -        const uint32_t sign = bits & 0x80000000u;
 -        const uint32_t exponent = (bits >> 23) & 0xFFu;
 -        if ((bits & 0x7FFFFFFFu) != 0u && exponent == 0u)
 -            bits = sign;
 -        else if (exponent == 0xFFu)
 -            bits = sign | 0x7F7FFFFFu;
--        std::memcpy(&value, &bits, 4);
--        return value;
--    }
-+    // Denormal -> signed zero, exponent 0xFF -> signed max: the same mapping as N() (a zero stays itself).
-+    VU1X_INLINE static float normalizeResult(float value) { return N(value); }
++        const uint32_t magnitude = bits & 0x7FFFFFFFu;
++        bits = (bits ^ magnitude) | std::min(magnitude, 0x7F7FFFFFu);
+         std::memcpy(&value, &bits, 4);
+         return value;
+     }
++    VU1X_INLINE static V4 NI4(V4 value)
++    {
++        const __m128i bits = _mm_castps_si128(value);
++        const __m128i magnitude = _mm_and_si128(bits, _mm_set1_epi32(0x7FFFFFFF));
++        return _mm_castsi128_ps(_mm_or_si128(_mm_xor_si128(bits, magnitude),
++                                             _mm_min_epu32(magnitude, _mm_set1_epi32(0x7F7FFFFF))));
++    }
++#else
++    VU1X_INLINE static float NR(float value) { return N(value); }
++    VU1X_INLINE static V4 NR4(V4 value) { return N4(value); }
++    VU1X_INLINE static float NI(float value) { return N(value); }
++    VU1X_INLINE static V4 NI4(V4 value) { return N4(value); }
++#endif
      VU1X_INLINE static int32_t floatToInt(float value, float scale)
      {
          const double scaled = static_cast<double>(value) * static_cast<double>(scale);
-@@ -486,12 +474,12 @@
+@@ -486,12 +504,12 @@
      }
      void catchUpKick()
      {
@@ -105,7 +129,55 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
      VU1X_INLINE void tick()
      {
          ++cyc;
-@@ -566,11 +554,8 @@
+@@ -548,29 +566,47 @@
+         vu.startXgkick(qwordAddress);
+     }
+ 
++    // Latest ready cycle of any VF lane, VI or ACC lane. AVX2 has no unsigned 64-bit max, so the scalar
++    // loop stayed scalar (148 compares per run); cycles stay far below 2^63, where the signed compare
++    // orders them the same.
++    static uint64_t maxReady(const uint64_t *p, size_t n)
++    {
++#if defined(__AVX2__)
++        __m256i m = _mm256_setzero_si256();
++        for (size_t i = 0; i < n; i += 4u)
++        {
++            const __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p + i));
++            m = _mm256_blendv_epi8(m, v, _mm256_cmpgt_epi64(v, m));
++        }
++        alignas(32) uint64_t lanes[4];
++        _mm256_store_si256(reinterpret_cast<__m256i *>(lanes), m);
++        return std::max(std::max(lanes[0], lanes[1]), std::max(lanes[2], lanes[3]));
++#else
++        uint64_t m = 0;
++        for (size_t i = 0; i < n; ++i)
++            m = std::max(m, p[i]);
++        return m;
++#endif
++    }
++    static uint64_t lastReady(const VU1Interpreter &vu)
++    {
++        static_assert(sizeof(vu.m_vfReady) == 128u * sizeof(uint64_t), "m_vfReady: 32 x 4 contiguous cycles");
++        return std::max(std::max(maxReady(vu.m_vfReady[0].data(), 128u), maxReady(vu.m_viReady.data(), 16u)),
++                        maxReady(vu.m_accReady.data(), 4u));
++    }
++
+     // ---- leaving the compiled code ----
+     void finish(uint32_t nextPc)
+     {
+         // Like VU1Interpreter::flushPipelines: the program ends once every register write in flight
+         // has landed (the compiled code applies them at issue, their ready cycles still count).
+-        uint64_t lastWrite = 0;
+-        for (const auto &reg : vfReady)
+-            for (const uint64_t ready : reg)
+-                lastWrite = std::max(lastWrite, ready);
+-        for (const uint64_t ready : viReady)
+-            lastWrite = std::max(lastWrite, ready);
+-        for (const uint64_t ready : accReady)
+-            lastWrite = std::max(lastWrite, ready);
+-        advanceTo(lastWrite);
++        advanceTo(lastReady(vu));
+         while (pending())
              advanceTo(std::max(nextCommit(), cyc + 1u));
          syncKick();
          // Nothing is in flight any more (pending() is false): one kick step per cycle, no commits to check.
@@ -223,3 +295,40 @@ diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps
  }
  
  void VU1Interpreter::finishXgkick()
+@@ -1714,8 +1759,13 @@
+ #if defined(_M_X64) || defined(__x86_64__)
+     // sfexa: round toward zero straight in MXCSR (host floats are SSE): the CRT's fegetround/fesetround also
+     // touch the x87 control word and cost ~1.3% of the VIF1 thread at ~20k runs per second.
++    // Also flush-to-zero (0x8000) and denormals-are-zero (0x0040): the VU has no denormals, a product or
++    // sum below the smallest normal is a signed zero, also inside MADD/MSUB before the add, and a denormal
++    // operand counts as a signed zero (PCSX2 runs its VUs with FTZ and DAZ as well). With chop rounding an
++    // overflow gives the signed max, so FMAC results of normalized operands come out normalized
++    // (Vu1Exec::NR) and arithmetic operands only need inf/NaN clamped (Vu1Exec::NI).
+     const unsigned int previousCsr = _mm_getcsr();
+-    _mm_setcsr(previousCsr | 0x6000u);
++    _mm_setcsr(previousCsr | 0xE040u);
+     struct RestoreCsr
+     {
+         unsigned int csr;
+@@ -1770,20 +1820,7 @@
+                         ((std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 5) & 1) != 0;
+     // The compiled code leaves out interlock checks that cannot fire once it runs (vu1recomp stall_bounds):
+     // it is entered only with every register write landed, else the interpreter runs this slice.
+-    const auto writesLanded = [this]
+-    {
+-        for (const auto &reg : m_vfReady)
+-            for (const uint64_t ready : reg)
+-                if (ready > m_cycle)
+-                    return false;
+-        for (const uint64_t ready : m_viReady)
+-            if (ready > m_cycle)
+-                return false;
+-        for (const uint64_t ready : m_accReady)
+-            if (ready > m_cycle)
+-                return false;
+-        return true;
+-    };
++    const auto writesLanded = [this] { return Vu1Exec::lastReady(*this) <= m_cycle; };
+     if (m_compiled && !abSkip && !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot &&
+         m_cycle < budgetEnd && !pipelinesPending() && writesLanded())
+     {

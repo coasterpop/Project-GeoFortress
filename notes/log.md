@@ -1281,3 +1281,33 @@
 - PS2X_VU1_VERIFY=1 (run_current.bat, field): 0 mismatches / 524k runs.
 - run_current.bat + PS2X_60FPS=1, same heavy view: 49.0-50.6 game5 (Run 62: ~47), vif1ms ~4300 with
   ~6% more VU1 cycles done (vu1kcyc ~1.80M / 5 s vs 1.70M). Still ~1.2x short of 60 there.
+
+## Run 64 (2026-10-29): vector ready-cycle scans
+- Vu1Exec::maxReady / lastReady: the 148 ready cycles (VF lanes, VI, ACC) are scanned with AVX2
+  (signed 64-bit compare + blend; cycles stay below 2^63) in finish() and in the interpreter's
+  writesLanded() entry check; both were scalar loops (AVX2 has no unsigned 64-bit max).
+- PS2X_VU1_VERIFY=1: 0 mismatches / 459k runs.
+- Same heavy view, steady state over ~50 s: 46.8-47.4 game5, vif1ms ~4335, vu1kcyc ~1.75M / 5 s.
+  Correction to Run 63: its 49-50 were taken while the frame rate was still falling into the view
+  (52.2, 50.6, 49.8, 49.0); the steady value there is ~47 as well. Throughput is the better measure:
+  VU1 kcycles per VIF1-busy ms 0.394 (Run 61), 0.393 (62), 0.413 (63), 0.403 (64): Run 63 gained
+  ~4%, Run 64 nothing measurable.
+- Profile: VIF1 thread 62% in VU1 AOT code (flat), idle 18%, commitDue 6%, VIF unpack ~10%;
+  EE thread 55% waiting in sceGsSyncPath -> waitVif1Idle. EE and VIF1 work are serialized by the
+  game's own GS sync, so frame time ~ EE prep + VIF1 work.
+
+## Run 65 (2026-10-29): FTZ + DAZ for the VU, cheaper operand/result normalization
+- VU1Interpreter::run sets MXCSR to chop rounding plus flush-to-zero and denormals-are-zero (0xE040; was
+  0x6000), as PCSX2 runs its VUs: a denormal product or sum is a signed zero (also the product inside
+  MADD/MSUB before the add, which used to take part in the add), a denormal operand reads as a signed zero.
+  Interpreter and compiled code run under the same MXCSR, so PS2X_VU1_VERIFY still compares like with like.
+- Vu1Exec::NR / NR4 (identity on x64): with chop + FTZ an add, sub, multiply or acc +- a * b of normalized
+  operands is never denormal or infinite, so FMACs without flags skip N() on the result.
+  Vu1Exec::NI / NI4: their operands only need inf/NaN -> signed max, DAZ does the denormal half
+  (4 instructions instead of 9). MAX/MINI and the exact-flag paths keep the full N().
+- Checked on the host (scratchpad ftztest / daztest, 10^9 results each): results of normalized operands
+  are their own N(); op(NI(a), NI(b)) == op(N(a), N(b)) bitwise for raw inputs incl. denormals, inf, NaN.
+- Hot FMAC pair (vu1_90728b9828e0773f 0x228 MADDbc): 31 -> 16 instructions. Runner exe 187 -> 183 MB.
+- PS2X_VU1_VERIFY=1: 0 mismatches / 459k runs.
+- Same heavy view, steady state: 51.0-51.6 game5 (Run 64: ~47), vif1ms ~4330, VU1 kcycles per
+  VIF1-busy ms 440 (Run 64: 403, +9%).
