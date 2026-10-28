@@ -16,11 +16,14 @@ int main(){
  assert((p.pmode&3)==2 && (p.pmode&128)==0);
  assert(p.display1==p.display2 && ((p.display1>>12)&2047)==66);
  assert(!run(2,0x9068,b).active && !run(3,0x9068,b).active);
+ const uint64_t progressive=440ull|(67ull<<12)|(1ull<<23)|(1023ull<<32)|(415ull<<44);
+ auto q=sfexaPcsx2Plan(0x7f23,2,0x9068,0x9068,progressive,progressive+(1ull<<12));
+ assert(q.active && q.width==512 && q.height==416 && q.display1==q.display2);
  assert(!run(1,0x9000,b).active);
  assert(!run(1,0x9068,a+(4ull<<12)).active);
  assert(!run(1,0x9068,b^1).active);
  assert(!sfexaPcsx2Plan(0x7f22,1,0x9068,0x9068,a,b).active);
- puts("GPT6: captured INT1/FFMD0 retains512x416; half-field/progressive/different-source exclusions passed");
+ puts("GPT6: captured INT1/FFMD0 retains512x416; progressive DTV plus half-field/wrong-clock/different-source exclusions passed");
 }
 '''.replace('HELPER',(root / 'tools/windows/sfexa_pcsx2_scanout.h').as_posix())
 (work / 'test.cpp').write_text(source)

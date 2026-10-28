@@ -1,5 +1,6 @@
 """GPT6: retain new VU images and rebuild coverage after the owning runner exits."""
 import argparse
+import os
 import ctypes
 import msvcrt
 from pathlib import Path
@@ -102,7 +103,8 @@ def main():
     print(f'[GPT6:vu-auto] starting rebuilt runner tag={tag}', flush=True)
     result = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
                               '-File', str(ROOT / 'tools/windows/check_blockers_local.ps1'),
-                              '-SideExpansion', '-KeepCards', '-Tag', tag],
+                              '-SideExpansion', '-KeepCards', '-Tag', tag,
+                              *(['-Progressive'] if os.environ.get('PS2X_PROGRESSIVE_TEST') == '1' else [])],
                              cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
     sys.exit(result)
 

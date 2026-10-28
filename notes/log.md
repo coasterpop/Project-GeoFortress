@@ -1111,3 +1111,12 @@
 - GPT6: retained only native camera scale, GS freeze and test headers required by
   current camera/menu fixtures under production_camera_fixture/support; tools
   now use that location. Camera fixture generation and Python syntax pass.
+
+## Progressive output retained (2026-10-28, GPT6)
+- GPT6: owner accepted the progressive trial and requested retaining it. Current
+  progressive adapter is included in the build; mode50/SMODE2=2 confirmed on
+  cold-start PID28476. Both interlaced and progressive PCRTC cases pass tests.
+- GPT6: normal/side launchers now default to progressive; VU rebuild restarts
+  preserve the mode. Existing16:9/effect/VU/stall fixes, cards and samplers kept.
+  Original4:3 comparison explicitly remains interlaced. No active game restart
+  was needed: the latest open runner already uses the accepted progressive mode.

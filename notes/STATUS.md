@@ -1,10 +1,24 @@
 # Current state (resume point)
 
+## Progressive output accepted (2026-10-28, GPT6)
+- GPT6: owner accepted the current progressive run and requested it be retained.
+  Default launchers and automatic coverage restarts now select DTV480p/SMODE2=2.
+  Current16:9 camera/GS, Warning and illumination paths, VU registrations and
+  stall/crash fixes are retained. Filtering/render density/cards are unchanged.
+- GPT6: cold-start PID28476 confirmed SMODE2=2. PCRTC tests cover both original
+  interlaced and exact two-clock progressive rectangles, preserving exclusions.
+  This acceptance does not establish that every route or rare FPS dip is fixed.
+- GPT6: run_side_expansion.ps1 selects progressive by default; explicit
+  -Progressive:$false keeps an interlaced comparison. run_original_43.ps1 remains
+  the original4:3/interlaced comparison. No rebuild or game interruption needed
+  to change launcher defaults; the open runner is already the progressive build.
+
 ## Current16:9 and preserved runtime fixes (2026-10-28, GPT6)
 - GPT6: C:/sfexa local cleanup complete:1144obsolete graphics files removed;
  983protected hashes unchanged, latest runner25412retained.
 - GPT6: only the latest native-density684x416 camera/GS implementation remains.
-  Original guest HUD layout and interlaced timing are retained. Current pipeline:
+  Original guest HUD layout is retained; progressive timing is now the default.
+  Current pipeline:
   patches/sfexa-runtime.patch + patches/sfexa-side-gs.patch; install_current_gs.py.
 - GPT6: owner confirms red Warning fill works; menu wave appearance/performance
   and original-art4:3 movie output are confirmed. Vertical gameplay illumination

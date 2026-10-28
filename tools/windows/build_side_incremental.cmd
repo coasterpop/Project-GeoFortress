@@ -12,6 +12,10 @@ copy /Y C:\sfexa\Project-GeoFortress\overrides\sfexa_side_warning.cpp C:\sfexa\P
 if errorlevel 1 exit /b 1
 copy /Y C:\sfexa\Project-GeoFortress\overrides\sfexa_side_warning_policy.h C:\sfexa\PS2Recomp\ps2xRuntime\src\runner\sfexa_side_warning_policy.h >nul
 if errorlevel 1 exit /b 1
+copy /Y C:\sfexa\Project-GeoFortress\overrides\sfexa_progressive.cpp C:\sfexa\PS2Recomp\ps2xRuntime\src\runner\sfexa_progressive.cpp >nul
+if errorlevel 1 exit /b 1
+copy /Y C:\sfexa\Project-GeoFortress\tools\windows\sfexa_pcsx2_scanout.h C:\sfexa\PS2Recomp\ps2xRuntime\src\lib\gs\sfexa_pcsx2_scanout.h >nul
+if errorlevel 1 exit /b 1
 cmake -S C:\sfexa\PS2Recomp -B C:\sfexa\PS2Recomp\out\build-clang > C:\sfexa\Project-GeoFortress\generated\configure_side_gpt6.log 2>&1
 if errorlevel 1 exit /b 1
 cmake --build C:\sfexa\PS2Recomp\out\build-clang --target ps2EntryRunner -j 12 > C:\sfexa\Project-GeoFortress\generated\build_side_gpt6.log 2>&1

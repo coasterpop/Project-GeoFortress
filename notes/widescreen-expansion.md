@@ -3,7 +3,7 @@
 GPT6: the current implementation widens the main camera viewport from512x416
 into684x416 while retaining original horizontal pixel density. CPU HUD geometry
 stays native and is centered by86pixels; no per-label or per-bar corrections.
-The guest remains interlaced. Original game texture and presentation samplers
+The accepted default is progressive DTV480p (SMODE2=2). Original game texture and presentation samplers
 are retained; no supersampling, point override or sharpening is used.
 
 GPT6: XGKICK snapshots VU viewport qword2DA and propagates immutable metadata
@@ -37,3 +37,22 @@ sfexa-runtime.patch retains runtime/VU/stall/crash fixes, viewport transport,
 scanout and diagnostics. run_side_expansion.ps1 uses existing cards, no scripted
 game buttons, no timed close, no intrusive profiling by default. Automatic VU
 retention/generation/rebuild/restart remains enabled.
+
+GPT6 (2026-10-28): owner requested a progressive trial of the CURRENT renderer.
+Added opt-in sfexa_progressive.cpp / PS2X_PROGRESSIVE_TEST and launcher
+-Progressive; default remains original interlace. ResetGraph requests mode50,
+SMODE2=2; matching double-buffer environment keeps color0/104 and depth208.
+Per-flip DISPLAY converts horizontal clocks to the DTV two-clock layout.
+No extra filtering, render-resolution multiplier or guest HUD correction.
+PCRTC duplicate-source plan also accepts this exact progressive clock layout,
+so current private684-column surfaces remain available. Existing interlaced,
+half-field, wrong-clock and distinct-source tests pass; build/link succeeded.
+Cold-start PID28476 reports SMODE2=2 / DTV480p. The inherited PCRTC report text
+still hardcodes INT1/FFMD0 and is not proof of actual mode; the explicit mode
+setup record is authoritative for startup. Gameplay appearance/FPS/side effects
+in progressive output remain unverified. Existing cards retained, no input sent.
+
+GPT6 (2026-10-28): owner accepted the progressive trial. It is now the default
+in run.bat, run_side_expansion.ps1 and the shared diagnostic launcher. Explicit
+-Progressive:$false remains available; original4:3 baseline sets it explicitly.
+The progressive override is synced in incremental and full/automatic builds.

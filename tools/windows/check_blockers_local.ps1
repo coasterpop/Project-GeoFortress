@@ -1,12 +1,13 @@
-param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards, [switch]$DetailedStats, [switch]$MonitorPacing, [switch]$Original43, [switch]$SideExpansion = $true, [switch]$VifProfile, [ValidateSet('1','lines','callers','owncallers')][string]$VifHostProfile='1')
+param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards, [switch]$DetailedStats, [switch]$MonitorPacing, [switch]$Original43, [switch]$SideExpansion = $true, [switch]$Progressive = $true, [switch]$VifProfile, [ValidateSet('1','lines','callers','owncallers')][string]$VifHostProfile='1')
 $ErrorActionPreference = 'Stop'
 # GPT6: a second runner shares control files and invalidates captures.
 if (Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue) {
     throw 'ps2EntryRunner is already running; leave its window and captures intact.'
 }
 $env:PS2X_AUDIO_MUTE = '1'
-# GPT6: original guest interlace and samplers; current expanded-raster path only.
+# GPT6: owner-confirmed progressive default; original samplers and current side raster.
 $env:PS2X_480P='0'
+$env:PS2X_PROGRESSIVE_TEST=if ($Progressive) { '1' } else { '0' }
 Remove-Item Env:PS2X_PRESENT_FILTER,Env:PS2X_HUD_LAYOUT_TRACE -ErrorAction SilentlyContinue
 $env:PS2X_FORCE_POINT='0'
 $env:PS2X_SHARP_SCANOUT='0'

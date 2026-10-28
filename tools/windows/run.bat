@@ -1,7 +1,8 @@
 @echo off
 setlocal
-rem GPT6: owner disabled forced progressive; use the title's original CRT mode.
+rem GPT6: owner-confirmed progressive default for the current renderer.
 set "PS2X_480P=0"
+set "PS2X_PROGRESSIVE_TEST=1"
 set "PS2X_FORCE_POINT=0"
 set "PS2X_PRESENT_FILTER="
 set "PS2X_SHARP_SCANOUT=0"

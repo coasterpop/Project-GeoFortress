@@ -300,3 +300,12 @@ VU viewport12E5C0/12E5F0 ->461500 ->UNPACK2DA is snapshotted at XGKICK.
 Movie slots494F60/strideF0 require allocated!=0 and signed playing+E0>0;
 494F54 is only subsystem readiness. Boot artwork uses scene495800 and
 object pointer451234/state+14; original art keeps4:3.
+
+## GPT6 - accepted progressive timing adapter (2026-10-28)
+
+GPT6:100A78 ResetGraph requests mode50/non-interlaced FRAME.101CF8 double-buffer
+environment retains color0/104 and depth208, sets SMODE2=2 and512x416 DTV DISPLAY.
+1A1F10 per-flip DISPLAY writes are converted after a real guest return to two
+horizontal clocks per pixel. No camera/HUD/raster/filter scaling is added.
+PCRTC duplicate-source policy accepts this exact progressive clock layout too.
+Owner accepted the resulting progressive run; default launch now enables it.
