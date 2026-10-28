@@ -1195,3 +1195,40 @@
   cleanup_verification_gpt6.json. Compact evidence: generated/verified_fixes_gpt6.
 - GPT6: current GS transition regression re-ran successfully after cleanup:
   alpha0/64/128, full-width restore(error<=1) and opaque color(min255) all pass.
+
+## Run 59 (2026-10-28): native 60 fps on the current build; VU1 throughput limits gameplay
+- run_current.bat with PS2X_60FPS=1 (PID 18372, current clang build, 16:9 + progressive): the override
+  loads ("[sfexa] 60 fps: interval 1 ..."); logos / menus / lighter scenes hold game5 = vsync5 = 60.0.
+- Gameplay dips to 42-49 game5, and vsync5 falls with it (the emulated clock slows, not dropped frames):
+  vif1ms = 4350-4400 per 5 s, i.e. the VIF1/VU1 host thread is saturated (~88%; vu1calls 60-70k per 5 s).
+- External sampling of the VIF1 thread (generated/sample_runner_thread.exe + llvm-symbolizer on the PDB,
+  10 x 30 samples): 60-74% inside compiled VU1 programs, two images dominate: vu1_3b7a03b58269ad2d (~41%)
+  and vu1_90728b9828e0773f (~28%); then VIF1 parsing, XGKICK / GIF submission, Vu1Exec::commitDue; ~12% idle.
+  Line profile is flat across the programs: no single hotspot, cost is per-instruction bookkeeping
+  (budget check, stall checks, vfReady stores, tick / nextDue) plus operand normalization (N4).
+- Not the hybrid CPU (i9-12900): pinning the process to P-cores (affinity 0xFFFF) changed nothing; restored.
+- Needed: ~1.4x faster VU1 AOT code (or less VU1 work) for a steady 60 in the heaviest field views.
+
+## Run 60 (2026-10-28): faster VU1 AOT code (vu1recomp), 60 fps field check
+- Cause found in the generated asm: clang-cl has no type-based alias analysis, so every store into
+  x.vfReady/viReady/accReady reloaded x.cyc and the array pointers (an LQ pair: ~28 instructions of
+  bookkeeping), and the cycle count went through memory from pair to pair.
+- vu1recomp.py: each chunk function keeps cyc, budget end, ready-array pointers, data pointer and mask in
+  locals; x.cyc is stored at the end of every pair and reloaded after advanceTo(). LQ pair ~14 instructions,
+  full-lane ready stores become one 256-bit store.
+- norm_analysis: forward dataflow of VF/ACC lanes known normalized (FMAC/MINI/MAX/ABS/ITOF results, vf0);
+  their operand N()/N4() is left out (~half the pairs of the hot images, N4 124 -> 99, N 123 -> 87 in
+  vu1_3b7a03b58269ad2d). Program starts and JR targets assume nothing; an outside entry at any other pair
+  (resume after an export) checks its mask (normEntryOk, kNormEntry table) and otherwise leaves the slice
+  to the interpreter. VU1RECOMP_NORM=0 turns it off. All 780 images compile.
+- Build: two stale backups (audio_trace_*_before_gpt6.cpp, copies of ps2xIOP sources from
+  install_audio_trace.py) sat in ps2xRuntime/src/runner and broke the unity build after a CMake re-glob;
+  moved to C:\sfexa\backups.
+- PS2X_VU1_VERIFY=1: run_ng -Fast 0 mismatches / 327k runs (stopped early); run_current.bat (field)
+  0 mismatches / 1.97M runs.
+- run_current.bat + PS2X_60FPS=1, no verify: first field area holds 59-60 game5 at ~84k vu1calls / 5 s
+  (before: 42-49 at 60-70k), vif1ms still ~4350. A heavier view later: 40-44 game5, 45k vu1calls / 5 s
+  (calls about twice as heavy), vif1ms 4380 (saturated).
+- Sampling there (10 x 30): 65% in VU1 AOT code (vu1_90728b9828e0773f, vu1_3b7a03b58269ad2d,
+  vu1_dcd5dcb51d8108d8), ~13% idle; leaf lines now mostly N4 and fmacExact4 / laneFlags4 (FMACs whose
+  MAC flags are read), i.e. the arithmetic itself. Still ~1.5x short for 60 in that view.

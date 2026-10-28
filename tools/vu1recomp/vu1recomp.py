@@ -326,6 +326,81 @@ def stall_bounds(pairs, dynamic_targets):
     return bound_in
 
 
+def norm_bit(reg, c):
+    return 1 << (reg * 4 + c)
+
+
+ACC_BITS = 128  # bit 128 + c: ACC lane c
+VF0_MASK = sum(norm_bit(0, c) for c in range(4))  # vf0 is (0, 0, 0, 1): always normalized
+
+
+def upper_result_normalized(w):
+    """The upper result is what N() would leave unchanged: FMAC, MINI/MAX and ABS results go through
+    N()/normalizeResult (or come from normalized operands), ITOF of a 32-bit integer cannot be denormal
+    or infinite. Only FTOI writes raw integer bits."""
+    if (w & 0x3F) < 0x3C:
+        return True
+    sp = (w & 3) | ((w >> 4) & 0x7C)
+    return not 0x14 <= sp <= 0x17
+
+
+def norm_analysis(pairs, forced_entries):
+    """For every pair, the VF/ACC lanes (norm_bit / ACC_BITS mask) that are surely normalized when it
+    issues, so their operand N() can be left out. Lower writes (LQ, MOVE, MFIR, ...) are unknown, upper
+    results are normalized (upper_result_normalized). forced_entries (program starts, JR targets) know
+    nothing; the compiled code checks the mask of any other pair it is entered at from outside
+    (normEntryOk) and leaves the run to the interpreter when a lane is not normalized."""
+    succ = {pc: set() for pc in pairs}
+    for pc, p in pairs.items():
+        def link(src, dst):
+            if dst in pairs:
+                succ[src].add(dst)
+        if p.branch:
+            kind, cond, tgt, dyn = p.branch
+            ds = pc + 8
+            link(pc, ds)
+            if kind in ("cond", "jump"):
+                link(ds, tgt)
+            link(ds, pc + 16)
+        else:
+            link(pc, pc + 8)
+    full = (1 << (ACC_BITS + 4)) - 1
+    norm_in = {pc: (0 if pc in forced_entries else full) for pc in pairs}
+
+    def out_of(pc):
+        p = pairs[pc]
+        m = norm_in[pc]
+        lreg, llanes = p.lu.vf_write
+        if lreg and not p.suppress_lower_vf:
+            for c in lanes_of(llanes):
+                m &= ~norm_bit(lreg, c)
+        ureg, ulanes = p.uu.vf_write
+        ok = upper_result_normalized(p.upper)
+        for c in (lanes_of(ulanes) if ureg else []):
+            m = (m | norm_bit(ureg, c)) if ok else (m & ~norm_bit(ureg, c))
+        for c in lanes_of(p.uu.acc_write):
+            m |= 1 << (ACC_BITS + c)
+        return m
+
+    work = list(pairs)
+    while work:
+        pc = work.pop()
+        out = out_of(pc)
+        for nxt in succ[pc]:
+            if nxt in forced_entries:
+                continue
+            merged = norm_in[nxt] & out
+            if merged != norm_in[nxt]:
+                norm_in[nxt] = merged
+                work.append(nxt)
+    return {pc: m | VF0_MASK for pc, m in norm_in.items()}
+
+
+# pc -> mask of lanes known normalized at the pair's issue (norm_analysis); CURRENT["norm"] for the pair
+# being emitted (VF0_MASK: N() on every operand except vf0)
+NORM_IN = {}
+
+
 def emit_upper(w, out):
     """Code computing the upper result. Returns (commit lines, kind) where kind tells which register
     the temporaries go to."""
@@ -334,6 +409,25 @@ def emit_upper(w, out):
     L = lanes_of(dest)
     commit = []
     special = (w & 3) | ((w >> 4) & 0x7C) if op >= 0x3C else None
+
+    known = CURRENT.get("norm", VF0_MASK)
+
+    def nv(reg, c):
+        """Operand lane: N() unless norm_analysis proved it normalized."""
+        return vf(reg, c) if known & norm_bit(reg, c) else "Vu1Exec::N(%s)" % vf(reg, c)
+
+    def nv4(reg):
+        if all(known & norm_bit(reg, c) for c in L):
+            return "Vu1Exec::load4(s.vf[%d])" % reg
+        return "Vu1Exec::N4(Vu1Exec::load4(s.vf[%d]))" % reg
+
+    def nacc(c):
+        return "s.acc[%d]" % c if known >> (ACC_BITS + c) & 1 else "Vu1Exec::N(s.acc[%d])" % c
+
+    def nacc4():
+        if all(known >> (ACC_BITS + c) & 1 for c in L):
+            return "Vu1Exec::load4(s.acc)"
+        return "Vu1Exec::N4(Vu1Exec::load4(s.acc))"
 
     def plain(kind, a, b, acc=None):
         # The expression Vu1Exec::add/sub/mul/madd/msub computes before its flag checks.
@@ -348,9 +442,9 @@ def emit_upper(w, out):
             vec = {"add": "Vu1Exec::add4(a, b)", "sub": "Vu1Exec::sub4(a, b)", "mul": "Vu1Exec::mul4(a, b)",
                    "madd": "Vu1Exec::add4(acc, Vu1Exec::mul4(a, b))",
                    "msub": "Vu1Exec::sub4(acc, Vu1Exec::mul4(a, b))"}[kind]
-            out.append("{ const Vu1Exec::V4 a = Vu1Exec::N4(Vu1Exec::load4(s.vf[%d])), b = %s;" % (fs, rhs.vec))
+            out.append("{ const Vu1Exec::V4 a = %s, b = %s;" % (nv4(fs), rhs.vec))
             if kind in ("madd", "msub"):
-                out.append("  const Vu1Exec::V4 acc = Vu1Exec::N4(Vu1Exec::load4(s.acc));")
+                out.append("  const Vu1Exec::V4 acc = %s;" % nacc4())
             out.append("  Vu1Exec::store4(t, Vu1Exec::N4(%s)); }" % vec)
             for c in L:
                 if target == "acc":
@@ -361,7 +455,7 @@ def emit_upper(w, out):
         if not FLAGS["mac_status"] or CURRENT["lean"]:
             out.append("float t[4];")
             for c in L:
-                expr = plain(kind, "Vu1Exec::N(%s)" % vf(fs, c), rhs(c), "Vu1Exec::N(s.acc[%d])" % c)
+                expr = plain(kind, nv(fs, c), rhs(c), nacc(c))
                 out.append("t[%d] = Vu1Exec::normalizeResult(%s);" % (c, expr))
             for c in L:
                 if target == "acc":
@@ -373,8 +467,8 @@ def emit_upper(w, out):
             # four lanes with flags: Vu1Exec::fmacExact4 (exact result in double precision, flag masks)
             out.append("float t[4];")
             out.append("uint32_t mac = 0, st = 0, ex = 0;")
-            out.append("{ const Vu1Exec::V4 a = Vu1Exec::N4(Vu1Exec::load4(s.vf[%d])), b = %s;" % (fs, rhs.vec))
-            acc_v = "Vu1Exec::N4(Vu1Exec::load4(s.acc))" if kind in ("madd", "msub") else "a"
+            out.append("{ const Vu1Exec::V4 a = %s, b = %s;" % (nv4(fs), rhs.vec))
+            acc_v = nacc4() if kind in ("madd", "msub") else "a"
             lanes = sum(1 << c for c in L)
             ex_arg = "&ex" if sticky_rhs is not None else "nullptr"
             out.append("  Vu1Exec::fmacExact4<Vu1Exec::k%s>(t, a, b, %s, 0x%xu, mac, st, %s); }"
@@ -389,8 +483,8 @@ def emit_upper(w, out):
         out.append("float t[4];")
         out.append("uint32_t mac = 0, st = 0, ex = 0;")
         for c in L:
-            a = "Vu1Exec::N(%s)" % vf(fs, c)
-            acc = "Vu1Exec::N(s.acc[%d])" % c
+            a = nv(fs, c)
+            acc = nacc(c)
             if kind in ("add", "sub", "mul"):
                 expr = "Vu1Exec::%s(%s, %s, t[%d])" % (kind, a, rhs(c), c)
             else:
@@ -414,9 +508,9 @@ def emit_upper(w, out):
                 if c == 3:
                     out.append("t[3] = 0.0f;")
                 else:
-                    a = "Vu1Exec::N(%s)" % vf(fs, left[c])
-                    b = "Vu1Exec::N(%s)" % vf(ft, right[c])
-                    expr = plain(kind, a, b, "Vu1Exec::N(s.acc[%d])" % c)
+                    a = nv(fs, left[c])
+                    b = nv(ft, right[c])
+                    expr = plain(kind, a, b, nacc(c))
                     out.append("t[%d] = Vu1Exec::normalizeResult(%s);" % (c, expr))
             for c in L:
                 if target == "acc":
@@ -431,15 +525,15 @@ def emit_upper(w, out):
                 out.append("t[3] = 0.0f;")
                 out.append("{ const uint8_t f = Vu1Exec::exact(t[3], 0.0); mac |= Vu1Exec::macBits(f, %du); st |= f; }" % lane_bit(3))
             else:
-                a = "Vu1Exec::N(%s)" % vf(fs, left[c])
-                b = "Vu1Exec::N(%s)" % vf(ft, right[c])
+                a = nv(fs, left[c])
+                b = nv(ft, right[c])
                 if kind == "msub":
-                    expr = "Vu1Exec::msub(Vu1Exec::N(s.acc[%d]), %s, %s, t[%d])" % (c, a, b, c)
+                    expr = "Vu1Exec::msub(%s, %s, %s, t[%d])" % (nacc(c), a, b, c)
                 else:
                     expr = "Vu1Exec::mul(%s, %s, t[%d])" % (a, b, c)
                 out.append("{ const uint8_t f = %s; mac |= Vu1Exec::macBits(f, %du); st |= f; }" % (expr, lane_bit(c)))
             if sticky:
-                out.append("ex |= Vu1Exec::productSticky(Vu1Exec::N(%s), Vu1Exec::N(%s));" % (vf(fs, left[c]), vf(ft, right[c])))
+                out.append("ex |= Vu1Exec::productSticky(%s, %s);" % (nv(fs, left[c]), nv(ft, right[c])))
         if L:
             out.append("x.fmacFlags(mac, st, ex);")
         for c in L:
@@ -451,7 +545,7 @@ def emit_upper(w, out):
     def minmax(is_max, rhs, target):
         out.append("float t[4];")
         for c in L:
-            a = "Vu1Exec::N(%s)" % vf(fs, c)
+            a = nv(fs, c)
             out.append("{ const float a = %s, b = %s; t[%d] = (a %s b) ? a : b; }" % (a, rhs(c), c, ">" if is_max else "<"))
         for c in L:
             if target != 0:
@@ -465,8 +559,8 @@ def emit_upper(w, out):
         def __call__(self, c):
             return self.lane(c)
 
-    bc = lambda b: Rhs(lambda c: "Vu1Exec::N(%s)" % vf(ft, b), "Vu1Exec::splat(Vu1Exec::N(%s))" % vf(ft, b))
-    vt = Rhs(lambda c: "Vu1Exec::N(%s)" % vf(ft, c), "Vu1Exec::N4(Vu1Exec::load4(s.vf[%d]))" % ft)
+    bc = lambda b: Rhs(lambda c: nv(ft, b), "Vu1Exec::splat(%s)" % nv(ft, b))
+    vt = Rhs(lambda c: nv(ft, c), nv4(ft))
     q = Rhs(lambda c: "Vu1Exec::N(s.q)", "Vu1Exec::splat(Vu1Exec::N(s.q))")
     i = Rhs(lambda c: "Vu1Exec::N(s.i)", "Vu1Exec::splat(Vu1Exec::N(s.i))")
 
@@ -522,8 +616,8 @@ def emit_upper(w, out):
         scale = {0x14: "1.0f", 0x15: "16.0f", 0x16: "4096.0f", 0x17: "32768.0f"}[sp]
         out.append("float t[4];")
         for c in L:
-            out.append("{ const int32_t iv = Vu1Exec::floatToInt(Vu1Exec::N(%s), %s); std::memcpy(&t[%d], &iv, 4); }"
-                       % (vf(fs, c), scale, c))
+            out.append("{ const int32_t iv = Vu1Exec::floatToInt(%s, %s); std::memcpy(&t[%d], &iv, 4); }"
+                       % (nv(fs, c), scale, c))
         for c in L:
             if ft != 0:
                 commit.append("s.vf[%d][%d] = t[%d];" % (ft, c, c))
@@ -532,7 +626,7 @@ def emit_upper(w, out):
     elif sp == 0x1D:
         out.append("float t[4];")
         for c in L:
-            out.append("t[%d] = std::fabs(Vu1Exec::N(%s));" % (c, vf(fs, c)))
+            out.append("t[%d] = std::fabs(%s);" % (c, nv(fs, c)))
         for c in L:
             if ft != 0:
                 commit.append("s.vf[%d][%d] = t[%d];" % (ft, c, c))
@@ -675,16 +769,16 @@ def emit_lower(w, pc, out, vf_target_ok):
             out.append("s.vi[%d] = static_cast<int16_t>(%s);" % (reg, expr))
 
     def load(addr_expr, reg):
-        out.append("{ const uint32_t a = (%s) & x.dataMask; float m[4]; std::memcpy(m, x.data + a, 16);" % addr_expr)
+        out.append("{ const uint32_t a = (%s) & mask; float m[4]; std::memcpy(m, mem + a, 16);" % addr_expr)
         for c in L:
             vfw(reg, c, "m[%d]" % c)
         out.append("}")
 
     def store(addr_expr, src):
         # an XGKICK in flight reads VU memory as it goes: catch it up before the store lands
-        out.append("{ x.syncKick(); const uint32_t a = (%s) & x.dataMask;" % addr_expr)
+        out.append("{ x.syncKick(); const uint32_t a = (%s) & mask;" % addr_expr)
         for c in L:
-            out.append("  std::memcpy(x.data + a + %d, &%s, 4);" % (4 * c, src(c)))
+            out.append("  std::memcpy(mem + a + %d, &%s, 4);" % (4 * c, src(c)))
         out.append("}")
 
     def first_lane(dest):
@@ -699,7 +793,7 @@ def emit_lower(w, pc, out, vf_target_ok):
     elif hi == 0x01:
         store("static_cast<uint32_t>(s.vi[%d] + %d) * 16u" % (iT, imm), lambda c: vf(vS, c))
     elif hi == 0x04:
-        out.append("{ const uint32_t a = (static_cast<uint32_t>(s.vi[%d] + %d) * 16u) & x.dataMask; uint32_t v; std::memcpy(&v, x.data + a + %d, 4);"
+        out.append("{ const uint32_t a = (static_cast<uint32_t>(s.vi[%d] + %d) * 16u) & mask; uint32_t v; std::memcpy(&v, mem + a + %d, 4);"
                    % (iS, imm, 4 * first_lane(dest)))
         viw(iT, "static_cast<int16_t>(v & 0xFFFFu)")
         out.append("}")
@@ -794,7 +888,7 @@ def emit_lower(w, pc, out, vf_target_ok):
                     vfw(vT, c, "m")
                 out.append("}")
             elif sp == 0x3E:
-                out.append("{ const uint32_t a = (static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) * 16u) & x.dataMask; uint32_t v; std::memcpy(&v, x.data + a + %d, 4);"
+                out.append("{ const uint32_t a = (static_cast<uint32_t>(static_cast<uint16_t>(s.vi[%d])) * 16u) & mask; uint32_t v; std::memcpy(&v, mem + a + %d, 4);"
                            % (iS, 4 * first_lane(dest)))
                 viw(iT, "static_cast<int16_t>(v & 0xFFFFu)")
                 out.append("}")
@@ -879,7 +973,7 @@ def emit_pair(p, out, delay_ctx=None):
         exp = "x.exportAt(0x%xu, %s, %s)" % (p.pc, delay_ctx[1], delay_ctx[2])
     else:
         exp = "x.exportAt(0x%xu, false, 0u, true)" % p.pc
-    o.append("if (x.cyc >= x.budgetEnd) { %s; return; }" % exp)
+    o.append("if (cyc >= bEnd) { %s; return; }" % exp)
     # D/T bits halt only when FBRST enables them; the interpreter handles that case from this pair on.
     halt = []
     if p.d_bit:
@@ -900,13 +994,13 @@ def emit_pair(p, out, delay_ctx=None):
         for reg, lanes in usage.vf_read:
             for c in lanes_of(lanes):
                 if can_stall(("vf", (reg, c))):
-                    terms.append("x.vfReady[%d][%d]" % (reg, c))
+                    terms.append("vfR[%d][%d]" % (reg, c))
         for reg in sorted(usage.vi_read):
             if can_stall(("vi", reg)):
-                terms.append("x.viReady[%d]" % reg)
+                terms.append("viR[%d]" % reg)
         for c in lanes_of(usage.acc_read):
             if can_stall(("acc", c)):
-                terms.append("x.accReady[%d]" % c)
+                terms.append("accR[%d]" % c)
     terms = list(dict.fromkeys(terms))
     extra = []
     if lu.pipeline == "fdiv" or lu.wait_q:
@@ -916,20 +1010,20 @@ def emit_pair(p, out, delay_ctx=None):
     if lu.wait_p:
         extra.append("{ const uint64_t e = x.efuPendingReady(); if (e > r) r = e; }")
     if lu.pipeline == "xgkick":
-        extra.append("if (x.xgkickActive() && x.cyc + 1u > r) r = x.cyc + 1u;")
+        extra.append("if (x.xgkickActive() && cyc + 1u > r) r = cyc + 1u;")
     if terms or extra:
         loop = lu.pipeline == "xgkick"
         o.append("for (;;) {" if loop else "{")
-        o.append("uint64_t r = x.cyc;")
+        o.append("uint64_t r = cyc;")
         for t in terms:
             o.append("if (%s > r) r = %s;" % (t, t))
         o.extend(extra)
-        o.append("if (r >= x.budgetEnd) { x.advanceTo(x.budgetEnd); %s; return; }" % exp)
+        o.append("if (r >= bEnd) { x.advanceTo(bEnd); %s; return; }" % exp)
         if loop:
-            o.append("if (r <= x.cyc) break;")
-            o.append("x.advanceTo(r); }")
+            o.append("if (r <= cyc) break;")
+            o.append("x.advanceTo(r); cyc = x.cyc; }")
         else:
-            o.append("x.advanceTo(r); }")
+            o.append("x.advanceTo(r); cyc = x.cyc; }")
 
     # VI write by the lower half: old value for the branch hazard
     vi_written = min(lu.vi_write) if lu.vi_write else 0
@@ -949,8 +1043,10 @@ def emit_pair(p, out, delay_ctx=None):
 
     # upper into temporaries, lower, upper commit
     CURRENT["lean"] = p.pc in LEAN_PCS
+    CURRENT["norm"] = NORM_IN.get(p.pc, VF0_MASK)
     commit = emit_upper(p.upper, o)
     CURRENT["lean"] = False
+    CURRENT["norm"] = VF0_MASK
     if p.i_bit:
         imm = p.lower
         o.append("{ uint32_t b = 0x%08xu; float f; std::memcpy(&f, &b, 4); s.i = Vu1Exec::N(f); }" % imm)
@@ -964,16 +1060,16 @@ def emit_pair(p, out, delay_ctx=None):
     if lreg and not p.suppress_lower_vf:
         lat = lu.vf_latency or lu.latency
         for c in lanes_of(llanes):
-            o.append("x.vfReady[%d][%d] = x.cyc + %du;" % (lreg, c, lat))
+            o.append("vfR[%d][%d] = cyc + %du;" % (lreg, c, lat))
     ureg, ulanes = uu.vf_write
     if ureg:
         lat = uu.vf_latency or uu.latency
         for c in lanes_of(ulanes):
-            o.append("x.vfReady[%d][%d] = x.cyc + %du;" % (ureg, c, lat))
+            o.append("vfR[%d][%d] = cyc + %du;" % (ureg, c, lat))
     for reg in sorted(lu.vi_write):
-        o.append("x.viReady[%d] = x.cyc + %du;" % (reg, lu.vi_latency or lu.latency))
+        o.append("viR[%d] = cyc + %du;" % (reg, lu.vi_latency or lu.latency))
     for c in lanes_of(uu.acc_write):
-        o.append("x.accReady[%d] = x.cyc + 1u;" % c)
+        o.append("accR[%d] = cyc + 1u;" % c)
 
     # branch hazard record for the next pair (not after the delay slot of a taken branch)
     if vi_written and lu.delays_branch:
@@ -983,7 +1079,8 @@ def emit_pair(p, out, delay_ctx=None):
             o.append("x.bvReg = %d; x.bvValue = oldVi;" % vi_written)
     else:
         o.append("x.bvReg = 0;")
-    o.append("x.tick();")
+    # Vu1Exec::tick on the chunk's copy of the cycle (x.cyc stays current at every pair boundary)
+    o.append("++cyc; x.cyc = cyc; if (cyc >= x.nextDue) x.commitDue();")
     o.append("}")
 
 
@@ -1037,6 +1134,13 @@ def compile_image(code, name):
     if FLAGS["mac_status"] and not exact_flags and not (lower_ops & STATUS_READS):
         LEAN_PCS.update(flag_liveness(pairs))
     compile_image.lean = len(LEAN_PCS)
+
+    # Operand normalization known at each pair (VU1RECOMP_NORM=0: N() everywhere). Needs the restricted
+    # JR targets of stall_bounds: with every pair a JR target nothing is known anyway.
+    NORM_IN.clear()
+    if STALL_BOUNDS and os.environ.get("VU1RECOMP_NORM", "1") == "1":
+        NORM_IN.update(norm_analysis(pairs, entries | dynamic_targets))
+    compile_image.norm = sum(1 for m in NORM_IN.values() if m != VF0_MASK)
     compile_image.writers = sum(1 for p in pairs.values() if writes_mac(p.upper))
 
     # Every reachable pair can be entered (MSCAL/MSCNT entries, branch and JR targets). The code is split
@@ -1125,6 +1229,17 @@ def compile_image(code, name):
         o.append("uint32_t %s_c%d(Vu1Exec &x, uint32_t pc)" % (name, c))
         o.append("{")
         o.append("VU1State &s = x.s;")
+        # Locals instead of members: clang-cl does not use type-based alias analysis, so every store into
+        # a ready array would otherwise reload x.cyc and the array pointers. cyc is the chunk's copy of
+        # x.cyc: stored at the end of each pair, reloaded after advanceTo().
+        o.append("uint64_t cyc = x.cyc;")
+        o.append("const uint64_t bEnd = x.budgetEnd;")
+        o.append("std::array<uint64_t, 4> *const vfR = x.vfReady.data();")
+        o.append("uint64_t *const viR = x.viReady.data();")
+        o.append("uint64_t *const accR = x.accReady.data();")
+        o.append("uint8_t *const mem = x.data;")
+        o.append("const uint32_t mask = x.dataMask;")
+        o.append("(void)vfR; (void)viR; (void)accR; (void)mem; (void)mask;")
         o.append("bool taken = false;")
         o.append("uint32_t target = 0;")
         o.append("(void)taken; (void)target;")
@@ -1148,6 +1263,23 @@ def compile_image(code, name):
     if not (FLAGS["mac_status"] and FLAGS["clip"]) or LEAN_PCS:
         o.append("x.flagsUntracked = true;")
     o.append("uint32_t pc = x.s.pc;")
+    # Entered from outside at a pair whose operands are assumed normalized (a resume after an export):
+    # check the assumption, else the interpreter runs this slice.
+    masks = sorted({NORM_IN[pc] & ~VF0_MASK for pc in pcs if pc in NORM_IN} - {0})
+    if masks:
+        index = {m: k + 1 for k, m in enumerate(masks)}
+        o.append("static const uint32_t kNormMasks[%d][5] = {" % (len(masks) + 1))
+        o.append("    {0u, 0u, 0u, 0u, 0u},")
+        for m in masks:
+            o.append("    {" + ", ".join("0x%08xu" % ((m >> (32 * k)) & 0xFFFFFFFF) for k in range(5)) + "},")
+        o.append("};")
+        o.append("static const uint16_t kNormEntry[%d] = {" % (0x4000 // 8))
+        idx = [str(index.get(NORM_IN.get(pc, 0) & ~VF0_MASK, 0)) for pc in range(0, 0x4000, 8)]
+        for k in range(0, len(idx), 32):
+            o.append("    " + ", ".join(idx[k:k + 32]) + ",")
+        o.append("};")
+        o.append("if (pc < 0x4000u && kNormEntry[pc >> 3] != 0u && !normEntryOk(x.s, kNormMasks[kNormEntry[pc >> 3]]))")
+        o.append("{ x.exportAt(pc); return; }")
     o.append("for (;;)")
     o.append("{")
     o.append("const ChunkFn fn = pc < 0x4000u ? kChunks[pc >> 3] : nullptr;")
@@ -1171,6 +1303,23 @@ namespace
 {
     constexpr uint32_t kStop = 0xFFFFFFFFu; // the program ended or exported its state
     using ChunkFn = uint32_t (*)(Vu1Exec &, uint32_t);
+
+    // Every lane in the mask (bit reg * 4 + lane, then 128 + ACC lane) is already what Vu1Exec::N makes of it.
+    [[maybe_unused]] bool normEntryOk(const VU1State &s, const uint32_t (&words)[5])
+    {
+        for (uint32_t k = 0; k < 5u; ++k)
+        {
+            for (uint32_t word = words[k]; word != 0u; word &= word - 1u)
+            {
+                const uint32_t bit = k * 32u + static_cast<uint32_t>(__builtin_ctz(word));
+                const float v = bit < 128u ? s.vf[bit >> 2][bit & 3u] : s.acc[bit - 128u];
+                const float n = Vu1Exec::N(v);
+                if (std::memcmp(&v, &n, 4) != 0)
+                    return false;
+            }
+        }
+        return true;
+    }
 """
 
 
@@ -1207,7 +1356,8 @@ def main():
                 f.write(content)
         ok += 1
         dropped = [k for k in ("mac_status", "clip") if not FLAGS[k]]
-        print("%s: %d pairs, %d of %d FMACs without flags%s" % (base, count, compile_image.lean, compile_image.writers,
+        print("%s: %d pairs, %d with known-normalized operands, %d of %d FMACs without flags%s" % (
+            base, count, compile_image.norm, compile_image.lean, compile_image.writers,
                                                                 ("; no " + "/".join(dropped) + " flags") if dropped else ""))
     print("vu1recomp: %d of %d images compiled" % (ok, len(paths)))
     # GPT6: do not silently ship an incomplete AOT set and fall back to slow interpretation.
