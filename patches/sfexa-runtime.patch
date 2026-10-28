@@ -6416,7 +6416,7 @@ new file mode 100644
 index 0000000..d9f5f70
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,892 @@
+@@ -0,0 +1,893 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
 +#include "runtime/gs/ps2_gs_memory.h"
@@ -6805,7 +6805,8 @@ index 0000000..d9f5f70
 +            ++statGifPackets[path];
 +            statGifBytes += size;
 +            // GPT6: provenance is owned by this packet, never read from current EE state.
-+            if(viewport.valid && std::getenv("PS2X_SIDE_PACKET_TRACE")) {
++            static const bool tracePacketViewport = std::getenv("PS2X_SIDE_PACKET_TRACE") != nullptr;
++            if(viewport.valid && tracePacketViewport) {
 +                static unsigned reports=0;
 +                if(reports++<64)std::fprintf(stderr,"[gs:packet-viewport] path=%u half=%.3f,%.3f center=%.3f,%.3f\n",path,viewport.xy[0],viewport.xy[1],viewport.xy[2],viewport.xy[3]);
 +            }

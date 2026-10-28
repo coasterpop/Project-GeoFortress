@@ -93,7 +93,7 @@ index ea00016..75173ec 100644
  
  			uint32_t num_safe_pages = UINT32_MAX;
  			if (is_potential_color_feedback)
-@@ -2520,6 +2528,103 @@ void GSInterface::drawing_kick_append()
+@@ -2520,6 +2528,136 @@ void GSInterface::drawing_kick_append()
  		}
  	}
  
@@ -135,6 +135,21 @@ index ea00016..75173ec 100644
 +        ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
 +        state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
 +    }
++    // GPT6: menu/obelisk restoration copies display104 back to color0 as triangles.
++    if(num_vertices==3 && SfexaSideCopy::baseOffset() && ctx.tex0.desc.TBP0==104*32 &&
++       ctx.tex0.desc.TBW==11 && ctx.tex0.desc.TW==10) {
++        unsigned other=1;while(other<3 && pos[other].pos.x==pos[0].pos.x)++other;
++        if(other<3) {
++            const float dx=float(pos[other].pos.x-pos[0].pos.x)/16.f;
++            const float slope=(attr[other].st.x/attr[other].q-attr[0].st.x/attr[0].q)*512.f/dx;
++            for(unsigned i=0;i<3;++i) {
++                const auto v=SfexaSideCopy::transitionVertex({float(pos[i].pos.x)/16.f,attr[i].st.x,attr[i].q},slope);
++                pos[i].pos.x=int32_t(v.x*16.f);attr[i].st.x=v.s;
++            }
++            ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
++            state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
++        }
++    }
 +    // GPT6: full menu mesh samples the wider snapshot over the wider output.
 +    if(num_vertices==3 && SfexaSideCopy::baseOffset() && !SfexaSideSnapshot::copyPass() &&
 +       (ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.tex0.desc.TBW==3) {
@@ -156,6 +171,23 @@ index ea00016..75173ec 100644
 +        ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
 +        state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
 +    }
++    // GPT6: captured transition fade (PRIM44), independent of glow/Warning.
++    if(SfexaSideRaster::enabled() && num_vertices==3 && !SfexaSideRaster::expandedWorld() &&
++       registers.prim.bits==0x44u &&
++       (ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.frame.desc.FBW==11 &&
++       ctx.frame.desc.PSM==0 && ctx.frame.desc.FBMSK==0xff000000u && ctx.zbuf.desc.ZMSK &&
++       ctx.alpha.bits==0x8000000044ull && ctx.test.bits==0x3800dull &&
++       ctx.scissor.desc.SCAX0==86 && ctx.scissor.desc.SCAX1==597 &&
++       ctx.scissor.desc.SCAY0==0 && ctx.scissor.desc.SCAY1==415) {
++        const int x[3]{pos[0].pos.x,pos[1].pos.x,pos[2].pos.x};
++        const int y[3]{pos[0].pos.y,pos[1].pos.y,pos[2].pos.y};
++        const uint32_t rgba[3]{attr[0].rgba,attr[1].rgba,attr[2].rgba};
++        if(sfexaSideTransitionTriangle(x,y,rgba)) {
++            for(unsigned i=0;i<3;++i)pos[i].pos.x=x[i]==86*16 ? 0 : 684*16;
++            ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
++            state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
++        }
++    }
 +    // GPT6: gameplay vertical illumination gradient (captured PRIM0x4c).
 +    // Preserve per-vertex RGBA/Y: only extend the two original screen edges.
 +    if(SfexaSideRaster::enabled() && num_vertices==3 && !SfexaSideRaster::expandedWorld() &&
@@ -163,7 +195,8 @@ index ea00016..75173ec 100644
 +       registers.prim.desc.IIP && registers.prim.desc.ABE && !registers.prim.desc.TME &&
 +       ctx.frame.desc.FBP==512 && ctx.frame.desc.FBW==11 && ctx.frame.desc.PSM==0 &&
 +       ctx.frame.desc.FBMSK==0xff000000u && ctx.zbuf.desc.ZMSK &&
-+       ctx.alpha.bits==0x8000000048ull && ctx.test.bits==0x3000dull &&
++       ((ctx.alpha.bits==0x8000000048ull && ctx.test.bits==0x3000dull) ||
++        (ctx.alpha.bits==0x8000000044ull && ctx.test.bits==0x5000dull)) &&
 +       ctx.scissor.desc.SCAX0==86 && ctx.scissor.desc.SCAX1==597 &&
 +       ctx.scissor.desc.SCAY0==0 && ctx.scissor.desc.SCAY1==415) {
 +        bool edges=true;int ymin=pos[0].pos.y,ymax=ymin;
@@ -197,7 +230,7 @@ index ea00016..75173ec 100644
  	ivec2 lo_pos = muglm::min(pos[0].pos, pos[1].pos);
  	ivec2 hi_pos = muglm::max(pos[0].pos, pos[1].pos);
  
-@@ -2875,11 +2980,168 @@ void GSInterface::drawing_kick_primitive(bool adc)
+@@ -2875,11 +3013,184 @@ void GSInterface::drawing_kick_primitive(bool adc)
  	if (!adc)
  	{
  		if (!draw_is_degenerate())
@@ -242,6 +275,22 @@ index ea00016..75173ec 100644
 +                        SfexaSideCopy::baseOffset()=(SfexaSideLight::page-208)*32;
 +                        sideContext.tex0.desc.TBW=6;sideContext.tex0.desc.TW=9;
 +                        sideContext.clamp.desc.WMS=2;sideContext.clamp.desc.MINU=0;sideContext.clamp.desc.MAXU=341;
++                    }
++                }
++                // GPT6: observed native full-frame triangle restore, distinct from the reduced menu mesh.
++                if(num_vertices==3 && registers.prim.bits==0x5cu && !SfexaSideRaster::expandedWorld() &&
++                   savedSideContext.frame.bits==0xff00000000080000ull &&
++                   savedSideContext.tex0.bits==0x264120d00ull && sideContext.zbuf.desc.ZMSK &&
++                   sideContext.alpha.bits==0x8000000044ull && sideContext.test.bits==0x3000dull) {
++                    bool corners=true;
++                    for(unsigned i=0;i<3;++i)corners=corners &&
++                        (vertex_queue.pos[i].pos.x==0 || vertex_queue.pos[i].pos.x==512*16) &&
++                        (vertex_queue.pos[i].pos.y==0 || vertex_queue.pos[i].pos.y==416*16) &&
++                        vertex_queue.attr[i].q!=0.f;
++                    if(corners) {
++                        SfexaSideCopy::baseOffset()=(655u-104u)*32u;
++                        sideContext.tex0.desc.TBW=11;sideContext.tex0.desc.TW=10;
++                        sideContext.clamp.desc.WMS=2;sideContext.clamp.desc.MINU=0;sideContext.clamp.desc.MAXU=683;
 +                    }
 +                }
 +                const bool snapshotMesh=num_vertices==3 && registers.prim.desc.TME && !registers.prim.desc.FST &&
@@ -367,7 +416,7 @@ index ea00016..75173ec 100644
  	// We seem to do queue maintenance regardless after a vertex kick.
  	drawing_kick_maintain_queue<list_primitive, fan_primitive, quad, num_vertices>();
  }
-@@ -3896,6 +4158,8 @@ void GSInterface::update_internal_register(uint64_t &reg, uint64_t value, StateD
+@@ -3896,6 +4207,8 @@ void GSInterface::update_internal_register(uint64_t &reg, uint64_t value, StateD
  
  void GSInterface::a_d_FRAME_1(uint64_t payload)
  {
@@ -376,7 +425,7 @@ index ea00016..75173ec 100644
  	update_internal_register(registers.ctx[0].frame.bits, payload,
  	                         STATE_DIRTY_DEGENERATE_BIT | STATE_DIRTY_FEEDBACK_BIT |
  	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT |
-@@ -3905,6 +4169,8 @@ void GSInterface::a_d_FRAME_1(uint64_t payload)
+@@ -3905,6 +4218,8 @@ void GSInterface::a_d_FRAME_1(uint64_t payload)
  
  void GSInterface::a_d_FRAME_2(uint64_t payload)
  {
@@ -385,7 +434,7 @@ index ea00016..75173ec 100644
  	update_internal_register(registers.ctx[1].frame.bits, payload,
  	                         STATE_DIRTY_DEGENERATE_BIT | STATE_DIRTY_FEEDBACK_BIT |
  	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT |
-@@ -3914,6 +4180,8 @@ void GSInterface::a_d_FRAME_2(uint64_t payload)
+@@ -3914,6 +4229,8 @@ void GSInterface::a_d_FRAME_2(uint64_t payload)
  
  void GSInterface::a_d_ZBUF_1(uint64_t payload)
  {
@@ -394,7 +443,7 @@ index ea00016..75173ec 100644
  	update_internal_register(registers.ctx[0].zbuf.bits, payload,
  	                         STATE_DIRTY_FEEDBACK_BIT | STATE_DIRTY_DEGENERATE_BIT |
  	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT);
-@@ -3922,6 +4190,8 @@ void GSInterface::a_d_ZBUF_1(uint64_t payload)
+@@ -3922,6 +4239,8 @@ void GSInterface::a_d_ZBUF_1(uint64_t payload)
  
  void GSInterface::a_d_ZBUF_2(uint64_t payload)
  {
@@ -403,7 +452,7 @@ index ea00016..75173ec 100644
  	update_internal_register(registers.ctx[1].zbuf.bits, payload,
  	                         STATE_DIRTY_FEEDBACK_BIT | STATE_DIRTY_DEGENERATE_BIT |
  	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT);
-@@ -4340,10 +4610,10 @@ void GSInterface::gif_transfer(uint32_t path_index, const void *data, size_t siz
+@@ -4340,10 +4659,10 @@ void GSInterface::gif_transfer(uint32_t path_index, const void *data, size_t siz
  		}
  		else
  		{
@@ -585,7 +634,7 @@ new file mode 100644
 index 0000000..b721942
 --- /dev/null
 +++ b/gs/sfexa_side_clear.h
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,26 @@
 +// GPT6: recognize only the observed uniform, full native sprite rectangle.
 +#pragma once
 +#include <cstdint>
@@ -600,16 +649,35 @@ index 0000000..b721942
 +inline int sfexaSideClearX(int nativeX) {
 +    return nativeX<4096 ? nativeX : nativeX+172*16;
 +}
++// GPT6: captured PRIM44 transition is two uniform black full-screen triangles.
++// Coordinates here are host coordinates after the native HUD origin shift.
++inline bool sfexaSideTransitionTriangle(const int* x,const int* y,const uint32_t* rgba) {
++    if(rgba[0]!=rgba[1] || rgba[0]!=rgba[2] || (rgba[0]&0xffffffu))return false;
++    unsigned corners=0;
++    for(unsigned i=0;i<3;++i) {
++        if((x[i]!=86*16 && x[i]!=598*16) || (y[i]!=0 && y[i]!=416*16))return false;
++        corners|=1u<<((x[i]==598*16 ? 1u : 0u)+(y[i]==416*16 ? 2u : 0u));
++    }
++    // Three distinct rectangle corners, excluding degenerate/partial HUD draws.
++    return corners==7 || corners==11 || corners==13 || corners==14;
++}
 diff --git a/gs/sfexa_side_copy.h b/gs/sfexa_side_copy.h
 new file mode 100644
 index 0000000..b9d247c
 --- /dev/null
 +++ b/gs/sfexa_side_copy.h
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,12 @@
 +// GPT6: private host-texture provenance for expanded framebuffer side strips.
 +#pragma once
 +namespace SfexaSideCopy {
 +inline unsigned &baseOffset() { static thread_local unsigned value=0;return value; }
++struct TransitionVertex { float x,s,q; };
++inline TransitionVertex transitionVertex(TransitionVertex v,float slope) {
++    const float target=v.x<342.f ? 0.f : 684.f;
++    v.s=(v.s/v.q*512.f+(target-v.x)*slope+86.f)/1024.f*v.q;
++    v.x=target;
++    return v;
++}
 +}
 diff --git a/gs/sfexa_side_light.h b/gs/sfexa_side_light.h
 new file mode 100644

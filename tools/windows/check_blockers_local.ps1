@@ -1,10 +1,20 @@
-param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards, [switch]$DetailedStats, [switch]$MonitorPacing, [switch]$Original43, [switch]$SideExpansion = $true, [switch]$Progressive = $true, [switch]$VifProfile, [ValidateSet('1','lines','callers','owncallers')][string]$VifHostProfile='1')
+param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards, [switch]$DetailedStats, [switch]$MonitorPacing, [switch]$Original43, [switch]$SideExpansion = $true, [switch]$Progressive = $true, [switch]$AudioTrace, [switch]$Unmuted, [switch]$VifProfile, [ValidateSet('1','lines','callers','owncallers')][string]$VifHostProfile='1')
 $ErrorActionPreference = 'Stop'
 # GPT6: a second runner shares control files and invalidates captures.
 if (Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue) {
     throw 'ps2EntryRunner is already running; leave its window and captures intact.'
 }
-$env:PS2X_AUDIO_MUTE = '1'
+$env:PS2X_AUDIO_MUTE = if ($Unmuted) { '0' } else { '1' }
+# GPT6: capture the SPU2 mix before device muting and host queue drops.
+if ($AudioTrace) {
+    $audioCapture = Join-Path $PSScriptRoot "../../generated/audio_$Tag"
+    New-Item -ItemType Directory -Force $audioCapture | Out-Null
+    $env:PS2X_SPU_STATS = '1'
+    $env:PS2X_AUDIO_DUMP = Join-Path (Resolve-Path $audioCapture).Path 'spu2.s16le'
+    $env:PS2X_SPU_VOICE_TRACE = Join-Path (Resolve-Path $audioCapture).Path 'voices'
+} else {
+    Remove-Item Env:PS2X_SPU_STATS,Env:PS2X_AUDIO_DUMP,Env:PS2X_SPU_VOICE_TRACE -ErrorAction SilentlyContinue
+}
 # GPT6: owner-confirmed progressive default; original samplers and current side raster.
 $env:PS2X_480P='0'
 $env:PS2X_PROGRESSIVE_TEST=if ($Progressive) { '1' } else { '0' }

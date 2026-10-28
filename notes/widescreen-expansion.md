@@ -31,6 +31,21 @@ in the latest live iteration (2026-10-28). Menu appearance, menu performance
 and original4:3 movie output were also owner-confirmed. Do not infer broader
 route coverage from synthetic tests; rare transitions need normal gameplay.
 
+GPT6 (2026-10-28): captured transition fade is PRIM44/ALPHA8000000044/
+TEST3800D, two uniform black full-screen triangles. Expand their native
+left/right edges and scissor on private color targets only; retain alpha,
+timing and guest geometry. check_side_transition_gs.py checks alpha0/64/128
+over an expanded-world fixture. Owner confirms character-switch transitions.
+
+GPT6: additional captures identify PRIM5C/TEX0264120D00 full-frame triangle
+restore from104 to0, distinct from the reduced menu snapshot mesh. Host restore
+reads private655 and writes512 with affineST extrapolation across684columns.
+PRIM4C/ALPHA8000000044/TEST5000D color transitions extend screen edges while
+retaining per-vertex RGBA/Y. GS tests cover deliberate clear+restore and opaque
+color coverage. Owner subsequently confirms all transition corrections and
+explicitly confirms side/center appearance desynchronization disappeared,
+including menu and save-obelisk transitions (2026-10-28).
+
 GPT6: install_current_gs.py installs the single consolidated sfexa-side-gs.patch
 and refreshes the actual transfer-tail compilation unit via CMake. The separate
 sfexa-runtime.patch retains runtime/VU/stall/crash fixes, viewport transport,

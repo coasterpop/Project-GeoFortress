@@ -309,3 +309,38 @@ environment retains color0/104 and depth208, sets SMODE2=2 and512x416 DTV DISPLA
 horizontal clocks per pixel. No camera/HUD/raster/filter scaling is added.
 PCRTC duplicate-source policy accepts this exact progressive clock layout too.
 Owner accepted the resulting progressive run; default launch now enables it.
+
+## GPT6 - hero voice selection and bank lookup (2026-10-28)
+
+GPT6:1D18E0 initializes the main hero's voice handles at actor+CC..114 and
+resolves bank7D/7E through263260.263260 searches the16 bank slots at4C7230,
+matching the requested bank against header+8; a missing bank returns0.
+1D7D50 reads actor+CC+4*index, skipsFFFFFFFF, and forwards other values to
+263620/2634C0. A zero handle selects row0 of the common sound bank rather
+than suppressing a missing voice. Live trace linked repeated10008 SPU
+sample starts to800000A9, including requests from1D7D94 with packed ID0.
+1B1280 stores requests at sound-object+34;1B06F0 flushes them via18E660
+and18E3B8 to the SFSV RPC server53465356.
+
+GPT6:the captured hero at actor-pool base451240 had zero resolved voice
+handles while PCSX2 saved states had bank-qualified handles. Source bank7D
+metadata atEDF100 and data atECC900 were present;496100 remainedFFFF and
+bank7D was absent from4C7230.1FC0C0 normally registers this already-loaded
+bank via2633A0. The reason registration was missed remains under test;
+the two saved scenes differ, so this is not yet a complete timing comparison.
+
+GPT6:10A9D0 is sceSifFreeIopHeap (SIF heap RPC function2), called by
+10AA48 and the bank transfer cleanup18F030/18F1C4. AllocIopHeap10A8E0
+and InitIopHeap10A858 were host stubs, but FreeIopHeap was still guest
+code. Its client3A7158 staysFFFFFFFF with the host init; the guest free
+returns0 without issuing RPC or releasing the host allocation. Repeated
+bank transfers therefore retain their temporary IOP buffers. Native
+PCSX2 snapshots have client3A7158=0. The new matching-free override and
+config binding are under cold-run validation; teleport/revisit audio
+recovery is not yet confirmed. SNDF allocation RPC300 replies captured
+before this fix were0, so they do not establish an SNDF allocator error.
+
+GPT6 validation: cold-run1156 confirms successful host frees and reuse of
+temporary IOP buffer32840. Bank7D registers in slot8; hero handles resolve
+to80000..8000C and voice requests translate to7EA9-qualified sound IDs.
+Owner subsequently confirmed correction of the reported audio substitution.

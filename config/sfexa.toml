@@ -105,6 +105,7 @@ stubs = [
   "sceSifInitIopHeap@0x0010A858",
   "sceSifAllocIopHeap@0x0010A8E0",
   "sceSifAllocSysMemory@0x0010A950",
+  "sceSifFreeIopHeap@0x0010A9D0",
   "sceSifLoadIopHeap@0x0010AA68",
   "sceSifLoadFileReset@0x0010AF38",
   "_sceSifLoadModuleBuffer@0x0010AF70",

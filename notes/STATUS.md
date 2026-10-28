@@ -1,5 +1,47 @@
 # Current state (resume point)
 
+## Repeated cold-start FPS drop (2026-10-28, GPT6)
+- GPT6: restart_20261028_213751_gpt6 repeated4.8-5FPS with VIF1~4.1s/5s.
+  External GS sampling found12/30 stacks in environment search under
+  ProcessGIFWithViewport: packet tracing called getenv for every valid packet,
+  even after its64 diagnostic messages had finished.
+- GPT6: cache PS2X_SIDE_PACKET_TRACE once; updated sfexa-runtime.patch and
+  rebuilt the runner. Cold-run1932 / fps_cached_trace_20261028_214124_gpt6
+  reports29.998-30.099FPS over consecutive gameplay windows. After sampling:
+  0/30 environment-search stacks,18/30 GS work waits. Existing graphics/audio,
+  VU coverage and cards retained. Owner accepted retaining the fixes. Longer
+  repeated-launch/rare-dip coverage is not established by this cold-run sample.
+
+## Transition fade coverage (2026-10-28, GPT6)
+- GPT6: captured black512x416 center with stale86-column sides. Captured
+  transition uses two PRIM44 triangles, ALPHA8000000044/TEST3800D; the
+  existing sprite-clear and illumination rules did not cover this state.
+- GPT6: expanded only uniform black full-screen transition triangles on the
+  private684-column targets. GS replay passes alpha0/64/128 in all three
+  regions; half-alpha error<=1, opaque result RGB0. Build/cold-run17164 passes.
+- GPT6: owner confirms character-switch transition corrected. Menu/obelisk
+  still showed side/center appearance desynchronization. New captures identify
+  PRIM5C full-frame104->0 restore and PRIM4C/ALPHA44/TEST5000D color transition.
+- GPT6: added coherent private655->512 triangle restore with original affine
+  texture mapping, and full-width color-transition geometry. GS replay restores
+  the cleared frame within1RGB level and covers all684columns with opaque color.
+  Black-fade and Warning regressions pass. Cold-run20564 includes both fixes.
+- GPT6 acceptance: owner confirms all transition corrections, explicitly that
+  side/center desynchronization disappeared. Character/menu/obelisk transitions
+  are accepted as fixed; transition goal complete.
+
+## IOP voice-bank loading repair (2026-10-28, GPT6)
+- GPT6: matched host AllocIopHeap with host FreeIopHeap at10A9D0. Previously
+  the guest free silently returned0 with an uninitialized RPC client, leaking
+  temporary bank-transfer buffers across loads. Config binding added too.
+- GPT6: cold-run1156 / run_audio_20261028_205643_gpt6 confirms successful
+  frees, buffer reuse, bank7D registration and nonzero hero voice handles.
+  Actual1D7D94 requests reach7EA9-qualified sounds; the inspected trace has
+  no common soundA9 from that caller. Owner confirmed the audio correction
+  after the verification request; unwanted menu-sample substitution is fixed.
+  Bank-retry experiment disabled.
+- GPT6: renderer/progressive/VU fixes/cards unchanged; no automated game input.
+
 ## Progressive output accepted (2026-10-28, GPT6)
 - GPT6: owner accepted the current progressive run and requested it be retained.
   Default launchers and automatic coverage restarts now select DTV480p/SMODE2=2.

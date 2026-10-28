@@ -1120,3 +1120,61 @@
   preserve the mode. Existing16:9/effect/VU/stall fixes, cards and samplers kept.
   Original4:3 comparison explicitly remains interlaced. No active game restart
   was needed: the latest open runner already uses the accepted progressive mode.
+
+## IOP sound-bank transfer buffer release (2026-10-28, GPT6)
+- GPT6: found an asymmetric SDK binding:10A8E0 allocation used the host IOP
+  allocator, while10A9D0 free remained guest code. With guest heap client
+  3A7158=FFFFFFFF the latter returned0 without releasing anything. Bank
+  transfer cleanup18F030 calls this routine through10AA48.
+- GPT6: added matching host-backed release and the missing config binding.
+  Incremental build/link and cold-start1156 succeeded with existing cards;
+  progressive16:9, VU/critical fixes and original samplers are retained.
+- GPT6: run_audio_20261028_205643_gpt6 confirms actual releases (freed=1),
+  repeated reuse of temporary buffer32840, registered hero bank7D in slot8,
+  and resolved80000..8000C voice handles instead of zero. Live requests from
+  1D7D94 now include bank8 and translate to7EA9-qualified hero sounds;
+  no A9 common-bank requests from that caller in the inspected trace.
+- GPT6: teleport/revisit verification remains pending. This establishes the
+  buffer leak repair and restored voice loading, not full route acceptance.
+  Failed voice-bank retry experiment is disabled; no game buttons scripted.
+- GPT6 acceptance: owner subsequently confirmed the correction. The reported
+  menu-sample substitution during hero attacks/voices is accepted as fixed.
+
+## Transition fade coverage (2026-10-28, GPT6)
+- GPT6: live presentation and adjacent GS captures preserve the stale-side
+  artifact. PRIM44 black transition triangles remained512columns; sprite
+  clears and the separate PRIM4C illumination expansion did not cover them.
+- GPT6: expanded the exact full-screen black geometry and scissor on private
+  color targets, retaining RGBA/Y/blend/test and canonical guest geometry.
+  Partial/colored/degenerate geometry is excluded. GS alpha0/64/128 replay
+  passes: left/center/right all black at128, half-alpha rounding error<=1.
+- GPT6: incremental build/cold-run17164 succeeded. Owner confirms character
+  switching corrected; menu/obelisk/other transitions are not accepted yet.
+- GPT6: owner reports remaining side/center appearance desynchronization.
+  Captures transition_sync_20261028_211829_gpt6 identify PRIM5C full-frame
+  restoration TEX0264120D00 (display104->color0), plus PRIM4C/ALPHA44/
+  TEST5000D color overlay. Added private655->512 restore with affineST
+  extrapolation and full-width color coverage. Replay after deliberate clear
+  restores all684columns within1RGB level; opaque color covers all columns.
+  Black-fade and Warning regressions pass. Cold-run20564 launched with existing
+  cards; live acceptance of menu/obelisk transitions remains pending.
+- GPT6 acceptance: owner subsequently confirmed all corrections and explicitly
+  answered that desynchronization disappeared. Character switching, menu and
+  save-obelisk transitions are accepted as fixed in the latest build.
+
+## Packet-trace lookup removed from GS hot path (2026-10-28, GPT6)
+- GPT6: owner reports another post-restart slowdown. Run213751 sustains
+  about4.8-5FPS; VIF time includes backpressure and is not proof of missing
+  compiled VU coverage. External GS sample:12/30 stacks in environment search
+  from ProcessGIFWithViewport's per-packet PS2X_SIDE_PACKET_TRACE lookup.
+- GPT6: changed the immutable startup setting to a cached bool, preserving
+  the existing64-message trace limit and packet viewport provenance. Updated
+  consolidated runtime patch; incremental build/link and cold-start1932 pass.
+- GPT6: run_fps_cached_trace_20261028_214124_gpt6 has consecutive gameplay
+  windows29.999/29.9984/30.0992FPS. GS resample shows0/30 environment-search
+  stacks and18/30 work waits. No graphics/audio/VU/card changes. Repeat-start
+  acceptance and rare-dip coverage remain separate from this observed recovery.
+- GPT6: owner requested recording all fixes. Retained the matching IOP free,
+  accepted transition coverage, cached packet-trace setting and current launcher.
+  Failed voice-bank retry source and unsuccessful stack-sampler experiment are
+  excluded from the fix commit; unrelated root files527340/527340+703340 untouched.
