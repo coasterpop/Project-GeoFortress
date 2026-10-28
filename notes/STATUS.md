@@ -1,6 +1,8 @@
 # Current state (resume point)
 
 ## Current16:9 and preserved runtime fixes (2026-10-28, GPT6)
+- GPT6: C:/sfexa local cleanup complete:1144obsolete graphics files removed;
+ 983protected hashes unchanged, latest runner25412retained.
 - GPT6: only the latest native-density684x416 camera/GS implementation remains.
   Original guest HUD layout and interlaced timing are retained. Current pipeline:
   patches/sfexa-runtime.patch + patches/sfexa-side-gs.patch; install_current_gs.py.

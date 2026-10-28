@@ -1100,3 +1100,14 @@
   as PID25412 with existing cards. All927preserved VU/config/critical-source
   hashes match. Captured684x416 RGBA is byte-identical to the last iteration;
   Warning and glow GS regressions pass. Python/PowerShell syntax checks pass.
+
+## Local obsolete graphics artifacts removed (2026-10-28, GPT6)
+- GPT6: removed1144obsolete experiment files (3779829200bytes) from C:/sfexa:
+  old HUD/480p/sharp/detail/SSAA logs/captures, prototype replay directories,
+  temporary source backups and15retired graphics EXEs. Shared PCSX2 resource
+  junction removed without traversing or modifying its external destination.
+- GPT6: all983protected VU/config/override/patch/card/current-EXE hashes match.
+  Runner25412remains open; no guest input or runtime rebuild was required.
+- GPT6: retained only native camera scale, GS freeze and test headers required by
+  current camera/menu fixtures under production_camera_fixture/support; tools
+  now use that location. Camera fixture generation and Python syntax pass.

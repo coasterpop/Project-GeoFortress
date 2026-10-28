@@ -4,9 +4,9 @@ import subprocess
 import sys
 
 root=Path(__file__).resolve().parents[2]
-camera=root/'generated/wide_camera_study_gpt6'
+camera=root/'generated/production_camera_fixture/support'
 if not (camera/'ps2_runtime_macros.h').exists():
-    subprocess.run([sys.executable,str(root/'tools/windows/study_wide_camera.py')],check=True)
+    raise RuntimeError('Local camera test headers missing from production_camera_fixture/support')
 work=root/'generated/side_menu_study';work.mkdir(exist_ok=True)
 header=(camera/'ps2_runtime.h').read_text().split('struct PS2Runtime {')[0]
 header+='''struct PS2Runtime {

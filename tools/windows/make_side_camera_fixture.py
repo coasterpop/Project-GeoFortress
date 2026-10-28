@@ -1,14 +1,12 @@
 """GPT6: bounded projected triangles for the production GS side-camera consumer."""
 from pathlib import Path
-import re
+import json
 import struct
 
 root=Path(__file__).resolve().parents[2]
 output=root/'generated/production_camera_fixture';output.mkdir(exist_ok=True)
-reference=root/'generated/original_43_20261027_gpt6'
-study=(root/'generated/wide_camera_study_gpt6/result.txt').read_text()
-line=next(s for s in study.splitlines() if s.startswith('original width='))
-focal=float(re.search(r'horizontal_pixel_scale=([\d.]+)',line)[1])
+reference=root/'generated/production_camera_fixture/support'
+focal=json.loads((reference/'camera_scale.json').read_text())['native_horizontal_pixel_scale']
 for expanded in (False,True):
     folder=output/('expanded' if expanded else 'native');folder.mkdir(exist_ok=True)
     initial=bytearray((reference/'gs_initial.gs').read_bytes());final=bytearray(initial)
