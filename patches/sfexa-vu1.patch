@@ -1,0 +1,225 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -575,6 +575,21 @@
+     )
+ endif()
+ 
++# sfexa: VU1 floats without /fp:fast. EnableFastReleaseMode builds everything with /fp:fast /arch:AVX2,
++# which fuses ACC + a * b into one FMA (one rounding); the VU rounds the product, then the sum, and so
++# does PCSX2. The interpreter and the recompiled programs both get /fp:precise without contraction, so
++# PS2X_VU1_VERIFY still compares like with like.
++if(MSVC)
++    set(PS2X_VU_FLOAT_OPTIONS /fp:precise)
++    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
++        list(APPEND PS2X_VU_FLOAT_OPTIONS /clang:-ffp-contract=off)
++    endif()
++    set_property(SOURCE src/lib/vu/ps2_vu1_core.cpp src/lib/vu/ps2_vu1_upper.cpp src/lib/vu/ps2_vu1_lower.cpp
++                 APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:${PS2X_VU_FLOAT_OPTIONS}>")
++    set_property(SOURCE ${PS2X_VU1_PROGRAM_SOURCES}
++                 APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:${PS2X_VU_FLOAT_OPTIONS}>")
++endif()
++
+ if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_VITA AND NOT PS2X_IS_ANDROID)
+     target_sources(ps2EntryRunner PRIVATE
+         src/lib/ps2_debug_panel.cpp
+diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/runtime/vu/vu1_exec.h
+--- a/ps2xRuntime/include/runtime/vu/vu1_exec.h
++++ b/ps2xRuntime/include/runtime/vu/vu1_exec.h
+@@ -104,13 +104,13 @@
+     // ---- operands and FMAC lanes (mirror VU1Interpreter::normalize*, calculateFmac*) ----
+     VU1X_INLINE static float N(float value)
+     {
++        // exponent 0 -> signed zero, exponent 0xFF -> signed max; as magnitudes: below 0x00800000 -> 0,
++        // above 0x7F7FFFFF -> 0x7F7FFFFF (branch-free; checked against the old form on all 2^32 inputs)
+         uint32_t bits;
+         std::memcpy(&bits, &value, 4);
+-        const uint32_t exponent = (bits >> 23) & 0xFFu;
+-        if (exponent == 0u)
+-            bits &= 0x80000000u;
+-        else if (exponent == 0xFFu)
+-            bits = (bits & 0x80000000u) | 0x7F7FFFFFu;
++        const uint32_t magnitude = bits & 0x7FFFFFFFu;
++        const uint32_t clamped = magnitude < 0x00800000u ? 0u : std::min(magnitude, 0x7F7FFFFFu);
++        bits = (bits ^ magnitude) | clamped;
+         std::memcpy(&value, &bits, 4);
+         return value;
+     }
+@@ -126,13 +126,12 @@
+     VU1X_INLINE static V4 mul4(V4 a, V4 b) { return _mm_mul_ps(a, b); }
+     VU1X_INLINE static V4 N4(V4 value)
+     {
++        // N() per lane: the magnitude clamped to 0x7F7FFFFF, zeroed below 0x00800000, the sign kept.
+         const __m128i bits = _mm_castps_si128(value);
+-        const __m128i exponentMask = _mm_set1_epi32(0x7F800000);
+-        const __m128i exponent = _mm_and_si128(bits, exponentMask);
+-        const __m128i sign = _mm_and_si128(bits, _mm_set1_epi32(static_cast<int>(0x80000000u)));
+-        __m128i out = _mm_blendv_epi8(bits, sign, _mm_cmpeq_epi32(exponent, _mm_setzero_si128()));
+-        out = _mm_blendv_epi8(out, _mm_or_si128(sign, _mm_set1_epi32(0x7F7FFFFF)), _mm_cmpeq_epi32(exponent, exponentMask));
+-        return _mm_castsi128_ps(out);
++        const __m128i magnitude = _mm_and_si128(bits, _mm_set1_epi32(0x7FFFFFFF));
++        const __m128i clamped = _mm_and_si128(_mm_min_epu32(magnitude, _mm_set1_epi32(0x7F7FFFFF)),
++                                              _mm_cmpgt_epi32(magnitude, _mm_set1_epi32(0x007FFFFF)));
++        return _mm_castsi128_ps(_mm_or_si128(_mm_xor_si128(bits, magnitude), clamped));
+     }
+ #else
+     struct V4
+@@ -334,19 +333,8 @@
+             mac |= lane << 12;
+         return mac;
+     }
+-    VU1X_INLINE static float normalizeResult(float value)
+-    {
+-        uint32_t bits;
+-        std::memcpy(&bits, &value, 4);
+-        const uint32_t sign = bits & 0x80000000u;
+-        const uint32_t exponent = (bits >> 23) & 0xFFu;
+-        if ((bits & 0x7FFFFFFFu) != 0u && exponent == 0u)
+-            bits = sign;
+-        else if (exponent == 0xFFu)
+-            bits = sign | 0x7F7FFFFFu;
+-        std::memcpy(&value, &bits, 4);
+-        return value;
+-    }
++    // Denormal -> signed zero, exponent 0xFF -> signed max: the same mapping as N() (a zero stays itself).
++    VU1X_INLINE static float normalizeResult(float value) { return N(value); }
+     VU1X_INLINE static int32_t floatToInt(float value, float scale)
+     {
+         const double scaled = static_cast<double>(value) * static_cast<double>(scale);
+@@ -486,12 +474,12 @@
+     }
+     void catchUpKick()
+     {
+-        while (kickSynced < cyc && vu.m_xgkick.active)
+-        {
+-            ++kickSynced;
+-            vu.progressXgkick();
+-        }
+-    }
++        if (kickSynced < cyc)
++            progressKickCycles(vu, cyc - kickSynced);
++    }
++    // VU1Interpreter::progressXgkick once per cycle for up to `cycles` cycles, stopping when the transfer
++    // ends; returns the cycles stepped (ps2_vu1_core.cpp, where progressXgkick inlines into the loop).
++    static uint64_t progressKickCycles(VU1Interpreter &vu, uint64_t cycles);
+     VU1X_INLINE void tick()
+     {
+         ++cyc;
+@@ -566,11 +554,8 @@
+             advanceTo(std::max(nextCommit(), cyc + 1u));
+         syncKick();
+         // Nothing is in flight any more (pending() is false): one kick step per cycle, no commits to check.
+-        while (vu.m_xgkick.active)
+-        {
+-            kickSynced = ++cyc;
+-            vu.progressXgkick();
+-        }
++        cyc += progressKickCycles(vu, UINT64_MAX);
++        kickSynced = cyc;
+         s.pc = nextPc;
+         s.ebit = false;
+         s.haltAfterDelaySlot = false;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -162,6 +162,9 @@
+ // sfexa debug: host time and count of VU1 microprogram runs (MSCAL), for "[run:fps]".
+ std::atomic<uint64_t> g_sfexaVu1Us{0};
+ std::atomic<uint64_t> g_sfexaVu1Calls{0};
++// Continued runs (MSCNT; ~1 us each, too short to time per call) and the VU1 cycles of both.
++std::atomic<uint64_t> g_sfexaVu1CntCalls{0};
++std::atomic<uint64_t> g_sfexaVu1Cycles{0};
+ struct ElfHeader
+ {
+     uint32_t magic;
+@@ -871,11 +874,13 @@
+                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
+                                      sfexaNoteVu1Run(m_memory, m_vu1, startPC, false);
+                                      const auto vuStart = std::chrono::steady_clock::now();
++                                     const uint64_t cycleStart = m_vu1.state().cycles;
+                                      m_vu1.execute(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
+                                                    m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
+                                                    m_gs, &m_memory, startPC, top, itop, 65536);
+                                      g_sfexaVu1Us += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                                                   std::chrono::steady_clock::now() - vuStart).count());
++                                     g_sfexaVu1Cycles += m_vu1.state().cycles - cycleStart;
+                                      ++g_sfexaVu1Calls;
+                                      // Written only on a change: with PS2X_VIF1_THREAD this runs on the VIF1 thread.
+                                      const uint32_t vpuStat =
+@@ -896,9 +901,12 @@
+                                      m_vu1.state().tBitEnabled =
+                                          (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
+                                      sfexaNoteVu1Run(m_memory, m_vu1, m_vu1.state().pc, true);
++                                     const uint64_t cycleStart = m_vu1.state().cycles;
+                                      m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
+                                                   m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
+                                                   m_gs, &m_memory, top, itop, 65536);
++                                     g_sfexaVu1Cycles += m_vu1.state().cycles - cycleStart;
++                                     ++g_sfexaVu1CntCalls;
+                                      // Written only on a change: with PS2X_VIF1_THREAD this runs on the VIF1 thread.
+                                      const uint32_t vpuStat =
+                                          (cpuContext->vu0_vpu_stat & ~0x0600u) |
+@@ -3381,6 +3389,8 @@
+                           << " game=" << gameFps << " vsync=" << vsyncRate << " host=" << hostRate
+                           << " vif1ms=" << g_sfexaVif1Us.exchange(0) / 1000 << " vu1ms=" << g_sfexaVu1Us.exchange(0) / 1000
+                           << " vu1calls=" << g_sfexaVu1Calls.exchange(0)
++                          << " vu1cnt=" << g_sfexaVu1CntCalls.exchange(0)
++                          << " vu1kcyc=" << g_sfexaVu1Cycles.exchange(0) / 1000
+                           << " hostms(rest/upload/draw/swap)=" << int(std::exchange(g_hostStepMs[0], 0.0)) << "/"
+                           << int(std::exchange(g_hostStepMs[1], 0.0)) << "/" << int(std::exchange(g_hostStepMs[2], 0.0))
+                           << "/" << int(std::exchange(g_hostStepMs[3], 0.0));
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -968,6 +968,51 @@
+             }
+         }
+     }
++}
++
++// sfexa: Vu1Exec's XGKICK catch-up, here so progressXgkick inlines into the loop (one call per catch-up).
++// Inside a GIFtag the qwords are copied in runs: one progressXgkick moves a qword every second cycle and
++// VU memory does not change during a catch-up, so the bytes, the cycle credit and the cycles stepped
++// come out the same.
++uint64_t Vu1Exec::progressKickCycles(VU1Interpreter &vu, uint64_t cycles)
++{
++    auto &k = vu.m_xgkick;
++    if (!vu.m_activeVuData || vu.m_activeVuDataSize == 0u)
++    {
++        uint64_t stepped = 0;
++        while (stepped < cycles && k.active)
++        {
++            ++stepped;
++            vu.progressXgkick();
++        }
++        return stepped;
++    }
++    uint64_t stepped = 0;
++    while (stepped < cycles && k.active)
++    {
++        // a run: whole qwords of the current tag, up to the end of data memory and of the cycles left
++        if (k.currentTagEnd != 0u && k.copiedBytes + 16u < k.currentTagEnd)
++        {
++            const uint32_t source = (k.sourceAddress + k.copiedBytes) % vu.m_activeVuDataSize;
++            // the last qword of the tag goes through progressXgkick (tag end, EOP)
++            uint64_t qwords = (k.currentTagEnd - k.copiedBytes) / 16u - 1u;
++            qwords = std::min<uint64_t>(qwords, (vu.m_activeVuDataSize - source) / 16u);
++            // qword n of the run lands on cycle 2n - credit (credit 0 or 1): (left + credit) / 2 fit
++            const uint64_t left = cycles - stepped;
++            qwords = std::min<uint64_t>(qwords, left / 2u + (left % 2u + k.cycleCredit) / 2u);
++            if (qwords != 0u)
++            {
++                std::memcpy(k.packet.data() + k.copiedBytes, vu.m_activeVuData + source, qwords * 16u);
++                k.copiedBytes += static_cast<uint32_t>(qwords * 16u);
++                stepped += qwords * 2u - k.cycleCredit;
++                k.cycleCredit = 0u;
++                continue;
++            }
++        }
++        ++stepped;
++        vu.progressXgkick();
++    }
++    return stepped;
+ }
+ 
+ void VU1Interpreter::finishXgkick()

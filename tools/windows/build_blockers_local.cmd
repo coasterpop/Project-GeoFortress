@@ -11,6 +11,8 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\windows\install_current_gs.py
 if errorlevel 1 exit /b 1
+"%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\windows\install_vu1_patch.py
+if errorlevel 1 exit /b 1
 set VSCMD_SKIP_SENDTELEMETRY=1
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1

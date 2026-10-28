@@ -21,6 +21,7 @@ Usage: vu1recomp.py <out_dir> <image.bin> [<image.bin> ...]
 """
 import glob
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -559,7 +560,9 @@ def emit_upper(w, out):
         def __call__(self, c):
             return self.lane(c)
 
-    bc = lambda b: Rhs(lambda c: nv(ft, b), "Vu1Exec::splat(%s)" % nv(ft, b))
+    # broadcast first, then N4: the same value in every lane, less code than a scalar N()
+    bc = lambda b: Rhs(lambda c: nv(ft, b), "Vu1Exec::splat(%s)" % vf(ft, b) if known & norm_bit(ft, b)
+                       else "Vu1Exec::N4(Vu1Exec::splat(%s))" % vf(ft, b))
     vt = Rhs(lambda c: nv(ft, c), nv4(ft))
     q = Rhs(lambda c: "Vu1Exec::N(s.q)", "Vu1Exec::splat(Vu1Exec::N(s.q))")
     i = Rhs(lambda c: "Vu1Exec::N(s.i)", "Vu1Exec::splat(Vu1Exec::N(s.i))")
@@ -914,16 +917,25 @@ def emit_lower(w, pc, out, vf_target_ok):
     return None
 
 
+def branch_vi(r):
+    """Vu1Exec::branchVi on the chunk's copy of the hazard record (bv, bvv) under LAZY_CYC."""
+    if not LAZY_CYC:
+        return "x.branchVi(%d)" % r
+    if r == 0:
+        return "0"
+    return "(bv == %du ? bvv : static_cast<int32_t>(s.vi[%d]))" % (r, r)
+
+
 def branch_info(w, pc):
     """(kind, condition C++ or None, static target or None, dynamic target C++ or None)."""
     hi = (w >> 25) & 0x7F
     iS, iT = VIS(w), VIT(w)
     tgt = (pc + 8 + imm11(w) * 8) & 0x3FFF
-    bv = lambda r: "static_cast<int16_t>(x.branchVi(%d))" % r
+    bv = lambda r: "static_cast<int16_t>(%s)" % branch_vi(r)
     if hi in (0x20, 0x21):
         return ("jump", None, tgt, None)
     if hi in (0x24, 0x25):
-        return ("indirect", None, None, "(static_cast<uint32_t>(static_cast<uint16_t>(x.branchVi(%d))) * 8u) & 0x3FFFu" % iS)
+        return ("indirect", None, None, "(static_cast<uint32_t>(static_cast<uint16_t>(%s)) * 8u) & 0x3FFFu" % branch_vi(iS))
     cond = {0x28: "%s == %s" % (bv(iS), bv(iT)), 0x29: "%s != %s" % (bv(iS), bv(iT)),
             0x2C: "%s < 0" % bv(iS), 0x2D: "%s > 0" % bv(iS), 0x2E: "%s <= 0" % bv(iS), 0x2F: "%s >= 0" % bv(iS)}.get(hi)
     if cond:
@@ -954,12 +966,102 @@ class Pair:
         del lower_reads
 
 
+# State the flag / Q / P pipelines commit into, or queue to (see emit_pair); VU1RECOMP_LAZY_COMMIT=0
+# commits after every pair like Vu1Exec::tick.
+PIPE_STATE = re.compile(r"\bs\.(q|p|mac|status|clip)\b|\bx\.(queueQ|queueP|fmacFlags|clipFlags|fsset|fcset)\b")
+COMMIT_CHECK = "if (cyc >= x.nextDue) x.commitDue();"
+LAZY_COMMIT = os.environ.get("VU1RECOMP_LAZY_COMMIT", "1") == "1"
+# The cycle and the branch hazard record (x.bvReg / x.bvValue) live in chunk locals (cyc, bv, bvv) and
+# are stored only before something reads them: a Vu1Exec call (they all may use x.cyc, except the ones
+# below), an export, a return to the dispatcher. VU1RECOMP_LAZY_CYC=0 stores them after every pair.
+LAZY_CYC = os.environ.get("VU1RECOMP_LAZY_CYC", "1") == "1" and os.environ.get("VU1RECOMP_TRACE") != "1"
+CYC_USE = re.compile(r"\bx\.(?!branchVi\(|crossJr\()\w+\(")
+SYNC_CYC = "x.cyc = cyc; x.bvReg = bv; x.bvValue = bvv;"
+
+# The cycle budget (a host time slice, nothing the VU sees) is checked only where control flow joins:
+# program entries, branch and JR targets. Every loop passes one, so a slice overruns its budget by at
+# most one straight run of pairs; cycles and results stay those of the interpreter. None: every pair
+# (VU1RECOMP_BLOCK_BUDGET=0). Set per image by compile_image.
+BLOCK_BUDGET = os.environ.get("VU1RECOMP_BLOCK_BUDGET", "1") == "1"
+BUDGET_PCS = None
+
+READY_STORE = re.compile(r"^(vfR\[\d+\]\[\d\]|viR\[\d+\]|accR\[\d\]) = cyc \+ \d+u;$")
+READY_REF = re.compile(r"\b(vfR\[\d+\]\[\d\]|viR\[\d+\]|accR\[\d\])")
+# Lines that may leave the straight run (to the interpreter, the dispatcher, another label) or call code
+# that reads the ready arrays (exportAt, finish): every ready cycle counts as read there.
+READY_BARRIER = re.compile(r"\bx\.(exportAt|finish)\(|\breturn\b|\bgoto\b|\bswitch\b|\bcase\b")
+LABEL = re.compile(r"^L_[0-9a-f]{4}:$")
+
+
+def drop_dead_ready(lines):
+    """Leaves out a ready-cycle store (vfR/viR/accR = cyc + n) that a later store of the same entry
+    overwrites before anything can read it: no interlock check of that entry and no line that may leave
+    the straight run in between. Labels are kept transparent: a label without a budget check is reached
+    only from the pair before it or from the dispatcher, which enters with the interpreter's arrays.
+    VU1RECOMP_READY_DSE=0 keeps every store."""
+    if os.environ.get("VU1RECOMP_READY_DSE", "1") != "1":
+        return lines, 0
+    dead = set()
+    pending = {}
+    for i, line in enumerate(lines):
+        s = line.strip()
+        m = READY_STORE.match(s)
+        if m:
+            key = m.group(1)
+            if key in pending:
+                dead.add(pending[key])
+            pending[key] = i
+            continue
+        if LABEL.match(s):
+            continue
+        # the jump to the pair right below is the fall-through
+        g = re.match(r"^goto (L_[0-9a-f]{4});$", s)
+        if g and i + 1 < len(lines) and lines[i + 1].strip() == g.group(1) + ":":
+            continue
+        if READY_BARRIER.search(s):
+            pending.clear()
+            continue
+        for key in READY_REF.findall(s):
+            pending.pop(key, None)
+    return [l for i, l in enumerate(lines) if i not in dead], len(dead)
+
+LANE_WRITE = re.compile(r"^s\.(vf\[\d+\]|acc)\[(\d)\] = (\w+)\[(\d)\];$")
+
+
+def merge_lane_writes(lines):
+    """Consecutive lane writes of one register from one array (s.vf[r][c] = t[c]; ...) become one
+    16-byte write: the next pair reads the register with a 16-byte load, which cannot be forwarded from
+    several 4-byte stores (a store-forwarding stall of ~15 cycles per read). Unwritten lanes keep the
+    register's value."""
+    out, k = [], 0
+    while k < len(lines):
+        m = LANE_WRITE.match(lines[k])
+        if not m or m.group(2) != m.group(4):
+            out.append(lines[k])
+            k += 1
+            continue
+        reg, src = m.group(1), m.group(3)
+        lanes = [int(m.group(2))]
+        k += 1
+        while k < len(lines):
+            n = LANE_WRITE.match(lines[k])
+            if not n or n.group(1) != reg or n.group(3) != src or n.group(2) != n.group(4) or int(n.group(2)) in lanes:
+                break
+            lanes.append(int(n.group(2)))
+            k += 1
+        if len(lanes) == 4:
+            out.append("std::memcpy(s.%s, %s, 16);" % (reg, src))
+        else:
+            out.append("put4<%d>(s.%s, %s);" % (sum(1 << c for c in lanes), reg, src))
+    return out
+
+
 def emit_pair(p, out, delay_ctx=None):
     """delay_ctx: None for a plain pair, ('branch', taken_expr, target_expr) when this copy is the delay
     slot of a branch, ('ebit',) for the delay slot of an E-bit pair. Branch pairs leave the condition in
     `taken` and the target in `target` (for the caller)."""
     uu, lu = p.uu, p.lu
-    o = out
+    o = []
     o.append("// %04x: %08x %08x  %s | %s%s" % (p.pc, p.upper, p.lower, vu1isa.upper_name(p.upper),
                                                "LOI" if p.i_bit else vu1isa.lower_name(p.lower),
                                                "  [E]" if p.e_bit else ""))
@@ -973,7 +1075,8 @@ def emit_pair(p, out, delay_ctx=None):
         exp = "x.exportAt(0x%xu, %s, %s)" % (p.pc, delay_ctx[1], delay_ctx[2])
     else:
         exp = "x.exportAt(0x%xu, false, 0u, true)" % p.pc
-    o.append("if (cyc >= bEnd) { %s; return; }" % exp)
+    if BUDGET_PCS is None or (delay_ctx is None and p.pc in BUDGET_PCS):
+        o.append("if (cyc >= bEnd) { %s; return; }" % exp)
     # D/T bits halt only when FBRST enables them; the interpreter handles that case from this pair on.
     halt = []
     if p.d_bit:
@@ -1024,6 +1127,7 @@ def emit_pair(p, out, delay_ctx=None):
             o.append("x.advanceTo(r); cyc = x.cyc; }")
         else:
             o.append("x.advanceTo(r); cyc = x.cyc; }")
+    body_start = len(o)
 
     # VI write by the lower half: old value for the branch hazard
     vi_written = min(lu.vi_write) if lu.vi_write else 0
@@ -1072,16 +1176,36 @@ def emit_pair(p, out, delay_ctx=None):
         o.append("accR[%d] = cyc + 1u;" % c)
 
     # branch hazard record for the next pair (not after the delay slot of a taken branch)
+    bvr, bvv = ("bv", "bvv") if LAZY_CYC else ("x.bvReg", "x.bvValue")
     if vi_written and lu.delays_branch:
         if delay_ctx is not None and delay_ctx[0] == "branch":
-            o.append("if (!(%s)) { x.bvReg = %d; x.bvValue = oldVi; } else x.bvReg = 0;" % (delay_ctx[1], vi_written))
+            o.append("if (!(%s)) { %s = %d; %s = oldVi; } else %s = 0;" % (delay_ctx[1], bvr, vi_written, bvv, bvr))
         else:
-            o.append("x.bvReg = %d; x.bvValue = oldVi;" % vi_written)
+            o.append("%s = %d; %s = oldVi;" % (bvr, vi_written, bvv))
     else:
-        o.append("x.bvReg = 0;")
-    # Vu1Exec::tick on the chunk's copy of the cycle (x.cyc stays current at every pair boundary)
-    o.append("++cyc; x.cyc = cyc; if (cyc >= x.nextDue) x.commitDue();")
+        o.append("%s = 0;" % bvr)
+    # Vu1Exec::tick on the chunk's copy of the cycle (x.cyc stays current at every pair boundary). Flags,
+    # Q and P that are due commit lazily (COMMIT_CHECK): before a pair that reads or queues them, before
+    # finish(); advanceTo() commits on its way, exportAt() hands due entries to the interpreter, which
+    # commits them before its first pair. Commits keep their order, so the state is the same.
+    if LAZY_COMMIT:
+        if PIPE_STATE.search("\n".join(o[body_start:])):
+            o.insert(body_start, COMMIT_CHECK)
+        o.append("++cyc;" if LAZY_CYC else "++cyc; x.cyc = cyc;")
+    else:
+        o.append("++cyc; x.cyc = cyc; " + COMMIT_CHECK)
+    if LAZY_CYC:
+        # cyc changes only at the tick and after advanceTo (which reloads it), so one store at the start
+        # of the pair covers every call in it; the budget exit stores it on its own.
+        budget = next((k for k, l in enumerate(o) if l.startswith("if (cyc >= bEnd) {")), None)
+        if budget is None:
+            budget = next(k for k, l in enumerate(o) if l == "{")
+        else:
+            o[budget] = o[budget].replace("{ x.exportAt(", "{ %s x.exportAt(" % SYNC_CYC, 1)
+        if any(CYC_USE.search(l) for l in o[budget + 1:]):
+            o.insert(budget + 1, SYNC_CYC)
     o.append("}")
+    out.extend(merge_lane_writes(o))
 
 
 def region_starts(code):
@@ -1143,6 +1267,15 @@ def compile_image(code, name):
     compile_image.norm = sum(1 for m in NORM_IN.values() if m != VF0_MASK)
     compile_image.writers = sum(1 for p in pairs.values() if writes_mac(p.upper))
 
+    global BUDGET_PCS
+    BUDGET_PCS = None
+    compile_image.dropped = 0
+    if BLOCK_BUDGET and STALL_BOUNDS:
+        BUDGET_PCS = set(entries) | dynamic_targets
+        for p in pairs.values():
+            if p.branch and p.branch[2] is not None:
+                BUDGET_PCS.add(p.branch[2])
+
     # Every reachable pair can be entered (MSCAL/MSCNT entries, branch and JR targets). The code is split
     # into chunk functions of CHUNK pairs: MSVC stops optimizing functions of ~1000 pairs (C4883).
     # Inside a chunk jumps are gotos; a jump to another chunk returns the target pc to the dispatcher.
@@ -1155,6 +1288,8 @@ def compile_image(code, name):
     def go(target):
         if chunk_of[target] == current[0]:
             return "goto L_%04x;" % target
+        if LAZY_CYC:
+            return "{ %s return 0x%xu; }" % (SYNC_CYC, target)
         return "return 0x%xu;" % target
 
     def jump_to(target_expr, static_target, source_pc=None):
@@ -1209,6 +1344,7 @@ def compile_image(code, name):
             if dp.branch or dp.e_bit:
                 raise Unsupported("branch or E bit in the E-bit delay slot of %x" % pc)
             emit_pair(dp, o, ("ebit",))
+            o.append(COMMIT_CHECK)
             o.append("x.finish(0x%xu);" % ((pc + 16) & 0x3FFF))
             o.append("return;")
         else:
@@ -1218,6 +1354,11 @@ def compile_image(code, name):
                 o.append(go(nxt))
             else:
                 o.append("x.exportAt(0x%xu); return;" % nxt)
+        # The jump after the last pair: an export or finish reads x.cyc.
+        if LAZY_CYC:
+            tail = next(k for k in range(len(o) - 1, -1, -1) if o[k] == "}") + 1
+            if any(CYC_USE.search(l) for l in o[tail:]):
+                o.insert(tail, SYNC_CYC)
         # Leaving the compiled code (export, finish) ends the dispatcher loop.
         return [l.replace("return;", "return kStop;") for l in o]
 
@@ -1233,6 +1374,10 @@ def compile_image(code, name):
         # a ready array would otherwise reload x.cyc and the array pointers. cyc is the chunk's copy of
         # x.cyc: stored at the end of each pair, reloaded after advanceTo().
         o.append("uint64_t cyc = x.cyc;")
+        if LAZY_CYC:
+            o.append("uint8_t bv = x.bvReg;")
+            o.append("int32_t bvv = x.bvValue;")
+            o.append("(void)bv; (void)bvv;")
         o.append("const uint64_t bEnd = x.budgetEnd;")
         o.append("std::array<uint64_t, 4> *const vfR = x.vfReady.data();")
         o.append("uint64_t *const viR = x.viReady.data();")
@@ -1249,8 +1394,12 @@ def compile_image(code, name):
             o.append("case 0x%xu: goto L_%04x;" % (pc, pc))
         o.append("default: x.exportAt(pc); return kStop;")
         o.append("}")
+        body = []
         for pc in members:
-            o.extend(block(pc))
+            body.extend(block(pc))
+        body, dropped = drop_dead_ready(body)
+        compile_image.dropped += dropped
+        o.extend(body)
         o.append("}")
         o.append("")
     o.append("void %s(Vu1Exec &x)" % name)
@@ -1304,6 +1453,19 @@ namespace
     constexpr uint32_t kStop = 0xFFFFFFFFu; // the program ended or exported its state
     using ChunkFn = uint32_t (*)(Vu1Exec &, uint32_t);
 
+    // The lanes in Mask (bit c = lane c) of src into dst, as one 16-byte store (see merge_lane_writes).
+    template <int Mask>
+    inline void put4(float *dst, const float *src)
+    {
+#if defined(VU1X_SIMD)
+        _mm_storeu_ps(dst, _mm_blend_ps(_mm_loadu_ps(dst), _mm_loadu_ps(src), Mask));
+#else
+        for (int c = 0; c < 4; ++c)
+            if (Mask >> c & 1)
+                dst[c] = src[c];
+#endif
+    }
+
     // Every lane in the mask (bit reg * 4 + lane, then 128 + ACC lane) is already what Vu1Exec::N makes of it.
     [[maybe_unused]] bool normEntryOk(const VU1State &s, const uint32_t (&words)[5])
     {
@@ -1356,8 +1518,8 @@ def main():
                 f.write(content)
         ok += 1
         dropped = [k for k in ("mac_status", "clip") if not FLAGS[k]]
-        print("%s: %d pairs, %d with known-normalized operands, %d of %d FMACs without flags%s" % (
-            base, count, compile_image.norm, compile_image.lean, compile_image.writers,
+        print("%s: %d pairs, %d with known-normalized operands, %d of %d FMACs without flags, %d dead ready stores%s" % (
+            base, count, compile_image.norm, compile_image.lean, compile_image.writers, compile_image.dropped,
                                                                 ("; no " + "/".join(dropped) + " flags") if dropped else ""))
     print("vu1recomp: %d of %d images compiled" % (ok, len(paths)))
     # GPT6: do not silently ship an incomplete AOT set and fall back to slow interpretation.

@@ -101,6 +101,7 @@ if exist generated\vu1_profile\*.bin copy /Y generated\vu1_profile\*.bin game\vu
 if exist game\vu1\*.bin python tools\windows\expand_vu_overlays.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
 if exist game\vu1\*.bin python tools\vu1recomp\vu1recomp.py generated "game\vu1\*.bin" "generated\vu1_overlay_candidates\*.bin" >> notes\recomp.log 2>&1 || (popd & goto :fail)
 python tools\windows\install_current_gs.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
+python tools\windows\install_vu1_patch.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
 popd
 
 echo     Syncing generated code into runtime...

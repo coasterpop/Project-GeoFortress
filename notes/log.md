@@ -1232,3 +1232,52 @@
 - Sampling there (10 x 30): 65% in VU1 AOT code (vu1_90728b9828e0773f, vu1_3b7a03b58269ad2d,
   vu1_dcd5dcb51d8108d8), ~13% idle; leaf lines now mostly N4 and fmacExact4 / laneFlags4 (FMACs whose
   MAC flags are read), i.e. the arithmetic itself. Still ~1.5x short for 60 in that view.
+
+## Run 61 (2026-10-28): VU float model, cheaper N4 / lane writes, lazy pipeline commit
+- Found: EnableFastReleaseMode builds with /fp:fast /arch:AVX2, so ACC + a * b was contracted into one FMA
+  (one rounding) in both the interpreter and the AOT programs. The VU (and PCSX2) round the product, then
+  the sum. patches/sfexa-vu1.patch gives ps2_vu1_core/upper/lower.cpp and all vu1_*.cpp
+  /fp:precise /clang:-ffp-contract=off (Release); installed by tools/windows/install_vu1_patch.py from
+  build.bat and build_blockers_local.cmd. Accuracy gain, not a speed change.
+- N()/N4(): branch-free (magnitude < 0x00800000 -> signed 0, else min(magnitude, 0x7F7FFFFF) | sign);
+  exhaustive check against the old form over all 2^32 inputs: identical.
+- vu1recomp.py: consecutive lane writes into one VF/ACC merge into a 16-byte memcpy or put4<mask> blend
+  (no 4-byte stores feeding a 16-byte load); bc broadcast operands use splat + N4.
+- Lazy commit: the due flags/Q/P queue is committed only before a pair that reads or queues pipeline state
+  (s.q/p/mac/status/clip, x.queueQ/queueP/fmacFlags/clipFlags/fsset/fcset) and before finish();
+  advanceTo/exportAt still commit on the way, so the interpreter sees the same state.
+  VU1RECOMP_LAZY_COMMIT=0 turns it off.
+- XGKICK: catch-up and finish() step the transfer in one loop (Vu1Exec::progressKickCycles, static member,
+  so ps2_vu1.h and the game code are not rebuilt) instead of per cycle through the generic path.
+- Counters: [run:fps] prints vu1cnt (MSCNT runs) and vu1kcyc (VU1 kcycles). Heavy view: ~640k-750k MSCNT
+  runs/s of ~465 cycles each; MSCNT is ~72% of the VIF1 thread.
+- PS2X_VU1_VERIFY=1 after every step: 0 mismatches (1.05M, 786k, 655k runs).
+- run_current.bat + PS2X_60FPS=1, no verify, same heavy view: 45.6-47.2 game5 (Run 60: 40-44) with more
+  VU1 work done (vu1cnt 3.64-3.77M / 5 s vs 3.0-3.2M, vu1kcyc ~1.72M vs ~1.45M); vif1ms ~4360 (still
+  saturated). Per VU1 kcycle about 18% faster than Run 60. Still ~1.3x short of 60 there.
+
+## Run 62 (2026-10-29): block XGKICK copy, x.cyc / branch hazard in chunk locals
+- Vu1Exec::progressKickCycles copies the qwords inside a GIFtag in one memcpy (up to the tag's last
+  qword, the end of data memory and the cycles left); cycles stepped = 2n - credit, credit 0 after,
+  so bytes and timing are those of the per-cycle progressXgkick. Tag starts and ends still go through it.
+- vu1recomp.py (VU1RECOMP_LAZY_CYC, default 1): x.cyc and x.bvReg / x.bvValue live in chunk locals
+  (cyc, bv, bvv) and are stored only at the budget exit, at the start of a pair that calls into Vu1Exec,
+  before exports / finish and before returning to the dispatcher. Branch conditions read bv/bvv inline.
+- PS2X_VU1_VERIFY=1 (run_current.bat, field): 0 mismatches / 786k runs.
+- run_current.bat + PS2X_60FPS=1, same heavy view: 46.8-47.2 game5, vif1ms ~4315 (Run 61: 45.6-47.2,
+  ~4360). About 1%: within noise.
+- Profile there (VIF1 thread, 10 x 30): 71% in VU1 AOT code (flat), commitDue 6%, finish 11% incl.
+  (XGKICK end + GIF submit), VIF unpack ~10%, idle 12%. EE thread: 58% waiting for VIF1 in
+  sceGsSyncPath (waitVif1Idle), so VIF1/VU1 is still the limit.
+
+## Run 63 (2026-10-29): budget checks at block entries, dead ready-cycle stores dropped
+- vu1recomp.py (VU1RECOMP_BLOCK_BUDGET, default 1): the host cycle budget is checked only at program
+  entries, branch targets and JR targets (every loop passes one; a slice overruns by at most one straight
+  run of pairs). Branch delay-slot copies have none. Hot image vu1_90728b9828e0773f: 74 checks, was ~1040.
+- drop_dead_ready (VU1RECOMP_READY_DSE, default 1): a vfR/viR/accR store overwritten by a later store of
+  the same entry, with no interlock check of it and no line that may leave the straight run (export,
+  finish, return, non-fall-through goto, switch) in between, is left out. 315 of 1337 stores in
+  vu1_90728b9828e0773f, 218 in vu1_3b7a03b58269ad2d / vu1_dcd5dcb51d8108d8. Runner exe 217 -> 187 MB.
+- PS2X_VU1_VERIFY=1 (run_current.bat, field): 0 mismatches / 524k runs.
+- run_current.bat + PS2X_60FPS=1, same heavy view: 49.0-50.6 game5 (Run 62: ~47), vif1ms ~4300 with
+  ~6% more VU1 cycles done (vu1kcyc ~1.80M / 5 s vs 1.70M). Still ~1.2x short of 60 there.
