@@ -1018,3 +1018,85 @@
 ### Run 49 restore existing memory-card selection (2026-10-25, GPT6)
 - GPT6: owner reported missing saves after manual launch of the 360-image runner. Cause: launcher default selected generated/mc_blockers while prior runs used generated/mc_blockers_reference. Eight gsave.dat files G00..G07 remain in the reference working copy; empty default directory had none. No save deletion established.
 - GPT6: corrected fresh-launch default to existing mc_blockers_reference/mc0 when present; automatic -KeepCards continues preserving inherited directory. Restart uses existing files directly, without -LoadReference or any copying/overwriting of saves. Stopped old helper if present and requested normal game-window close before relaunch. New tag run_fps360_saves_gpt6.
+
+## Run 53 (2026-10-25, GPT6): additional VU samples
+- GPT6: latest progressive run logged12 unique interpreter fallbacks; helper retained15 new exact images. Expanded450 ->570 registrations:131 captured +439 candidate-only,57 bases x5 x2 overlays. Confirmed generated source for each fallback hash.
+- GPT6: automatic safe build/link exit0, automatic cold start run_vu_auto_20261025_213911_gpt6. Progressive mode inherited, host~60Hz and guest VBlank~60Hz in startup; no fallback in inspected startup, helper error empty. Field replay/FPS improvement remains unverified. No inputs, parallel runner, save copying or timer close.
+
+## Run 58 — retain pre-recovery pressure evidence (2026-10-26, GPT6)
+- GPT6: previous run closed normally, without a pressure-retirement marker. Restarted
+  existing build as portrait_pressure_resume_gpt6 PID24312, the recorded test settings,
+  existing working cards, no input/parallel runner. This does not validate the dialogue.
+- GPT6: earlier null-split capture is bypassed by the recovery guard. Added one-shot
+  RAM capture before retirement or no-candidate stop, using PS2X_BUFFER_HEAP_CAPTURE
+  plus .pressure.bin; log includes request, RA, SP, byte count and close result.
+  Original capture path stays separate. Invalid-chain errors before pressure detection
+  are not covered by this new capture. No allocation/lifetime policy changed.
+- GPT6: actual override compiled with dispatcher double; all prior cases pass. New
+  fail-closed test checks all33554432 bytes equal pre-recovery RAM and repeated pressure
+  does not overwrite the first snapshot. Native build/cold test of this diagnostic
+  addition deferred to preserve the active game.
+- GPT6: subsequent run58 log review confirms8 recovery markers, requests4096, entries
+  42AEA0/42AED8/42A8F0/42AEF4/42AF2C/42AEA0/42A90C/42ADDC. Guest continues until
+  requested window closure, normal shutdown; no pressure exception observed. This is
+  live evidence of recovery, not proof of correct portraits or all cutscene transitions.
+  FPS166 windows median29.1969/min11.9606/81 below28, mixed workload. VU watcher
+  retained6 captures and started build after exit; no second build/runner launched.
+- GPT6: next run vu_auto_20261026_105603_gpt6 still has severe dips:137 windows,
+  median29.9971,17 below10, min2.99934. Slow VIF1 totals4645-4828ms per5s, while
+  host upload/draw are small. Unknown exact images: b7630cbdfa9b36e9,e09c005fc8c90a0a,
+  6fcb91af38811ff8,dcfd1cee9fcb139d,d7d9ffd5957348e0,8e26dc0b291d32fc,
+  98c72c2797999776,d71f9273e3b470e4. Same area can produce different16KiB hashes.
+- GPT6: code review confirms MSCNT calls resume without contributing to vu1ms/calls;
+  existing small MSCAL-only totals do not rule out expensive compiled/resumed VU.
+  No per-slow-interval proof yet that coverage alone explains all dips. Auto rebuild
+  exit0, manifest164 captured/756total; new run110911 PID6660 alive, no missing-program
+  warning yet and recent FPS about30. No input/closure/redundant runner/build initiated.
+
+## Confirmed original-aspect movie output in side mode (2026-10-28, GPT6)
+- GPT6: experimental side-expansion runner rebuilt and cold-launched PID15948,
+  original interlaced guest, original filter, existing cards, no scripted input.
+  Live movie presentation confirmed:684x416texture, source[86,0,512,416],
+  destination[120,0,720,540] in960x540window, exactly4:3. This excludes stale
+  host-side pixels without discarding any original movie columns/rows. Evidence
+  generated/side_movie_20261028_gpt6/present.json and captured source/window.
+- GPT6: the two observed framebuffer-copy ALPHA modes0/8000000044 pass GS fixture
+  checks: unchanged central512x416, real varying86px sides. These are synthetic
+  validations, NOT confirmation of live gameplay side coverage. Gameplay camera
+  has not appeared in this run yet. Full16:9, effects/menus and regression remain
+  open; experimental launch is tools/windows/run_side_expansion.ps1.
+## Confirmed menu distortion across16:9 (2026-10-28, GPT6)
+- GPT6: owner confirms menu appearance corrected in PID18304. Final host copy
+  now samples one expanded source across all684columns, eliminating the old
+  canonical-center/host-side join. Canonical guest copy, original filter and
+  existing cards remain available. This is a menu result, not whole-goal closure.
+- GPT6: live Warning/red surround is still unverified. Owner additionally reports
+  <1FPS in-game; investigation continues. Gameplay highlight post-effect still
+  needs its own16:9 correction after the current task.
+
+## Confirmed menu slowdown fix (2026-10-28, GPT6)
+- GPT6: owner confirms the menu slowdown corrected in PID25100. Physical host
+  texture address now reaches feedback/equal-address/region hazard checks;
+  logical page504 no longer falsely aliases host framebuffer512 when the actual
+  texture is at944. Actual-format GS regression:13322 ->12renderpasses with
+  identical13326primitives. Earlier menu appearance fix remains accepted.
+- GPT6: continuing gameplay illumination coverage and Warning/red distortion;
+  no completed16:9 gameplay-post-effect claim yet.
+
+
+## Current graphics implementation cleanup (2026-10-28, GPT6)
+- GPT6: owner confirms Warning/red fill works in the latest iteration.
+- GPT6: retained native-density16:9 camera, coherent framebuffer copies, expanded
+  menu snapshot/wave, physical-address feedback fix, gameplay glow/gradient and
+  original-art movie aspect. Removed superseded HUD-coordinate adjustments,
+  projection/filter/detail experiments, installers and their journal entries.
+- GPT6: retained the full VU corpus and generated registrations, automatic
+  coverage workflow, resource-pressure recovery and VIF/GIF/stall/crash fixes.
+  No game/disc files or memory-card contents were changed by this cleanup.
+- GPT6: consolidated runtime/GS patches apply to clean pinned baselines. Same
+  captured illumination frame preserves all central512columns; live illumination
+  acceptance remains pending. Build/cold-start result follows after verification.
+- GPT6 validation: incremental build/link succeeded; cleaned runner cold-started
+  as PID25412 with existing cards. All927preserved VU/config/critical-source
+  hashes match. Captured684x416 RGBA is byte-identical to the last iteration;
+  Warning and glow GS regressions pass. Python/PowerShell syntax checks pass.

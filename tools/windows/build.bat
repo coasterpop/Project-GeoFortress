@@ -51,9 +51,7 @@ set "PREVIOUS_EXE=%RECOMP%\out\build-%GEN%\ps2xRuntime\ps2EntryRunner.exe"
 if "%GEN%"=="msbuild" set "PREVIOUS_EXE=%RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0backup_runner.ps1" -Exe "%PREVIOUS_EXE%" >>"%LOG%" 2>&1
 if errorlevel 1 goto :fail
-rem Local clone is a mirror: drop changes to tracked files (build outputs) so pull never conflicts.
-rem Untracked files (game\, generated\) are kept.
-git -C "%PROJ%" reset --hard HEAD >>"%LOG%" 2>&1
+rem GPT6: preserve local source work; never reset the project during a build.
 git -C "%PROJ%" pull --ff-only >>"%LOG%" 2>&1 || echo     [warn] git pull failed, building local version
 
 rem PS2Recomp = pinned commit + patches\ps2recomp-upstream-prs.patch (open upstream PRs we depend on)
@@ -82,6 +80,7 @@ if errorlevel 1 (
   echo [2/5] PS2Recomp patch set unchanged.
 )
 
+
 if not exist "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" set "REBUILD_TOOLS=1"
 if defined REBUILD_TOOLS (
   echo [3/5] Configuring and building PS2Recomp tools...
@@ -101,6 +100,7 @@ rem GPT6: cover observed overlay combinations with exact full-image registration
 if exist generated\vu1_profile\*.bin copy /Y generated\vu1_profile\*.bin game\vu1\ >nul
 if exist game\vu1\*.bin python tools\windows\expand_vu_overlays.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
 if exist game\vu1\*.bin python tools\vu1recomp\vu1recomp.py generated "game\vu1\*.bin" "generated\vu1_overlay_candidates\*.bin" >> notes\recomp.log 2>&1 || (popd & goto :fail)
+python tools\windows\install_current_gs.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
 popd
 
 echo     Syncing generated code into runtime...
@@ -108,7 +108,7 @@ del /Q "%RECOMP%\ps2xRuntime\src\runner\register_functions.cpp" 2>nul
 robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /PURGE /XF main.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
 if exist "%PROJ%\overrides\*.cpp" (
-  robocopy "%PROJ%\overrides" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+  robocopy "%PROJ%\overrides" "%RECOMP%\ps2xRuntime\src\runner" *.cpp *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"
   if errorlevel 8 goto :fail
 )
 robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"

@@ -507,8 +507,50 @@ namespace
             std::remove(req.c_str());
     }
 
+    // Diagnostic only: entry probes survive scheduler unwinds because nothing is restored after a call.
+    PS2Runtime::RecompiledFunction s_dialogOriginal[3]{};
+    template <int Slot>
+    void dialogProbe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t a0 = GPR_U32(ctx, 4);
+        const uint32_t gp = GPR_U32(ctx, 28);
+        const uint32_t scene = FAST_READ32(gp - 0x6D3Cu);
+        const uint32_t state = scene < 0x1FFFF00u ? FAST_READ32(scene + 0x14u) : 0u;
+        const uint32_t timer = scene < 0x1FFFF00u ? FAST_READ32(scene + 0x1Cu) : 0u;
+        static uint32_t lines = 0;
+        if constexpr (Slot == 0)
+        {
+            struct Seen { uint32_t address = 0, flags = 0, text = 0, timer = 0; };
+            static std::array<Seen, 64> seen{};
+            if (a0 && a0 < 0x1FFFF00u)
+            {
+                const uint32_t flags = FAST_READ32(a0), text = FAST_READ32(a0 + 0x70u);
+                Seen &last = seen[(a0 >> 4u) % seen.size()];
+                if (lines < 2000 && (last.address != a0 || last.flags != flags || last.text != text || timer - last.timer >= 300u))
+                {
+                    std::fprintf(stderr, "[dialog:probe] obj=%08x flags=%08x text=%08x count=%u ra=%08x state=%x t=%u\n",
+                                 a0, flags, text, FAST_READ32(a0 + 8u), GPR_U32(ctx, 31), state, timer);
+                    last = {a0, flags, text, timer};
+                    ++lines;
+                }
+            }
+        }
+        else if (lines++ < 1000)
+            std::fprintf(stderr, "[dialog:probe] %s a0=%08x ra=%08x state=%x t=%u\n",
+                         Slot == 1 ? "set-state" : "close-text", a0, GPR_U32(ctx, 31), state, timer);
+        s_dialogOriginal[Slot](rdram, ctx, runtime);
+    }
+
     void apply(PS2Runtime &runtime)
     {
+        if (const char *trace = std::getenv("PS2X_DIALOG_TRACE"); trace && trace[0] == '1')
+        {
+            constexpr uint32_t addresses[] = {0x220290u, 0x1B6D20u, 0x21F370u};
+            const PS2Runtime::RecompiledFunction probes[] = {&dialogProbe<0>, &dialogProbe<1>, &dialogProbe<2>};
+            for (unsigned i = 0; i < 3; ++i)
+                if ((s_dialogOriginal[i] = runtime.lookupFunction(addresses[i])))
+                    runtime.registerFunction(addresses[i], probes[i]);
+        }
         const char *v = std::getenv("PS2X_60FPS");
         s_enabled = v && v[0] == '1';
         if (s_enabled || std::getenv("PS2X_CONTROL") || std::getenv("PS2X_60FPS_TRACE"))

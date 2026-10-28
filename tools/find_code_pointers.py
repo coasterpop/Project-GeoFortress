@@ -9,7 +9,8 @@ fails with `[guest-branch:missing-target] kind=IndirectCall` (e.g. 0x14E9F8, 0x1
 A 32-bit word in the data part of the ELF is treated as a code pointer when:
   * it points into the code range, is 4-aligned and is not already a function start;
   * the preceding word is a nop or the word before that is `jr $ra` (function boundary);
-  * the target looks like a function: `addiu $sp, $sp, -N` prologue, a tail-call thunk `j target`,
+  * the target looks like a function: `addiu $sp, $sp, -N` prologue, a tail-call thunk `j target`
+    (also `lui aN, hi; j target; addiu aN, aN, lo`),
     or a leaf with `jr $ra` within the first 16 instructions; or it sits right after the previous
     function's `jr $ra` + delay slot + zero padding (any first instruction, e.g. the FPU leaf
     0x28E1F0 whose `jr $ra` is its 28th instruction).
@@ -75,6 +76,15 @@ def looks_like_function(addr):
         target = ((addr + 4) & 0xF0000000) | ((first & 0x03FFFFFF) << 2)
         if seg_start <= target < a.code_end:
             return True
+    # Argument-setting tail thunk: lui aN, hi; j target; addiu aN, aN, lo.
+    # 0x2D8160 and its siblings have no jr $ra; scanning for one misses their entries.
+    jump, delay = word(addr + 4), word(addr + 8)
+    reg = (first >> 16) & 31
+    if (first >> 26) == 0x0F and 4 <= reg <= 7 and jump is not None and delay is not None:
+        target = ((addr + 8) & 0xF0000000) | ((jump & 0x03FFFFFF) << 2)
+        if (jump >> 26) == 0x02 and seg_start <= target < a.code_end:
+            if (delay >> 26) == 0x09 and ((delay >> 21) & 31) == reg and ((delay >> 16) & 31) == reg:
+                return True
     return any(word(addr + 4 * k) == JR_RA for k in range(16))
 
 
@@ -148,6 +158,9 @@ with open(a.out, "w", newline="") as fh:
         j = bisect.bisect_right(boundaries, t)
         nxt = boundaries[j] if j < len(boundaries) else t + a.max_size
         end = min(nxt, t + a.max_size)
+        if (word(t) >> 26) == 0x0F and (word(t + 4) or 0) >> 26 == 0x02:
+            # The jump and its delay slot complete this thunk; do not swallow later labels.
+            end = min(end, t + 12)
         w.writerow([f"{'REF' if a.code_refs else 'PTR'}_FUN_{t:08x}", f"0x{t:08X}", f"0x{end:08X}", end - t])
 
 print(f"{'code-ref' if a.code_refs else 'pointer'} targets: {len(targets)} -> {a.out}")

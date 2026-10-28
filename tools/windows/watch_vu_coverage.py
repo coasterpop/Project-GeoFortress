@@ -102,7 +102,7 @@ def main():
     print(f'[GPT6:vu-auto] starting rebuilt runner tag={tag}', flush=True)
     result = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
                               '-File', str(ROOT / 'tools/windows/check_blockers_local.ps1'),
-                              '-Profile', '-KeepCards', '-Tag', tag],
+                              '-SideExpansion', '-KeepCards', '-Tag', tag],
                              cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW)
     sys.exit(result)
 

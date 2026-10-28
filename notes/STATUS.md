@@ -1,5 +1,93 @@
 # Current state (resume point)
 
+## Current16:9 and preserved runtime fixes (2026-10-28, GPT6)
+- GPT6: only the latest native-density684x416 camera/GS implementation remains.
+  Original guest HUD layout and interlaced timing are retained. Current pipeline:
+  patches/sfexa-runtime.patch + patches/sfexa-side-gs.patch; install_current_gs.py.
+- GPT6: owner confirms red Warning fill works; menu wave appearance/performance
+  and original-art4:3 movie output are confirmed. Vertical gameplay illumination
+  gradient now extends to both sides; same-capture replay preserves the center
+  exactly. Live acceptance of illumination remains pending.
+- GPT6: all captured VU images, generated registrations, automatic additions,
+  restart-after-build and runtime stall/crash/resource-pressure fixes retained.
+  Existing memory cards are used directly, no scripted game buttons/timed close.
+- GPT6: obsolete graphics implementation, launch options and iteration records
+  removed at owner's request. Current architecture: widescreen-expansion.md.
+
+## Severe VIF/VU dips after coverage rebuild (2026-10-26, GPT6)
+- GPT6: run vu_auto_20261026_105603_gpt6 has137 FPS windows, median29.9971,
+  17 below10, minimum2.99934. Slow windows spend4645-4828ms/5s inside VIF1;
+  host upload/draw remain small. Eight exact full-image hashes lack compiled programs.
+  A previously visited area therefore does not guarantee exact-image coverage.
+- GPT6: vu1ms/vu1calls count MSCAL only; MSCNT resume is not timed by those counters.
+  Small vu1ms cannot exclude slow VU continuations, even with a compiled program.
+  Current evidence does not separate interpreted variants from compiled-code/export
+  costs for each slow interval; do not label adding coverage a complete performance fix.
+- GPT6: automatic rebuild exit0, coverage manifest164 captured/756 total. Restart
+  vu_auto_20261026_110911_gpt6 PID6660 observed alive, no unknown-image warnings yet,
+  latest samples about30FPS. Same-scene comparison still pending; runner untouched.
+
+## Live pressure recovery observed (2026-10-26, GPT6; run 58 log review)
+- GPT6: portrait_pressure_resume_gpt6.err records8 successful original-destructor
+  retirements for4096-byte requests (7 distinct cache entries). Execution continues
+  afterward; final log reports requested window closure and normal shutdown. No
+  resource-pressure exception/null-split capture observed. This validates live recovery,
+  but does not establish visual correctness or complete cutscene regression coverage.
+- GPT6:166 five-second FPS samples: median29.1969, minimum11.9606,81 below28;
+  scene/menu/loading windows mixed, so this is not a field-only performance measure.
+  VU watcher retained6 images and reports rebuilding after exit; completion not verified.
+
+## Pressure evidence follow-up (2026-10-26, GPT6; run 58)
+- GPT6: previous portrait_pressure_gpt6 ended with normal window closure; no observed
+  recovery marker. Cold restart portrait_pressure_resume_gpt6 PID24312 uses the same
+  built recovery and working cards, the recorded test settings; no game inputs.
+- GPT6: source now captures first exhausted-pool RAM before retirement/fail-closed stop
+  when PS2X_BUFFER_HEAP_CAPTURE is set, to a separate .pressure.bin suffix. Existing
+  invalid-split capture cannot see this earlier guard. Dispatcher tests verify exact
+  32MiB pre-recovery bytes and no overwrite on repeated exhaustion; all prior tests pass.
+  Diagnostic addition is NOT in the active executable: native rebuild deferred while
+  owner gameplay remains open; live blocker validation remains open.
+
+## Critical portrait resource pressure first (2026-10-26, GPT6; run 57)
+  sfexa_portrait_pressure.cpp intercepts resource allocation1A15F0 before null split.
+  On exhaustion only: original2011C0 retires a zero-reference portrait on the last of
+  three deferred ticks, with VIF0/VIF1/GIF DMA idle. Original3.5MiB pool unchanged;
+  active portraits and earlier retirement ticks excluded. Other unhandled exhaustion
+  stops explicitly before guest RAM corruption; this is a bounded recovery.
+- GPT6: run56 snapshot had portrait entry42A998 (index6), references0, delay1,
+  resource list116. All image reference counts matched SLOT references. Original ELF
+  replay reproduces bad pointer40/head1040 without recovery; original destructor then
+  allows all35 remaining4096-byte image allocations. Valid719-block heap afterward,
+  56960 bytes free; active portrait cache records unchanged. Palette/upload/render
+  stages are not covered by this allocation replay.
+- GPT6: dispatcher-double tests cover synchronous/yielded/interleaved returns and
+  active/delay/DMA/invalid-chain exclusions. Native incremental build/link exit0;
+  cold start portrait_pressure_gpt6 PID22452, the recorded test settings, same cards.
+  Startup movie frame inspected. Live regression transition/recovery not yet observed;
+  do not call the full blocker resolved until that passes. No inputs/window closure.
+
+## Open regressions / current diagnostic run (2026-10-26, GPT6; run 56)
+- GPT6: owner's hero/tower health sprites and menu gold/mithril alignment defects remain
+  unresolved.
+- GPT6: latest hud_alignment_gpt6 PID23036 contains bounded SCISSOR/XYOFFSET tracing.
+  Native build passed. Agent closed preceding run during cutscene for rebuild (normal
+  shutdown recorded); do not close active gameplay again for diagnostic iterations.
+- GPT6: new corrupted-dialogue capture confirms resource pool exhaustion before frame:
+  valid733 blocks,1600 bytes free vs4096 requested; null split at1A1480 corrupts roots
+  to1040/FFFFFC00. First-failure, dialogue and later RAM snapshots retained locally.
+  Same prior resource-lifetime blocker, not a confirmed new native crash. Process remained
+  alive at last check. Fix pending; no scripted input/card changes/window interruption.
+
+## VU fallback coverage expanded (2026-10-25, GPT6; run 53)
+- GPT6: run_video480p_centered_gpt6 observed12 unique no-compiled hashes and retained15
+  new captures. Automatic queue expanded450 ->570 exact registrations (131 captured,
+  439 candidates;57 outer bases x5 x2 variants). All12 fallback C++ sources exist.
+- GPT6: automatic safe build exited0 and cold-started run_vu_auto_20261025_213911_gpt6.
+  Progressive inherited; initial host ~60Hz, guest vsync ~60Hz, no startup fallback
+  observed. Startup/menu FPS is not a field performance result. Helper error log empty.
+  No scripted input, timer close, parallel runner or memory-card copying.
+
+
 ## Memory-card selection corrected (2026-10-25, GPT6; run 49)
 - GPT6: saves were hidden by wrong launch directory, not deleted: eight gsave.dat files
   G00..G07 remain under generated/mc_blockers_reference/mc0. Fresh launcher now selects
@@ -347,3 +435,6 @@ Previous black-screen section passed with corrupt character textures. Later exit
 
 ### Run 39 (2026-10-25, GPT6)
 DMA provenance confirms bad VIF bytes originate in EE RAM 01314E70 before transfer (REF tag 006C0620 -> 01313640). Watching buffer writes and previous corrupted instruction in run_sourcewatch_gpt6.log. Autonomous quiet heartbeat enabled; manual navigation still required.
+
+
+

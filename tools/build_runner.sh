@@ -41,6 +41,7 @@ echo "recomp: $(grep -c '\[error\]' notes/recomp.log || true) errors"
 STAGE="$(mktemp -d)"
 cp generated/*.cpp "$STAGE/"
 if compgen -G "overrides/*.cpp" > /dev/null; then cp overrides/*.cpp "$STAGE/"; fi
+if compgen -G "overrides/*.h" > /dev/null; then cp overrides/*.h "$STAGE/"; fi
 rsync -a --checksum --delete --exclude main.cpp "$STAGE/" "$RT/src/runner/"
 rsync -a --checksum generated/*.h "$RT/include/"
 rm -rf "$STAGE"

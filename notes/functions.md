@@ -245,3 +245,58 @@
 ### Image lifetime mapping (2026-10-25, GPT6; run 46)
 - GPT6: 0x493680 image table pointer, 0x493684 capacity, stride 0x30. Record +0x18 payload, +0x1C owner, +0x20 flags, +0x22 signed reference count. 0x1A9880 looks up/references an existing image or invokes 0x1A9740; 0x1A98D0 decrements references and releases IBUF at zero. 0x1A9F60 releases slot image/palette; 0x1AA9F0 calls it before acquiring replacements.
 - GPT6: owner descriptors 0x4D16E0 / 0x4D1710 carry literal TMPI / FILD labels at +0xC; both dominate first-failure IBUF usage. Their exact asset/loading roles remain unresolved.
+
+
+# GPT6 — distortion producer follow-up (2026-10-28)
+
+GPT6:28BCA0 builds the512x416 ->128x128 snapshot used by menu distortion.
+1A7E00 builds source TEX0 from a saved FRAME;1A2580 binds the reduced FRAME
+and later restores the saved main FRAME. Coordinate/descriptor execution is
+reproducible with tools/windows/study_side_menu.py (bounded packet consumers).
+
+GPT6:26CFD0 updates the double-buffered menu wave with0x110-byte row stride,
+then writes65x53 UV pairs at object+0x7714.26D2B0 emits64x52 cells via1A86E0.
+Warning surround follows separate1E3610/1E37A0 subdivision paths and1E3930
+producer; return PCs1E375C/1E38EC and1E3E24/58/8C/C0 were checked against translated call sites.
+
+## GPT6 — gameplay illumination capture (2026-10-28)
+
+GPT6: gameplay capture identifies an alpha-shadow pass reading main0 as PSMT8H
+(TEX0=0x2007bf8665b20000), four full512x416 sprites with +/-subpixel offsets.
+Glow then downsamples main0 CT24 into FBP208/BW4/256x256, applies uniform tint,
+and composites four512x416 shifted sprites from TEX0=0x220111a00 (TBP6656,
+BW4,CT24,TW8,TH8). ZMSK1 is present throughout. Source candidates28A980/28ACE0
+are existing framebuffer-effect producers; captured primitives are authoritative
+for implemented recognition. Host counterpart342x256 is private page956/BW6.
+
+
+## GPT6 - vertical gameplay illumination gradient (2026-10-28)
+
+GPT6: after the alpha/glow sprites, PATH2 PRIM0x4c emits two Gouraud triangles:
+X0..512,Y0..298, topRGBA(28,128,118,118), bottomRGBA(0,0,0,2),
+FRAME0xff00000000080000,ALPHA0x8000000048,TEST0x3000d,ZMSK1.
+Current host path extends only matching screen-edge X; color/Y stay original.
+This separate pass caused the remaining visible4:3 ceiling joins.
+
+## GPT6 - retained resource-pressure mapping
+
+- GPT6 (2026-10-26, run57): portrait cache42A8F0,118 records/stride1C; +8 refs,
+  +C resource-list index,+10 image-animation handle,+14 palette handle,+18 deferred
+  retirement ticks. 201420 decrements refs and schedules3 ticks on last release;
+  201470 counts down and invokes2011C0. 2011C0 detaches animation/palette references,
+  releases the resource list via1AABB0 (tail entry), clears +10/+14 and sets +C=-1.
+  201260 is teardown for active AND deferred records, not a safe unused-only sweep.
+- GPT6: run56 original201050 portrait-load callback (via289030/1AAAF0) was allocating
+  image21 of56 from bundle1FC4A00 into resource list119 when heap exhausted. Remaining
+  35 PSMT8/64x64 images each need4096+64 header bytes. Original2011C0 on zero-ref,
+  delay1 portrait42A998/list116 frees enough for all35 in ELF replay; active cache
+  entries unchanged. Native pressure recovery uses unreachable NOP1A95D8 as return pad.
+
+## GPT6 - current camera and movie ownership (2026-10-28)
+
+GPT6: main camera451244 is created1D9C10, destroyed1D9D00, applied through
+1ABE00/return1D9CEC. Current main viewport512x416 expands to684x416;
+VU viewport12E5C0/12E5F0 ->461500 ->UNPACK2DA is snapshotted at XGKICK.
+Movie slots494F60/strideF0 require allocated!=0 and signed playing+E0>0;
+494F54 is only subsystem readiness. Boot artwork uses scene495800 and
+object pointer451234/state+14; original art keeps4:3.

@@ -9,12 +9,14 @@ rem GPT6: regenerate every locally captured image before the incremental source 
 if errorlevel 1 exit /b 1
 "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\vu1recomp\vu1recomp.py C:\sfexa\Project-GeoFortress\generated "C:\sfexa\Project-GeoFortress\game\vu1\*.bin" "C:\sfexa\Project-GeoFortress\generated\vu1_overlay_candidates\*.bin"
 if errorlevel 1 exit /b 1
+"%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\windows\install_current_gs.py
+if errorlevel 1 exit /b 1
 set VSCMD_SKIP_SENDTELEMETRY=1
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
 robocopy C:\sfexa\Project-GeoFortress\generated C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp /XF main.cpp /NFL /NDL /NJH /NJS /NP > C:\sfexa\build_blockers_sync.log
 if errorlevel 8 exit /b 1
-robocopy C:\sfexa\Project-GeoFortress\overrides C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp /NFL /NDL /NJH /NJS /NP >> C:\sfexa\build_blockers_sync.log
+robocopy C:\sfexa\Project-GeoFortress\overrides C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp *.h /NFL /NDL /NJH /NJS /NP >> C:\sfexa\build_blockers_sync.log
 if errorlevel 8 exit /b 1
 robocopy C:\sfexa\Project-GeoFortress\generated C:\sfexa\PS2Recomp\ps2xRuntime\include *.h /NFL /NDL /NJH /NJS /NP >> C:\sfexa\build_blockers_sync.log
 if errorlevel 8 exit /b 1

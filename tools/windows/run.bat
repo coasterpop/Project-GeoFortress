@@ -1,5 +1,19 @@
 @echo off
 setlocal
+rem GPT6: owner disabled forced progressive; use the title's original CRT mode.
+set "PS2X_480P=0"
+set "PS2X_FORCE_POINT=0"
+set "PS2X_PRESENT_FILTER="
+set "PS2X_SHARP_SCANOUT=0"
+set "PS2X_PCSX2_SCANOUT=1"
+set "PS2X_GS_DETAIL=0"
+rem GPT6: current native-density16:9 implementation, original guest HUD.
+set "PS2X_SIDE_EXPANSION=1"
+set "PS2X_SIDE_GS_READY=1"
+set "PS2X_GIF_VIEWPORT_QWORD=0x2DA"
+set "PS2X_SIDE_PACKET_TRACE="
+set "PS2X_WIDESCREEN=0"
+set "PS2X_ORIGINAL_43=0"
 rem Project GeoFortress - run the recompiled game.
 rem Disc files are read from C:\sfexa\disc (folder of the ELF).
 rem Console output -> C:\sfexa\run.log (call trace C:\sfexa\disc\ps2_log.txt only with "build.bat trace")

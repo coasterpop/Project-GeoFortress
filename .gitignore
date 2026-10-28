@@ -14,3 +14,9 @@ out/
 # Build logs (regenerated on every build)
 notes/recomp.log
 notes/analyzer.log
+
+# Local agent and Python/UI state
+.codex/
+__pycache__/
+*.pyc
+imgui.ini
