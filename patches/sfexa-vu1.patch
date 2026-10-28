@@ -129,7 +129,7 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
      VU1X_INLINE void tick()
      {
          ++cyc;
-@@ -548,29 +566,47 @@
+@@ -548,29 +566,73 @@
          vu.startXgkick(qwordAddress);
      }
  
@@ -155,6 +155,30 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
 +        return m;
 +#endif
 +    }
++    // Whether any ready cycle is past `cycle`: compares ORed together, no dependency chain through the
++    // loop (maxReady's blend chain cost ~6% of the VIF1 thread at two scans per run).
++    static bool anyReadyAfter(const VU1Interpreter &vu, uint64_t cycle)
++    {
++#if defined(__AVX2__)
++        const __m256i c = _mm256_set1_epi64x(static_cast<long long>(cycle));
++        const uint64_t *vf = vu.m_vfReady[0].data();
++        const auto gt = [&](const uint64_t *p)
++        { return _mm256_cmpgt_epi64(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)), c); };
++        __m256i a0 = gt(vu.m_accReady.data()), a1 = gt(vu.m_viReady.data()), a2 = gt(vu.m_viReady.data() + 4),
++                a3 = _mm256_or_si256(gt(vu.m_viReady.data() + 8), gt(vu.m_viReady.data() + 12));
++        for (size_t i = 0; i < 128u; i += 16u)
++        {
++            a0 = _mm256_or_si256(a0, gt(vf + i));
++            a1 = _mm256_or_si256(a1, gt(vf + i + 4u));
++            a2 = _mm256_or_si256(a2, gt(vf + i + 8u));
++            a3 = _mm256_or_si256(a3, gt(vf + i + 12u));
++        }
++        const __m256i any = _mm256_or_si256(_mm256_or_si256(a0, a1), _mm256_or_si256(a2, a3));
++        return !_mm256_testz_si256(any, any);
++#else
++        return lastReady(vu) > cycle;
++#endif
++    }
 +    static uint64_t lastReady(const VU1Interpreter &vu)
 +    {
 +        static_assert(sizeof(vu.m_vfReady) == 128u * sizeof(uint64_t), "m_vfReady: 32 x 4 contiguous cycles");
@@ -176,7 +200,9 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
 -        for (const uint64_t ready : accReady)
 -            lastWrite = std::max(lastWrite, ready);
 -        advanceTo(lastWrite);
-+        advanceTo(lastReady(vu));
++        // advanceTo() of a cycle not past cyc does nothing: the full maximum only when a write is in flight
++        if (anyReadyAfter(vu, cyc))
++            advanceTo(lastReady(vu));
          while (pending())
              advanceTo(std::max(nextCommit(), cyc + 1u));
          syncKick();
@@ -328,7 +354,7 @@ diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps
 -                return false;
 -        return true;
 -    };
-+    const auto writesLanded = [this] { return Vu1Exec::lastReady(*this) <= m_cycle; };
++    const auto writesLanded = [this] { return !Vu1Exec::anyReadyAfter(*this, m_cycle); };
      if (m_compiled && !abSkip && !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot &&
          m_cycle < budgetEnd && !pipelinesPending() && writesLanded())
      {

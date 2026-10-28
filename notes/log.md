@@ -1311,3 +1311,18 @@
 - PS2X_VU1_VERIFY=1: 0 mismatches / 459k runs.
 - Same heavy view, steady state: 51.0-51.6 game5 (Run 64: ~47), vif1ms ~4330, VU1 kcycles per
   VIF1-busy ms 440 (Run 64: 403, +9%).
+
+## Run 66 (2026-10-29): in-flight write check without the max scan, fewer flag commits
+- Profile per pair (Run 65 build): Vu1Exec::maxReady ~6% of the VIF1 thread (the AVX2 max is a chain of
+  37 dependent blends, twice per run), commitDue + nextCommit ~7%, EeScheduler::currentContext ~2-3%
+  (unordered_map lookup in the MSCNT callback; left alone, it is EE scheduler state).
+- Vu1Exec::anyReadyAfter: compares ORed in four accumulators (no chain). writesLanded() uses it, and
+  finish() takes the full maximum only when a write is still in flight (advanceTo of a cycle not past
+  cyc does nothing).
+- vu1recomp.py: a pair that only adds flag entries (FMAC with flags, CLIP) commits due entries only once
+  4 or more are queued (PUSH_CHECK); readers of q/p/mac/status/clip and Q/P/FSSET/FCSET still commit
+  first. Entries commit in the same order; the queue stays at <= ~6 (16 slots, exportAt hands 8).
+  Hot image vu1_90728b9828e0773f: 32 of 64 commit sites became push checks.
+- PS2X_VU1_VERIFY=1: 0 mismatches / 262k runs.
+- Same heavy view, steady state: 56.0-56.6 game5 (Run 65: 51.0-51.6), VU1 kcycles per VIF1-busy ms 472
+  (Run 65: 440, +7%).

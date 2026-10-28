@@ -972,8 +972,13 @@ class Pair:
 
 # State the flag / Q / P pipelines commit into, or queue to (see emit_pair); VU1RECOMP_LAZY_COMMIT=0
 # commits after every pair like Vu1Exec::tick.
-PIPE_STATE = re.compile(r"\bs\.(q|p|mac|status|clip)\b|\bx\.(queueQ|queueP|fmacFlags|clipFlags|fsset|fcset)\b")
+PIPE_STATE = re.compile(r"\bs\.(q|p|mac|status|clip)\b|\bx\.(queueQ|queueP|fsset|fcset)\b")
 COMMIT_CHECK = "if (cyc >= x.nextDue) x.commitDue();"
+# A pair that only adds flag entries (FMAC with flags, CLIP) reads nothing that is due: entries wait in
+# order until a reader commits them, as long as the queue (16 slots; exportAt hands the interpreter 8)
+# keeps room.
+FLAG_PUSH = re.compile(r"\bx\.(fmacFlags|clipFlags)\(")
+PUSH_CHECK = "if (x.flagCount >= 4u && cyc >= x.nextDue) x.commitDue();"
 LAZY_COMMIT = os.environ.get("VU1RECOMP_LAZY_COMMIT", "1") == "1"
 # The cycle and the branch hazard record (x.bvReg / x.bvValue) live in chunk locals (cyc, bv, bvv) and
 # are stored only before something reads them: a Vu1Exec call (they all may use x.cyc, except the ones
@@ -1193,8 +1198,11 @@ def emit_pair(p, out, delay_ctx=None):
     # finish(); advanceTo() commits on its way, exportAt() hands due entries to the interpreter, which
     # commits them before its first pair. Commits keep their order, so the state is the same.
     if LAZY_COMMIT:
-        if PIPE_STATE.search("\n".join(o[body_start:])):
+        body = "\n".join(o[body_start:])
+        if PIPE_STATE.search(body):
             o.insert(body_start, COMMIT_CHECK)
+        elif FLAG_PUSH.search(body):
+            o.insert(body_start, PUSH_CHECK)
         o.append("++cyc;" if LAZY_CYC else "++cyc; x.cyc = cyc;")
     else:
         o.append("++cyc; x.cyc = cyc; " + COMMIT_CHECK)
