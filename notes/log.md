@@ -1326,3 +1326,16 @@
 - PS2X_VU1_VERIFY=1: 0 mismatches / 262k runs.
 - Same heavy view, steady state: 56.0-56.6 game5 (Run 65: 51.0-51.6), VU1 kcycles per VIF1-busy ms 472
   (Run 65: 440, +7%).
+
+## Run 67 (2026-10-29): branch-free flag commit, parallel ready max, UNPACK mask table
+- Vu1Exec::commitDue: walks the queue with local head/count and cmov selects for mac/status/clip
+  (the write bits mispredicted), stores them once, and finds the next due cycle (q/efu included) in the
+  same pass instead of a separate nextCommit scan. Same entries, same order.
+- Vu1Exec::maxReady: four independent max accumulators instead of one dependent chain (used by finish()
+  only when a write is still in flight).
+- ps2_vif1_interpreter.cpp fast UNPACK path: the 2-bit MASK specs are decoded once per UNPACK into a
+  4x4 table (MASK cannot change inside one UNPACK) instead of per field. sfexa-vu1.patch now also covers
+  this file.
+- PS2X_VU1_VERIFY=1: 0 mismatches / 1.18M runs.
+- Same heavy view, steady state: 58.0-58.6 game5 (Run 66: 56.0-56.6) at a slightly heavier VU1 load
+  (~2.11M vs ~2.0M kcycles per 5 s); VU1 kcycles per VIF1-busy ms 487-490 (Run 66: 472, +3.5%).
