@@ -3,10 +3,13 @@
 #
 # Ninja numbers its steps "[done/total]"; the latest such line in the output gives the
 # percentage. The full output goes to the log as well.
+# -Watch <file>: only show the bar for a build that is already running and writing Ninja output
+# to <file>, until ninja exits.
 param(
-    [Parameter(Mandatory = $true)][string]$BuildDir,
-    [Parameter(Mandatory = $true)][string]$Log,
-    [int]$Jobs = 16
+    [string]$BuildDir,
+    [string]$Log,
+    [int]$Jobs = 16,
+    [string]$Watch
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,6 +23,46 @@ function Show-Bar([int]$pct, [string]$text) {
     Write-Host -NoNewline ("`r" + $line.PadRight(100))
 }
 
+function Read-Progress([string]$file) {
+    try {
+        $fs = [System.IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
+        $sr = New-Object System.IO.StreamReader($fs)
+        $text = $sr.ReadToEnd()
+        $sr.Close()
+    } catch { return $null }
+    $m = [regex]::Matches($text, '\[(\d+)/(\d+)\]\s+(\S+)')
+    if ($m.Count -eq 0) { return $null }
+    $last = $m[$m.Count - 1]
+    return @([int]$last.Groups[1].Value, [int]$last.Groups[2].Value,
+             $(if ($last.Groups[3].Value -eq "Linking") { "linking" } else { "compiling" }))
+}
+
+function Show-Progress($p, [datetime]$start, [int]$doneAtStart) {
+    $elapsed = (Get-Date) - $start
+    if ($p -eq $null) { Show-Bar 0 ("starting  {0:mm\:ss}" -f $elapsed); return }
+    $done, $total, $stage = $p
+    $pct = if ($total -gt 0) { [int](100 * $done / $total) } else { 0 }
+    $eta = ""
+    if ($done -gt $doneAtStart -and $total -gt $done) {
+        $left = [TimeSpan]::FromSeconds($elapsed.TotalSeconds * ($total - $done) / ($done - $doneAtStart))
+        $eta = ("  ~{0:mm\:ss} left" -f $left)
+    }
+    Show-Bar $pct ("{0}/{1} {2}  {3:mm\:ss}{4}" -f $done, $total, $stage, $elapsed, $eta)
+}
+
+if ($Watch) {
+    $start = Get-Date
+    $p0 = Read-Progress $Watch
+    $doneAtStart = if ($p0) { $p0[0] } else { 0 }
+    while (Get-Process ninja -ErrorAction SilentlyContinue) {
+        Show-Progress (Read-Progress $Watch) $start $doneAtStart
+        Start-Sleep -Milliseconds 1000
+    }
+    Show-Progress (Read-Progress $Watch) $start $doneAtStart
+    Write-Host ""
+    exit 0
+}
+
 $outFile = "$Log.ninja"
 $errFile = "$Log.stderr"
 $cmArgs = @("--build", "`"$BuildDir`"", "--target", "ps2EntryRunner", "-j", "$Jobs")
@@ -28,32 +71,9 @@ $proc = Start-Process -FilePath "cmake" -ArgumentList $cmArgs -NoNewWindow -Pass
 $null = $proc.Handle   # needed so ExitCode is available after the process ends
 
 $start = Get-Date
-$done = 0
-$total = 0
-$stage = "configuring"
 while (-not $proc.HasExited) {
     Start-Sleep -Milliseconds 1000
-    try {
-        $fs = [System.IO.File]::Open($outFile, 'Open', 'Read', 'ReadWrite')
-        $sr = New-Object System.IO.StreamReader($fs)
-        $text = $sr.ReadToEnd()
-        $sr.Close()
-    } catch { continue }
-    $m = [regex]::Matches($text, '\[(\d+)/(\d+)\]\s+(\S+)')
-    if ($m.Count -gt 0) {
-        $last = $m[$m.Count - 1]
-        $done = [int]$last.Groups[1].Value
-        $total = [int]$last.Groups[2].Value
-        $stage = if ($last.Groups[3].Value -eq "Linking") { "linking" } else { "compiling" }
-    }
-    $elapsed = (Get-Date) - $start
-    $pct = if ($total -gt 0) { [int](100 * $done / $total) } else { 0 }
-    $eta = ""
-    if ($done -gt 0 -and $total -gt $done) {
-        $left = [TimeSpan]::FromSeconds($elapsed.TotalSeconds * ($total - $done) / $done)
-        $eta = ("  ~{0:mm\:ss} left" -f $left)
-    }
-    Show-Bar $pct ("{0}/{1} {2}  {3:mm\:ss}{4}" -f $done, $total, $stage, $elapsed, $eta)
+    Show-Progress (Read-Progress $outFile) $start 0
 }
 $proc.WaitForExit()
 

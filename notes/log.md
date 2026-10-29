@@ -1339,3 +1339,69 @@
 - PS2X_VU1_VERIFY=1: 0 mismatches / 1.18M runs.
 - Same heavy view, steady state: 58.0-58.6 game5 (Run 66: 56.0-56.6) at a slightly heavier VU1 load
   (~2.11M vs ~2.0M kcycles per 5 s); VU1 kcycles per VIF1-busy ms 487-490 (Run 66: 472, +3.5%).
+
+## Run 68 (2026-10-29): commitDue inlined (reverted), VU1 image hash cache
+- Profile (Run 67 build, heavy view, VIF1 thread): compiled VU1 code 62%, waiting ~14%, VIF unpack ~11%,
+  Vu1Exec::commitDue ~6% (mostly entry/prologue: one or two entries per call), finish ~3% self,
+  EeScheduler::currentContext ~2% (left alone), FNV hash of the 16 KiB VU1 code on every upload ~1%.
+- sfexaNoteVu1Run: on a code upload, compares the code with the last 4 images (memcmp) and reuses
+  their hash; FNV only for a new image. Same hash, same program lookup.
+- commitDue as VU1X_INLINE (Q/P moved to commitQP): runner 183 -> 290 MB; PS2X_VU1_VERIFY=1 0 mismatches
+  / 786k runs, but steady state 57.4-58.4 game5, 478-484 kcycles per VIF1 ms (Run 67: 487-490) - the
+  code growth costs more than the call. Reverted to out of line (commitQP split kept).
+- Rebuilt with commitDue out of line again (runner 183 MB): PS2X_VU1_VERIFY=1 0 mismatches / 852k runs.
+  Same heavy view, steady state: 59.2-60.0 game5 and vsync5 (Run 67: 58.0-58.6), VU1 kcycles per
+  VIF1-busy ms 506-510 (Run 67: 487-490, +4%) at ~2.17M kcycles per 5 s. The heavy view holds 60 in
+  PS2X_60FPS=1; its judder (guest VBlanks at 57-58/s against 60 Hz presents, a repeated frame 2-3 times
+  per second) is gone with it.
+
+## Run 69 (2026-10-29): 60 fps drop in a busy field spot - EE clock and the frame wait
+- Spot found by the owner: 30-48 game5 at 60 fps while vsync5 stays 60 and no new VU1 image appears.
+  Threads: EE ~55-61% busy, VIF1 ~36-40%, GS ~34%. EE host waits: EeScheduler::waitForEvent and
+  processDueDeadlines (the guest clock is paced to host time at events).
+- Frame wait 0x1A23F0 always calls the VBlank wait 0x1A23A0 once (ra 0x1A2408: ADX hook gp-0x6DEC =
+  ADXM_WaitVsync, else sceGsSyncV), then waits while the VBlank counter gp-0x6DF8 < interval, then sends
+  the swap packet 0x481540 and sceGsSyncPath. At interval 1 a frame that ran past a VBlank waits one more.
+- [60fps:frames] (overrides/sfexa_60fps.cpp, every 600 frames: VBlanks counted when the frame reached the
+  wait, ms per frame) + [60fps:vsync-waits] (ADXM_WaitVsync / sceGsSyncV per return address): at the spot
+  the frames reach the wait 1-2 VBlanks late (21-28 ms), no other VBlank wait inside the frame; only
+  ra 0x1A23BC (the frame wait) calls ADXM_WaitVsync.
+- Cause: the game needs more EE cycles per frame there than one VBlank period (the field runs at 30 on
+  the PS2); the scheduler keeps the emulated clock from running ahead of host time, so the frame took that
+  long on the host too.
+- PS2X_EE_CYCLE_SCALE (EeScheduler::accountCycles, in sfexa-vu1.patch): 1 = accounted cycles (default),
+  0 < s < 1 = scaled, 0 = the EE clock follows the TSC while guest code runs (native-port model; the idle
+  wait still accounts the cycles it skipped exactly). Owner's decision: 0 is the default (30 and 60 fps);
+  PS2X_EE_CYCLE_SCALE=1 restores the accounted-cycle clock for comparisons.
+  Result at the spot: worst 10 s window 17.2 ms per frame (~58 fps; was 24-28 ms), elsewhere 16.7 ms.
+  What is left is host EE time (~17 ms per frame there).
+- Late swap (0x1A23A0 skipped at ra 0x1A2408 when the counter already reached the interval): with it the
+  spot ran ~58 fps but the owner saw an occasional flicker; without it the flicker is gone (owner) and the
+  spot drops to ~41 (24.2 ms per frame window). Now off by default, PS2X_60FPS_LATE_SWAP=1 enables it.
+- Also seen: in calm places 600 frames took 650 ADX waits (frame 18.1 ms avg) - a frame wait sometimes
+  waits twice (counter still 0 after the first wait). Not explained yet.
+- Next: EE host time at the spot (~17 ms per frame): runtime overhead (dispatchGuestBranch / lookupFunction,
+  scheduler events with heap allocation, SRW locks, log fflush on the EE thread) before game code.
+- Scheduler (EeScheduler.cpp, in sfexa-vu1.patch): processPendingEvents keeps one event deque across calls
+  (a new one allocated / freed its block map every checkpoint); processDueDeadlines returns before the lock
+  and the clock read when no deadline cycle is reached; host-time clock reads the TSC once per >= 256
+  accounted cycles. [ee:idle] (EE idle ms per main-thread wait, every 5 s): at the spot the only idle is
+  the frame-end VBlank wait (sleep ra 0x13B7F0). Late frames at the spot: 166 -> 3-58 of 600.
+- 4:3 (-Original43, no camera side expansion) at the same spot: 37-52 of 600 late (16:9: 3-58) - the
+  wider camera is not the cause. Each late frame shows for two VBlanks (owner: momentary dips to 30).
+- Left: the generated game code itself (~50% of the EE thread's busy time). It stores ctx->pc and has a
+  switch case / label for every instruction (each is a possible resume point), which keeps the compiler
+  from optimizing across instructions.
+
+### Run 70 — leaner generated code (recompiler change, in sfexa-vu1.patch)
+- ps2_recomp emitted `ctx->pc = <addr>` before every instruction. Now (codegen_helpers.h `codeObservesPc`):
+  pure register code gets none; a load/store whose only pc reader is the access uses the new
+  READn_AT / WRITEn_AT macros (ps2_runtime_macros.h), which store pc only on the MMIO slow path
+  (isSpecialAddress) before runtime->LoadN/StoreN; anything with a runtime call, throw or pc write keeps
+  the eager store. Delay slots drop pc / in_delay_slot / branch_pc when their code cannot observe them.
+  Block exits (branches, calls, checkpoints, returns) still publish pc as before.
+- control_flow_analyzer: an unresolved JALR no longer promotes every instruction of its function to an
+  entry point (labels, a switch case per instruction, function-table registrations). JALR is a call; its
+  return already has a resume point at +8. Only an unresolved JR keeps that fallback.
+- Generated totals: pc stores 859580 -> 403372 (the rest are branch/call exits), labels 109199 -> 80162,
+  resume cases 80539 -> 49982, register_functions.cpp 88150 -> 57991 lines.

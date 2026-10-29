@@ -95,6 +95,7 @@
 | 0x001A21D0 | — | early system init (calls 0x1a2480, 0x1a1af0, GS/DMA reset) | game code |
 | 0x001A2480 | — | returns pointer to the global game state struct 0x481650 (BSS) | game code |
 | 0x001A23F0 | — | frame wait: spins until the VBlank counter gp-0x6DF8 reaches the frame interval gp-0x7FEC, clears it, swaps buffers | game code (60 fps) |
+| 0x001A23A0 | — | VBlank wait: calls the hook gp-0x6DEC (ADXM_WaitVsync 0x13B7C8) if set, else sceGsSyncV 0x101548 and stores field parity at gp-0x6DFC; 0x1A23F0 calls it once unconditionally (ra 0x1A2408), then while gp-0x6DF8 < interval; swap packet 0x481540 via sceDmaSend | game code (60 fps) |
 | 0x001A2650 | — | GetFrameInterval: lw v0, gp-0x7FEC (1 = 60 fps, 2 = 30 fps); 34 callers use it as the time step (timers subtract it, 20/n, 180/n, n*1/60) | game code (60 fps) |
 | 0x001A2660 | — | SetFrameInterval(a0): sw a0, gp-0x7FEC; the state machine 0x1B6DF0 sets 1 (menus, some events) or 2 (field, battle; also 0x1B6960) | game code (60 fps) |
 | 0x001C8D10 | — | HP regen per update: acc += 0x2E3240(), HP += int(int(acc*0.001)/30) (assumes 30 updates/s); HP at actor+0x480+0x14, max +0x10 | game code (60 fps) |

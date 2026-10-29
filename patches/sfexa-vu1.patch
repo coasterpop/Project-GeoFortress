@@ -110,13 +110,14 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
      VU1X_INLINE static int32_t floatToInt(float value, float scale)
      {
          const double scaled = static_cast<double>(value) * static_cast<double>(scale);
-@@ -438,40 +456,58 @@
+@@ -438,40 +456,65 @@
      }
  
      // ---- cycles (VU1Interpreter::advanceOneCycle / commitReadyPipelines) ----
 +    // Entries in order, as before; the writes bits select with conditional moves (they vary from entry to
 +    // entry and mispredicted as branches) and MAC/status/clip stay in registers until the last entry.
 +    // The next commit cycle comes out of the same pass (what nextCommit() would return afterwards).
++    // Out of line: inlined at every check it grew the runner by ~100 MB and ran slower (Run 68).
      void commitDue()
      {
 -        while (flagCount != 0u && flags[flagHead].ready <= cyc)
@@ -149,6 +150,12 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
 +            flagCount = count;
 +        }
 +        uint64_t next = count != 0u ? flags[head].ready : UINT64_MAX;
++        if (qValid | efu[0].valid | efu[1].valid)
++            next = commitQP(next);
++        nextDue = next;
++    }
++    uint64_t commitQP(uint64_t next)
++    {
 +        if (qValid)
 +        {
 +            if (qReady <= cyc)
@@ -187,11 +194,11 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
 +            else
 +                next = std::min(next, e.ready);
 +        }
-+        nextDue = next;
++        return next;
      }
      VU1X_INLINE bool pending() const
      {
-@@ -486,12 +522,12 @@
+@@ -486,12 +529,12 @@
      }
      void catchUpKick()
      {
@@ -210,7 +217,7 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
      VU1X_INLINE void tick()
      {
          ++cyc;
-@@ -548,29 +584,86 @@
+@@ -548,29 +591,86 @@
          vu.startXgkick(qwordAddress);
      }
  
@@ -314,7 +321,54 @@ diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/run
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -162,6 +162,9 @@
+@@ -34,7 +34,8 @@
+ #include <stdexcept>
+ #include <fstream>
+ #include <algorithm>
+-#include <array>
++#include <array>
++#include <vector>
+ #include <cstring>
+ #include <limits>
+ #include <chrono>
+@@ -122,10 +123,33 @@
+     if (memory.getVU1CodeGeneration() != lastGeneration)
+     {
+         lastGeneration = memory.getVU1CodeGeneration();
+-        hash = 1469598103934665603ull;
+         const uint8_t *code = memory.getVU1Code();
+-        for (uint32_t i = 0; i < PS2_VU1_CODE_SIZE; ++i)
+-            hash = (hash ^ code[i]) * 1099511628211ull;
++        // The game switches between a few images: a 16 KiB compare against the last ones is much cheaper
++        // than hashing the code byte by byte again on every upload.
++        struct RecentImage
++        {
++            std::array<uint8_t, PS2_VU1_CODE_SIZE> code;
++            uint64_t hash;
++        };
++        static std::vector<RecentImage> recent; // most recent first, up to 4
++        auto it = std::find_if(recent.begin(), recent.end(), [code](const RecentImage &r)
++                               { return std::memcmp(r.code.data(), code, PS2_VU1_CODE_SIZE) == 0; });
++        if (it != recent.end())
++        {
++            hash = it->hash;
++            std::rotate(recent.begin(), it, it + 1);
++        }
++        else
++        {
++            hash = 1469598103934665603ull;
++            for (uint32_t i = 0; i < PS2_VU1_CODE_SIZE; ++i)
++                hash = (hash ^ code[i]) * 1099511628211ull;
++            if (recent.size() < 4u)
++                recent.emplace_back();
++            std::rotate(recent.begin(), recent.end() - 1, recent.end());
++            std::memcpy(recent.front().code.data(), code, PS2_VU1_CODE_SIZE);
++            recent.front().hash = hash;
++        }
+         vu1.setCompiledProgram(compiled ? ps2FindVu1Program(hash) : nullptr);
+         static std::unordered_map<uint64_t, bool> reported;
+         if (compiled && !ps2FindVu1Program(hash) && reported.emplace(hash, true).second)
+@@ -162,6 +186,9 @@
  // sfexa debug: host time and count of VU1 microprogram runs (MSCAL), for "[run:fps]".
  std::atomic<uint64_t> g_sfexaVu1Us{0};
  std::atomic<uint64_t> g_sfexaVu1Calls{0};
@@ -324,7 +378,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  struct ElfHeader
  {
      uint32_t magic;
-@@ -871,11 +874,13 @@
+@@ -871,11 +898,13 @@
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
                                       sfexaNoteVu1Run(m_memory, m_vu1, startPC, false);
                                       const auto vuStart = std::chrono::steady_clock::now();
@@ -338,7 +392,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
                                       ++g_sfexaVu1Calls;
                                       // Written only on a change: with PS2X_VIF1_THREAD this runs on the VIF1 thread.
                                       const uint32_t vpuStat =
-@@ -896,9 +901,12 @@
+@@ -896,9 +925,12 @@
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
                                       sfexaNoteVu1Run(m_memory, m_vu1, m_vu1.state().pc, true);
@@ -351,7 +405,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
                                       // Written only on a change: with PS2X_VIF1_THREAD this runs on the VIF1 thread.
                                       const uint32_t vpuStat =
                                           (cpuContext->vu0_vpu_stat & ~0x0600u) |
-@@ -3381,6 +3389,8 @@
+@@ -3381,6 +3413,8 @@
                            << " game=" << gameFps << " vsync=" << vsyncRate << " host=" << hostRate
                            << " vif1ms=" << g_sfexaVif1Us.exchange(0) / 1000 << " vu1ms=" << g_sfexaVu1Us.exchange(0) / 1000
                            << " vu1calls=" << g_sfexaVu1Calls.exchange(0)
@@ -478,3 +532,524 @@ diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/
                                  if (spec == 0u)
                                  {
                                      if (rowAdd)
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -4,11 +4,15 @@
+ #include "ps2_runtime_macros.h"
+ 
+ #include <algorithm>
++#include <intrin.h>
++#include <cstdlib>
++#include <chrono>
+ #include <cassert>
+ #include <cstdio>
+ #include <cstring>
+ #include <limits>
+ #include <stdexcept>
++#include <string>
+ 
+ void sfexaNotifyVBlank(); // ps2_runtime.cpp: wakes the host presentation loop
+ 
+@@ -16,6 +20,56 @@
+ {
+     // EE cycles per batched EE-timer / IOP service flush (accountCycles).
+     constexpr uint64_t kSubsystemFlushCycles = 4096u;
++
++    // sfexa: PS2X_EE_CYCLE_SCALE - how executed guest code advances the EE clock (VBlanks, EE timers, IOP).
++    //   0 (default) - host time: the EE clock follows the TSC while guest code runs, so computation costs
++    //                 no emulated time beyond the host time it really takes (native-port model).
++    //   0 < s < 1   - the cycles the generated code accounts, times s (an EE "overclock").
++    //   1           - the accounted cycles, as on the PS2: a frame that needs more EE cycles than one
++    //                 VBlank period also takes that long in host time.
++    struct EeCycleClock
++    {
++        enum class Mode { Exact, Scaled, HostTime } mode = Mode::Exact;
++        double scale = 1.0, scaledCarry = 0.0;
++        uint64_t lastTsc = 0;
++        uint64_t eeCyclesPerTscQ32 = 0; // EE cycles per TSC tick, 32.32 fixed point
++        uint64_t carryQ32 = 0;
++        uint32_t untilTsc = 0; // accounted cycles left before the next TSC read
++        bool exact = false;    // set while the idle wait accounts the cycles it skipped
++    };
++    EeCycleClock &eeCycleClock()
++    {
++        static EeCycleClock clock = []
++        {
++            EeCycleClock c;
++            const char *v = std::getenv("PS2X_EE_CYCLE_SCALE");
++            const double scale = v && *v ? std::strtod(v, nullptr) : 0.0;
++            if (scale >= 1.0 || scale < 0.0)
++                return c;
++            if (scale > 0.0)
++            {
++                c.mode = EeCycleClock::Mode::Scaled;
++                c.scale = scale;
++                std::fprintf(stderr, "[sfexa] EE cycle scale %.3f (PS2X_EE_CYCLE_SCALE)\n", scale);
++                return c;
++            }
++            // TSC ticks per second, measured against steady_clock over 20 ms.
++            const auto t0 = std::chrono::steady_clock::now();
++            const uint64_t tsc0 = __rdtsc();
++            while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(20))
++            {
++            }
++            const uint64_t tsc1 = __rdtsc();
++            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
++            const double tscHz = static_cast<double>(tsc1 - tsc0) / seconds;
++            c.mode = EeCycleClock::Mode::HostTime;
++            c.eeCyclesPerTscQ32 = static_cast<uint64_t>(static_cast<double>(EeScheduler::kEeClockHz) / tscHz * 4294967296.0);
++            c.lastTsc = __rdtsc();
++            std::fprintf(stderr, "[sfexa] EE clock follows host time (PS2X_EE_CYCLE_SCALE=0, TSC %.0f MHz)\n", tscHz / 1e6);
++            return c;
++        }();
++        return clock;
++    }
+     const char *invocationKindName(GuestInvocationKind kind)
+     {
+         switch (kind)
+@@ -221,6 +275,56 @@
+ 
+ void sfexaStartHostProfiler();
+ 
++namespace
++{
++    // sfexa debug, always on: "[ee:idle]" every 5 s - host ms the EE thread spent with no guest thread ready,
++    // by what the main thread (id 1) waited for (reason, semaphore / event flag id, return address).
++    struct IdleKey
++    {
++        uint8_t reason;
++        int id;
++        uint32_t ra;
++        bool operator==(const IdleKey &o) const { return reason == o.reason && id == o.id && ra == o.ra; }
++    };
++    std::vector<std::pair<IdleKey, double>> g_idleMs;
++    double g_pacingMs = 0.0;
++    auto g_idleReport = std::chrono::steady_clock::now();
++    const char *waitReasonName(uint8_t reason)
++    {
++        static const char *names[] = {"run", "sleep", "sema", "evflag", "vsync", "external", "mpeg"};
++        return reason < 7u ? names[reason] : "?";
++    }
++    void noteIdle(IdleKey key, double ms)
++    {
++        for (auto &e : g_idleMs)
++            if (e.first == key)
++            {
++                e.second += ms;
++                return;
++            }
++        if (g_idleMs.size() < 24u)
++            g_idleMs.emplace_back(key, ms);
++    }
++    void reportIdle()
++    {
++        const auto now = std::chrono::steady_clock::now();
++        if (now - g_idleReport < std::chrono::seconds(5))
++            return;
++        g_idleReport = now;
++        std::sort(g_idleMs.begin(), g_idleMs.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
++        std::string line = "[ee:idle] 5 s: pacing " + std::to_string(static_cast<int>(g_pacingMs)) + " ms;";
++        for (const auto &[key, ms] : g_idleMs)
++        {
++            char item[80];
++            std::snprintf(item, sizeof(item), " %s/%d/%x=%d", waitReasonName(key.reason), key.id, key.ra, static_cast<int>(ms));
++            line += item;
++        }
++        std::fprintf(stderr, "%s\n", line.c_str());
++        g_idleMs.clear();
++        g_pacingMs = 0.0;
++    }
++}
++
+ void EeScheduler::run()
+ {
+     assertExecutor();
+@@ -243,7 +347,20 @@
+                 copyMainContextToRuntime();
+                 publishIdleDebugContext();
+                 publishSnapshot();
++                IdleKey key{0xFFu, 0, 0u};
++                if (const GuestThread *mainThread = thread(1))
++                {
++                    key.reason = static_cast<uint8_t>(mainThread->wait.reason);
++                    if (const auto *sema = std::get_if<EeSemaphoreWait>(&mainThread->wait.payload))
++                        key.id = sema->id;
++                    else if (const auto *flag = std::get_if<EeEventFlagWait>(&mainThread->wait.payload))
++                        key.id = flag->id;
++                    key.ra = getRegU32(&mainThread->activeContext(), 31);
++                }
++                const auto idleStart = std::chrono::steady_clock::now();
+                 waitForEvent();
++                noteIdle(key, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - idleStart).count());
++                reportIdle();
+                 continue;
+             }
+             if (next)
+@@ -497,7 +614,40 @@
+ 
+ void EeScheduler::accountCycles(uint32_t cycles) noexcept
+ {
+-    const uint64_t elapsed = std::max<uint64_t>(1u, cycles);
++    uint64_t elapsed = std::max<uint64_t>(1u, cycles);
++    EeCycleClock &clock = eeCycleClock();
++    if (clock.exact)
++    {
++        // The idle wait slept until this deadline: the skipped cycles are host time already.
++        clock.lastTsc = __rdtsc();
++        clock.carryQ32 = 0;
++    }
++    else if (clock.mode == EeCycleClock::Mode::HostTime)
++    {
++        // The TSC once per >= 256 accounted cycles (~1 us of guest code): a read per generated block cost
++        // ~6% of the EE thread. Deadlines are seen at most that much later.
++        if (clock.untilTsc > cycles)
++        {
++            clock.untilTsc -= cycles;
++            return;
++        }
++        clock.untilTsc = 256u;
++        const uint64_t tsc = __rdtsc();
++        const uint64_t q32 = (tsc - clock.lastTsc) * clock.eeCyclesPerTscQ32 + clock.carryQ32;
++        clock.lastTsc = tsc;
++        clock.carryQ32 = q32 & 0xFFFFFFFFull;
++        elapsed = q32 >> 32;
++        if (elapsed == 0u)
++            return;
++    }
++    else if (clock.mode == EeCycleClock::Mode::Scaled)
++    {
++        const double scaled = static_cast<double>(elapsed) * clock.scale + clock.scaledCarry;
++        elapsed = static_cast<uint64_t>(scaled);
++        clock.scaledCarry = scaled - static_cast<double>(elapsed);
++        if (elapsed == 0u)
++            return;
++    }
+     m_eeCycle += elapsed;
+     // Batch the expensive per-cycle subsystem advances: generated code
+     // accounts in 8/32-cycle increments, and advancing the IOP (a full
+@@ -1895,7 +2045,20 @@
+             dispatchIrq(false, 9u + timer);
+         }
+     }
+-    std::deque<EeEvent> pending;
++    // sfexa: one deque kept across calls (swapped with m_events, so both keep their blocks); a new one per
++    // call allocated and freed its block map every checkpoint (~10% of the EE thread in busy scenes).
++    // A nested call (from inside processEvent) still uses its own.
++    static thread_local std::deque<EeEvent> reused;
++    static thread_local int depth = 0;
++    std::deque<EeEvent> nested;
++    std::deque<EeEvent> &pending = depth == 0 ? reused : nested;
++    struct Depth
++    {
++        Depth() { ++depth; }
++        ~Depth() { --depth; }
++    } depthGuard;
++    if (&pending == &reused)
++        reused.clear();
+     {
+         std::lock_guard lock(m_eventMutex);
+         pending.swap(m_events);
+@@ -1904,6 +2067,7 @@
+     {
+         processEvent(event);
+     }
++    pending.clear();
+ 
+     {
+         std::lock_guard lock(m_eventMutex);
+@@ -1917,6 +2081,13 @@
+ 
+ void EeScheduler::processDueDeadlines()
+ {
++    // sfexa: nothing can be due before the earliest deadline cycle (0 = no deadlines); skip the lock and
++    // the clock read the loop below would take only to find that out.
++    {
++        const uint64_t nextCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
++        if (nextCycle == 0u || m_eeCycle < nextCycle)
++            return;
++    }
+     for (;;)
+     {
+         std::vector<ScheduledEvent> due;
+@@ -1945,6 +2116,7 @@
+                 m_eventCv.wait_until(lock, pacingDeadline, [this]()
+                                      { return !m_events.empty() ||
+                                               m_stopRequested.load(std::memory_order_acquire); });
++                g_pacingMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count();
+                 if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
+                 {
+                     updateNextDeadline();
+@@ -2198,12 +2370,14 @@
+         const uint64_t elapsed = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
+         lock.unlock();
+         uint64_t remaining = elapsed;
++        eeCycleClock().exact = true;
+         while (remaining > 0u)
+         {
+             const uint32_t step = static_cast<uint32_t>(std::min<uint64_t>(remaining, std::numeric_limits<uint32_t>::max()));
+             accountCycles(step);
+             remaining -= step;
+         }
++        eeCycleClock().exact = false;
+         m_checkpointPending.store(true, std::memory_order_release);
+     }
+ }
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -741,6 +741,77 @@
+             const uint64_t _lo = static_cast<uint64_t>(PS2_EXTRACT_EPI64_0(_value)); \
+             const uint64_t _hi = static_cast<uint64_t>(PS2_EXTRACT_EPI64_1(_value)); \
+             ps2TraceGuestWrite(rdram, _addr, 16u, _lo, _hi, "WRITE128", ctx);        \
++            FAST_WRITE128(_addr, _value);                                            \
++        }                                                                            \
++    } while (0)
++
++// The same accesses with the instruction's pc published only on the MMIO slow path, the one place a plain
++// load or store can observe it (exception EPC, hardware register handlers). The recompiler emits these for
++// instructions whose only pc reader is the access, so the RAM fast path skips the per-instruction pc store.
++#define PS2_PC_SLOW(guestPc, call) (ctx->pc = (guestPc), (call))
++
++#define READ8_AT(guestPc, addr) ([&]() -> uint8_t {                \
++    uint32_t _addr = (uint32_t)(addr);                        \
++    return PS2Runtime::isSpecialAddress(_addr)                \
++        ? PS2_PC_SLOW(guestPc, runtime->Load8(rdram, ctx, _addr))  \
++        : FAST_READ8(_addr); }())
++
++#define READ16_AT(guestPc, addr) ([&]() -> uint16_t {              \
++    uint32_t _addr = (uint32_t)(addr);                        \
++    return PS2Runtime::isSpecialAddress(_addr)                \
++        ? PS2_PC_SLOW(guestPc, runtime->Load16(rdram, ctx, _addr)) \
++        : FAST_READ16(_addr); }())
++
++#define READ32_AT(guestPc, addr) ([&]() -> uint32_t {              \
++    uint32_t _addr = (uint32_t)(addr);                        \
++    return PS2Runtime::isSpecialAddress(_addr)                \
++        ? PS2_PC_SLOW(guestPc, runtime->Load32(rdram, ctx, _addr)) \
++        : FAST_READ32(_addr); }())
++
++#define READ64_AT(guestPc, addr) ([&]() -> uint64_t {              \
++    uint32_t _addr = (uint32_t)(addr);                        \
++    return PS2Runtime::isSpecialAddress(_addr)                \
++        ? PS2_PC_SLOW(guestPc, runtime->Load64(rdram, ctx, _addr)) \
++        : FAST_READ64(_addr); }())
++
++#define READ128_AT(guestPc, addr) ([&]() -> __m128i {               \
++    uint32_t _addr = PS2_QWORD_ADDR(addr);                     \
++    return PS2Runtime::isSpecialAddress(_addr)                 \
++        ? PS2_PC_SLOW(guestPc, runtime->Load128(rdram, ctx, _addr)) \
++        : FAST_READ128(_addr); }())
++
++#define PS2_WRITE_AT(guestPc, bits, addr, val)                                                       \
++    do                                                                                          \
++    {                                                                                           \
++        uint32_t _addr = (addr);                                                                \
++        if (PS2Runtime::isSpecialAddress(_addr))                                                \
++        {                                                                                       \
++            ctx->pc = (guestPc);                                                                     \
++            runtime->Store##bits(rdram, ctx, _addr, (val));                                     \
++        }                                                                                       \
++        else                                                                                    \
++        {                                                                                       \
++            FAST_WRITE##bits(_addr, (val));                                                     \
++        }                                                                                       \
++    } while (0)
++
++#define WRITE8_AT(guestPc, addr, val) PS2_WRITE_AT(guestPc, 8, addr, val)
++#define WRITE16_AT(guestPc, addr, val) PS2_WRITE_AT(guestPc, 16, addr, val)
++#define WRITE32_AT(guestPc, addr, val) PS2_WRITE_AT(guestPc, 32, addr, val)
++#define WRITE64_AT(guestPc, addr, val) PS2_WRITE_AT(guestPc, 64, addr, val)
++
++#define WRITE128_AT(guestPc, addr, val)                                                   \
++    do                                                                               \
++    {                                                                                \
++        uint32_t _addr = PS2_QWORD_ADDR(addr);                                       \
++        __m128i _value = (val);                                                      \
++        if (PS2Runtime::isSpecialAddress(_addr))                                     \
++        {                                                                            \
++            ctx->pc = (guestPc);                                                          \
++            runtime->Store128(rdram, ctx, _addr, _value);                            \
++        }                                                                            \
++        else                                                                         \
++        {                                                                            \
+             FAST_WRITE128(_addr, _value);                                            \
+         }                                                                            \
+     } while (0)
+diff --git a/ps2xRecomp/include/ps2recomp/codegen_helpers.h b/ps2xRecomp/include/ps2recomp/codegen_helpers.h
+--- a/ps2xRecomp/include/ps2recomp/codegen_helpers.h
++++ b/ps2xRecomp/include/ps2recomp/codegen_helpers.h
+@@ -1,6 +1,8 @@
+ #ifndef PS2RECOMP_CODEGEN_HELPERS_H
+ #define PS2RECOMP_CODEGEN_HELPERS_H
+ 
++#include <algorithm>
++#include <cctype>
+ #include <cmath>
+ #include <cstdint>
+ #include <string>
+@@ -24,6 +26,81 @@
+         return literal;
+     }
+ 
++    // True when translated code can observe ctx->pc: a runtime call (exception EPC, trap, syscall, VU0 microprogram),
++    // a load or store that may reach the MMIO slow path, an explicit pc write, or a throw. Pure register code
++    // never reads it, so its per-instruction pc store is dropped; every block exit still publishes pc.
++    inline bool codeObservesPc(const std::string &code)
++    {
++        if (code.find("runtime") != std::string::npos ||
++            code.find("ctx->pc") != std::string::npos ||
++            code.find("throw") != std::string::npos ||
++            code.find("rdram") != std::string::npos)
++        {
++            return true;
++        }
++
++        for (const char *op : {"READ", "WRITE"})
++        {
++            for (size_t pos = code.find(op); pos != std::string::npos; pos = code.find(op, pos + 1))
++            {
++                if (pos < 5 || code.compare(pos - 5, 5, "FAST_") != 0)
++                {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++
++    // Rewrites code whose only pc reader is its loads and stores to the READn_AT / WRITEn_AT forms, which
++    // publish pc on the MMIO slow path only. Returns false (code untouched) when anything else may read pc.
++    inline bool deferPcToMemorySlowPath(std::string &code, uint32_t pc)
++    {
++        if (code.find("runtime") != std::string::npos ||
++            code.find("ctx->pc") != std::string::npos ||
++            code.find("throw") != std::string::npos ||
++            code.find("rdram") != std::string::npos)
++        {
++            return false;
++        }
++
++        const std::string pcArg = fmt::format("_AT(0x{:X}u, ", pc);
++        std::string out;
++        out.reserve(code.size() + 32);
++        size_t pos = 0;
++        while (pos < code.size())
++        {
++            const size_t read = code.find("READ", pos);
++            const size_t write = code.find("WRITE", pos);
++            const size_t hit = std::min(read, write);
++            if (hit == std::string::npos)
++            {
++                break;
++            }
++
++            const size_t digits = hit + (hit == read ? 4 : 5);
++            size_t nameEnd = digits;
++            while (nameEnd < code.size() && code[nameEnd] >= '0' && code[nameEnd] <= '9')
++            {
++                ++nameEnd;
++            }
++            out.append(code, pos, nameEnd - pos);
++            const bool ownName = hit == 0 || !(std::isalnum(static_cast<unsigned char>(code[hit - 1])) || code[hit - 1] == '_');
++            if (ownName && nameEnd > digits && nameEnd < code.size() && code[nameEnd] == '(')
++            {
++                out += pcArg;
++                pos = nameEnd + 1;
++            }
++            else
++            {
++                pos = nameEnd;
++            }
++        }
++        out.append(code, pos, std::string::npos);
++        code = std::move(out);
++        return true;
++    }
++
+     inline std::string vuMaskExpr(uint8_t dest_mask)
+     {
+         return fmt::format("_mm_castsi128_ps(_mm_set_epi32({}, {}, {}, {}))",
+diff --git a/ps2xRecomp/src/lib/function_emitter.cpp b/ps2xRecomp/src/lib/function_emitter.cpp
+--- a/ps2xRecomp/src/lib/function_emitter.cpp
++++ b/ps2xRecomp/src/lib/function_emitter.cpp
+@@ -1,5 +1,6 @@
+ #include "ps2recomp/Emitters/function_emitter.h"
+ #include "ps2recomp/code_generator.h"
++#include "ps2recomp/codegen_helpers.h"
+ #include "ps2recomp/gif_dma_kick_analyzer.h"
+ #include "ps2recomp/instructions.h"
+ #include "ps2recomp/r5900_decoder.h"
+@@ -200,10 +201,14 @@
+                         continue;
+                     }
+ 
+-                    ss << "    ctx->pc = 0x" << std::hex << inst.address << "u;\n"
+-                       << std::dec;
+                     const MemoryAccessHint memoryHint = resolveMemoryAccessHint(inst, constantRegisters);
+-                    ss << "    " << cg.translateInstruction(inst, memoryHint);
++                    std::string code = cg.translateInstruction(inst, memoryHint);
++                    if (codegen::codeObservesPc(code) && !codegen::deferPcToMemorySlowPath(code, inst.address))
++                    {
++                        ss << "    ctx->pc = 0x" << std::hex << inst.address << "u;\n"
++                           << std::dec;
++                    }
++                    ss << "    " << code;
+                     if (inst.isMmio)
+                     {
+                         ss << " // MMIO: 0x" << std::hex << inst.mmioAddress << std::dec;
+diff --git a/ps2xRecomp/src/lib/control_flow_emitter.cpp b/ps2xRecomp/src/lib/control_flow_emitter.cpp
+--- a/ps2xRecomp/src/lib/control_flow_emitter.cpp
++++ b/ps2xRecomp/src/lib/control_flow_emitter.cpp
+@@ -1,4 +1,5 @@
+ #include "ps2recomp/Emitters/control_flow_emitter.h"
++#include "ps2recomp/codegen_helpers.h"
+ 
+ #include "ps2recomp/control_flow_utils.h"
+ #include "ps2recomp/instructions.h"
+@@ -131,11 +132,15 @@
+             return;
+         }
+ 
+-        m_ss << fmt::format("{}ctx->pc = 0x{:X}u;\n", indent, delayPc());
+-        m_ss << fmt::format("{}ctx->in_delay_slot = true;\n", indent);
+-        m_ss << fmt::format("{}ctx->branch_pc = 0x{:X}u;\n", indent, branchPc());
+-
+         const std::string code = delaySlotCode();
++        // Only an exception or a runtime call reads the delay-slot state; pure register code skips it.
++        const bool observesPc = codegen::codeObservesPc(code);
++        if (observesPc)
++        {
++            m_ss << fmt::format("{}ctx->pc = 0x{:X}u;\n", indent, delayPc());
++            m_ss << fmt::format("{}ctx->in_delay_slot = true;\n", indent);
++            m_ss << fmt::format("{}ctx->branch_pc = 0x{:X}u;\n", indent, branchPc());
++        }
+         std::istringstream lines(code);
+         std::string line;
+         while (std::getline(lines, line))
+@@ -146,7 +151,10 @@
+             }
+         }
+ 
+-        m_ss << fmt::format("{}ctx->in_delay_slot = false;\n", indent);
++        if (observesPc)
++        {
++            m_ss << fmt::format("{}ctx->in_delay_slot = false;\n", indent);
++        }
+     }
+ 
+     void ControlFlowEmitter::emitResumeFromDelaySlotEntry()
+diff --git a/ps2xRecomp/src/lib/control_flow_analyzer.cpp b/ps2xRecomp/src/lib/control_flow_analyzer.cpp
+--- a/ps2xRecomp/src/lib/control_flow_analyzer.cpp
++++ b/ps2xRecomp/src/lib/control_flow_analyzer.cpp
+@@ -393,7 +393,9 @@
+                         }
+                     }
+                 }
+-                if (!foundTable)
++                // JALR is a call: its target is another function's entry, and the return lands on the
++                // resume point queued above. Only an unresolved JR can land inside this function.
++                if (!foundTable && jrInst->function == SPECIAL_JR)
+                 {
+                     needsIndirectFallback = true;
+                 }

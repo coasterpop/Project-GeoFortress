@@ -14,6 +14,8 @@ if errorlevel 1 exit /b 1
 "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\windows\install_vu1_patch.py
 if errorlevel 1 exit /b 1
 set VSCMD_SKIP_SENDTELEMETRY=1
+rem vcvars64 calls vswhere by name; without the Installer folder on PATH it prints "vswhere.exe is not recognized".
+set "PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer"
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
 robocopy C:\sfexa\Project-GeoFortress\generated C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp /XF main.cpp /NFL /NDL /NJH /NJS /NP > C:\sfexa\build_blockers_sync.log
@@ -22,5 +24,7 @@ robocopy C:\sfexa\Project-GeoFortress\overrides C:\sfexa\PS2Recomp\ps2xRuntime\s
 if errorlevel 8 exit /b 1
 robocopy C:\sfexa\Project-GeoFortress\generated C:\sfexa\PS2Recomp\ps2xRuntime\include *.h /NFL /NDL /NJH /NJS /NP >> C:\sfexa\build_blockers_sync.log
 if errorlevel 8 exit /b 1
-cmake --build C:\sfexa\PS2Recomp\out\build-clang --target ps2EntryRunner -j 12 > C:\sfexa\build_blockers_runner.log 2>&1
+rem Percentage bar in the console; the full Ninja output ends up in build_blockers_runner.log.
+del /q C:\sfexa\build_blockers_runner.log C:\sfexa\build_blockers_runner.log.ninja C:\sfexa\build_blockers_runner.log.stderr 2>nul
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ninja_progress.ps1" -BuildDir C:\sfexa\PS2Recomp\out\build-clang -Log C:\sfexa\build_blockers_runner.log -Jobs 16
 exit /b %errorlevel%

@@ -13,6 +13,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include <chrono>
 #include <cstdio>
 #include <array>
 #include <cstdlib>
@@ -71,6 +72,93 @@ namespace
     {
         SET_GPR_U32(ctx, 2, effectiveStep(rdram, ctx));
         ctx->pc = GPR_U32(ctx, 31);
+    }
+
+    // 0x1A23A0 WaitVBlank(): the ADX hook (gp-0x6DEC, ADXM_WaitVsync) or sceGsSyncV. The frame wait 0x1A23F0
+    // calls it once unconditionally (return address 0x1A2408), then while the VBlank counter gp-0x6DF8 is below
+    // the interval, then swaps buffers. At interval 1 a frame that ran past a VBlank therefore waited for one
+    // more and took two (60 fps fell to 30-48 where the EE needs ~17 ms per frame). A late frame swaps at
+    // once instead: the counter already reached the interval, as after the wait. Off by default
+    // (PS2X_60FPS_LATE_SWAP=1): a swap between VBlanks shows as an occasional flicker.
+    PS2Runtime::RecompiledFunction s_waitVBlank = nullptr;
+    bool s_lateSwap = false;
+    uint32_t s_lateSwaps = 0;
+    // Debug for "[60fps:frames]": VBlank waits (ADXM_WaitVsync 0x13B7C8, sceGsSyncV 0x101548) per return address.
+    PS2Runtime::RecompiledFunction s_adxWaitVsync = nullptr, s_gsSyncV = nullptr;
+    std::vector<std::pair<uint32_t, uint32_t>> s_vsyncWaiters;
+    void countVsyncWaiter(uint32_t tag, uint32_t ra)
+    {
+        const uint32_t key = tag | (ra & 0x0FFFFFFFu);
+        for (auto &w : s_vsyncWaiters)
+            if (w.first == key)
+            {
+                ++w.second;
+                return;
+            }
+        if (s_vsyncWaiters.size() < 32u)
+            s_vsyncWaiters.emplace_back(key, 1u);
+    }
+    void adxWaitVsync60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        countVsyncWaiter(0x10000000u, GPR_U32(ctx, 31));
+        s_adxWaitVsync(rdram, ctx, runtime);
+    }
+    void gsSyncV60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        countVsyncWaiter(0x20000000u, GPR_U32(ctx, 31));
+        s_gsSyncV(rdram, ctx, runtime);
+    }
+
+    void waitVBlank60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t gp = GPR_U32(ctx, 28);
+        const bool frameWait = GPR_U32(ctx, 31) == 0x1A2408u;
+        const int32_t vblanks = static_cast<int32_t>(FAST_READ32(ADD32(gp, 0xFFFF9208u)));
+        if (frameWait)
+        {
+            // "[60fps:frames]" every 600 frames: VBlanks already counted when the frame reached its wait
+            // (0 = on time) and the time between frame ends.
+            static auto last = std::chrono::steady_clock::now();
+            static uint32_t frames = 0, late[4] = {}, tickFrames = 0, tickLate = 0, restLate = 0;
+            static double sumMs = 0.0, maxMs = 0.0;
+            const auto now = std::chrono::steady_clock::now();
+            const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+            last = now;
+            sumMs += ms;
+            maxMs = ms > maxMs ? ms : maxMs;
+            ++late[vblanks < 0 ? 0 : vblanks > 3 ? 3 : vblanks];
+            // Late frames split by whether this update ran the game-rate logic tick (s_tick).
+            tickFrames += s_tick ? 1u : 0u;
+            if (vblanks > 0)
+                ++(s_tick ? tickLate : restLate);
+            if (++frames == 600u)
+            {
+                std::fprintf(stderr, "[60fps:frames] vblanks at wait 0:%u 1:%u 2:%u 3+:%u, frame %.1f ms avg %.1f max, %u late swaps; late %u of %u tick frames, %u of %u others\n",
+                             late[0], late[1], late[2], late[3], sumMs / frames, maxMs, s_lateSwaps,
+                             tickLate, tickFrames, restLate, frames - tickFrames);
+                tickFrames = tickLate = restLate = 0;
+                std::string waiters = "[60fps:vsync-waits]";
+                for (const auto &w : s_vsyncWaiters)
+                {
+                    char item[48];
+                    std::snprintf(item, sizeof(item), " %s/%x=%u", (w.first >> 28) == 1u ? "adx" : "syncv",
+                                  w.first & 0x0FFFFFFFu, w.second);
+                    waiters += item;
+                }
+                std::fprintf(stderr, "%s\n", waiters.c_str());
+                s_vsyncWaiters.clear();
+                frames = 0;
+                late[0] = late[1] = late[2] = late[3] = 0;
+                sumMs = maxMs = 0.0;
+            }
+        }
+        if (s_lateSwap && frameWait && vblanks >= static_cast<int32_t>(FAST_READ32(ADD32(gp, 0xFFFF8014u))))
+        {
+            ++s_lateSwaps;
+            ctx->pc = GPR_U32(ctx, 31);
+            return;
+        }
+        s_waitVBlank(rdram, ctx, runtime);
     }
 
     // Wrapped guest calls. A recompiled function does not always return to its host caller: a due EE scheduler
@@ -564,6 +652,15 @@ namespace
         runtime.registerFunction(kReturnPad, &returnPad);
         runtime.registerFunction(0x1A2660u, &setFrameInterval60);
         runtime.registerFunction(0x1A2650u, &getFrameStep60);
+        if (const char *late = std::getenv("PS2X_60FPS_LATE_SWAP"))
+            s_lateSwap = late[0] != '0';
+        if ((s_adxWaitVsync = runtime.lookupFunction(0x13B7C8u)))
+            runtime.registerFunction(0x13B7C8u, &adxWaitVsync60);
+        if ((s_gsSyncV = runtime.lookupFunction(0x101548u)))
+            runtime.registerFunction(0x101548u, &gsSyncV60);
+        s_waitVBlank = runtime.lookupFunction(0x1A23A0u);
+        if (s_waitVBlank)
+            runtime.registerFunction(0x1A23A0u, &waitVBlank60);
         s_motionAdvance = runtime.lookupFunction(0x196E40u);
         runtime.registerFunction(0x196E40u, &motionAdvance60);
         s_blendAdvance = runtime.lookupFunction(0x1963F0u);
