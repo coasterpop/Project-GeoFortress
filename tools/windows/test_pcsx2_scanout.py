@@ -1,4 +1,4 @@
-"""GPT6: exercise the PCRTC adapter using captured EXA registers and exclusions."""
+"""Exercise the PCRTC adapter using captured EXA registers and exclusions."""
 from pathlib import Path
 import subprocess
 
@@ -23,7 +23,7 @@ int main(){
  assert(!run(1,0x9068,a+(4ull<<12)).active);
  assert(!run(1,0x9068,b^1).active);
  assert(!sfexaPcsx2Plan(0x7f22,1,0x9068,0x9068,a,b).active);
- puts("GPT6: captured INT1/FFMD0 retains512x416; progressive DTV plus half-field/wrong-clock/different-source exclusions passed");
+ puts("Captured INT1/FFMD0 retains512x416; progressive DTV plus half-field/wrong-clock/different-source exclusions passed");
 }
 '''.replace('HELPER',(root / 'tools/windows/sfexa_pcsx2_scanout.h').as_posix())
 (work / 'test.cpp').write_text(source)

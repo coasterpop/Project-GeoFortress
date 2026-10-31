@@ -1,4 +1,4 @@
-// GPT6: host-only gameplay post-effect geometry and private reduced surface.
+// Host-only gameplay post-effect geometry and private reduced surface.
 #pragma once
 namespace SfexaSideLight {
 enum Pass { None, Downsample, Clear, Composite, AlphaComposite };

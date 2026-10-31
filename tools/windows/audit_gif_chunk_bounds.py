@@ -1,4 +1,4 @@
-"""GPT6: locate old optimized-loop overreads in captured native GIF submissions.
+"""Locate old optimized-loop overreads in captured native GIF submissions.
 
 Counts common3-register drawing packets and A+D-only optimized packets.
 Capture must begin at a GIF tag boundary; incomplete final tags are reported.
@@ -75,5 +75,5 @@ if __name__=='__main__':
     parser.add_argument('captures',type=Path,nargs='+')
     args=parser.parse_args()
     reports=[audit(path) for path in args.captures]
-    Path('generated/native_gif_bounds_audit_gpt6.json').write_text(json.dumps(reports,indent=2))
+    Path('generated/native_gif_bounds_audit.json').write_text(json.dumps(reports,indent=2))
     print(json.dumps(reports))

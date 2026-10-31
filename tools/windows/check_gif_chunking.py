@@ -1,4 +1,4 @@
-"""GPT6: the same GS bytes must render identically across DMA chunk boundaries."""
+"""The same GS bytes must render identically across DMA chunk boundaries."""
 import argparse
 import json
 import os
@@ -48,12 +48,12 @@ def main():
     if args.chunk_bytes <= 0 or args.chunk_bytes % 16:
         parser.error('chunk size must be a positive multiple of16')
     work = ROOT / 'generated'
-    dump = work / 'pcsx2_menu_reference_gpt6.gs'
-    split = work / 'pcsx2_menu_chunks_gpt6.gs'
+    dump = work / 'pcsx2_menu_reference.gs'
+    split = work / 'pcsx2_menu_chunks.gs'
     transfers = split_dump(dump, split, args.chunk_bytes)
-    prefix = work / 'replay_chunks_gpt6'
+    prefix = work / 'replay_chunks'
     report = {'chunk_bytes': args.chunk_bytes, 'transfers': transfers}
-    with (work / 'replay_chunks_gpt6.log').open('w') as log:
+    with (work / 'replay_chunks.log').open('w') as log:
         try:
             result = subprocess.run([str(work/'gs_detail_replay/gs_detail_replay.exe'),
                 str(split), str(prefix), '1', '0'], stdout=log, stderr=log, timeout=20,
@@ -61,12 +61,12 @@ def main():
             report['returncode'] = result.returncode
             if result.returncode == 0:
                 report['frames_identical'] = [
-                    (work/f'replay_native_gpt6_{i}_512x448.rgba').read_bytes() ==
+                    (work/f'replay_native_{i}_512x448.rgba').read_bytes() ==
                     Path(str(prefix)+f'_{i}_512x448.rgba').read_bytes() for i in range(4)]
         except subprocess.TimeoutExpired:
             report['timed_out_seconds'] = 20
-    (work/'gif_chunking_check_gpt6.json').write_text(json.dumps(report,indent=2))
-    (work/f'gif_chunking_check_{args.chunk_bytes}_gpt6.json').write_text(json.dumps(report,indent=2))
+    (work/'gif_chunking_check.json').write_text(json.dumps(report,indent=2))
+    (work/f'gif_chunking_check_{args.chunk_bytes}.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report))
     if report.get('frames_identical') != [True]*4:
         raise SystemExit(1)

@@ -1,4 +1,4 @@
-"""GPT6: require snapshot-only scene recovery in both added screen regions."""
+"""Require snapshot-only scene recovery in both added screen regions."""
 from pathlib import Path
 import json
 import numpy as np

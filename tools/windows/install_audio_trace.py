@@ -1,4 +1,4 @@
-"""GPT6: install opt-in SPU2 evidence hooks using exact source anchors."""
+"""Install opt-in SPU2 evidence hooks using exact source anchors."""
 from pathlib import Path
 import shutil
 
@@ -20,7 +20,7 @@ if '#include "sfexa_spu_voice_trace.h"' not in text:
             raise SystemExit('Unexpected voice anchor: ' + function)
         section = section.replace(anchor, anchor + '\n            sfexaTraceSpuVoice("' + event + '", &core == &m_cores[1] ? 1 : 0, v, voice, m_ram.data(), RamHalfwords);', 1)
         text = text[:begin] + section + text[end:]
-    backup = root / 'generated/audio_trace_source_before_gpt6.cpp'
+    backup = root / 'generated/audio_trace_source_before.cpp'
     if not backup.exists():
         shutil.copy2(source, backup)
     source.write_text(text, encoding='utf-8', newline='\n')
@@ -36,7 +36,7 @@ if 'sfexaTraceSoundRpc(m_host, request);' not in text:
     if text.count(anchor) != 1:
         raise SystemExit('Unexpected RPC server anchor')
     text = text.replace(anchor, anchor + '\n        sfexaTraceSoundRpc(m_host, request);', 1)
-    backup = root / 'generated/audio_trace_rpc_before_gpt6.cpp'
+    backup = root / 'generated/audio_trace_rpc_before.cpp'
     if not backup.exists():
         shutil.copy2(rpc, backup)
     rpc.write_text(text, encoding='utf-8', newline='\n')
@@ -46,4 +46,4 @@ if 'sfexaTraceSoundRpcReply(m_host, request);' not in text:
         raise SystemExit('Unexpected RPC reply anchor')
     text = text.replace(anchor, '        sfexaTraceSoundRpcReply(m_host, request);\n' + anchor, 1)
     rpc.write_text(text, encoding='utf-8', newline='\n')
-print('GPT6: opt-in SPU2 voice and RPC request/reply evidence hooks installed')
+print('Opt-in SPU2 voice and RPC request/reply evidence hooks installed')

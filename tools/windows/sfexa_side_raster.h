@@ -1,9 +1,10 @@
-// GPT6: coordinate policy for native-density camera expansion. No filtering.
+// Coordinate policy for native-density camera expansion. No filtering.
 #pragma once
 #ifndef SFEXA_SIDE_RASTER_H
 #define SFEXA_SIDE_RASTER_H
 #include <array>
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 
@@ -16,6 +17,8 @@ inline bool enabled() {
     }();
     return value;
 }
+// Scanouts left before boot art stops counting as filling the side columns.
+inline std::atomic<int> &sidesFilled() {static std::atomic<int> value{0};return value;}
 inline bool &hostScanout() {static thread_local bool value=false;return value;}
 inline unsigned scanoutPage(unsigned page) {
     return hostScanout() ? (page==0 ? 512 : page==104 ? 655 : page) : page;

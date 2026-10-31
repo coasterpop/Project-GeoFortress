@@ -1,4 +1,4 @@
-// GPT6: retire an unused portrait on its last deferred tick before an exhausted
+// Retire an unused portrait on its last deferred tick before an exhausted
 // resource allocator can split address zero. Keep the original pool and destructor.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"

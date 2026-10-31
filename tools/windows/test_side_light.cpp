@@ -1,4 +1,4 @@
-// GPT6: preserve post-effect blur shifts and affine texture phase on wider planes.
+// Preserve post-effect blur shifts and affine texture phase on wider planes.
 #include "sfexa_side_light.h"
 #include <cassert>
 #include <cmath>
@@ -18,5 +18,5 @@ int main(){using namespace SfexaSideLight;
     assert(std::fabs(a.s*1024.f-.66796875f)<.0001f);
     assert(std::fabs(b.s*1024.f-683.33203125f)<.0001f);
     assert(remap({256,0,1},0,false,Clear).x==342);
-    std::puts("GPT6: reduced glow, blur shifts and sample phase pass");
+    std::puts("Reduced glow, blur shifts and sample phase pass");
 }

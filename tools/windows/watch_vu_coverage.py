@@ -1,4 +1,4 @@
-"""GPT6: retain new VU images and rebuild coverage after the owning runner exits."""
+"""Retain new VU images and rebuild coverage after the owning runner exits."""
 import argparse
 import os
 import ctypes
@@ -22,7 +22,7 @@ def retain(source):
             raise ValueError(f'Image identity collision: {source.name}')
         return False
     destination.write_bytes(data)
-    print(f'[GPT6:vu-auto] retained {source.name}; queued for next runner build', flush=True)
+    print(f'[vu-auto] retained {source.name}; queued for next runner build', flush=True)
     return True
 
 
@@ -50,7 +50,7 @@ def main():
     handle = kernel.OpenProcess(0x100000, False, args.pid)  # SYNCHRONIZE only
     if not handle:
         raise ctypes.WinError(ctypes.get_last_error())
-    print(f'[GPT6:vu-auto] watching runner pid={args.pid}', flush=True)
+    print(f'[vu-auto] watching runner pid={args.pid}', flush=True)
     seen = {}
     failed = False
     dirty = False
@@ -88,19 +88,19 @@ def main():
     if failed:
         raise RuntimeError('VU generation failed; runner rebuild withheld, see log')
     if not dirty:
-        print('[GPT6:vu-auto] no new coverage; rebuild unnecessary', flush=True)
+        print('[vu-auto] no new coverage; rebuild unnecessary', flush=True)
         return
-    print('[GPT6:vu-auto] runner exited; building retained exact coverage', flush=True)
+    print('[vu-auto] runner exited; building retained exact coverage', flush=True)
     result = subprocess.call(['cmd', '/c', str(ROOT / 'tools/windows/build_blockers_local.cmd')],
                              cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW |
                              subprocess.BELOW_NORMAL_PRIORITY_CLASS)
-    print(f'[GPT6:vu-auto] build exit={result}', flush=True)
+    print(f'[vu-auto] build exit={result}', flush=True)
     if result:
         sys.exit(result)
-    # GPT6: release queue ownership before the new launch starts its own watcher.
+    # Release queue ownership before the new launch starts its own watcher.
     lock.close()
-    tag = time.strftime('vu_auto_%Y%m%d_%H%M%S_gpt6')
-    print(f'[GPT6:vu-auto] starting rebuilt runner tag={tag}', flush=True)
+    tag = time.strftime('vu_auto_%Y%m%d_%H%M%S')
+    print(f'[vu-auto] starting rebuilt runner tag={tag}', flush=True)
     result = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
                               '-File', str(ROOT / 'tools/windows/check_blockers_local.ps1'),
                               '-SideExpansion', '-KeepCards', '-Tag', tag,

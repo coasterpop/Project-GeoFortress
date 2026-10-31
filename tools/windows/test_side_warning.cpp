@@ -1,4 +1,4 @@
-// GPT6: exact producer gate and shared segment boundaries.
+// Exact producer gate and shared segment boundaries.
 #include "../../overrides/sfexa_side_warning_policy.h"
 #include <cassert>
 #include <cstdio>
@@ -15,5 +15,5 @@ int main() {
     assert(!caller(0x26D4E0) && !caller(0x1E4170) && !caller(0x1E4230));
     assert(color(0x80101040) && color(0x80000080));
     assert(!color(0x80808080) && !color(0x800000FF));
-    std::puts("GPT6: Warning endpoints, seams, glyph exclusions and color gate pass");
+    std::puts("Warning endpoints, seams, glyph exclusions and color gate pass");
 }

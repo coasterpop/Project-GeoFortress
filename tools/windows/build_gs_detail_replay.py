@@ -1,4 +1,4 @@
-"""GPT6: build a small offline renderer against existing GS libraries."""
+"""Build a small offline renderer against existing GS libraries."""
 from pathlib import Path
 import json,re,subprocess,sys,shutil
 root=Path(__file__).resolve().parents[2]

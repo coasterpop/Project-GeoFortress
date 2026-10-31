@@ -1,4 +1,4 @@
-"""GPT6: execute translated menu snapshot math with bounded external consumers."""
+"""Execute translated menu snapshot math with bounded external consumers."""
 from pathlib import Path
 import subprocess
 import sys
@@ -31,7 +31,7 @@ inline WideRegister PS2_PCPYLD(WideRegister a,WideRegister b) {return {b.lo,a.lo
 '''
 (work/'ps2_runtime_macros.h').write_text(macros)
 for name in ('ps2_recompiled_functions.h','ps2_recompiled_stubs.h','ps2_syscalls.h','ps2_stubs.h'):
-    (work/name).write_text('// GPT6: bounded offline consumer\n')
+    (work/name).write_text('// Bounded offline consumer\n')
 source=r'''
 #include <cstdio>
 #include <vector>
@@ -81,7 +81,7 @@ int main() {
  c.regs[28]=0x457F70;c.regs[29]=0x1F00000;c.regs[31]=0xDEAD;
  for(unsigned i=0;i<4;++i)memory[0x450B80+i]=128;
  FUN_0028bca0_0x28bca0(memory.data(),&c,&runtime);
- assert(quads==1);std::puts("GPT6: actual28BCA0 coordinate builder executed; external consumers are bounded stubs");
+ assert(quads==1);std::puts("Actual28BCA0 coordinate builder executed; external consumers are bounded stubs");
 }
 '''.replace('FRAME_FUNCTION',(root/'generated/FUN_0028a100_0x28a100.cpp').as_posix()).replace('TEXTURE_FUNCTION',(root/'generated/FUN_001a7e00_0x1a7e00.cpp').as_posix()).replace('FUNCTION',(root/'generated/FUN_0028bca0_0x28bca0.cpp').as_posix())
 (work/'study.cpp').write_text(source)

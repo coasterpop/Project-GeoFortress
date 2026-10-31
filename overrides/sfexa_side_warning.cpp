@@ -1,4 +1,4 @@
-// GPT6: expand only the six verified Warning wave/surround primitive producers.
+// Expand only the six verified Warning wave/surround primitive producers.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"

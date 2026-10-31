@@ -1,4 +1,4 @@
-// GPT6: recognize only the observed uniform, full native sprite rectangle.
+// Recognize only the observed uniform, full native sprite rectangle.
 #pragma once
 #include <cstdint>
 #include <algorithm>
@@ -12,7 +12,7 @@ inline bool sfexaSideFullClear(int x0,int y0,int x1,int y1,uint32_t c0,uint32_t 
 inline int sfexaSideClearX(int nativeX) {
     return nativeX<4096 ? nativeX : nativeX+172*16;
 }
-// GPT6: captured PRIM44 transition is two uniform black full-screen triangles.
+// Captured PRIM44 transition is two uniform black full-screen triangles.
 // Coordinates here are host coordinates after the native HUD origin shift.
 inline bool sfexaSideTransitionTriangle(const int* x,const int* y,const uint32_t* rgba) {
     if(rgba[0]!=rgba[1] || rgba[0]!=rgba[2] || (rgba[0]&0xffffffu))return false;

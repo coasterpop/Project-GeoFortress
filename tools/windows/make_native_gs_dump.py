@@ -1,4 +1,4 @@
-"""GPT6: wrap a native capture with its actual GS freezes for PCSX2 playback."""
+"""Wrap a native capture with its actual GS freezes for PCSX2 playback."""
 import argparse
 from pathlib import Path
 import struct
@@ -52,7 +52,7 @@ def main():
     # Guest video registers can flip scanout source outside the GIF stream.
     result+=bytes([3])+final[-8192:]+bytes([1,0])
     args.output.write_bytes(result)
-    print(f'GPT6: native GS dump {args.output}: {packets} transfers, {len(result)}bytes')
+    print(f'Native GS dump {args.output}: {packets} transfers, {len(result)}bytes')
 
 
 if __name__=='__main__':main()

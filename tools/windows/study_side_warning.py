@@ -1,4 +1,4 @@
-"""GPT6: execute actual Warning geometry producers with bounded external state."""
+"""Execute actual Warning geometry producers with bounded external state."""
 from pathlib import Path
 import subprocess,sys
 root=Path(__file__).resolve().parents[2];work=root/'generated/side_warning_study';work.mkdir(exist_ok=True)
@@ -18,7 +18,7 @@ if not (support/'ps2_runtime.h').exists():
 #define FPU_SET_ACC(c,v) ((c)->f_acc=(v))
 #define FPU_C_OLT_S(a,b) ((a)<(b))
 ''')
-for name in ('ps2_recompiled_functions.h','ps2_recompiled_stubs.h','ps2_syscalls.h','ps2_stubs.h'):(work/name).write_text('// GPT6 bounded consumer\n')
+for name in ('ps2_recompiled_functions.h','ps2_recompiled_stubs.h','ps2_syscalls.h','ps2_stubs.h'):(work/name).write_text('// bounded consumer\n')
 source=r'''
 #include <cstdio>
 #include <vector>
@@ -80,7 +80,7 @@ int main() {
   std::printf("phase%u captured=%u selected=%u unsupported=%u\n",phase,captured,selected,unsupported);
  }
  assert(selected>0 && unsupported==0);
- std::puts("GPT6: actual Warning producer + production override: X changes only for selected callers; Y/ST/RGBA and input restoration pass; external camera/texture/state consumers mocked");
+ std::puts("Actual Warning producer + production override: X changes only for selected callers; Y/ST/RGBA and input restoration pass; external camera/texture/state consumers mocked");
 }
 '''
 includes='\n'.join('#include "'+(root/f'generated/FUN_{a:08x}_0x{a:x}.cpp').as_posix()+'"' for a in (0x1e3610,0x1e37a0,0x1e3930))

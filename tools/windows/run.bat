@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem GPT6: owner-confirmed progressive default for the current renderer.
+rem Owner-confirmed progressive default for the current renderer.
 set "PS2X_480P=0"
 set "PS2X_PROGRESSIVE_TEST=1"
 set "PS2X_FORCE_POINT=0"
@@ -8,7 +8,7 @@ set "PS2X_PRESENT_FILTER="
 set "PS2X_SHARP_SCANOUT=0"
 set "PS2X_PCSX2_SCANOUT=1"
 set "PS2X_GS_DETAIL=0"
-rem GPT6: current native-density16:9 implementation, original guest HUD.
+rem Current native-density16:9 implementation, original guest HUD.
 set "PS2X_SIDE_EXPANSION=1"
 set "PS2X_SIDE_GS_READY=1"
 set "PS2X_GIF_VIEWPORT_QWORD=0x2DA"

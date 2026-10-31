@@ -1,4 +1,4 @@
-// GPT6: capture the first invalid resource-heap split before it overwrites EE RAM.
+// Capture the first invalid resource-heap split before it overwrites EE RAM.
 // Opt-in diagnostics only; original guest functions still perform every operation.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -11,7 +11,7 @@ namespace
     PS2Runtime::RecompiledFunction original[4]{};
     const char *capturePath = nullptr;
     bool captured = false;
-    // GPT6: bounded history, no per-event I/O and no guest state changes.
+    // Bounded history, no per-event I/O and no guest state changes.
     struct ImageEvent { uint32_t pc, ra, object, owner, payload, refs; };
     ImageEvent history[8192]{};
     uint64_t eventCount = 0;

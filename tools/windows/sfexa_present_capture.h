@@ -1,4 +1,4 @@
-// GPT6: capture the exact texture and window from the same DrawTexturePro call.
+// Capture the exact texture and window from the same DrawTexturePro call.
 // Diagnostic only: does not replace pixels, filters, guest state, or dimensions.
 #pragma once
 #include "raylib.h"

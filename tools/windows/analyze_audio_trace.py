@@ -1,4 +1,4 @@
-"""GPT6: summarize SPU2 key-on identities and host starvation without guessing causality."""
+"""Summarize SPU2 key-on identities and host starvation without guessing causality."""
 import argparse
 from collections import Counter
 import json

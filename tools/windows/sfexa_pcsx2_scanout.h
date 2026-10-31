@@ -1,4 +1,4 @@
-// GPT6: narrow EXA adapter for PCSX2's PCRTC framebuffer/display rectangle policy.
+// Narrow EXA adapter for PCSX2's PCRTC framebuffer/display rectangle policy.
 // Algorithm references: PCSX2 GSState.cpp GSPCRTCRegs::SetRects,
 // CalculateDisplayOffset, GetResolution; GSRenderer.cpp Merge identical-source bypass.
 // https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp

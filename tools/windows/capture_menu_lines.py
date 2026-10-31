@@ -1,4 +1,4 @@
-"""GPT6: preserve Start-wheel evidence without sending game input or stopping it."""
+"""Preserve Start-wheel evidence without sending game input or stopping it."""
 import argparse
 import ctypes
 import json
@@ -40,7 +40,7 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     control = root / 'generated/ctl_blockers'
-    reference = wheel_signature(root / 'generated/hud_menu_wave_bands_gpt6.png')
+    reference = wheel_signature(root / 'generated/hud_menu_wave_bands.png')
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.OpenProcess.restype = ctypes.c_void_p
     kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
@@ -56,7 +56,7 @@ def main():
             errors = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
                       for a, b in zip(reference, signature)]
             if max(errors) < 28 and sum(errors) / len(errors) < 19:
-                prefix = root / 'generated' / ('menu_lines_' + time.strftime('%Y%m%d_%H%M%S') + '_gpt6')
+                prefix = root / 'generated' / ('menu_lines_' + time.strftime('%Y%m%d_%H%M%S') + '')
                 shutil.copyfile(shot, str(prefix) + '.before.png')
                 gif = capture(control, 'gif', alive)
                 shutil.copyfile(gif, str(prefix) + '.gif.bin')

@@ -1,4 +1,4 @@
-"""GPT6: recover candidate VU images from bounded VIF captures; never auto-enable them.
+"""Recover candidate VU images from bounded VIF captures; never auto-enable them.
 
 Blocks can start mid-payload. Only parse from block start, stop at unknown/truncated
 commands, and retain provenance. A hash match is required before using a candidate.

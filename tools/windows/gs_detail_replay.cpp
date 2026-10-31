@@ -1,4 +1,4 @@
-// GPT6: offline PCSX2 GS dump comparison. No game execution or controller input.
+// Offline PCSX2 GS dump comparison. No game execution or controller input.
 #include "gs_interface.hpp"
 #include "gs_dump_parser.hpp"
 #include "device.hpp"
@@ -62,14 +62,14 @@ int main(int argc,char **argv) {
         !std::getenv("SFEXA_REPLAY_NO_FREEZE_EXPORT");
     const bool directScanout=argc==6 && (std::string(argv[5])=="direct" || exportFinal || productionSide);
     if(grid) {
-        // GPT6: address every source pixel, with independently identifiable X/Y.
+        // Address every source pixel, with independently identifiable X/Y.
         GSMem::InitLookupTables();
         auto bytes=static_cast<uint8_t*>(gs.map_vram_write(0,4194304));
         for(unsigned y=0;y<416;++y)for(unsigned x=0;x<512;++x)
             GSMem::WriteCT24(bytes,104*32,8,x,y,
                 (x&255)|((y&255)<<8)|(((x>>8)|((y>>8)<<1)|((x^y)&252))<<16));
         gs.end_vram_write(0,4194304);
-        std::printf("GPT6: grid host pixel17,13=%06x\n",GSMem::ReadCT24(bytes,104*32,8,17,13));
+        std::printf("Grid host pixel17,13=%06x\n",GSMem::ReadCT24(bytes,104*32,8,17,13));
     }
     unsigned frame=0;
     unsigned replayRepeats=1;
@@ -82,7 +82,7 @@ int main(int argc,char **argv) {
             if(!parser.open(argv[1],4194304,&gs))return false;
             result=parser.iterate_until_vsync(std::atoi(argv[3])>=4,false);
         }
-        std::printf("GPT6: replay-feed frame=%u ready=%u ms=%.3f\n",frame,unsigned(result),
+        std::printf("Replay-feed frame=%u ready=%u ms=%.3f\n",frame,unsigned(result),
             std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count());
         return result;
     };
@@ -104,7 +104,7 @@ int main(int argc,char **argv) {
         } else {
             result=parser.consume_vsync_result();
             if(directScanout) {
-                // GPT6: offline draw-target experiments, no timing-canvas resize.
+                // Offline draw-target experiments, no timing-canvas resize.
                 auto &p=gs.get_priv_register_state();
                 const auto display=p.qwords_lo[20];
                 const uint64_t w=productionSide ? 684 : (((display>>32)&4095)+1)/(((display>>23)&15)+1);
@@ -128,12 +128,12 @@ int main(int argc,char **argv) {
                 gs.flush();result=gs.vsync(info);
                 SfexaSideRaster::hostScanout()=false;
             } else if(runtimeScanout) {
-                // GPT6: use the actual runtime's PCRTC plan on this same dump.
+                // Use the actual runtime's PCRTC plan on this same dump.
                 // Compare raw pixels before any window resizing or filtering.
                 auto &p=gs.get_priv_register_state();
                 const auto plan=sfexaPcsx2Plan(p.qwords_lo[0],p.qwords_lo[4],
                     p.qwords_lo[14],p.qwords_lo[18],p.qwords_lo[16],p.qwords_lo[20]);
-                if(!plan.active) {std::fprintf(stderr,"GPT6: dump mode outside runtime adapter\n");return 10;}
+                if(!plan.active) {std::fprintf(stderr,"Dump mode outside runtime adapter\n");return 10;}
                 p.qwords_lo[0]=plan.pmode;p.qwords_lo[16]=plan.display1;p.qwords_lo[20]=plan.display2;
                 ParallelGS::VSyncInfo info{};info.phase=frame&1;
                 info.force_progressive=true;info.anti_blur=true;
@@ -164,13 +164,13 @@ int main(int argc,char **argv) {
         FILE *out=std::fopen(name.c_str(),"wb");if(!out)return 7;
         std::fwrite(pixels,1,size_t(w)*h*4,out);std::fclose(out);
         device.unmap_host_buffer(*buffer,Vulkan::MEMORY_ACCESS_READ_BIT);
-        std::printf("GPT6: replay %s\n",name.c_str());device.next_frame_context();
-        std::printf("GPT6: replay-output frame=%u ms=%.3f\n",frame-1,
+        std::printf("Replay %s\n",name.c_str());device.next_frame_context();
+        std::printf("Replay-output frame=%u ms=%.3f\n",frame-1,
             std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-outputBegin).count());
     }
     device.wait_idle();
     const auto replayStats=gs.consume_flush_stats();
-    std::printf("GPT6: replay-stats primitives=%u render_passes=%u copies=%u palettes=%u\n",
+    std::printf("Replay-stats primitives=%u render_passes=%u copies=%u palettes=%u\n",
         replayStats.num_primitives,replayStats.num_render_passes,replayStats.num_copies,replayStats.num_palette_updates);
     return frame?0:8;
 }

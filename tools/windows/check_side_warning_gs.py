@@ -1,4 +1,4 @@
-"""GPT6: expanded segmented surround through production GS; not live Warning."""
+"""Expanded segmented surround through production GS; not live Warning."""
 from pathlib import Path
 import os,struct,subprocess,sys,json,shutil
 import numpy as np

@@ -1,4 +1,4 @@
-"""GPT6: compare EXA Level glyph commands against a real uncompressed PCSX2 GS dump.
+"""Compare EXA Level glyph commands against a real uncompressed PCSX2 GS dump.
 
 Read-only to the emulator. Decoded game data and the report stay under generated/.
 Format reference: PCSX2 GS/GSDump.h and GSState::Freeze (state version9).
@@ -70,7 +70,7 @@ def main():
     parser.add_argument('pcsx2_dump',type=Path)
     parser.add_argument('--runtime-gif',type=Path,default=ROOT/'generated/ctl_blockers/gif.bin')
     parser.add_argument('--runtime-vram',type=Path,default=ROOT/'generated/ctl_blockers/vram.bin')
-    parser.add_argument('--prefix',type=Path,default=ROOT/'generated/pcsx2_menu_comparison_gpt6')
+    parser.add_argument('--prefix',type=Path,default=ROOT/'generated/pcsx2_menu_comparison')
     args=parser.parse_args()
     gif,pcs_vram,fields=extract_dump(args.pcsx2_dump,args.prefix)
     runtime_vram=args.runtime_vram.read_bytes()

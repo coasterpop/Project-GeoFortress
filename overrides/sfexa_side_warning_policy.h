@@ -1,4 +1,4 @@
-// GPT6: USA Warning surround geometry; excludes the Warning lettering itself.
+// USA Warning surround geometry; excludes the Warning lettering itself.
 #pragma once
 #include <cstdint>
 namespace SfexaSideWarning {

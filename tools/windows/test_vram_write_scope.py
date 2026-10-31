@@ -1,4 +1,4 @@
-"""GPT6: verify actual host-page marking covers swizzle spill and VRAM wrap."""
+"""Verify actual host-page marking covers swizzle spill and VRAM wrap."""
 from pathlib import Path
 import subprocess
 
@@ -33,7 +33,7 @@ int main() {
     for(unsigned y=0;y<416;++y)for(unsigned x=0;x<512;++x)
         markHostPages(clear,1,104*32,8,x,y);
     for(unsigned p=0;p<512;++p) assert(clear[p]==(p>=104 && p<208));
-    puts("GPT6: host write page coverage: all13 formats, unaligned/wrapped addresses, separate512x416 framebuffer passed");
+    puts("Host write page coverage: all13 formats, unaligned/wrapped addresses, separate512x416 framebuffer passed");
 }
 '''
 work=root/'generated/vram_scope_test';work.mkdir(parents=True,exist_ok=True)

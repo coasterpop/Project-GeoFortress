@@ -1,4 +1,4 @@
-"""GPT6: compare resource blocks and image ownership in two saved EE snapshots."""
+"""Compare resource blocks and image ownership in two saved EE snapshots."""
 import argparse
 from collections import Counter
 import json

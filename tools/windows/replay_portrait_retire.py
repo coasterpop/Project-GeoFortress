@@ -1,4 +1,4 @@
-"""GPT6: replay original portrait destruction/heap allocation on a disposable RAM copy.
+"""Replay original portrait destruction/heap allocation on a disposable RAM copy.
 
 Integer EE subset only; unsupported instructions abort. Never attaches to the game.
 """

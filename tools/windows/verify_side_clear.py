@@ -1,4 +1,4 @@
-"""GPT6: lower-Z second scene must replace both side color AND side depth."""
+"""Lower-Z second scene must replace both side color AND side depth."""
 from pathlib import Path
 import argparse
 import json

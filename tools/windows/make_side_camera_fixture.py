@@ -1,4 +1,4 @@
-"""GPT6: bounded projected triangles for the production GS side-camera consumer."""
+"""Bounded projected triangles for the production GS side-camera consumer."""
 from pathlib import Path
 import json
 import struct
@@ -64,4 +64,4 @@ for expanded in (False,True):
     stream=b''.join(struct.pack('<II',path,len(data))+data for path,data in [(1,payload),(3,cleardata),(1,second),(3,copydata)])
     (clearfolder/'gif.bin').write_bytes(stream)
     (clearfolder/'gs_initial.gs').write_bytes(initial);(clearfolder/'gs_final.gs').write_bytes(copyfinal)
-print('GPT6: projected camera fixtures generated; synthetic bounded geometry, not game-frame evidence')
+print('Projected camera fixtures generated; synthetic bounded geometry, not game-frame evidence')

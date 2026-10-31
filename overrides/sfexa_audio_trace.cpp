@@ -1,4 +1,4 @@
-// GPT6: trace the game's sound-ID translation without changing commands or results.
+// Trace the game's sound-ID translation without changing commands or results.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
@@ -81,4 +81,4 @@ void install(PS2Runtime& runtime) {
     runtime.registerFunction(entries[4], allocate);
 }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA sound command evidence GPT6", "SLUS_215.67", 0x100008u, 0u, &SfexaAudioTrace::install)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA sound command evidence", "SLUS_215.67", 0x100008u, 0u, &SfexaAudioTrace::install)

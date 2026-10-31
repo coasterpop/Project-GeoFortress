@@ -1,4 +1,4 @@
-"""GPT6: group request creation sites for a captured SNDF ID; no causal verdict."""
+"""Group request creation sites for a captured SNDF ID; no causal verdict."""
 import argparse
 from collections import Counter
 import csv

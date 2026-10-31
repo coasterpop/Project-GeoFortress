@@ -1,4 +1,4 @@
-"""GPT6: precompile exact-image combinations of observed SLUS_215.67 VU overlays.
+"""Precompile exact-image combinations of observed SLUS_215.67 VU overlays.
 
 Candidates contain only bytes from captured images. They stay under generated/;
 the runtime still requires its exact full-image FNV hash, with no fuzzy matching.

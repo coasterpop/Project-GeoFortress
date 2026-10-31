@@ -215,54 +215,54 @@
 | 0x204A30 / 0x204C60 / 0x204DE0 | Script context start+run / tick / end (VM 0x205350) |
 | 0x31A340 | Script table set: tab[i][j] = v (dims at +4, data at +0x10) |
 
-## Tail-call entries (2026-10-25, GPT6)
+## Tail-call entries (2026-10-25)
 | Address | Purpose |
 |---|---|
 | 0x2D8160 / 0x2D8170 / 0x2D8180 / 0x2D8190 / 0x2D81A0 | Argument-setting thunks: lui a1,0x44; j 0x2D4450; addiu a1,a1,lo in the delay slot. a1 = 0x43B400 / 0x43B430 / 0x43B460 / 0x43B490 / 0x43B4B0. First entry called indirectly from 0x2D8368; previously swallowed by PTR_FUN_002d8150 |
 | 0x113500 / 0x113708 | Same thunk shape, tail-jump to 0x1165B8 with a1 = 0x442AF8 / 0x442B48 |
 | 0x3214E0 | Same thunk shape, tail-jump to 0x3214F0 with a1 = 0x43F820; ends after the delay slot, preserving the separate 0x3214F0 function |
 
-## Dialogue / menu investigation (2026-10-25, GPT6)
+## Dialogue / menu investigation (2026-10-25)
 | Address | Purpose |
 |---|---|
 | 0x20ED70 / 0x220910 / 0x220290 | Script native 0x10A pops a text object, calls its update through a tail thunk, pushes whether it remains active |
 | 0x207EF0 | Script native 0x0A: yields one update through 0x205220(1) |
 | 0x23B190 / 0x23C380 | Menu dispatch / menu state 0 handler; game state 0x1D calls it, UI index at 0x4C5D80 |
 
-### Buffer marker investigation (2026-10-25, GPT6)
+### Buffer marker investigation (2026-10-25)
 - 0x1A15F0: guest allocation wrapper; rounds requested size to allocator alignment, calls 1A1430 and 1A1480, writes caller-provided marker at raw block start (1A162C), returns data after aligned header.
 - 0x1AACF4/0x1AAD04: constructs marker 0x46554243 (CBUF) for allocation through 0x1A15F0. Marker bytes occur in captured malformed VIF stream; relation to corruption is still being investigated.
-- GPT6 (run 41): 0x493640 resource-heap descriptor: base +0, size +4, head +8, tail +0xC, alignment +0x10; initialized by 0x1A15A0 from 0x1AB490. Run 39 base=0x89BE80, size=0x380000, alignment=0x40, but head=0x1040 and tail=0x31315B31.
-- GPT6 (run 41): 0x1A1430 searches the resource list from the front; returns zero when no suitable free block is found. 0x1A1480 splits the selected block without a null check; 0x1A13E0 writes its links and can replace the descriptor head at 0x1A1410. 0x1A15F0 then writes the marker at 0x1A162C and returns raw block + aligned header, so a zero candidate can become the invalid data pointer 0x40. Original-instruction offline replay reproduces this; actual gameplay trigger remains unknown.
+- (run 41): 0x493640 resource-heap descriptor: base +0, size +4, head +8, tail +0xC, alignment +0x10; initialized by 0x1A15A0 from 0x1AB490. Run 39 base=0x89BE80, size=0x380000, alignment=0x40, but head=0x1040 and tail=0x31315B31.
+- (run 41): 0x1A1430 searches the resource list from the front; returns zero when no suitable free block is found. 0x1A1480 splits the selected block without a null check; 0x1A13E0 writes its links and can replace the descriptor head at 0x1A1410. 0x1A15F0 then writes the marker at 0x1A162C and returns raw block + aligned header, so a zero candidate can become the invalid data pointer 0x40. Original-instruction offline replay reproduces this; actual gameplay trigger remains unknown.
 
-### VU1 overlay coverage (2026-10-25, GPT6; run 44)
+### VU1 overlay coverage (2026-10-25; run 44)
 - VU code byte offsets 0x628..0x6AF: two observed 136-byte variants; complete blocks found at original USA ELF file offsets 0x259848 and 0x2A89DC. Nine latest uncompiled images differ from earlier images only in this region (89 differing bytes), causing repeated interpreter slowdowns. These offsets are not EE function addresses.
 - VU code byte offsets 0x4E0..0x627: three observed variants. Combining those and the two later blocks with 37 observed outer-code images yields 222 exact full-image candidates; dispatch still compares the full original FNV hash. Eight withheld observed images were predicted exactly; this is bounded coverage of observed fragments, not proof of every future scene's coverage.
 
-### First real resource-pool failure (2026-10-25, GPT6; run 45)
+### First real resource-pool failure (2026-10-25; run 45)
 - 0x1A9740: requests an IBUF allocation through 0x1A15F0 at 0x1A97B0, return 0x1A97B8; size comes from 0x1A9070. First captured failure requests 0x1000 with only 1856 bytes free in a valid resource list. Parent stack returns: 0x1A98BC -> 0x1AAA5C -> 0x1AAB64. IBUF purpose/lifetime and the reason for transient exhaustion still require analysis.
 
 
-### Image lifetime mapping (2026-10-25, GPT6; run 46)
-- GPT6: 0x493680 image table pointer, 0x493684 capacity, stride 0x30. Record +0x18 payload, +0x1C owner, +0x20 flags, +0x22 signed reference count. 0x1A9880 looks up/references an existing image or invokes 0x1A9740; 0x1A98D0 decrements references and releases IBUF at zero. 0x1A9F60 releases slot image/palette; 0x1AA9F0 calls it before acquiring replacements.
-- GPT6: owner descriptors 0x4D16E0 / 0x4D1710 carry literal TMPI / FILD labels at +0xC; both dominate first-failure IBUF usage. Their exact asset/loading roles remain unresolved.
+### Image lifetime mapping (2026-10-25; run 46)
+- 0x493680 image table pointer, 0x493684 capacity, stride 0x30. Record +0x18 payload, +0x1C owner, +0x20 flags, +0x22 signed reference count. 0x1A9880 looks up/references an existing image or invokes 0x1A9740; 0x1A98D0 decrements references and releases IBUF at zero. 0x1A9F60 releases slot image/palette; 0x1AA9F0 calls it before acquiring replacements.
+- Owner descriptors 0x4D16E0 / 0x4D1710 carry literal TMPI / FILD labels at +0xC; both dominate first-failure IBUF usage. Their exact asset/loading roles remain unresolved.
 
 
-# GPT6 — distortion producer follow-up (2026-10-28)
+# distortion producer follow-up (2026-10-28)
 
-GPT6:28BCA0 builds the512x416 ->128x128 snapshot used by menu distortion.
+28BCA0 builds the512x416 ->128x128 snapshot used by menu distortion.
 1A7E00 builds source TEX0 from a saved FRAME;1A2580 binds the reduced FRAME
 and later restores the saved main FRAME. Coordinate/descriptor execution is
 reproducible with tools/windows/study_side_menu.py (bounded packet consumers).
 
-GPT6:26CFD0 updates the double-buffered menu wave with0x110-byte row stride,
+26CFD0 updates the double-buffered menu wave with0x110-byte row stride,
 then writes65x53 UV pairs at object+0x7714.26D2B0 emits64x52 cells via1A86E0.
 Warning surround follows separate1E3610/1E37A0 subdivision paths and1E3930
 producer; return PCs1E375C/1E38EC and1E3E24/58/8C/C0 were checked against translated call sites.
 
-## GPT6 — gameplay illumination capture (2026-10-28)
+## gameplay illumination capture (2026-10-28)
 
-GPT6: gameplay capture identifies an alpha-shadow pass reading main0 as PSMT8H
+Gameplay capture identifies an alpha-shadow pass reading main0 as PSMT8H
 (TEX0=0x2007bf8665b20000), four full512x416 sprites with +/-subpixel offsets.
 Glow then downsamples main0 CT24 into FBP208/BW4/256x256, applies uniform tint,
 and composites four512x416 shifted sprites from TEX0=0x220111a00 (TBP6656,
@@ -271,49 +271,49 @@ are existing framebuffer-effect producers; captured primitives are authoritative
 for implemented recognition. Host counterpart342x256 is private page956/BW6.
 
 
-## GPT6 - vertical gameplay illumination gradient (2026-10-28)
+## vertical gameplay illumination gradient (2026-10-28)
 
-GPT6: after the alpha/glow sprites, PATH2 PRIM0x4c emits two Gouraud triangles:
+After the alpha/glow sprites, PATH2 PRIM0x4c emits two Gouraud triangles:
 X0..512,Y0..298, topRGBA(28,128,118,118), bottomRGBA(0,0,0,2),
 FRAME0xff00000000080000,ALPHA0x8000000048,TEST0x3000d,ZMSK1.
 Current host path extends only matching screen-edge X; color/Y stay original.
 This separate pass caused the remaining visible4:3 ceiling joins.
 
-## GPT6 - retained resource-pressure mapping
+## retained resource-pressure mapping
 
-- GPT6 (2026-10-26, run57): portrait cache42A8F0,118 records/stride1C; +8 refs,
+- (2026-10-26, run57): Portrait cache42A8F0,118 records/stride1C; +8 refs,
   +C resource-list index,+10 image-animation handle,+14 palette handle,+18 deferred
   retirement ticks. 201420 decrements refs and schedules3 ticks on last release;
   201470 counts down and invokes2011C0. 2011C0 detaches animation/palette references,
   releases the resource list via1AABB0 (tail entry), clears +10/+14 and sets +C=-1.
   201260 is teardown for active AND deferred records, not a safe unused-only sweep.
-- GPT6: run56 original201050 portrait-load callback (via289030/1AAAF0) was allocating
+- Run56 original201050 portrait-load callback (via289030/1AAAF0) was allocating
   image21 of56 from bundle1FC4A00 into resource list119 when heap exhausted. Remaining
   35 PSMT8/64x64 images each need4096+64 header bytes. Original2011C0 on zero-ref,
   delay1 portrait42A998/list116 frees enough for all35 in ELF replay; active cache
   entries unchanged. Native pressure recovery uses unreachable NOP1A95D8 as return pad.
 
-## GPT6 - current camera and movie ownership (2026-10-28)
+## current camera and movie ownership (2026-10-28)
 
-GPT6: main camera451244 is created1D9C10, destroyed1D9D00, applied through
+Main camera451244 is created1D9C10, destroyed1D9D00, applied through
 1ABE00/return1D9CEC. Current main viewport512x416 expands to684x416;
 VU viewport12E5C0/12E5F0 ->461500 ->UNPACK2DA is snapshotted at XGKICK.
 Movie slots494F60/strideF0 require allocated!=0 and signed playing+E0>0;
 494F54 is only subsystem readiness. Boot artwork uses scene495800 and
 object pointer451234/state+14; original art keeps4:3.
 
-## GPT6 - accepted progressive timing adapter (2026-10-28)
+## accepted progressive timing adapter (2026-10-28)
 
-GPT6:100A78 ResetGraph requests mode50/non-interlaced FRAME.101CF8 double-buffer
+100A78 ResetGraph requests mode50/non-interlaced FRAME.101CF8 double-buffer
 environment retains color0/104 and depth208, sets SMODE2=2 and512x416 DTV DISPLAY.
 1A1F10 per-flip DISPLAY writes are converted after a real guest return to two
 horizontal clocks per pixel. No camera/HUD/raster/filter scaling is added.
 PCRTC duplicate-source policy accepts this exact progressive clock layout too.
 Owner accepted the resulting progressive run; default launch now enables it.
 
-## GPT6 - hero voice selection and bank lookup (2026-10-28)
+## hero voice selection and bank lookup (2026-10-28)
 
-GPT6:1D18E0 initializes the main hero's voice handles at actor+CC..114 and
+1D18E0 initializes the main hero's voice handles at actor+CC..114 and
 resolves bank7D/7E through263260.263260 searches the16 bank slots at4C7230,
 matching the requested bank against header+8; a missing bank returns0.
 1D7D50 reads actor+CC+4*index, skipsFFFFFFFF, and forwards other values to
@@ -323,14 +323,14 @@ sample starts to800000A9, including requests from1D7D94 with packed ID0.
 1B1280 stores requests at sound-object+34;1B06F0 flushes them via18E660
 and18E3B8 to the SFSV RPC server53465356.
 
-GPT6:the captured hero at actor-pool base451240 had zero resolved voice
+The captured hero at actor-pool base451240 had zero resolved voice
 handles while PCSX2 saved states had bank-qualified handles. Source bank7D
 metadata atEDF100 and data atECC900 were present;496100 remainedFFFF and
 bank7D was absent from4C7230.1FC0C0 normally registers this already-loaded
 bank via2633A0. The reason registration was missed remains under test;
 the two saved scenes differ, so this is not yet a complete timing comparison.
 
-GPT6:10A9D0 is sceSifFreeIopHeap (SIF heap RPC function2), called by
+10A9D0 is sceSifFreeIopHeap (SIF heap RPC function2), called by
 10AA48 and the bank transfer cleanup18F030/18F1C4. AllocIopHeap10A8E0
 and InitIopHeap10A858 were host stubs, but FreeIopHeap was still guest
 code. Its client3A7158 staysFFFFFFFF with the host init; the guest free
@@ -341,7 +341,122 @@ config binding are under cold-run validation; teleport/revisit audio
 recovery is not yet confirmed. SNDF allocation RPC300 replies captured
 before this fix were0, so they do not establish an SNDF allocator error.
 
-GPT6 validation: cold-run1156 confirms successful host frees and reuse of
+Validation: cold-run1156 confirms successful host frees and reuse of
 temporary IOP buffer32840. Bank7D registers in slot8; hero handles resolve
 to80000..8000C and voice requests translate to7EA9-qualified sound IDs.
 Owner subsequently confirmed correction of the reported audio substitution.
+| 0x0013B540 | ADXM VSync callback body | reentrancy flag 0x3B06DC; call counter 0x3AF918; wakes ADX threads via 0x13A7B8; server pass 0x139E90; full-pass counter 0x3B0650 | game code (CRI ADX) |
+| 0x0013B668 | ADXM VSync callback | j 0x13B540; hooked as gp-0x6DF0 by the VBlank handler 0x1A1DE0 | game code (CRI ADX) |
+| 0x0013A7B8 | ADX thread wakeup helper | iReferThreadStatus(a0); iWakeupThread when status is WAIT (4) or WAITSUSPEND (0xC) | game code (CRI ADX) |
+| 0x0013A3B0 | ADXM VSync thread (thread 3) | loop counter 0x3B0630; per pass calls 0x13B720, then SleepThread; 0x3B0608 = 1 while awake | game code (CRI ADX) |
+| 0x0013B720 | ADXM_WaitVsync wakeup | if 0x3B061C == 1: ReferThreadStatus(0x3B0668), WakeupThread when WAIT / WAITSUSPEND, clears 0x3B061C | game code (CRI ADX) |
+| 0x0013B7A0 | ADXM_WaitVsync sleep | sets 0x3B061C = 1, SleepThread (via 0x13A858) | game code (CRI ADX) |
+| 0x001A1DC0 | Timer interrupt handler | stores T0 COUNT (0x10000000) to gp-0x6E00, EI, returns | game code |
+| 0x002C2EC0 | Menu state change (overlay) | sets frame interval from signed byte table 0x43A998[state] (all 1), then jumps by state through 0x44F770 | game code (overlay) |
+
+## Frame counter survey (60 fps)
+| Address | Purpose |
+|---|---|
+| 0x274AF0 | Particle pool update: element +0xC life, +0xE flags, +0x00 velocity, +0x10 position, +0x20 colour; pool +0x10 gravity, +0x20 fade, +0x60 live, +0x64 age, +0x70 damping, +0x88 base, +0x8C stride, +0x90 count, +0xA0 per-element callback |
+| 0x2CEAA0 / 0x2C4270 | Particle spawners (random init through 0x1A5930), not counters |
+| 0x1A3FB0 / 0x1AC9B0 | memset / allocate and clear (false positives of the write watch) |
+| 0x1A68F0 / 0x1A7580 | Matrix multiply / quaternion to matrix (derived data, false positives) |
+
+| 0x273A10 | Script command 0x15: yes/no window. Reads pad pointer gp-0x6C38, selection gp-0x6C34, wait-release gp-0x6C33; calls draw 0x273B30 |
+| 0x273B30 | Yes/no window draw, read-only (body 0x273B90) |
+| 0x2739C0 | Yes/no window init |
+| 0x23B190 | Script window command dispatcher (cases 7..0x15) |
+| 0x1A3F80 | Returns pad state pointer for handle at 0x4819B0 (via 0x1AD8E0) |
+| 0x1AD240 | Pad update: block 0x493700 + slot*0x180, +0x13C pressed edges, +0x140 held, +0x144 press or repeat edges |
+| 0x220EC0 | WindowsUpdate: list gp-0x6CC8, count gp-0x6CC4; flag bits 31/30 cleared each update |
+| 0x1DBE00 | Text frame reset: text block 0x495BD8 |
+
+| 0x1CCCD0 | Player attack state machine, block from 0x1C0890 (0x1B2D40 + 0x3F38), state +0x2C, charge counter +0x34 |
+| 0x1D9B00 | Charge time for a skill |
+| 0x1B5250 / 0x1B5350 | Pad history: per button 8-update shift registers at 0x495A00, mask table 0x44DAC0; 0x495A50 = buttons pressed in the window, read by 0x1B5350 (combo input in 0x1CCCD0, 0x1C1D60) |
+| 0x1AD070 | Pad replay: mode byte 0x4936C0 == 2 copies the next 0x20-byte record (buffer 0x4936CC, index 0x4936C4, count 0x4936C8) to pad +0x13C; 0x1ACF90 starts, 0x1AD040 / 0x1ACF40 stop |
+| 0x1BFE30 | Scripted CharaMoveTo: with +0x611 walks to target +0x5E0 by step +0x600; step picks action 1 or 2 |
+| 0x212620 / 0x212720 | Script natives: set a character action (with blend time / start frame); native table 0x42D480, handler pairs |
+| 0x1BF6E0 / 0x1BF770 / 0x1BF810 | Set character action +0x440: always / if changed / direct clip (+0x440 = -1) |
+| 0x1FAC20 / 0x1FAC80 / 0x1FACE0 / 0x1FB1E0 | Character timers +0x834, +0x83C, +0x840, +0x844 |
+| 0x1FEB60 | History ring of chara+0x520 values |
+| 0x1C6EA0 | Down state handler, block chara+0x780, timer +0x788 |
+| 0x1C10C0 | Update of character type 3 (player) |
+
+1A1F10 window: the host latch can read the raw MAGH 4 DISPLAY before the override converts it; handled in
+GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
+
+## Effect object classes
+| Address | Purpose |
+|---|---|
+| 0x43AA40..0x43B890 | Effect class descriptors: {size, init, update, message, draw}; object class pointer = descriptor +4 |
+| 0x285C60 | Group update: calls class +4 for each object in list (next +0x24), result ignored |
+
+## Material animation
+| Address | Purpose |
+|---|---|
+| 0x1A5560 | Samples a PXMB block (a1) at time f12: +0x10 length, +0x18 last time; curves through 0x1A54C0 / 0x1A5430 |
+
+## Camera zones
+| Address | Purpose |
+|---|---|
+| 0x2958F0 | Camera zone class 0x438770 update: adds its weighted target through 0x295FF0 |
+| 0x295CF0 | Applies the average target, block 0x4D2AC0: gain 0.2, clamps; +0x18 close-up request, cleared each update |
+| 0x296090 | Sets the close-up request (+0x18); script command 0x20BA90 |
+| 0x295CC0 | Sets the close-up parameters (+0x1C..+0x28); script command 0x20BAB0 |
+| 0x2960C0 | Sets the zones enable byte (+0x16) |
+| 0x1D9DA0 | Main camera update, mode +0x140; 0x1DB1B0 frustum |
+
+## 60 fps: camera and windows
+| Address | Purpose |
+|---|---|
+| 0x1DB1B0 | End of the camera update in every mode; builds the view from +0 / +0x10, wrapped for the midpoint on tick-only motion |
+| 0x221DA0 / 0x221E90 | Window open / close animation: counter +8 minus the frame step; called from gated script code |
+| 0x220930 | Places a window from counter +8 (0x98 / 0x9C target, 0xA0 / 0xA4 result) |
+| 0x1D9DA0 modes | Jump table 0x44DFB0: 0 0x1D9E00, 1 0x1D9F34, 2 0x1DA000, 3 0x1DA05C, 4 0x1DA190 (path, time +0x228 += +0x22C), 5 0x1D9DF0 (lerp 0x1DB830) |
+| Window +0x98 / +0x9C | Target position; context windows follow an anchor, written on ticks from gated code; 0x220500 also writes it |
+| 0x274910 | — | ParticleElementUpdate(pool, element): life, position, velocity, fade of one element |
+| 0x2C4150 | — | ParticleListUpdate(a0): pool at a0 + 0x50, stride 0x40, 0x274910 per element plus spin +0x30/+0x32 |
+| 0x284470 | — | Update of class 0x437550: 0x2C4150 on the pool at +0x70, light 0x27CF50 at slot +0x190, deletes when empty |
+| 0x286A80 | — | WrapTime(f12 time, f13 step, f14 length): wrapped add, map and material animation time |
+| 0x294AA0 | — | Interaction ring update, state 0x4D2A70: target from 0x4C79A0/A4, pulse angle +0x30 |
+| 0x294D00 | — | Interaction ring draw |
+| 0x27EBA0 | — | Shared update of interaction objects (classes 0x4371B0, 0x4371E0, 0x437630): fade, motion, pickup logic |
+
+| 0x2811A0 | — | Pickup update (class 0x437220): state +0x120 0 rest 0x280DB0, 1 fly 0x280E20, 2 fall 0x280F10; timer +0x122; fade +0xD8; 0x28C3A0 enters the object grid, result in +0xD4 |
+| 0x2788F0 | — | Interaction target update: 0x294530(0x4C79A0) -> 0x294410 scans the object grid near the player; +0 kind (0 character, 1 object, -1 none), +4 id |
+| 0x278280 / 0x278290 | — | Read interaction target kind / id |
+
+| 0x2AB7D0 | — | HUD update (state 0x4D40C0): +2 pulse angle of selection halos, +8 ease; called from 0x2A7590 |
+| 0x2BC990 | — | Map screen update (state 0x4D4D00): +0x116 arrow pulse angle, +0x124 ease |
+| 0x283F30 | — | Breakable update (class 0x437520): +0x12C hit points; 0x283B00 takes one and spawns debris 0x284470 |
+
+## Character clip end and scripts (SLUS_215.67)
+- 0x1C0E80 CharaMotion(chara): advances the motion, writes the clip-ended flag chara +0x7A8 every update. Cleared by 0x1BF6E0, 0x1BF770, 0x1BF810.
+- 0x1C0E00: ends the current action (0x1BF6E0(0) sets action +0x440 to 0).
+- Character script variables start at chara +0x300: +0x310 state, +0x354 time in state in ticks. Scripts run on ticks after 0x1C4FE0 (0x1B9B30 at 0x1B8744), VM 0x205350, tick 0x204C60.
+- Ogre states: 1 wait (action 0x24), 2-3-4 attack, 128 ticks timeout into 0, 0x1A or 0xB; 0xB (action 0x11) -> 0xC (0x12) -> 0xD (0x13) -> 0.
+
+## Breakables (SLUS_215.67)
+- Class 0x437520, update 0x283F30; +0x12C hit points from life (+0xF8 -> +0x1C) / +0x134 in 0x283EB0.
+- 0x283B00 hit: 0x283910 mesh parts (0x285EB0 / 0x285F40), 0x286290 event, 0x283AA0 -> 0x288520(0xD2) -> 0x288430 item drop, 0x284610 debris effect, 0x288890 sound.
+- Debris effect: descriptor 0x437558, update 0x284470 -> 0x2C4150 (pool a0 + 0x50, stride 0x40: vel +0, pos +0x10, colour +0x20, angles +0x30/+0x32, spin +0x34/+0x36), draw 0x2845C0 (pass 0x3EA only) -> 0x2C4250 -> 0x2C3300.
+
+## Packet buffer, particle draw
+
+| Address | Name | Notes |
+|---|---|---|
+| 0x461430 | packet context (gp-0x6EEC) | +4 buffer index, +0x10/+0x14 peaks; buffers at +0x20 stride 0x40: +0 tags, +4 tag cursor, +8 data start, +0xC cursor, +0x14 capacity in qwords |
+| 0x12F2A0 / 0x12F420 / 0x12F330 | packet begin / end / tag | no bound check; tag qwc is 16 bits |
+| 0x12F6C0 / 0x12F790 | batch GIF header / end | used by 0x274D90 in batches of 0x2D |
+| 0x274D90 | ParticlePoolDraw(pool) | walks until pool+0x60 live elements are found, no limit |
+| 0x2748B0, 0x2749C0, 0x274910 | particle alloc, emit, list element update | live count +0x60 changed as a word by one |
+| 0x2D23A0 / 0x2D1FD0 | BOMB effect emitter / element init | pool callback +0x9C |
+| 0x19C520 | texture block alloc (heap, size, callback, owner) | nodes 0x47C520, 0x400 x 0x14 |
+| 0x1AA9A0 | material sheet bind | table [0x493654] = 0x89BEC0, stride 8 |
+
+| 0x2D2340 | BOMB update: a0 + 0x30 is an embedded particle pool, 0x274C50 steps it, frees object via 0x1A88F0 when done | gated |
+
+## Soft bodies (SLUS_215.67)
+- 0x27E390 creates the soft body of a broken object (classes on 0x27EBA0, object +0x170), 0x289920 init, 0x289D30 step (returns 0 when done), 0x289A20 piece step, 0x289E20 piece matrices, 0x27DFF0 node ground collision, 0x27E500 per-tick driver.
+- Body: +0x10 fade, +0x14 timer, +0x18 piece count, +0x1C pieces (stride 0x260), +0x24 node callback. Piece: 8 nodes stride 0x30 (pos, velocity, copy), springs to +0x240, scale +0x240, matrix pointer +0x250.

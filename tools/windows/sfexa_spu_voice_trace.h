@@ -1,4 +1,4 @@
-// GPT6: opt-in evidence only. No voice registers, sound RAM or mixer state modified.
+// Opt-in evidence only. No voice registers, sound RAM or mixer state modified.
 #pragma once
 #include <chrono>
 #include <cstdio>
@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-// GPT6: capture the actual SNDF reply, rather than inferring allocation failure
+// Capture the actual SNDF reply, rather than inferring allocation failure
 // from an EE wrapper. Called after the reply has been copied to EE memory.
 template<class Host, class Request>
 inline void sfexaTraceSoundRpcReply(Host& host, const Request& request)

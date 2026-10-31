@@ -1,4 +1,4 @@
-// GPT6: real menu snapshot address must not alias expanded framebuffer512.
+// Real menu snapshot address must not alias expanded framebuffer512.
 #include "gs_util.hpp"
 #include <cassert>
 #include <cstdio>
@@ -11,6 +11,6 @@ int main() {
     bool oldColor=false,oldDepth=false,newColor=false,newDepth=false;
     compute_has_potential_feedback(t.desc,c.desc,f.desc,z.desc,1024,oldColor,oldDepth);
     compute_has_potential_feedback(t.desc,c.desc,f.desc,z.desc,1024,newColor,newDepth,944*32-0x3f00);
-    std::printf("GPT6: logical address feedback=%u/%u physical address feedback=%u/%u\n",oldColor,oldDepth,newColor,newDepth);
+    std::printf("Logical address feedback=%u/%u physical address feedback=%u/%u\n",oldColor,oldDepth,newColor,newDepth);
     assert(oldColor && !newColor && !newDepth);
 }

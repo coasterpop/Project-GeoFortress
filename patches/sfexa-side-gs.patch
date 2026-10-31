@@ -1,8 +1,8 @@
 diff --git a/gs/gs_interface.cpp b/gs/gs_interface.cpp
-index ea00016..75173ec 100644
+index ea00016..eeba065 100644
 --- a/gs/gs_interface.cpp
 +++ b/gs/gs_interface.cpp
-@@ -5,6 +5,12 @@
+@@ -5,10 +5,21 @@
  
  #include "page_tracker.hpp"
  #include "gs_interface.hpp"
@@ -15,7 +15,55 @@ index ea00016..75173ec 100644
  #include "gs_util.hpp"
  #include "shaders/swizzle_utils.h"
  #include "muglm/muglm_impl.hpp"
-@@ -1170,7 +1176,7 @@ void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
+ #include "gs_registers_debug.hpp"
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
+ 
+ namespace ParallelGS
+ {
+@@ -130,12 +141,15 @@ static bool write_mask_is_16bit_channel_slice(uint32_t psm, uint32_t color_mask)
+ 	return false;
+ }
+ 
++static uint32_t sfexa_flushes = 0, sfexa_overflows = 0;
++
+ void GSInterface::flush_render_pass(FlushReason reason)
+ {
+ 	ParallelGS::RenderPass rp = {};
+ 
+ 	if (render_pass.primitive_count)
+ 	{
++		sfexa_flushes++;
+ 		rp.num_primitives = render_pass.primitive_count;
+ 
+ 		rp.states = render_pass.state_vectors.data();
+@@ -168,6 +182,22 @@ void GSInterface::flush_render_pass(FlushReason reason)
+ 		if (sampling_rate_y_log2 != 0 && rp.coarse_tile_size_log2 > 3)
+ 			rp.coarse_tile_size_log2 -= 1;
+ 
++		// sfexa debug: <PS2X_CONTROL>/tile5.on caps the coarse tile at 32 pixels, checked live.
++		{
++			static unsigned tile_cap_checks = 0;
++			static bool tile_cap = false;
++			if ((tile_cap_checks++ & 63u) == 0u)
++			{
++				const char *control = getenv("PS2X_CONTROL");
++				FILE *file = control ? fopen((std::string(control) + "/tile5.on").c_str(), "rb") : nullptr;
++				tile_cap = file != nullptr;
++				if (file)
++					fclose(file);
++			}
++			if (tile_cap && rp.coarse_tile_size_log2 > 5)
++				rp.coarse_tile_size_log2 = 5;
++		}
++
+ 		for (uint32_t i = 0; i < render_pass.num_instances; i++)
+ 		{
+ 			auto &inst = render_pass.instances[i];
+@@ -1170,7 +1200,7 @@ void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
  	auto &feedback = render_pass.potential_feedback;
  
  	assert(state_tracker.tex.rect.levels == 1);
@@ -24,7 +72,7 @@ index ea00016..75173ec 100644
  
  	assert(uv_bb.z >= 0);
  	assert(uv_bb.w >= 0);
-@@ -1283,6 +1289,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode,
+@@ -1283,6 +1313,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode,
  
  	// Disregard texture state that does not affect upload.
  	desc.tex0 = ctx.tex0;
@@ -32,7 +80,7 @@ index ea00016..75173ec 100644
  	desc.tex1 = ctx.tex1;
  	desc.clamp = ctx.clamp;
  	desc.samples = 1;
-@@ -1543,7 +1550,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode,
+@@ -1543,7 +1574,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode,
  
  	// Memoize this computation.
  	state_tracker.tex.rect = desc.rect = GSRenderer::compute_effective_texture_rect(desc);
@@ -41,7 +89,7 @@ index ea00016..75173ec 100644
  	state_tracker.tex.levels[0].stride = desc.tex0.desc.TBW;
  
  	if (desc.rect.levels >= 2)
-@@ -1606,6 +1613,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode,
+@@ -1606,6 +1637,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode,
  
  	Util::Hasher hasher;
  	hasher.u64(desc.tex0.bits);
@@ -49,7 +97,7 @@ index ea00016..75173ec 100644
  	hasher.u64(desc.tex1.bits);
  	hasher.u64(desc.texa.bits);
  	hasher.u64(desc.miptbp1_3.bits);
-@@ -1716,7 +1724,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode,
+@@ -1716,7 +1748,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode,
  				    state_tracker.tex.page_rects[0].page_width == 1 &&
  				    state_tracker.tex.page_rects[0].page_height == 1)
  				{
@@ -58,7 +106,7 @@ index ea00016..75173ec 100644
  				}
  				else
  					state_tracker.last_cpu_compatible_cache_TBP0 = UINT32_MAX;
-@@ -2176,7 +2184,7 @@ void GSInterface::update_color_feedback_state()
+@@ -2176,7 +2208,7 @@ void GSInterface::update_color_feedback_state()
  	if (ctx.tex1.desc.has_mipmap() && !hacks.disable_mipmaps)
  		return;
  
@@ -67,7 +115,7 @@ index ea00016..75173ec 100644
  	auto tex_psm = uint32_t(ctx.tex0.desc.PSM);
  
  	if (ctx.frame.desc.PSM == tex_psm &&
-@@ -2244,7 +2252,7 @@ void GSInterface::update_color_feedback_state()
+@@ -2244,7 +2276,7 @@ void GSInterface::update_color_feedback_state()
  		compute_has_potential_feedback(ctx.tex0.desc, ctx.clamp.desc,
  		                               ctx.frame.desc, ctx.zbuf.desc,
  		                               vram_size / PGS_PAGE_ALIGNMENT_BYTES,
@@ -76,7 +124,7 @@ index ea00016..75173ec 100644
  
  		bool existing_z_write = inst.z_write;
  		if (existing_z_write)
-@@ -2274,14 +2282,14 @@ void GSInterface::update_color_feedback_state()
+@@ -2274,14 +2306,14 @@ void GSInterface::update_color_feedback_state()
  		{
  			auto layout = get_data_structure(ctx.tex0.desc.PSM);
  
@@ -93,17 +141,79 @@ index ea00016..75173ec 100644
  
  			uint32_t num_safe_pages = UINT32_MAX;
  			if (is_potential_color_feedback)
-@@ -2520,6 +2528,136 @@ void GSInterface::drawing_kick_append()
+@@ -2479,9 +2511,61 @@ GSInterface::deduce_color_feedback_mode(const VertexPosition *pos, const VertexA
+ 	return FBFeedbackMode::Pixel;
+ }
+ 
++// sfexa debug: <PS2X_CONTROL>/skip.txt "lo hi" drops primitives lo..hi-1 of every frame;
++// skip.out logs "lo hi ms-per-vsync primitives-per-frame" twice a second.
++static uint32_t sfexa_skip_count = 0, sfexa_skip_lo = ~0u, sfexa_skip_hi = 0, sfexa_flush_limit = MaxPrimitivesPerFlush;
++
++static void sfexa_skip_vsync()
++{
++	static uint32_t vsyncs = 0, peak = 0, drawn = 0;
++	drawn += sfexa_skip_count > 1000u ? 1u : 0u;
++	static auto start = std::chrono::steady_clock::now();
++	peak = std::max(peak, sfexa_skip_count);
++	sfexa_skip_count = 0;
++	if (++vsyncs < 30)
++		return;
++	const auto now = std::chrono::steady_clock::now();
++	const double ms = std::chrono::duration<double, std::milli>(now - start).count() / vsyncs;
++	start = now;
++	vsyncs = 0;
++	const char *control = getenv("PS2X_CONTROL");
++	if (!control)
++		return;
++	sfexa_skip_lo = ~0u;
++	sfexa_skip_hi = 0;
++	if (FILE *file = fopen((std::string(control) + "/skip.txt").c_str(), "rb"))
++	{
++		if (fscanf(file, "%u %u", &sfexa_skip_lo, &sfexa_skip_hi) != 2)
++			sfexa_skip_lo = ~0u;
++		fclose(file);
++	}
++	if (FILE *file = fopen((std::string(control) + "/skip.out").c_str(), "ab"))
++	{
++		fprintf(file, "%u %u %.2f %u drawn=%u limit=%u flushes=%u overflows=%u\n", sfexa_skip_lo, sfexa_skip_hi, ms, peak,
++		        drawn, sfexa_flush_limit, sfexa_flushes, sfexa_overflows);
++		fclose(file);
++	}
++	sfexa_flush_limit = MaxPrimitivesPerFlush;
++	if (FILE *file = fopen((std::string(control) + "/flush.txt").c_str(), "rb"))
++	{
++		uint32_t limit = 0;
++		if (fscanf(file, "%u", &limit) == 1 && limit >= 1024u && limit <= MaxPrimitivesPerFlush)
++			sfexa_flush_limit = limit;
++		fclose(file);
++	}
++	peak = 0;
++	drawn = 0;
++	sfexa_flushes = 0;
++	sfexa_overflows = 0;
++}
++
+ template <bool list_primitive, bool fan_primitive, bool quad, unsigned num_vertices>
+ void GSInterface::drawing_kick_append()
+ {
++	const uint32_t sfexa_skip_index = sfexa_skip_count++;
++	if (sfexa_skip_index >= sfexa_skip_lo && sfexa_skip_index < sfexa_skip_hi)
++		return;
++
+ 	auto &prim = registers.prim;
+ 	auto &ctx = registers.ctx[prim.desc.CTXT];
+ 
+@@ -2520,6 +2604,145 @@ void GSInterface::drawing_kick_append()
  		}
  	}
  
-+	// GPT6: native-density coordinates, after unpacking and before binning.
++	// Native-density coordinates, after unpacking and before binning.
 +    if(SfexaSideRaster::enabled() && ctx.scissor.desc.SCAY1<416 &&
 +       (((ctx.frame.desc.FBP==0 || ctx.frame.desc.FBP==104) && ctx.frame.desc.FBW==8) ||
 +        ((ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.frame.desc.FBW==11)))
 +        for(unsigned i=0;i<(num_vertices==1 ? 2u : num_vertices);++i)
 +            pos[i].pos.x=SfexaSideRaster::x(pos[i].pos.x,ctx.frame.desc.FBP>=512);
-+    // GPT6: expanded snapshot uses the original affine copy phase.
++    // Expanded snapshot uses the original affine copy phase.
 +    if(SfexaSideSnapshot::copyPass() && num_vertices==2) {
 +        for(unsigned i=0;i<2;++i) {
 +            const float x=pos[i].pos.x==0 ? 0.f : float(SfexaSideSnapshot::width);
@@ -123,7 +233,7 @@ index ea00016..75173ec 100644
 +            pos[i].pos.x=int32_t(newX*16.f);
 +        }
 +    }
-+    // GPT6: side-clear coverage; only the observed full uniform sprite.
++    // Side-clear coverage; only the observed full uniform sprite.
 +    if(SfexaSideRaster::enabled() && quad && num_vertices==2 && !prim.desc.TME &&
 +       prim.desc.PRIM==uint32_t(PRIMType::Sprite) && !SfexaSideRaster::expandedWorld() &&
 +       (ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.frame.desc.FBW==11 &&
@@ -135,7 +245,7 @@ index ea00016..75173ec 100644
 +        ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
 +        state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
 +    }
-+    // GPT6: menu/obelisk restoration copies display104 back to color0 as triangles.
++    // Menu/obelisk restoration copies display104 back to color0 as triangles.
 +    if(num_vertices==3 && SfexaSideCopy::baseOffset() && ctx.tex0.desc.TBP0==104*32 &&
 +       ctx.tex0.desc.TBW==11 && ctx.tex0.desc.TW==10) {
 +        unsigned other=1;while(other<3 && pos[other].pos.x==pos[0].pos.x)++other;
@@ -150,7 +260,7 @@ index ea00016..75173ec 100644
 +            state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
 +        }
 +    }
-+    // GPT6: full menu mesh samples the wider snapshot over the wider output.
++    // Full menu mesh samples the wider snapshot over the wider output.
 +    if(num_vertices==3 && SfexaSideCopy::baseOffset() && !SfexaSideSnapshot::copyPass() &&
 +       (ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.tex0.desc.TBW==3) {
 +        for(unsigned i=0;i<3;++i) {
@@ -160,7 +270,7 @@ index ea00016..75173ec 100644
 +        ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
 +        state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
 +    }
-+    // GPT6: Warning producer expands geometry, while ordinary HUD stays native.
++    // Warning producer expands geometry, while ordinary HUD stays native.
 +    if(SfexaSideRaster::enabled() && num_vertices==3 && !SfexaSideRaster::expandedWorld() &&
 +       (ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.frame.desc.FBW==11 &&
 +       ctx.scissor.desc.SCAX0==86 && ctx.scissor.desc.SCAX1==597 &&
@@ -171,45 +281,54 @@ index ea00016..75173ec 100644
 +        ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
 +        state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
 +    }
-+    // GPT6: captured transition fade (PRIM44), independent of glow/Warning.
-+    if(SfexaSideRaster::enabled() && num_vertices==3 && !SfexaSideRaster::expandedWorld() &&
-+       registers.prim.bits==0x44u &&
++    // Any untextured non-world draw spanning the native screen edge to edge is a screen-space layer
++    // (fades, dims, tints, letterbox and footer bands): whatever its blend, test or depth state, it
++    // reaches the expanded edges. Colors stay per vertex, so left and right must agree at each height.
++    if(SfexaSideRaster::enabled() && !SfexaSideRaster::expandedWorld() &&
++       (num_vertices==3 || (num_vertices==2 && quad)) && !registers.prim.desc.TME &&
 +       (ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.frame.desc.FBW==11 &&
-+       ctx.frame.desc.PSM==0 && ctx.frame.desc.FBMSK==0xff000000u && ctx.zbuf.desc.ZMSK &&
-+       ctx.alpha.bits==0x8000000044ull && ctx.test.bits==0x3800dull &&
-+       ctx.scissor.desc.SCAX0==86 && ctx.scissor.desc.SCAX1==597 &&
-+       ctx.scissor.desc.SCAY0==0 && ctx.scissor.desc.SCAY1==415) {
-+        const int x[3]{pos[0].pos.x,pos[1].pos.x,pos[2].pos.x};
-+        const int y[3]{pos[0].pos.y,pos[1].pos.y,pos[2].pos.y};
-+        const uint32_t rgba[3]{attr[0].rgba,attr[1].rgba,attr[2].rgba};
-+        if(sfexaSideTransitionTriangle(x,y,rgba)) {
-+            for(unsigned i=0;i<3;++i)pos[i].pos.x=x[i]==86*16 ? 0 : 684*16;
++       ctx.scissor.desc.SCAX0==86 && ctx.scissor.desc.SCAX1==597) {
++        bool edges=true,left=false,right=false;
++        for(unsigned i=0;i<num_vertices;++i) {
++            const bool l=pos[i].pos.x<=86*16,r=pos[i].pos.x>=598*16;
++            edges=edges && (l || r);left=left || l;right=right || r;
++            for(unsigned j=0;j<i;++j)
++                if(pos[i].pos.y==pos[j].pos.y && attr[i].rgba!=attr[j].rgba && registers.prim.desc.IIP)edges=false;
++        }
++        if(edges && left && right) {
++            for(unsigned i=0;i<num_vertices;++i)pos[i].pos.x=pos[i].pos.x<=86*16 ? 0 : 684*16;
 +            ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
 +            state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
 +        }
 +    }
-+    // GPT6: gameplay vertical illumination gradient (captured PRIM0x4c).
-+    // Preserve per-vertex RGBA/Y: only extend the two original screen edges.
-+    if(SfexaSideRaster::enabled() && num_vertices==3 && !SfexaSideRaster::expandedWorld() &&
-+       registers.prim.desc.PRIM==uint32_t(PRIMType::TriangleStrip) &&
-+       registers.prim.desc.IIP && registers.prim.desc.ABE && !registers.prim.desc.TME &&
-+       ctx.frame.desc.FBP==512 && ctx.frame.desc.FBW==11 && ctx.frame.desc.PSM==0 &&
-+       ctx.frame.desc.FBMSK==0xff000000u && ctx.zbuf.desc.ZMSK &&
-+       ((ctx.alpha.bits==0x8000000048ull && ctx.test.bits==0x3000dull) ||
-+        (ctx.alpha.bits==0x8000000044ull && ctx.test.bits==0x5000dull)) &&
++    // Enemy health bars and damage digits are CPU sprites at the projected enemy position, already past
++    // the native edges when the enemy stands in a side region. Unlike the fixed HUD, which shares these
++    // texture pages under another test, they write depth; the game zeroes depth over the native area just
++    // before the bars, so the test against the side columns is dropped with the scissor.
++    if(SfexaSideRaster::enabled() && !SfexaSideRaster::expandedWorld() && num_vertices==2 && quad &&
++       registers.prim.desc.PRIM==uint32_t(PRIMType::Sprite) && registers.prim.desc.TME &&
++       (ctx.tex0.desc.TBP0==7168 || ctx.tex0.desc.TBP0==15312) && ctx.test.bits==0x5000dull &&
++       !ctx.zbuf.desc.ZMSK && (ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.frame.desc.FBW==11 &&
++       ctx.scissor.desc.SCAX0==86 && ctx.scissor.desc.SCAX1==597) {
++        ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
++        ctx.test.desc.ZTST=1;
++        state_tracker.dirty_flags=STATE_DIRTY_ALL_BITS;
++    }
++    // Boot art background: untextured full-height columns, blended or not. The outer columns reach the
++    // expanded edges, so the art keeps its scale over a background that fills the whole 16:9 frame.
++    if(SfexaSideRaster::enabled() && !SfexaSideRaster::expandedWorld() && num_vertices==2 && quad &&
++       !registers.prim.desc.TME &&
++       (ctx.frame.desc.FBP==512 || ctx.frame.desc.FBP==655) && ctx.frame.desc.FBW==11 &&
 +       ctx.scissor.desc.SCAX0==86 && ctx.scissor.desc.SCAX1==597 &&
-+       ctx.scissor.desc.SCAY0==0 && ctx.scissor.desc.SCAY1==415) {
-+        bool edges=true;int ymin=pos[0].pos.y,ymax=ymin;
-+        for(unsigned i=0;i<3;++i) {
-+            edges=edges && (pos[i].pos.x==86*16 || pos[i].pos.x==598*16);
-+            ymin=std::min(ymin,int(pos[i].pos.y));ymax=std::max(ymax,int(pos[i].pos.y));
-+            for(unsigned j=0;j<i;++j)
-+                if(pos[i].pos.y==pos[j].pos.y && attr[i].rgba!=attr[j].rgba)edges=false;
-+        }
-+        if(edges && ymin==0 && ymax>0 && ymax<=416*16) {
-+            for(unsigned i=0;i<3;++i)pos[i].pos.x=pos[i].pos.x==86*16 ? 0 : 684*16;
++       min(pos[0].pos.y,pos[1].pos.y)<=0 && max(pos[0].pos.y,pos[1].pos.y)>=416*16) {
++        const unsigned low=pos[0].pos.x<pos[1].pos.x ? 0u : 1u;
++        const bool left=pos[low].pos.x<=86*16,right=pos[1u-low].pos.x>=598*16;
++        if(left)pos[low].pos.x=0;
++        if(right)pos[1u-low].pos.x=684*16;
++        if(left || right) {
 +            ctx.scissor.desc.SCAX0=0;ctx.scissor.desc.SCAX1=683;
 +            state_tracker.dirty_flags|=STATE_DIRTY_SCISSOR_BIT;
++            SfexaSideRaster::sidesFilled()=8;
 +        }
 +    }
 +    if(num_vertices==2 && SfexaSideLight::pass()!=SfexaSideLight::None) {
@@ -230,13 +349,13 @@ index ea00016..75173ec 100644
  	ivec2 lo_pos = muglm::min(pos[0].pos, pos[1].pos);
  	ivec2 hi_pos = muglm::max(pos[0].pos, pos[1].pos);
  
-@@ -2875,11 +3013,184 @@ void GSInterface::drawing_kick_primitive(bool adc)
+@@ -2875,11 +3098,215 @@ void GSInterface::drawing_kick_primitive(bool adc)
  	if (!adc)
  	{
  		if (!draw_is_degenerate())
 -			drawing_kick_append<list_primitive, fan_primitive, quad, num_vertices>();
 +        {
-+            // GPT6: preserve the canonical guest surface and its texture aliases.
++            // Preserve the canonical guest surface and its texture aliases.
 +            auto &sideContext=registers.ctx[registers.prim.desc.CTXT];
 +            const auto savedSideContext=sideContext;
 +            const bool mirrorSide=SfexaSideRaster::enabled() &&
@@ -256,7 +375,7 @@ index ea00016..75173ec 100644
 +                sideContext=savedSideContext;
 +                sideContext.frame.desc.FBP=sideContext.frame.desc.FBP==0 ? 512 : 655;
 +                sideContext.frame.desc.FBW=11;sideContext.zbuf.desc.ZBP=798;
-+                // GPT6: captured full-screen alpha shadow and reduced glow composites.
++                // Captured full-screen alpha shadow and reduced glow composites.
 +                if(num_vertices==2 && quad && !SfexaSideRaster::expandedWorld() &&
 +                   registers.prim.desc.PRIM==uint32_t(PRIMType::Sprite) && registers.prim.desc.TME &&
 +                   !registers.prim.desc.FST &&
@@ -277,7 +396,7 @@ index ea00016..75173ec 100644
 +                        sideContext.clamp.desc.WMS=2;sideContext.clamp.desc.MINU=0;sideContext.clamp.desc.MAXU=341;
 +                    }
 +                }
-+                // GPT6: observed native full-frame triangle restore, distinct from the reduced menu mesh.
++                // Observed native full-frame triangle restore, distinct from the reduced menu mesh.
 +                if(num_vertices==3 && registers.prim.bits==0x5cu && !SfexaSideRaster::expandedWorld() &&
 +                   savedSideContext.frame.bits==0xff00000000080000ull &&
 +                   savedSideContext.tex0.bits==0x264120d00ull && sideContext.zbuf.desc.ZMSK &&
@@ -301,6 +420,37 @@ index ea00016..75173ec 100644
 +                    sideContext.tex0.desc.TBW=3;sideContext.tex0.desc.TW=8;
 +                    sideContext.clamp.desc.WMS=2;sideContext.clamp.desc.MINU=0;sideContext.clamp.desc.MAXU=170;
 +                }
++                // Opaque 4:3 art (64x64 tiles or one full-screen sprite) has nothing to show beyond the
++                // native edges: its top-left piece blanks the side columns, which still hold the last
++                // world frame. Copies of the framebuffer itself map to private surfaces and are excluded.
++                if(num_vertices==2 && quad && !SfexaSideRaster::expandedWorld() &&
++                   SfexaSideRaster::sidesFilled()==0 &&
++                   registers.prim.desc.PRIM==uint32_t(PRIMType::Sprite) && registers.prim.desc.TME &&
++                   SfexaSideLight::pass()==SfexaSideLight::None && !SfexaSideCopy::baseOffset() &&
++                   sideContext.frame.desc.FBP==512 &&
++                   vertex_queue.pos[0].pos.x<=0 && vertex_queue.pos[0].pos.y<=0 &&
++                   vertex_queue.pos[1].pos.x>=64*16 && vertex_queue.pos[1].pos.y>=64*16 &&
++                   (vertex_queue.attr[0].rgba>>24)>=0x80u) {
++                    const auto savedPrim=registers.prim;const auto savedSprite=sideContext;
++                    const auto savedPos0=vertex_queue.pos[0],savedPos1=vertex_queue.pos[1];
++                    const auto savedAttr0=vertex_queue.attr[0],savedAttr1=vertex_queue.attr[1];
++                    registers.prim.desc.TME=0;registers.prim.desc.ABE=0;registers.prim.desc.FGE=0;
++                    sideContext.test.desc.ATE=0;sideContext.test.desc.DATE=0;
++                    sideContext.test.desc.ZTE=1;sideContext.test.desc.ZTST=1;
++                    sideContext.zbuf.desc.ZMSK=1;
++                    sideContext.scissor.desc.SCAX0=0;sideContext.scissor.desc.SCAX1=683;
++                    sideContext.scissor.desc.SCAY0=0;sideContext.scissor.desc.SCAY1=415;
++                    vertex_queue.attr[0].rgba=vertex_queue.attr[1].rgba=0u;
++                    vertex_queue.pos[0].pos.y=0;vertex_queue.pos[1].pos.y=416*16;
++                    for(const int left:{-86*16,512*16}) {
++                        vertex_queue.pos[0].pos.x=left;vertex_queue.pos[1].pos.x=left+86*16;
++                        state_tracker.dirty_flags=STATE_DIRTY_ALL_BITS;
++                        drawing_kick_append<list_primitive, fan_primitive, quad, num_vertices>();
++                    }
++                    registers.prim=savedPrim;sideContext=savedSprite;
++                    vertex_queue.pos[0]=savedPos0;vertex_queue.pos[1]=savedPos1;
++                    vertex_queue.attr[0]=savedAttr0;vertex_queue.attr[1]=savedAttr1;
++                }
 +                const auto clip=SfexaSideRaster::scissor({int(sideContext.scissor.desc.SCAX0),int(sideContext.scissor.desc.SCAX1)},true);
 +                sideContext.scissor.desc.SCAX0=clip.left;sideContext.scissor.desc.SCAX1=clip.right;
 +                state_tracker.dirty_flags=STATE_DIRTY_ALL_BITS;
@@ -316,7 +466,7 @@ index ea00016..75173ec 100644
  			TRACE("Degenerate Draw", DummyBits{});
  	}
  
-+    // GPT6: the observed first PATH3 sprite copies canonical color0 to104.
++    // The observed first PATH3 sprite copies canonical color0 to104.
 +    // Keep that native center pass, and sample expanded color0 only in the sides.
 +    if (!adc && num_vertices==2 && quad && SfexaSideRaster::enabled()) {
 +        auto &copyContext=registers.ctx[registers.prim.desc.CTXT];
@@ -352,7 +502,7 @@ index ea00016..75173ec 100644
 +        }
 +    }
 +
-+    // GPT6: native128x128 framebuffer snapshot gets an independent host mirror.
++    // Native128x128 framebuffer snapshot gets an independent host mirror.
 +    if(!adc && quad && num_vertices==2 && SfexaSideRaster::enabled()) {
 +        auto &c=registers.ctx[registers.prim.desc.CTXT];
 +        const auto &p=registers.prim.desc;
@@ -383,7 +533,7 @@ index ea00016..75173ec 100644
 +        }
 +    }
 +
-+    // GPT6: native depth/color alias208 is a256x256 reduced post-effect target.
++    // Native depth/color alias208 is a256x256 reduced post-effect target.
 +    if(!adc && num_vertices==2 && quad && SfexaSideRaster::enabled()) {
 +        auto &c=registers.ctx[registers.prim.desc.CTXT];const auto &p=registers.prim.desc;
 +        if(c.frame.desc.FBP==208 && c.frame.desc.FBW==4 && c.frame.desc.PSM==1 && c.zbuf.desc.ZMSK &&
@@ -416,43 +566,56 @@ index ea00016..75173ec 100644
  	// We seem to do queue maintenance regardless after a vertex kick.
  	drawing_kick_maintain_queue<list_primitive, fan_primitive, quad, num_vertices>();
  }
-@@ -3896,6 +4207,8 @@ void GSInterface::update_internal_register(uint64_t &reg, uint64_t value, StateD
+@@ -2941,10 +3368,11 @@ void GSInterface::post_draw_kick_handler()
+ {
+ 	// If we have buffered up too much, flush out automatically now.
+ 	if (render_pass.pending_palette_updates >= (CLUTInstances - 1) ||
+-	    render_pass.primitive_count >= MaxPrimitivesPerFlush ||
++	    render_pass.primitive_count >= sfexa_flush_limit ||
+ 		render_pass.tex_infos.size() >= MaxTextures ||
+ 		render_pass.state_vectors.size() >= MaxStateVectors)
+ 	{
++		sfexa_overflows++;
+ 		flush_pending_transfer(true);
+ 		tracker.flush_render_pass(FlushReason::Overflow);
+ 	}
+@@ -3896,6 +4324,8 @@ void GSInterface::update_internal_register(uint64_t &reg, uint64_t value, StateD
  
  void GSInterface::a_d_FRAME_1(uint64_t payload)
  {
-+	// GPT6: bit9 is host-only; real guest writes retain the9-bit hardware field.
++	// Bit9 is host-only; real guest writes retain the9-bit hardware field.
 +	payload &= ~uint64_t(1u<<9);
  	update_internal_register(registers.ctx[0].frame.bits, payload,
  	                         STATE_DIRTY_DEGENERATE_BIT | STATE_DIRTY_FEEDBACK_BIT |
  	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT |
-@@ -3905,6 +4218,8 @@ void GSInterface::a_d_FRAME_1(uint64_t payload)
+@@ -3905,6 +4335,8 @@ void GSInterface::a_d_FRAME_1(uint64_t payload)
  
  void GSInterface::a_d_FRAME_2(uint64_t payload)
  {
-+	// GPT6: bit9 is host-only; real guest writes retain the9-bit hardware field.
++	// Bit9 is host-only; real guest writes retain the9-bit hardware field.
 +	payload &= ~uint64_t(1u<<9);
  	update_internal_register(registers.ctx[1].frame.bits, payload,
  	                         STATE_DIRTY_DEGENERATE_BIT | STATE_DIRTY_FEEDBACK_BIT |
  	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT |
-@@ -3914,6 +4229,8 @@ void GSInterface::a_d_FRAME_2(uint64_t payload)
+@@ -3914,6 +4346,8 @@ void GSInterface::a_d_FRAME_2(uint64_t payload)
  
  void GSInterface::a_d_ZBUF_1(uint64_t payload)
  {
-+	// GPT6: bit9 is host-only; real guest writes retain the9-bit hardware field.
++	// Bit9 is host-only; real guest writes retain the9-bit hardware field.
 +	payload &= ~uint64_t(1u<<9);
  	update_internal_register(registers.ctx[0].zbuf.bits, payload,
  	                         STATE_DIRTY_FEEDBACK_BIT | STATE_DIRTY_DEGENERATE_BIT |
  	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT);
-@@ -3922,6 +4239,8 @@ void GSInterface::a_d_ZBUF_1(uint64_t payload)
+@@ -3922,6 +4356,8 @@ void GSInterface::a_d_ZBUF_1(uint64_t payload)
  
  void GSInterface::a_d_ZBUF_2(uint64_t payload)
  {
-+	// GPT6: bit9 is host-only; real guest writes retain the9-bit hardware field.
++	// Bit9 is host-only; real guest writes retain the9-bit hardware field.
 +	payload &= ~uint64_t(1u<<9);
  	update_internal_register(registers.ctx[1].zbuf.bits, payload,
  	                         STATE_DIRTY_FEEDBACK_BIT | STATE_DIRTY_DEGENERATE_BIT |
  	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT);
-@@ -4340,10 +4659,10 @@ void GSInterface::gif_transfer(uint32_t path_index, const void *data, size_t siz
+@@ -4340,10 +4776,10 @@ void GSInterface::gif_transfer(uint32_t path_index, const void *data, size_t siz
  		}
  		else
  		{
@@ -465,15 +628,23 @@ index ea00016..75173ec 100644
  				(this->*optimized_draw_handler[path_index])(&qwords[i], nloops_to_run);
  				i += nloops_to_run * nreg;
  				path.loop += nloops_to_run;
+@@ -4635,6 +5071,7 @@ void GSInterface::register_backbuffer_promotion_fbp(uint32_t fbp)
+ 
+ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
+ {
++	sfexa_skip_vsync();
+ 	auto info = info_;
+ 	auto ffmd = priv_registers.smode2.FFMD;
+ 
 diff --git a/gs/gs_interface.hpp b/gs/gs_interface.hpp
-index 9f05da8..ae24347 100644
+index 9f05da8..fa4c209 100644
 --- a/gs/gs_interface.hpp
 +++ b/gs/gs_interface.hpp
 @@ -304,6 +304,7 @@ public:
  	void read_transfer_fifo(void *data, uint32_t num_128b_words);
  
  private:
-+	uint32_t sfexa_snapshot_tbp = ~0u; // GPT6: snapshot provenance owned by this GS instance.
++	uint32_t sfexa_snapshot_tbp = ~0u; // Snapshot provenance owned by this GS instance.
  	friend class PageTracker;
  	void flush(PageTrackerFlushFlags flags, FlushReason reason);
  	void sync_host_vram_page(uint32_t page_index, uint32_t block_mask);
@@ -504,7 +675,7 @@ index ba77d55..9be270f 100644
  	PAD32(4);
  	FIELD32(ZMSK, 1);
 diff --git a/gs/gs_renderer.cpp b/gs/gs_renderer.cpp
-index dbe032d..f6ff5a2 100644
+index dbe032d..39bb1dd 100644
 --- a/gs/gs_renderer.cpp
 +++ b/gs/gs_renderer.cpp
 @@ -4,6 +4,7 @@
@@ -515,7 +686,52 @@ index dbe032d..f6ff5a2 100644
  #include "logging.hpp"
  #include "gs_interface.hpp"
  #include "gs_registers_debug.hpp"
-@@ -1395,7 +1396,7 @@ Vulkan::ImageHandle GSRenderer::create_cached_texture(const TextureDescriptor &d
+@@ -13,6 +14,7 @@
+ #include "thread_id.hpp"
+ #include "gs_util.hpp"
+ #include "thread_name.hpp"
++#include "thread_priority.hpp"
+ #include <utility>
+ #include <algorithm>
+ #include <cmath>
+@@ -456,12 +458,11 @@ bool GSRenderer::can_potentially_super_sample() const
+ 
+ void GSRenderer::kick_compilation_tasks()
+ {
+-	const char *env = getenv("PGS_SKIP_COMPILATION_TASKS");
+-	if (env && strcmp(env, "1") == 0)
+-	{
+-		LOGI("Skipping precompilation of shaders. May stutter way more.\n");
++	// sfexa: off unless PGS_COMPILATION_TASKS=1. One game needs a few dozen pipelines, built on first use; compiling
++	// every variant in the background held heavy scenes at 30 fps while it ran, even on 2 background threads.
++	const char *env = getenv("PGS_COMPILATION_TASKS");
++	if (!env || strcmp(env, "1") != 0)
+ 		return;
+-	}
+ 
+ 	// Pre-prime all potential shader variants early.
+ 	std::vector<Vulkan::DeferredPipelineCompile> tasks;
+@@ -725,8 +726,9 @@ void GSRenderer::kick_compilation_tasks()
+ 	}
+ 
+ 	size_t num_tasks = tasks.size();
+-	size_t target_threads = (std::thread::hardware_concurrency() + 1) / 2;
+-	size_t tasks_per_thread = num_tasks / target_threads;
++	// sfexa: half the cores at normal priority held heavy scenes at 30 fps until a cold driver cache was filled (about 2 min).
++	size_t target_threads = 2;
++	size_t tasks_per_thread = (num_tasks + target_threads - 1) / target_threads;
+ 
+ 	for (size_t thread_index = 0; thread_index < target_threads; thread_index++)
+ 	{
+@@ -739,6 +741,7 @@ void GSRenderer::kick_compilation_tasks()
+ 		{
+ 			// Just shuts up warnings.
+ 			Util::register_thread_index(0);
++			Util::set_current_thread_priority(Util::ThreadPriority::Low);
+ 			for (auto &task: moved_tasks)
+ 			{
+ 				// If we destroy the device before threads are done spinning.
+@@ -1395,7 +1398,7 @@ Vulkan::ImageHandle GSRenderer::create_cached_texture(const TextureDescriptor &d
  		         desc.samples > 1 ? " (SSAA)" : "",
  		         desc.rect.width, desc.rect.height,
  		         desc.rect.x, desc.rect.y,
@@ -524,7 +740,19 @@ index dbe032d..f6ff5a2 100644
  		         desc.palette_bank,
  		         uint32_t(desc.tex0.desc.CSA),
  		         psm_to_str(uint32_t(desc.tex0.desc.CSM)));
-@@ -3591,7 +3592,7 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
+@@ -1824,6 +1827,11 @@ uint32_t GSRenderer::get_target_hierarchical_binning(
+ 	return 1;
+ #endif
+ 
++	// sfexa debug: PS2X_GS_FLAT_BINNING=1 always uses the flat binner.
++	static const bool flat_binning = getenv("PS2X_GS_FLAT_BINNING") != nullptr;
++	if (flat_binning)
++		return 1;
++
+ 	// Only bother for large number of primitives.
+ 	// Simpler full-screen blit passes and similar should just use the simplified flat binner.
+ 	if (num_primitives < 256)
+@@ -3591,7 +3599,7 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
  	{
  		uint32_t addr, stride;
  	} table[] = {
@@ -533,7 +761,7 @@ index dbe032d..f6ff5a2 100644
  		{ uint32_t(desc.miptbp1_3.desc.TBP1), uint32_t(desc.miptbp1_3.desc.TBW1) },
  		{ uint32_t(desc.miptbp1_3.desc.TBP2), uint32_t(desc.miptbp1_3.desc.TBW2) },
  		{ uint32_t(desc.miptbp1_3.desc.TBP3), uint32_t(desc.miptbp1_3.desc.TBW3) },
-@@ -4171,7 +4172,7 @@ void GSRenderer::sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::I
+@@ -4171,7 +4179,7 @@ void GSRenderer::sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::I
  		uint32_t phase_stride;
  	} push = {};
  
@@ -542,7 +770,7 @@ index dbe032d..f6ff5a2 100644
  	push.fbw = uint32_t(dispfb.FBW);
  	push.dbx = uint32_t(dispfb.DBX);
  	push.dby = uint32_t(dispfb.DBY);
-@@ -4628,7 +4629,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
+@@ -4628,7 +4636,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
  		{
  			insert_label(cmd,
  			             "EN1: 0x%x - %s - stride %u - DBX/Y %u, %u - DX/Y %u, %u - DW/H %u, %u - MAGH/V %u, %u",
@@ -551,7 +779,7 @@ index dbe032d..f6ff5a2 100644
  			             psm_to_str(priv.dispfb1.PSM),
  			             priv.dispfb1.FBW * PGS_BUFFER_WIDTH_SCALE,
  			             priv.dispfb1.DBX, priv.dispfb1.DBY,
-@@ -4685,7 +4686,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
+@@ -4685,7 +4693,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
  		{
  			insert_label(cmd,
  			             "EN2: 0x%x - %s - stride %u - DBX/Y %u, %u - DX/Y %u, %u - DW/H %u, %u - MAGH/V %u, %u",
@@ -560,11 +788,11 @@ index dbe032d..f6ff5a2 100644
  			             psm_to_str(priv.dispfb2.PSM),
  			             priv.dispfb2.FBW * PGS_BUFFER_WIDTH_SCALE,
  			             priv.dispfb2.DBX, priv.dispfb2.DBY,
-@@ -4817,6 +4818,12 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
+@@ -4817,6 +4825,12 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
  			effective_mode_height *= 2;
  		}
  
-+		// GPT6: host-expanded surfaces exceed the original TV mode width.
++		// Host-expanded surfaces exceed the original TV mode width.
 +		if (SfexaSideRaster::hostScanout()) {
 +			effective_mode_width = std::max(effective_mode_width,684u);
 +			effective_mode_height = std::max(effective_mode_height,416u);
@@ -574,14 +802,14 @@ index dbe032d..f6ff5a2 100644
  				circuit1 && !circuit2 && MMOD == PMODEBits::MMOD_ALPHA_ALP && ALP == 0xff &&
  				circuit1->get_width() <= effective_mode_width && circuit1->get_height() <= effective_mode_height;
 diff --git a/gs/gs_renderer.hpp b/gs/gs_renderer.hpp
-index d9acc50..f15cbf9 100644
+index d9acc50..a47527e 100644
 --- a/gs/gs_renderer.hpp
 +++ b/gs/gs_renderer.hpp
 @@ -88,6 +88,7 @@ struct TextureDescriptor
  {
  	Reg64<TEX0Bits> tex0;
  	Reg64<TEX1Bits> tex1;
-+	uint32_t host_base_offset = 0; // GPT6: blocks beyond canonical4MiB, not packed TEX0 bits.
++	uint32_t host_base_offset = 0; // Blocks beyond canonical4MiB, not packed TEX0 bits.
  	Reg64<MIPTBPBits> miptbp1_3;
  	Reg64<MIPTBPBits> miptbp4_6;
  	Reg64<TEXABits> texa;
@@ -594,11 +822,29 @@ index d9acc50..f15cbf9 100644
  		       tex1.bits == other.tex1.bits &&
  		       miptbp1_3.bits == other.miptbp1_3.bits &&
  		       miptbp4_6.bits == other.miptbp4_6.bits &&
+@@ -151,7 +152,8 @@ struct FBDescriptor
+ 	Reg64<ZBUFBits> z;
+ };
+ 
+-static constexpr uint32_t MaxPrimitivesPerFlush = 64 * 1024;
++// sfexa: a pass of exactly 64K primitives loses whole coarse tiles; 64K-1 is clean.
++static constexpr uint32_t MaxPrimitivesPerFlush = 64 * 1024 - 1;
+ static constexpr uint32_t MaxStateVectors = Vulkan::VULKAN_MAX_UBO_SIZE / sizeof(StateVector);
+ static constexpr uint32_t MaxTextures = std::min<uint32_t>(
+ 		Vulkan::VULKAN_MAX_UBO_SIZE / sizeof(TexInfo), Vulkan::VULKAN_NUM_BINDINGS_BINDLESS_VARYING);
 diff --git a/gs/gs_util.cpp b/gs/gs_util.cpp
-index 4feb3bd..d1fc690 100644
+index 4feb3bd..5a24221 100644
 --- a/gs/gs_util.cpp
 +++ b/gs/gs_util.cpp
-@@ -80,7 +80,7 @@ Extent1D compute_effective_texture_extent(uint32_t extent, uint32_t wrap_mode, u
+@@ -7,6 +7,7 @@
+ #include "gs_renderer.hpp"
+ #include "shaders/data_structures.h"
+ #include "shaders/swizzle_utils.h"
++#include <string.h>
+ 
+ namespace ParallelGS
+ {
+@@ -80,7 +81,7 @@ Extent1D compute_effective_texture_extent(uint32_t extent, uint32_t wrap_mode, u
  
  void compute_has_potential_feedback(const TEX0Bits &tex0, const CLAMPBits &clamp,
                                      const FRAMEBits &frame, const ZBUFBits &z,
@@ -607,7 +853,7 @@ index 4feb3bd..d1fc690 100644
  {
  	uint32_t fb_base_page = frame.FBP;
  	uint32_t z_base_page = z.ZBP;
-@@ -110,7 +110,7 @@ void compute_has_potential_feedback(const TEX0Bits &tex0, const CLAMPBits &clamp
+@@ -110,7 +111,7 @@ void compute_has_potential_feedback(const TEX0Bits &tex0, const CLAMPBits &clamp
  	if (width >= 1024 && row_length_64)
  		width = std::min<uint32_t>(width, row_length_64 * PGS_BUFFER_WIDTH_SCALE);
  
@@ -616,6 +862,59 @@ index 4feb3bd..d1fc690 100644
  	uint32_t base_page = base_block / PGS_BLOCKS_PER_PAGE;
  
  	uint32_t fb_base_block = fb_base_page * PGS_BLOCKS_PER_PAGE;
+@@ -138,9 +139,9 @@ void compute_has_potential_feedback(const TEX0Bits &tex0, const CLAMPBits &clamp
+ 	depth_feedback = last_page >= z_base_page;
+ }
+ 
+-PageRect compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y,
+-                           uint32_t width, uint32_t height,
+-                           uint32_t row_length_64, uint32_t psm)
++static PageRect compute_page_rect_uncached(uint32_t base_256, uint32_t x, uint32_t y,
++                                           uint32_t width, uint32_t height,
++                                           uint32_t row_length_64, uint32_t psm)
+ {
+ 	if (!width || !height)
+ 		return {};
+@@ -229,6 +230,39 @@ PageRect compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y,
+ 	return rect;
+ }
+ 
++// sfexa: the rect is a pure function of its inputs and a scene asks for the same few per primitive; the block
++// swizzle walk alone took a sixth of the GS thread at 85K primitives a frame.
++PageRect compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y,
++                           uint32_t width, uint32_t height,
++                           uint32_t row_length_64, uint32_t psm)
++{
++	struct Entry
++	{
++		uint32_t key[7];
++		PageRect rect;
++	};
++	static constexpr uint32_t EntryCount = 1024;
++	static thread_local Entry cache[EntryCount];
++
++	const uint32_t key[7] = { base_256, x, y, width, height, row_length_64, psm };
++	uint32_t hash = 2166136261u;
++	for (uint32_t value : key)
++		hash = (hash ^ value) * 16777619u;
++	auto &entry = cache[(hash ^ (hash >> 15)) & (EntryCount - 1)];
++
++	// A zero width never fills an entry, so the zeroed table cannot hit.
++	if (width && memcmp(entry.key, key, sizeof(key)) == 0)
++		return entry.rect;
++
++	PageRect rect = compute_page_rect_uncached(base_256, x, y, width, height, row_length_64, psm);
++	if (width)
++	{
++		memcpy(entry.key, key, sizeof(key));
++		entry.rect = rect;
++	}
++	return rect;
++}
++
+ using muglm::vec2;
+ using muglm::ivec2;
+ using muglm::ivec3;
 diff --git a/gs/gs_util.hpp b/gs/gs_util.hpp
 index bbab0d3..e955025 100644
 --- a/gs/gs_util.hpp
@@ -631,11 +930,11 @@ index bbab0d3..e955025 100644
  {
 diff --git a/gs/sfexa_side_clear.h b/gs/sfexa_side_clear.h
 new file mode 100644
-index 0000000..b721942
+index 0000000..7fc29db
 --- /dev/null
 +++ b/gs/sfexa_side_clear.h
 @@ -0,0 +1,26 @@
-+// GPT6: recognize only the observed uniform, full native sprite rectangle.
++// Recognize only the observed uniform, full native sprite rectangle.
 +#pragma once
 +#include <cstdint>
 +#include <algorithm>
@@ -649,7 +948,7 @@ index 0000000..b721942
 +inline int sfexaSideClearX(int nativeX) {
 +    return nativeX<4096 ? nativeX : nativeX+172*16;
 +}
-+// GPT6: captured PRIM44 transition is two uniform black full-screen triangles.
++// Captured PRIM44 transition is two uniform black full-screen triangles.
 +// Coordinates here are host coordinates after the native HUD origin shift.
 +inline bool sfexaSideTransitionTriangle(const int* x,const int* y,const uint32_t* rgba) {
 +    if(rgba[0]!=rgba[1] || rgba[0]!=rgba[2] || (rgba[0]&0xffffffu))return false;
@@ -663,11 +962,11 @@ index 0000000..b721942
 +}
 diff --git a/gs/sfexa_side_copy.h b/gs/sfexa_side_copy.h
 new file mode 100644
-index 0000000..b9d247c
+index 0000000..7075b51
 --- /dev/null
 +++ b/gs/sfexa_side_copy.h
 @@ -0,0 +1,12 @@
-+// GPT6: private host-texture provenance for expanded framebuffer side strips.
++// Private host-texture provenance for expanded framebuffer side strips.
 +#pragma once
 +namespace SfexaSideCopy {
 +inline unsigned &baseOffset() { static thread_local unsigned value=0;return value; }
@@ -681,11 +980,11 @@ index 0000000..b9d247c
 +}
 diff --git a/gs/sfexa_side_light.h b/gs/sfexa_side_light.h
 new file mode 100644
-index 0000000..c8ee857
+index 0000000..b06eea2
 --- /dev/null
 +++ b/gs/sfexa_side_light.h
 @@ -0,0 +1,22 @@
-+// GPT6: host-only gameplay post-effect geometry and private reduced surface.
++// Host-only gameplay post-effect geometry and private reduced surface.
 +#pragma once
 +namespace SfexaSideLight {
 +enum Pass { None, Downsample, Clear, Composite, AlphaComposite };
@@ -709,16 +1008,17 @@ index 0000000..c8ee857
 +}
 diff --git a/gs/sfexa_side_raster.h b/gs/sfexa_side_raster.h
 new file mode 100644
-index 0000000..fc2710a
+index 0000000..216c26d
 --- /dev/null
 +++ b/gs/sfexa_side_raster.h
-@@ -0,0 +1,51 @@
-+// GPT6: coordinate policy for native-density camera expansion. No filtering.
+@@ -0,0 +1,54 @@
++// Coordinate policy for native-density camera expansion. No filtering.
 +#pragma once
 +#ifndef SFEXA_SIDE_RASTER_H
 +#define SFEXA_SIDE_RASTER_H
 +#include <array>
 +#include <algorithm>
++#include <atomic>
 +#include <cstdint>
 +#include <cstdlib>
 +
@@ -731,6 +1031,8 @@ index 0000000..fc2710a
 +    }();
 +    return value;
 +}
++// Scanouts left before boot art stops counting as filling the side columns.
++inline std::atomic<int> &sidesFilled() {static std::atomic<int> value{0};return value;}
 +inline bool &hostScanout() {static thread_local bool value=false;return value;}
 +inline unsigned scanoutPage(unsigned page) {
 +    return hostScanout() ? (page==0 ? 512 : page==104 ? 655 : page) : page;
@@ -766,11 +1068,11 @@ index 0000000..fc2710a
 +#endif
 diff --git a/gs/sfexa_side_snapshot.h b/gs/sfexa_side_snapshot.h
 new file mode 100644
-index 0000000..046f7b7
+index 0000000..6e540d5
 --- /dev/null
 +++ b/gs/sfexa_side_snapshot.h
 @@ -0,0 +1,25 @@
-+// GPT6: coordinate contract for the reduced framebuffer used by distortion.
++// Coordinate contract for the reduced framebuffer used by distortion.
 +// Original 512x416 ->128x128 copy: UV .5..511.5 / .5..415.5.
 +// Host-only surface: visible171x128, storage192x128; original copy starts21.5px.
 +#pragma once
@@ -797,11 +1099,11 @@ index 0000000..046f7b7
 +}
 diff --git a/gs/sfexa_side_warning_policy.h b/gs/sfexa_side_warning_policy.h
 new file mode 100644
-index 0000000..8971ef2
+index 0000000..7a7d9d9
 --- /dev/null
 +++ b/gs/sfexa_side_warning_policy.h
 @@ -0,0 +1,20 @@
-+// GPT6: USA Warning surround geometry; excludes the Warning lettering itself.
++// USA Warning surround geometry; excludes the Warning lettering itself.
 +#pragma once
 +#include <cstdint>
 +namespace SfexaSideWarning {

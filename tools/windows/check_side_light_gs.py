@@ -1,9 +1,9 @@
-"""GPT6: captured gameplay glow passes over diagnostic native-density world."""
+"""Captured gameplay glow passes over diagnostic native-density world."""
 from pathlib import Path
 import json,struct,subprocess,sys,shutil,os,math
 import numpy as np
 root=Path(__file__).resolve().parents[2];base=root/'generated/production_camera_fixture'
-captured=json.loads((root/'generated/game_light_live_25100_gpt6/post_sprites.json').read_text())
+captured=json.loads((root/'generated/game_light_live_25100/post_sprites.json').read_text())
 alpha_mode='--alpha' in sys.argv[1:]
 glow=[h for h in captured if (24747<=h[0]<=24750 if alpha_mode else 24922<=h[0]<=24927)]
 if len(glow)!=(4 if alpha_mode else 6):raise ValueError('Unexpected captured post-effect pass count')

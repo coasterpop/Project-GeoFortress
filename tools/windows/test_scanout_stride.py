@@ -1,4 +1,4 @@
-"""GPT6: compile the actual GS frame-copy method against packed/padded fixtures."""
+"""Compile the actual GS frame-copy method against packed/padded fixtures."""
 from pathlib import Path
 import subprocess
 
@@ -41,7 +41,7 @@ int main(){
  GS bad;bad.m_hostPresentationWidth=512;bad.m_hostPresentationHeight=416;bad.m_hostPresentationFrame.resize(100);
  std::vector<uint8_t> out;uint32_t w=512,h=416;
  assert(!bad.copyLatchedHostPresentationFrame(out,w,h,nullptr,nullptr,nullptr));assert(out.empty() && w==0 && h==0);
- puts("GPT6: actual GS copy: native512x416,640x448,1280x448,padded CPU and truncated frame passed");
+ puts("Actual GS copy: native512x416,640x448,1280x448,padded CPU and truncated frame passed");
 }
 '''
 (work / 'test.cpp').write_text(stub+method+tests)

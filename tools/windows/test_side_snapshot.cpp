@@ -1,4 +1,4 @@
-// GPT6: sampling invariants derived from executed28BCA0 coordinate builder.
+// Sampling invariants derived from executed28BCA0 coordinate builder.
 #include "sfexa_side_snapshot.h"
 #include <cassert>
 #include <cmath>
@@ -16,5 +16,5 @@ int main() {
     assert(sourceX(0)>=0 && sourceX(width)<684);
     assert(sourceY(0)==.5f && sourceY(128)==415.5f);
     assert(hostX(-86)==0 && hostX(598)==684);
-    std::puts("GPT6: reduced snapshot bounds, original affine sampling and memory layout pass; GS integration not tested");
+    std::puts("Reduced snapshot bounds, original affine sampling and memory layout pass; GS integration not tested");
 }

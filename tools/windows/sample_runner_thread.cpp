@@ -1,4 +1,4 @@
-// GPT6: bounded external host-thread stack sampling; never writes target memory.
+// Bounded external host-thread stack sampling; never writes target memory.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>

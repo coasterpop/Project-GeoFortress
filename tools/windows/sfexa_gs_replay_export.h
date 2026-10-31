@@ -1,4 +1,4 @@
-// GPT6: canonical GS freeze for replaying native GIF bytes in another renderer.
+// Canonical GS freeze for replaying native GIF bytes in another renderer.
 // Version9 field order follows PCSX2 GSState::Freeze; no rendering adjustments.
 #pragma once
 #include "gs_interface.hpp"

@@ -1,4 +1,4 @@
-"""GPT6: exercise the actual capture function against empty and nonempty fields."""
+"""Exercise the actual capture function against empty and nonempty fields."""
 from pathlib import Path
 import subprocess
 
@@ -28,7 +28,7 @@ int main(int argc,char **argv){
  for(int i=0;i<3;++i){gifCaptureOnLatch();assert(s_gifCapture);}
  gifCaptureOnLatch();assert(!s_gifCapture); // idle source is bounded
  assert(!std::fopen("gif.req","rb"));
- std::puts("GPT6: actual capture survives empty half-frame, saves commands, stops after4idle latches");
+ std::puts("Actual capture survives empty half-frame, saves commands, stops after4idle latches");
 }
 '''
 (work/'test.cpp').write_text(source)

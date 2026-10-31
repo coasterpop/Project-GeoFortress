@@ -1,4 +1,4 @@
-// GPT6: pair the host-backed sceSifAllocIopHeap with its matching free.
+// Pair the host-backed sceSifAllocIopHeap with its matching free.
 // USA SLUS-21567: 10A9D0 is SIF heap RPC function 2; 10AA48 calls it.
 // The original SDK routine silently returns 0 while its client at 3A7158 is -1:
 // sceSifInitIopHeap is a host stub and does not initialize that guest RPC client.
@@ -22,4 +22,4 @@ void install(PS2Runtime& runtime) {
     runtime.registerFunction(0x10A9D0u,release);
 }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA matching IOP heap free GPT6", "SLUS_215.67", 0x100008u, 0u, &SfexaIopHeap::install)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA matching IOP heap free", "SLUS_215.67", 0x100008u, 0u, &SfexaIopHeap::install)

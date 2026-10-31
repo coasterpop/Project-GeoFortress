@@ -1,4 +1,4 @@
-// GPT6: main-camera side expansion; requires the matching host GS implementation.
+// Main-camera side expansion; requires the matching host GS implementation.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"

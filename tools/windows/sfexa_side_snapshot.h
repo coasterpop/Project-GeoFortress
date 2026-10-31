@@ -1,4 +1,4 @@
-// GPT6: coordinate contract for the reduced framebuffer used by distortion.
+// Coordinate contract for the reduced framebuffer used by distortion.
 // Original 512x416 ->128x128 copy: UV .5..511.5 / .5..415.5.
 // Host-only surface: visible171x128, storage192x128; original copy starts21.5px.
 #pragma once

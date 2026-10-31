@@ -1,4 +1,4 @@
-"""GPT6: summarize measured FPS intervals without confusing host refresh with game FPS."""
+"""Summarize measured FPS intervals without confusing host refresh with game FPS."""
 import argparse
 from pathlib import Path
 import re

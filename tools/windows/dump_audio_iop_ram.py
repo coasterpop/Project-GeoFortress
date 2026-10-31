@@ -1,4 +1,4 @@
-"""GPT6: read-only IOP snapshot, signature valid for the current SNDF load address only."""
+"""Read-only IOP snapshot, signature valid for the current SNDF load address only."""
 """Read-only snapshot of a live runner's EE RAM; no guest/host memory writes."""
 import ctypes as c
 from ctypes import wintypes as w

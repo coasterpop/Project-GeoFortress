@@ -1,4 +1,4 @@
-"""GPT6: inspect allocator links in a saved EE RAM image (read-only)."""
+"""Inspect allocator links in a saved EE RAM image (read-only)."""
 import argparse
 import json
 import struct

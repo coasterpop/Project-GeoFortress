@@ -1,4 +1,4 @@
-"""GPT6: compile changed runtime translation units and execute the real arbiter test."""
+"""Compile changed runtime translation units and execute the real arbiter test."""
 from pathlib import Path
 import json
 import re
@@ -28,4 +28,4 @@ subprocess.run(['clang-cl','/nologo','/EHsc','/std:c++20','/MD','/O2','/c',
 subprocess.run(['clang-cl','/nologo',str(work/'test.obj'),str(work/'ps2_gif_arbiter.cpp.obj'),
                 '/Fe'+str(work/'test.exe')],check=True)
 subprocess.run([str(work/'test.exe')],check=True)
-(work/'passed.txt').write_text('GPT6: six actual runtime translation units compile; real arbiter snapshot/queue test passes. Full runner and real asynchronous GS execution not validated yet.\n')
+(work/'passed.txt').write_text('Six actual runtime translation units compile; real arbiter snapshot/queue test passes. Full runner and real asynchronous GS execution not validated yet.\n')

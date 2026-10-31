@@ -1,4 +1,4 @@
-"""GPT6: world -> display copy -> reduced snapshot -> menu grid regression."""
+"""World -> display copy -> reduced snapshot -> menu grid regression."""
 from pathlib import Path
 import struct,shutil
 root=Path(__file__).resolve().parents[2]

@@ -1,4 +1,4 @@
-// GPT6: exercise the actual arbiter queue and immutable XGKICK snapshot payload.
+// Exercise the actual arbiter queue and immutable XGKICK snapshot payload.
 #include "runtime/gs/ps2_gif_arbiter.h"
 #include <cassert>
 #include <array>
@@ -43,5 +43,5 @@ int main() {
     unsigned legacy=0;
     GifArbiter old(GifArbiter::ProcessPacketFn([&](GifPathId,const uint8_t*,uint32_t){++legacy;}));
     old.submit(GifPathId::Path3,bytes.data(),16);old.drain();assert(legacy==1);
-    std::puts("GPT6: immutable queued viewport, default reset, immediate and legacy callbacks PASS");
+    std::puts("Immutable queued viewport, default reset, immediate and legacy callbacks PASS");
 }

@@ -1,4 +1,4 @@
-"""GPT6: compare a replay of the same GS dump with its embedded PCSX2 image.
+"""Compare a replay of the same GS dump with its embedded PCSX2 image.
 
 Measure stable text and panels separately from animated scene/wheel content.
 Keep native raster size explicit; this tool never changes runtime settings.
@@ -13,9 +13,9 @@ from PIL import Image
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--reference', type=Path, default=Path('generated/pcsx2_menu_embedded_gpt6.png'))
-    parser.add_argument('--replay', type=Path, default=Path('generated/replay_native_gpt6_3_512x448.rgba'))
-    parser.add_argument('--output', type=Path, default=Path('generated/same_dump_pixels_gpt6.json'))
+    parser.add_argument('--reference', type=Path, default=Path('generated/pcsx2_menu_embedded.png'))
+    parser.add_argument('--replay', type=Path, default=Path('generated/replay_native_3_512x448.rgba'))
+    parser.add_argument('--output', type=Path, default=Path('generated/same_dump_pixels.json'))
     args = parser.parse_args()
     reference = Image.open(args.reference).convert('RGB')
     source = Image.frombytes('RGBA', (512, 448), args.replay.read_bytes()).convert('RGB')

@@ -1220,6 +1220,382 @@ def emit_pair(p, out, delay_ctx=None):
     out.extend(merge_lane_writes(o))
 
 
+# ---------------------------------------------------------------- static pipeline (N64Recomp-style)
+# VU1RECOMP_STATIC=1 (default): the generator runs the VU pipeline model itself. A pipeline state is what is
+# in flight when a pair is about to issue: the cycles until each pending VF lane / VI / ACC lane write
+# lands, the cycles until each queued flag entry (in order) and Q commit. Code is emitted per (pc, state):
+# stalls, flag and Q commits are fixed at generation time, so the generated code only computes, commits
+# with x.popFlags(n) / x.commitQ() where the interpreter would. Nothing reads a compiled program's cycle
+# count, so none is kept: cyc stays at its entry value and an export's ready cycles are relative to it. States
+# die out within 13 cycles, so few blocks get more than one version. The program runs to its end; XGKICK
+# sends its packet at once (x.kickNow). A guard on backward jumps hands a run of more than 2^24 of them to
+# the interpreter (x.exportAt with the static state written back), as do D/T halts and unknown JR targets.
+STATIC = os.environ.get("VU1RECOMP_STATIC", "1") == "1"
+EMPTY_STATE = ((), (), 0)
+MAX_VERSIONS = 64  # per pc; more means the state model does not converge (raise rather than blow up)
+
+
+def state_unpack(S):
+    regs, flags, q = S
+    return dict(regs), list(flags), q
+
+
+def state_pack(regs, flags, q):
+    return (tuple(sorted((k, v) for k, v in regs.items() if v > 0)), tuple(f for f in flags if f > 0), max(q, 0))
+
+
+def pair_reads(p):
+    keys = []
+    for usage in (p.uu, p.lu):
+        keys += [("vf", reg, c) for reg, lanes in usage.vf_read for c in lanes_of(lanes)]
+        keys += [("vi", reg, 0) for reg in usage.vi_read]
+        keys += [("acc", c, 0) for c in lanes_of(usage.acc_read)]
+    return keys
+
+
+def pair_pushes(p):
+    """Flag entries the pair queues, in order: (upper pushes, lower pushes)."""
+    up = 0
+    w = p.upper
+    sp = (w & 3) | ((w >> 4) & 0x7C) if (w & 0x3F) >= 0x3C else None
+    if writes_mac(w) and FLAGS["mac_status"] and p.pc not in LEAN_PCS:
+        up = 1
+    elif sp == 0x1F and FLAGS["clip"]:
+        up = 1
+    low = 0
+    if not p.i_bit:
+        hi = (p.lower >> 25) & 0x7F
+        if hi in (0x11, 0x15):
+            low = 1
+    return up, low
+
+
+def q_latency(p):
+    if p.i_bit or ((p.lower >> 25) & 0x7F) != 0x40 or (p.lower & 0x3F) < 0x3C:
+        return 0
+    sp = (p.lower & 3) | ((p.lower >> 4) & 0x7C)
+    return {0x38: 7, 0x39: 7, 0x3A: 13}.get(sp, 0)
+
+
+def commits_over(regs, flags, q, cycles, o):
+    """Advance the state by `cycles`, emitting the commits that fall due on the way in the interpreter's
+    order (each cycle: due flag entries oldest first, then Q). Returns (regs, flags, q)."""
+    for j in range(1, cycles + 1):
+        n = 0
+        while n < len(flags) and flags[n] <= j:
+            n += 1
+        if n:
+            o.append("x.popFlags(%d);" % n)
+            flags = flags[n:]
+        if q and q <= j:
+            o.append("x.commitQ();")
+            q = 0
+        # (flags already popped keep their relative order; subtract below)
+    regs = {k: v - cycles for k, v in regs.items() if v - cycles > 0}
+    flags = [f - cycles for f in flags]
+    q = q - cycles if q else 0
+    return regs, flags, q
+
+
+def static_export(S, pc_expr, branch_args=""):
+    """Leave the compiled code with the pipeline state S written back for the interpreter."""
+    lines = []
+    regs, flags, q = state_unpack(S)
+    for (kind, idx, c), rem in regs.items():
+        if kind == "vf":
+            lines.append("vfR[%d][%d] = cyc + %du;" % (idx, c, rem))
+        elif kind == "vi":
+            lines.append("viR[%d] = cyc + %du;" % (idx, rem))
+        else:
+            lines.append("accR[%d] = cyc + %du;" % (idx, rem))
+    for i, rem in enumerate(flags):
+        lines.append("x.flagReadyAt(%du, cyc + %du);" % (i, rem))
+    if q:
+        lines.append("x.qReady = cyc + %du;" % q)
+    lines.append(SYNC_CYC)
+    lines.append("x.exportAt(%s%s); return kStop;" % (pc_expr, branch_args))
+    return "{ " + " ".join(lines) + " }"
+
+
+STATIC_CALLS = [("x.syncKick(); ", ""), ("x.xgkick(", "x.kickNow("), ("x.queueQ(", "x.setQ("),
+                ("x.fmacFlags(", "x.pushF("), ("x.clipFlags(", "x.pushClip(")]
+
+
+def emit_pair_static(p, S, out, delay_ctx=None):
+    """emit_pair with the pipeline resolved at generation time. Returns the state after the pair."""
+    uu, lu = p.uu, p.lu
+    o = []
+    o.append("// %04x: %08x %08x  %s | %s%s" % (p.pc, p.upper, p.lower, vu1isa.upper_name(p.upper),
+                                               "LOI" if p.i_bit else vu1isa.lower_name(p.lower),
+                                               "  [E]" if p.e_bit else ""))
+    o.append("{")
+    if delay_ctx is None:
+        args = ""
+    elif delay_ctx[0] == "branch":
+        args = ", %s, %s" % (delay_ctx[1], delay_ctx[2])
+    else:
+        args = ", false, 0u, true"
+    halt = []
+    if p.d_bit:
+        halt.append("s.dBitEnabled")
+    if p.t_bit:
+        halt.append("s.tBitEnabled")
+    if halt:
+        o.append("if (%s) %s" % (" || ".join(halt), static_export(S, "0x%xu" % p.pc, args)))
+
+    regs, flags, q = state_unpack(S)
+    stall = max([0] + [regs.get(k, 0) for k in pair_reads(p)])
+    if (lu.pipeline == "fdiv" or lu.wait_q) and q:
+        stall = max(stall, q)
+    if stall:
+        regs, flags, q = commits_over(regs, flags, q, stall, o)
+
+    vi_written = min(lu.vi_write) if lu.vi_write else 0
+    if vi_written:
+        o.append("const int32_t oldVi = s.vi[%d];" % vi_written)
+    if p.branch:
+        kind, cond, tgt, dyn = p.branch
+        if kind == "cond":
+            o.append("taken = %s;" % cond)
+            o.append("target = 0x%xu;" % tgt)
+        elif kind == "jump":
+            o.append("taken = true; target = 0x%xu;" % tgt)
+        else:
+            o.append("taken = true; target = %s;" % dyn)
+
+    body = []
+    CURRENT["lean"] = p.pc in LEAN_PCS
+    CURRENT["norm"] = NORM_IN.get(p.pc, VF0_MASK)
+    commit = emit_upper(p.upper, body)
+    CURRENT["lean"] = False
+    CURRENT["norm"] = VF0_MASK
+    if p.i_bit:
+        body.append("{ uint32_t b = 0x%08xu; float f; std::memcpy(&f, &b, 4); s.i = Vu1Exec::N(f); }" % p.lower)
+    else:
+        upper_reg = p.uu.vf_write[0]
+        emit_lower(p.lower, p.pc, body, lambda reg: not (p.suppress_lower_vf and reg == upper_reg))
+    body.extend(commit)
+    up_push, low_push = pair_pushes(p)
+    text = []
+    for line in body:
+        for a, b in STATIC_CALLS:
+            line = line.replace(a, b)
+        # FSSET / FCSET drop the status / clip write of an entry queued in the same cycle (this pair's upper)
+        line = re.sub(r"x\.fsset\((0x[0-9a-f]+u)\);", r"x.sFsset(\1, %s);" % ("true" if up_push else "false"), line)
+        line = re.sub(r"x\.fcset\((0x[0-9a-f]+u)\);", r"x.sFcset(\1, %s);" % ("true" if up_push else "false"), line)
+        text.append(line)
+    o.extend(text)
+
+    bvr, bvv = "bv", "bvv"
+    if vi_written and lu.delays_branch:
+        if delay_ctx is not None and delay_ctx[0] == "branch":
+            o.append("if (!(%s)) { %s = %d; %s = oldVi; } else %s = 0;" % (delay_ctx[1], bvr, vi_written, bvv, bvr))
+        else:
+            o.append("%s = %d; %s = oldVi;" % (bvr, vi_written, bvv))
+    else:
+        o.append("%s = 0;" % bvr)
+
+    # writes issued now, then the tick into the next cycle (and what falls due there)
+    for kind, idx, lat in pair_writes(p):
+        key = ("vf", idx[0], idx[1]) if kind == "vf" else (kind, idx, 0)
+        regs[key] = max(regs.get(key, 0), lat)
+    flags = flags + [FLAG_LATENCY] * (up_push + low_push)
+    lat_q = q_latency(p)
+    if lat_q:
+        q = lat_q
+    regs, flags, q = commits_over(regs, flags, q, 1, o)
+    o.append("}")
+    out.extend(merge_lane_writes(o))
+    return state_pack(regs, flags, q)
+
+
+def static_drain(S, o):
+    """VU1Interpreter::flushPipelines at the end of a program: every write lands, every entry commits."""
+    regs, flags, q = state_unpack(S)
+    last = max([0] + list(regs.values()) + flags + [q])
+    if last:
+        commits_over(regs, flags, q, last, o)
+
+
+def compile_image_static(code, name, pairs, pcs, starts, entries, dynamic_targets):
+    labels = {}
+    order = []
+    work = []
+
+    def label(pc, S):
+        key = (pc, S)
+        if key not in labels:
+            labels[key] = len(order)
+            order.append(key)
+            work.append(key)
+            if sum(1 for k in labels if k[0] == pc) > MAX_VERSIONS:
+                raise Unsupported("pipeline state does not converge at %x" % pc)
+        return labels[key]
+
+    def region_of(pc):
+        return max([0] + [r for r in starts if r <= pc])
+
+    for e in sorted(entries & set(pairs)):
+        label(e, EMPTY_STATE)
+
+    bodies = {}
+    cross = os.environ.get("VU1RECOMP_CROSS_JR", "1") == "1"
+    while work:
+        pc, S = work.pop()
+        lid = labels[(pc, S)]
+        o = ["L_%d:" % lid]
+        p = pairs[pc]
+        succ = []  # (kind, ...) resolved to gotos after the chunks are known: ("go", lid) placeholders
+
+        def goto(target_pc, St, backward=False):
+            tid = label(target_pc, St)
+            guard = ""
+            if backward:
+                guard = "if (--x.loopsLeft == 0u) %s " % static_export(St, "0x%xu" % target_pc)
+            return guard + "@GO%d@" % tid
+
+        if p.branch:
+            S1 = emit_pair_static(p, S, o)
+            ds = pc + 8
+            if ds not in pairs:
+                raise Unsupported("delay slot of %x not decoded" % pc)
+            dp = pairs[ds]
+            if dp.branch or dp.e_bit:
+                raise Unsupported("branch or E bit in the delay slot of %x" % pc)
+            if p.e_bit:
+                raise Unsupported("E bit on branch pair %x" % pc)
+            kind, cond, tgt, dyn = p.branch
+            S2 = emit_pair_static(dp, S1, o, ("branch", "taken", "target"))
+            if kind in ("cond", "jump"):
+                if tgt in pairs:
+                    jump = goto(tgt, S2, tgt <= pc)
+                else:
+                    jump = static_export(S2, "0x%xu" % tgt)
+                if kind == "cond":
+                    o.append("if (taken) { %s }" % jump)
+                    nxt = pc + 16
+                    o.append(goto(nxt, S2) if nxt in pairs else static_export(S2, "0x%xu" % nxt))
+                else:
+                    o.append(jump)
+            else:
+                region = region_of(pc)
+                parts = []
+                for t in pcs:
+                    if t not in dynamic_targets:
+                        continue
+                    if region_of(t) == region:
+                        parts.append("case 0x%xu: %s" % (t, goto(t, S2, True)))
+                    elif cross:
+                        parts.append("case 0x%xu: x.crossJr(0x%xu, 0x%xu); %s" % (t, pc, t, goto(t, S2, True)))
+                o.append("switch (target) { %s default: %s }" % (" ".join(parts), static_export(S2, "target")))
+        elif p.e_bit:
+            S1 = emit_pair_static(p, S, o)
+            ds = pc + 8
+            dp = pairs[ds]
+            if dp.branch or dp.e_bit:
+                raise Unsupported("branch or E bit in the E-bit delay slot of %x" % pc)
+            S2 = emit_pair_static(dp, S1, o, ("ebit",))
+            static_drain(S2, o)
+            o.append("x.bvReg = bv; x.bvValue = bvv; x.finishStatic(0x%xu); return kStop;" % ((pc + 16) & 0x3FFF))
+        else:
+            S1 = emit_pair_static(p, S, o)
+            nxt = pc + 8
+            o.append(goto(nxt, S1) if nxt in pairs else static_export(S1, "0x%xu" % nxt))
+        bodies[lid] = o
+
+    # chunks of consecutive labels (by pc, then version)
+    ids = sorted(range(len(order)), key=lambda i: (order[i][0], i))
+    chunk_of = {lid: k // CHUNK for k, lid in enumerate(ids)}
+    # Entered from outside only at program entries (kEntry) and from other chunks; other labels are plain
+    # join points the compiler can merge across.
+    entry = {pc: labels[(pc, EMPTY_STATE)] for pc in entries if (pc, EMPTY_STATE) in labels}
+    entered = set(entry.values())
+    for lid, body in bodies.items():
+        for line in body:
+            for m in re.finditer(r"@GO(\d+)@", line):
+                t = int(m.group(1))
+                if chunk_of[t] != chunk_of[lid]:
+                    entered.add(t)
+    out = []
+    nchunks = max(chunk_of.values()) + 1
+    for c in range(nchunks):
+        members = [lid for lid in ids if chunk_of[lid] == c]
+        out.append("uint32_t %s_c%d(Vu1Exec &x, uint32_t label)" % (name, c))
+        out.append("{")
+        out.append("VU1State &s = x.s;")
+        out.append("const uint64_t cyc = x.cyc;")
+        out.append("uint8_t bv = x.bvReg;")
+        out.append("int32_t bvv = x.bvValue;")
+        out.append("std::array<uint64_t, 4> *const vfR = x.vfReady.data();")
+        out.append("uint64_t *const viR = x.viReady.data();")
+        out.append("uint64_t *const accR = x.accReady.data();")
+        out.append("uint8_t *const mem = x.data;")
+        out.append("const uint32_t mask = x.dataMask;")
+        out.append("(void)bv; (void)bvv; (void)vfR; (void)viR; (void)accR; (void)mem; (void)mask; (void)cyc;")
+        out.append("bool taken = false;")
+        out.append("uint32_t target = 0;")
+        out.append("(void)taken; (void)target;")
+        out.append("switch (label)")
+        out.append("{")
+        for lid in members:
+            if lid in entered:
+                out.append("case %du: goto L_%d;" % (lid, lid))
+        out.append("default: x.exportAt(x.s.pc); return kStop;")
+        out.append("}")
+        for lid in members:
+            for line in bodies[lid]:
+                def rep(m):
+                    t = int(m.group(1))
+                    if chunk_of[t] == c:
+                        return "goto L_%d;" % t
+                    return "{ x.bvReg = bv; x.bvValue = bvv; return %du; }" % t
+                out.append(re.sub(r"@GO(\d+)@", rep, line))
+        out.append("}")
+        out.append("")
+    out.append("void %s(Vu1Exec &x)" % name)
+    out.append("{")
+    out.append("static const ChunkFn kChunks[%d] = {" % len(order))
+    table = ["%s_c%d" % (name, chunk_of[i]) for i in range(len(order))]
+    for k in range(0, len(table), 8):
+        out.append("    " + ", ".join(table[k:k + 8]) + ",")
+    out.append("};")
+    out.append("static const int32_t kEntry[%d] = {" % (0x4000 // 8))
+    idx = [str(entry.get(pc, -1)) for pc in range(0, 0x4000, 8)]
+    for k in range(0, len(idx), 32):
+        out.append("    " + ", ".join(idx[k:k + 32]) + ",")
+    out.append("};")
+    if not (FLAGS["mac_status"] and FLAGS["clip"]) or LEAN_PCS:
+        out.append("x.flagsUntracked = true;")
+    out.append("uint32_t pc = x.s.pc;")
+    masks = sorted({NORM_IN[pc] & ~VF0_MASK for pc in pcs if pc in NORM_IN} - {0})
+    if masks:
+        index = {m: k + 1 for k, m in enumerate(masks)}
+        out.append("static const uint32_t kNormMasks[%d][5] = {" % (len(masks) + 1))
+        out.append("    {0u, 0u, 0u, 0u, 0u},")
+        for m in masks:
+            out.append("    {" + ", ".join("0x%08xu" % ((m >> (32 * k)) & 0xFFFFFFFF) for k in range(5)) + "},")
+        out.append("};")
+        out.append("static const uint16_t kNormEntry[%d] = {" % (0x4000 // 8))
+        nidx = [str(index.get(NORM_IN.get(pc, 0) & ~VF0_MASK, 0)) for pc in range(0, 0x4000, 8)]
+        for k in range(0, len(nidx), 32):
+            out.append("    " + ", ".join(nidx[k:k + 32]) + ",")
+        out.append("};")
+        out.append("if (pc < 0x4000u && kNormEntry[pc >> 3] != 0u && !normEntryOk(x.s, kNormMasks[kNormEntry[pc >> 3]]))")
+        out.append("{ x.exportAt(pc); return; }")
+    out.append("const int32_t start = pc < 0x4000u ? kEntry[pc >> 3] : -1;")
+    out.append("if (start < 0) { x.exportAt(pc); return; }")
+    out.append("x.loopsLeft = 1u << 24;")
+    out.append("uint32_t label = static_cast<uint32_t>(start);")
+    out.append("for (;;)")
+    out.append("{")
+    out.append("label = kChunks[label](x, label);")
+    out.append("if (label == kStop) return;")
+    out.append("}")
+    out.append("}")
+    compile_image.versions = len(order)
+    return out, len(pcs)
+
+
 def region_starts(code):
     """Start of every block of code separated by zeros: microprograms uploaded at their own address
     (SLUS_215.67 keeps a second one at 0x2000) are entered by MSCAL/MSCNT there."""
@@ -1279,9 +1655,13 @@ def compile_image(code, name):
     compile_image.norm = sum(1 for m in NORM_IN.values() if m != VF0_MASK)
     compile_image.writers = sum(1 for p in pairs.values() if writes_mac(p.upper))
 
+    compile_image.dropped = 0
+    compile_image.versions = 0
+    if STATIC:
+        return compile_image_static(code, name, pairs, pcs, starts, entries, dynamic_targets)
+
     global BUDGET_PCS
     BUDGET_PCS = None
-    compile_image.dropped = 0
     if BLOCK_BUDGET and STALL_BOUNDS:
         BUDGET_PCS = set(entries) | dynamic_targets
         for p in pairs.values():
@@ -1524,17 +1904,18 @@ def main():
         if os.path.exists(output_path):
             with open(output_path, "r") as f:
                 previous = f.read()
-        # GPT6: preserve timestamps so adding an image only rebuilds new VU programs.
+        # Preserve timestamps so adding an image only rebuilds new VU programs.
         if previous != content:
             with open(output_path, "w", newline="\n") as f:
                 f.write(content)
         ok += 1
         dropped = [k for k in ("mac_status", "clip") if not FLAGS[k]]
-        print("%s: %d pairs, %d with known-normalized operands, %d of %d FMACs without flags, %d dead ready stores%s" % (
+        print("%s: %d pairs, %d with known-normalized operands, %d of %d FMACs without flags, %d dead ready stores%s%s" % (
             base, count, compile_image.norm, compile_image.lean, compile_image.writers, compile_image.dropped,
-                                                                ("; no " + "/".join(dropped) + " flags") if dropped else ""))
+            ("; no " + "/".join(dropped) + " flags") if dropped else "",
+            ("; %d static blocks" % compile_image.versions) if STATIC else ""))
     print("vu1recomp: %d of %d images compiled" % (ok, len(paths)))
-    # GPT6: do not silently ship an incomplete AOT set and fall back to slow interpretation.
+    # Do not silently ship an incomplete AOT set and fall back to slow interpretation.
     if not paths or ok != len(paths):
         sys.exit(1)
 

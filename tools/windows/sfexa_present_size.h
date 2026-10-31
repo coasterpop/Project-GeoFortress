@@ -1,4 +1,4 @@
-// GPT6: retain every native row/column when fitting the image to its output aspect.
+// Retain every native row/column when fitting the image to its output aspect.
 #pragma once
 #include <algorithm>
 #include <cmath>

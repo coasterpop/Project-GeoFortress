@@ -1,4 +1,4 @@
-"""GPT6: compile the real override against a small dispatcher double.
+"""Compile the real override against a small dispatcher double.
 
 Tests continuation/register handling and exclusion rules, not DMA emulation.
 Run inside vcvars64; ELF replay separately tests the real game destructor.

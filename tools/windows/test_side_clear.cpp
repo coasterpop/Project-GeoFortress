@@ -1,4 +1,4 @@
-// GPT6: full clear recognition and conservative HUD/gradient exclusions.
+// Full clear recognition and conservative HUD/gradient exclusions.
 #include "sfexa_side_clear.h"
 #include <cassert>
 #include <cstdio>
@@ -18,5 +18,5 @@ int main() {
     rgba[2]=rgba[0];rgba[0]|=1;assert(!sfexaSideTransitionTriangle(x,y,rgba));
     rgba[0]=rgba[2];y[1]=200*16;assert(!sfexaSideTransitionTriangle(x,y,rgba));
     y[1]=416*16;x[2]=x[0];assert(!sfexaSideTransitionTriangle(x,y,rgba));
-    std::puts("GPT6: exact full sprite clear and HUD/gradient exclusions PASS");
+    std::puts("Exact full sprite clear and HUD/gradient exclusions PASS");
 }

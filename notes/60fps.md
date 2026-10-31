@@ -74,7 +74,7 @@ Every measurement from A at 60 fps matches 30 fps within one frame (33 ms); cuts
   -Fast route; every traced value equal at every tick.
 - Status after run 33: see log.md (boar matches except a half-step early charge start).
 
-## Checkpoint (2026-10-25, GPT6)
+## Checkpoint (2026-10-25)
 - Direction above remains current: native 60, no interpolation; the earlier B recommendation is history.
 - Preserve the run 33 experiment as-is. Next: action decisions at 0x1D1430 / 0x1F7640 on ticks only,
   while movement stays per update; compare the same -Fast route against 30 fps before broadening fixes.

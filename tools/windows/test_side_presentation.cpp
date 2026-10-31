@@ -1,4 +1,4 @@
-// GPT6: no columns discarded from gameplay; exactly the original artwork for movies.
+// No columns discarded from gameplay; exactly the original artwork for movies.
 #include "sfexa_side_presentation.h"
 #include <cassert>
 #include <cstdio>
@@ -12,5 +12,5 @@ int main() {
         auto original=sfexaSidePresentation(512,448,movie,boot);
         assert(original.x==0 && original.width==512 && original.aspect==4.f/3.f);
     }
-    std::puts("GPT6: gameplay/full-width, original movie/logo crop and fallback aspect PASS");
+    std::puts("Gameplay/full-width, original movie/logo crop and fallback aspect PASS");
 }

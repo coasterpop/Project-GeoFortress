@@ -1,4 +1,4 @@
-// GPT6: EXA USA main-camera policy. No GS, HUD or presentation changes here.
+// EXA USA main-camera policy. No GS, HUD or presentation changes here.
 #pragma once
 #include <cstddef>
 #include <cstdint>

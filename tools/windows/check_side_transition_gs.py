@@ -1,4 +1,4 @@
-"""GPT6: captured PRIM44 fade state over the expanded-world GS fixture."""
+"""Captured PRIM44 fade state over the expanded-world GS fixture."""
 from pathlib import Path
 import json, os, shutil, struct, subprocess, sys
 import numpy as np

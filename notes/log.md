@@ -847,7 +847,7 @@
   trace comparison until positions match at every tick; then the player's actions, camera, object system
   (0x278900 classes), effects.
 
-## Checkpoint (2026-10-25, GPT6): save the native 60 fps experiment after run 33
+## Checkpoint (2026-10-25): save the native 60 fps experiment after run 33
 - Reviewed C:\sfexa layout and notes; preserve the accumulated runs 31-33 changes: game override,
   runtime watch / RAM-dump diagnostics, ctl.ps1 ram command and the updated function map.
 - Updated STATUS.md resume point and notes/60fps.md: native 60 without interpolation remains the owner's
@@ -857,7 +857,7 @@
   No new build or cold-start gameplay run in this documentation / checkpoint session; run 33 results
   are historical evidence, not a fresh validation of this checkpoint.
 
-## Run 34 (2026-10-25, GPT6): missing tail-call entries; manual verification pending
+## Run 34 (2026-10-25): missing tail-call entries; manual verification pending
 - Latest run.log stopped at JALR 0x2D8368 -> 0x2D8160, then game5 / eeframes fell to zero.
   find_code_pointers.py missed argument-setting thunks (lui aN, hi; j target; addiu aN, aN, lo).
   Added that shape and bounded these thunks after the delay slot; regenerated the pointer and fixed maps.
@@ -881,13 +881,13 @@
   0x10A maps to 0x20ED70 -> 0x220910 (thunk to text/dialogue update 0x220290).
   This is a separate live script wait, not the earlier missing 0x2D8160 dispatch. Root cause of the
   dialogue corruption / wait remains under investigation; do not claim the original route verified.
-- GPT6: owner requests manual input only in check_blockers_local.ps1. Removed all scripted button
+- Owner requests manual input only in check_blockers_local.ps1. Removed all scripted button
   sequences (including save-load navigation / Start skips) and clear inherited PS2X_PAD_SCRIPT at launch;
   -DialogTrace enables diagnostics without pressing buttons. Existing processes retain their launch settings.
 
-## Run 35 (2026-10-25, GPT6): VIF DIRECT continuation across input buffers
+## Run 35 (2026-10-25): VIF DIRECT continuation across input buffers
 - Owner also reports corrupted letters / dialogue frames and character sprites. Diagnostic Start-skip run
-  (run_dialog_skip_gpt6) returned from dialogue state 0x24 to gameplay 0x1C several times, then went black
+  (run_dialog_skip) returned from dialogue state 0x24 to gameplay 0x1C several times, then went black
   in menu state 0x1D (UI state 0 at 0x4C5D80). No missing-target; live GIF capture contained only the two
   PATH3 framebuffer copy / clear packets, no UI draws.
 - Read-only inspection of PS2Memory (field offsets obtained with the build's clang-cl): VIF1 STAT=0xC00,
@@ -911,289 +911,289 @@
 - Started run_vif_direct_fixed (manual input only, copied reference card, no close timer, dialogue trace
   enabled). Owner's route confirmation pending; this run is not yet evidence that every UI defect is gone.
 
-### Run 35 follow-up (2026-10-25, GPT6)
+### Run 35 follow-up (2026-10-25)
 - Owner confirms the black screen persists with the DIRECT continuation fix; it is not a verified fix for the gameplay blocker.
-- Previous runner already exited before live inspection. Last log still shows EE/DMA activity but zero VU1 calls. Started a fresh manual-only run, run_black_followup_gpt6.log, for a live memory snapshot. Updated diagnostic offsets against the current compiler record layout (PS2Memory size 1888).
+- Previous runner already exited before live inspection. Last log still shows EE/DMA activity but zero VU1 calls. Started a fresh manual-only run, run_black_followup.log, for a live memory snapshot. Updated diagnostic offsets against the current compiler record layout (PS2Memory size 1888).
 
 
-### Run 36 black-screen snapshot (2026-10-25, GPT6)
+### Run 36 black-screen snapshot (2026-10-25)
 - Owner reproduced corrupt dialogue textures and black screen in PID 18400. Read-only live snapshot: VIF1 STAT=0xC00, CODE=0x800C1017, stalled=1, GIF continuation remaining=0; stalled queue already 903565076 bytes, beginning with pixel-like RGBA data. Previous DIRECT continuation fix does not resolve this route.
-- Saved generated/ram_black_followup.bin and control GIF/frame captures. Closed the captured process to release the executable; preserved runner backups. Added opt-in PS2X_VIF_CAPTURE bounded history (64 blocks, max 512 KiB each), dumped on VIF IRQ with command offset metadata. Runtime patch reconstruction verified; runner build passed. Fresh manual-only diagnostic run: run_vif_capture_gpt6.log. Root boundary loss remains under investigation.
+- Saved generated/ram_black_followup.bin and control GIF/frame captures. Closed the captured process to release the executable; preserved runner backups. Added opt-in PS2X_VIF_CAPTURE bounded history (64 blocks, max 512 KiB each), dumped on VIF IRQ with command offset metadata. Runtime patch reconstruction verified; runner build passed. Fresh manual-only diagnostic run: run_vif_capture.log. Root boundary loss remains under investigation.
 
 
-### Run 37 captured VIF stream (2026-10-25, GPT6)
+### Run 37 captured VIF stream (2026-10-25)
 - Bounded capture saved 64 input blocks (29174584 bytes). Offline command walk independently reaches the same IRQ as runtime: CODE C22B6000 at stream offset 4B234 in a 3278D8-byte input block. At 4B1DC a valid UNPACK 6C020200 consumes 32 bytes; offset 4B200 contains 55424300/00040046/0D188000/3152B100 instead of the expected next command sequence. This differs from the earlier pixel IRQ but confirms the parser encounters non-command data.
-- CBUF marker 46554243 is used by guest buffer allocation wrappers (for example 1AACF4/1AAD04 -> 1A15F0). It is a source/provenance lead, not proof of an allocator bug. RAM snapshot from the same process saved as generated/ram_capture_same.bin. Added opt-in DMA source-span and RAM capture on matching header bytes (max eight records), preserved backups, rebuilt runner, verified runtime patch reconstruction. Manual-only source diagnostic launched as run_dma_sources_gpt6.log.
+- CBUF marker 46554243 is used by guest buffer allocation wrappers (for example 1AACF4/1AAD04 -> 1A15F0). It is a source/provenance lead, not proof of an allocator bug. RAM snapshot from the same process saved as generated/ram_capture_same.bin. Added opt-in DMA source-span and RAM capture on matching header bytes (max eight records), preserved backups, rebuilt runner, verified runtime patch reconstruction. Manual-only source diagnostic launched as run_dma_sources.log.
 
 
-### Run 38 exit on overwritten code (2026-10-25, GPT6)
+### Run 38 exit on overwritten code (2026-10-25)
 - Owner passed the previous black-screen section, still with corrupt character textures, then reported an exit at the next section. The log shows a caught execution error, not a Windows native crash: JAL at 0x00102D48 changed from 0x0C043198 (target 0x10C660) to 0x1E1E3C42. Runtime rejected the invalid rewritten branch and shut down cleanly. VU1 calls were still active shortly before exit.
-- No matching DMA source capture files were produced in this run. Confirmed EE code corruption; relationship to texture and VIF corruption remains unproven. Existing hardware write watch now targets 0x102D48; existing code-page guard enabled after 15 seconds with first-write RAM dump. Manual-only runner restarted as run_codewatch_gpt6.log; no rebuild or behavioral bypass.
+- No matching DMA source capture files were produced in this run. Confirmed EE code corruption; relationship to texture and VIF corruption remains unproven. Existing hardware write watch now targets 0x102D48; existing code-page guard enabled after 15 seconds with first-write RAM dump. Manual-only runner restarted as run_codewatch.log; no rebuild or behavioral bypass.
 
 
-### Run 39 DMA provenance (2026-10-25, GPT6)
+### Run 39 DMA provenance (2026-10-25)
 - Black screen again; DMA capture succeeded. Input stream offset 4B200 maps to EE RAM 01314E70, inside source span 01313640+2E60 referenced by DMA tag 006C0620 (raw tag QWC=02E6, ID=REF, ADDR=01313640). Snapshot already contains malformed 55424300/00040046/0D188000/3152B100 at 01314E70 before VIF parsing. Source corruption is confirmed; DMA address alignment is valid for this span.
 - Code guard did not report code writes before this black screen. Saved live RAM despite split protected regions after adjusting the read-only snapshot scanner. Closed captured stalled process and restarted one manual runner with hardware watches on 01314E70, 01314E74 and 00102D48. No repair claimed.
 - Owner requested autonomous monitoring. Enabled thread heartbeat geofortress-runner once per minute, quiet while unchanged and reporting actionable new captures/errors. Manual game inputs remain disabled in scripts.
 
 
-### Run 40 monitoring result and session outcome (2026-10-25, GPT6)
+### Run 40 monitoring result and session outcome (2026-10-25)
 - Source-watch run initially recorded valid writes to 01314E70/74 (20000000/00000040 at EE PCs 1301C4/1301D8), then later valid command writes at 130110/130128. These observations did not identify a corrupting writer.
 - Monitoring subsequently detected VIF1 IRQ 800B121B at input offset 3E2A8, with no DIRECT or GIF continuation outstanding, zero VU1 calls and a growing stalled queue. Saved generated/ram_sourcewatch_black.bin and generated/vif_sourcewatch_capture.bin. Offline walk reproduces the IRQ; a CBUF-like header occurs at stream offset 3E260 with a different preceding byte, so the narrow DMA marker trigger did not capture this instance.
 - Blocker remains unresolved. No confirmed overall improvement; regression versus the starting runner has not been measured. Owner reported excessive token expenditure and dissatisfaction. Further experiments/builds stopped; geofortress-runner heartbeat deleted. No automatic rollback, no claim that the remaining diagnostic runner is stable.
 - Notes had only been saved locally during runs 34-40, not committed/pushed. This notes-only checkpoint publishes the actual unresolved outcome; implementation experiments remain separate local changes.
 
-### Run 41 resource-heap provenance (2026-10-25, GPT6)
-- Owner resumed blocker work, autonomous analysis without manual assistance. Previous runner was no longer present; started one cold diagnostic runner (PID 25316, run_heaproot_gpt6.log/.err), watching 493648/49364C/89BE84. No button scripts, no close timer, no parallel runner. This uses the existing executable; no rebuild.
+### Run 41 resource-heap provenance (2026-10-25)
+- Owner resumed blocker work, autonomous analysis without manual assistance. Previous runner was no longer present; started one cold diagnostic runner (PID 25316, run_heaproot.log/.err), watching 493648/49364C/89BE84. No button scripts, no close timer, no parallel runner. This uses the existing executable; no rebuild.
 - Offline audit of run 39 DMA RAM: 376 raw CBUF occurrences, three unaligned actual linked headers at 1314E71/13156F1/1315B31. Descriptor 493640 has valid base 89BE80 / size 380000 / alignment 40, but invalid head 1040 and tail 31315B31. Rogue free block D1880 links to guest 31314E71 (physical 1314E71), explaining why allocator headers appear inside the VIF source. This is stronger provenance than the earlier isolated marker search.
 - The original list from 89BE80 remains intact: 621 blocks, two free blocks, largest B6940. Do not infer simple heap exhaustion or an allocation leak from these snapshots. Cold-boot snapshot ram_heaproot_boot.bin instead has valid head 89BE80 / tail C1BA40, 524 blocks and largest free 13D140. Root watches so far show normal initialization/splits only.
 - Added audit_buffer_heap.py and a bounded interpreter for the original ELF allocator instructions (replay_buffer_alloc.py). Healthy snapshot + request 1000 returns A44140 without changing the head. Controlled fault injection marks free blocks occupied only in an in-memory copy: the same request returns 40, writes the IBUF marker at zero and changes the head to exactly 1040, reproducing the observed invalid-head signature. An oversized 400000 request independently takes the same unchecked-zero path. These are mechanism tests, not a replay of the owner's actual allocation sequence.
 - Added opt-in overrides/sfexa_buffer_heap.cpp (PS2X_BUFFER_HEAP_CAPTURE=path): inspect fresh entries to 1A1480/1A1530 and save the first invalid candidate before the original guest split writes RAM. It does not alter allocator logic and skips resumed entries. Compiler syntax check passed with the current clang-cl flags (only existing-style CRT deprecation warnings). Not built into the running runner, not a gameplay fix.
-- Saved generated/heap_audit_gpt6.json and RAM snapshots locally; no game data/captures staged. Initial cause of the invalid allocation result/root mutation remains unresolved. No repair or route validation claimed.
+- Saved generated/heap_audit.json and RAM snapshots locally; no game data/captures staged. Initial cause of the invalid allocation result/root mutation remains unresolved. No repair or route validation claimed.
 
-### Run 42 route result, audio and frame-rate regression (2026-10-25, GPT6)
-- Owner reports the previously failing section was passed without a hang, then a menu-selection-like sound while Toma swings his sword or stands idle, followed by a frame-rate drop. This is one successful traversal; the heap/texture corruption blocker is not considered fixed. Existing run_heaproot_gpt6 executable was used; no new build or behavioral change in this round.
-- Inspected run_heaproot_gpt6.log/.err through their latest available tails. EE ticks and DMA/GIF counters continue advancing (tick 187680, DMA 536047, GIF 51189). No new VIF IRQ or execution error appeared in the inspected tail; this does not establish that the whole run is error-free. No numeric FPS measurement is available from these excerpts.
+### Run 42 route result, audio and frame-rate regression (2026-10-25)
+- Owner reports the previously failing section was passed without a hang, then a menu-selection-like sound while Toma swings his sword or stands idle, followed by a frame-rate drop. This is one successful traversal; the heap/texture corruption blocker is not considered fixed. Existing run_heaproot executable was used; no new build or behavioral change in this round.
+- Inspected run_heaproot.log/.err through their latest available tails. EE ticks and DMA/GIF counters continue advancing (tick 187680, DMA 536047, GIF 51189). No new VIF IRQ or execution error appeared in the inspected tail; this does not establish that the whole run is error-free. No numeric FPS measurement is available from these excerpts.
 - Earlier audio intervals had no underruns/drops, but later intervals do: up to 7 underruns and 2245 dropped audio frames per reported interval; latest line in=48088/s, out=47560/s, underruns=4, dropped=1973, queued=561. These are interval counters, not session totals. Audio starvation is confirmed; whether it causes the reported menu-like sound or follows the performance drop is unknown. SPU2 key-on tracing was not enabled, so no sound ID/source was identified.
 - One warning reports synchronous compute compilation taking 8499.300 us, success=yes. This is evidence of a short compile stall, not proof of the sustained slowdown's cause. Repeated dormant-thread diagnostics and hardware-watch rearming remain possible overhead to measure, not an established explanation.
 - Elevated process-state read did not execute: automatic approval review failed because of a usage limit, not an unsafe-action determination. No CPU/thread measurements were obtained and no approval bypass was attempted. Read-only log inspection remained available.
-- GPT6 Markdown correction: formatted `PS2X_CODE_GUARD=<s>` and `PS2X_CODE_GUARD_DUMP=<file>` as inline code in the historical debug-switch entry. The bare HTML s tag caused unintended strikethrough on GitHub; historical entries were not being withdrawn.
+- Markdown correction: formatted `PS2X_CODE_GUARD=<s>` and `PS2X_CODE_GUARD_DUMP=<file>` as inline code in the historical debug-switch entry. The bare HTML s tag caused unintended strikethrough on GitHub; historical entries were not being withdrawn.
 - No new guest function/address findings; notes/functions.md remains unchanged. Next investigation: correlate frame timing, audio buffering and diagnostic overhead, then capture key-on evidence for the unwanted sound. No scripted inputs, timer-based close or parallel runner introduced.
 
-### Run 42 performance follow-up (2026-10-25, GPT6)
+### Run 42 performance follow-up (2026-10-25)
 - Full FPS-line extraction supersedes the earlier tail-only statement that numeric FPS was unavailable. Before the slowdown: game5 approximately 30, vsync5 approximately 60. Final seven intervals: game5 5.00 / 7.20 / 13.60 / 17.00 / 2.40 / 5.00 / 4.99; host loop stays approximately 230 Hz. In six of those intervals VIF1 processing occupies 3.29-4.69 seconds per approximately five-second interval. The low game rate is measured, not merely inferred from audio.
 - Nine previously unrecognized VU1 image hashes appear near the transition to low FPS: ec8bff763f67cff9, a864497e421cdf33, cbe035f85cb97b7d, eb38d54cfe752650, 80c81bc66e940991, 82a7b0c7d20f0578, 3e88c2afffba584a, e66db2446a859452, 9223147fa34f0102. Runtime reports interpreter fallback. Whether these are legitimate new images or corrupted uploads is unknown; do not compile them blindly.
 - Runtime source inspection: vu1ms/vu1calls instrument the MSCAL callback, but the MSCNT resume callback has no corresponding timing/count update. Low vu1ms therefore does not exclude expensive interpreted continuations. VIF1 elapsed time includes those continuations and any blocking inside processing; it is not a CPU-usage measurement.
 - Added optional -Profile to tools/windows/check_blockers_local.ps1: enable VIF opcode timing, VIF1 sampling and VU image dumps; remove inherited hardware watch and pending watch request. Existing launch behavior remains the default. No game inputs or close timer added. Profile mode prepared only, not launched or gameplay-validated. Last run log ends with window-close request and normal shutdown.
 
-### Run 43 missing VU1 coverage and runner rebuild (2026-10-25, GPT6)
-- Cold profile run_fps_gpt6 (PID 19696) reproduced low FPS without hardware watches or scripted inputs. Last interval game5=4.00, vsync5=8.00; VIF opcode 17 (MSCNT) consumed 4454 ms / 106294 calls per five-second interval. VIF1 sampling measured 90.8-91.7% CPU, dominated by VU1Interpreter::calculatePairReadyCycle (36.1-37.5%) and commitReadyPipelines (15.7-16.9%). Interpreter continuations, rather than the window's presentation loop, are the measured bottleneck.
+### Run 43 missing VU1 coverage and runner rebuild (2026-10-25)
+- Cold profile run_fps (PID 19696) reproduced low FPS without hardware watches or scripted inputs. Last interval game5=4.00, vsync5=8.00; VIF opcode 17 (MSCNT) consumed 4454 ms / 106294 calls per five-second interval. VIF1 sampling measured 90.8-91.7% CPU, dominated by VU1Interpreter::calculatePairReadyCycle (36.1-37.5%) and commitReadyPipelines (15.7-16.9%). Interpreter continuations, rather than the window's presentation loop, are the measured bottleneck.
 - Saved all nine previously reported unknown images and additional variants: local corpus grew from 21 to 44 images. New images differ in low microcode regions; sampled instruction sequences also occur in the original ELF. All 44 images compile successfully with the existing generator. Stored disc-derived binaries only in ignored game/vu1 and generated/vu1_profile; no game data staged.
 - Saved live RAM/frame via the control directory, then requested normal window close. Preserved old runner as ps2EntryRunner.previous.20261025_193434_625.exe. Incremental runner build succeeded with 44 registered VU1 programs; new exe size 69535744 bytes. No runtime guest-logic workaround or upstream runtime fix introduced.
-- Verification cold start run_fps_aot_verify_gpt6 (PID 28108) reported at least 327680 compiled/interpreter comparisons with zero mismatches. This checks the programs reached so far, not every newly captured variant; verification executes the interpreter too and is not an FPS benchmark.
-- Closed verification runner normally and launched one performance run_fps_aot_fixed_gpt6 (PID 28580), with image dumps/opcode profiling but no verification or hardware watches. Performance/coverage validation continues; no input script or close timer.
+- Verification cold start run_fps_aot_verify (PID 28108) reported at least 327680 compiled/interpreter comparisons with zero mismatches. This checks the programs reached so far, not every newly captured variant; verification executes the interpreter too and is not an FPS benchmark.
+- Closed verification runner normally and launched one performance run_fps_aot_fixed (PID 28580), with image dumps/opcode profiling but no verification or hardware watches. Performance/coverage validation continues; no input script or close timer.
 - Local incremental build now regenerates the complete saved VU corpus before syncing sources. Generator returns failure for empty input or partially unsupported corpus instead of silently succeeding with missing programs. Launcher adds optional -VerifyVu for comparison runs.
-- GPT6 result: comparison log ultimately reached 786432 runs / zero mismatches. Performance run with the 44-image build reached the formerly missing images at approximately 30 game FPS / 60 vsync, versus approximately 4-5 FPS before. MSCNT fell from 4454 ms to approximately 745-1241 ms per interval. Five additional image variants appeared during continued traversal; saved and included them too. Final corpus/build: 49/49 compiled, successful normal link, old 44-image exe also backed up. Corrected local batch script to CRLF/ASCII with USERPROFILE expansion after its first retry failed to parse LF lines; successful 49-image build validates that correction.
-- GPT6 final cold run: run_fps_final_gpt6 (PID 18444 at launch), without sampler, opcode profiler, hardware watches or interpreter comparison; image dumping retained for future coverage. Initial 3D intervals approximately 29.99 FPS / 59.99 vsync. Target-image coverage is being checked separately from startup FPS. Generator empty-corpus rejection tested: exit code 1 as intended. No claim that heap/texture corruption or unwanted sound is fixed.
-- GPT6 final validation: all nine hashes associated with the original slowdown were reached in run_fps_final_gpt6, with zero no-compiled-program/fallback reports. Last four five-second intervals game5=29.9947/29.9931/29.9951/29.9945 and vsync5=59.9893/59.9863/59.9903/59.9890. The measured missing-AOT slowdown is resolved on this traversal. Runner left open; no claim of exhaustive future-scene coverage or resolution of the independent corruption/audio bugs.
+- Result: comparison log ultimately reached 786432 runs / zero mismatches. Performance run with the 44-image build reached the formerly missing images at approximately 30 game FPS / 60 vsync, versus approximately 4-5 FPS before. MSCNT fell from 4454 ms to approximately 745-1241 ms per interval. Five additional image variants appeared during continued traversal; saved and included them too. Final corpus/build: 49/49 compiled, successful normal link, old 44-image exe also backed up. Corrected local batch script to CRLF/ASCII with USERPROFILE expansion after its first retry failed to parse LF lines; successful 49-image build validates that correction.
+- Final cold run: run_fps_final (PID 18444 at launch), without sampler, opcode profiler, hardware watches or interpreter comparison; image dumping retained for future coverage. Initial 3D intervals approximately 29.99 FPS / 59.99 vsync. Target-image coverage is being checked separately from startup FPS. Generator empty-corpus rejection tested: exit code 1 as intended. No claim that heap/texture corruption or unwanted sound is fixed.
+- Final validation: all nine hashes associated with the original slowdown were reached in run_fps_final, with zero no-compiled-program/fallback reports. Last four five-second intervals game5=29.9947/29.9931/29.9951/29.9945 and vsync5=59.9893/59.9863/59.9903/59.9890. The measured missing-AOT slowdown is resolved on this traversal. Runner left open; no claim of exhaustive future-scene coverage or resolution of the independent corruption/audio bugs.
 
-### Run 44 remaining VU1 variants / intermittent slowdown (2026-10-25, GPT6)
-- Continued run_fps_final_gpt6 later encountered four additional interpreter images: 3ac7a4e440173559, c64a6b6132e49ac5, d87c1d800c5fc7d5 and a1eb8d82f0ed556c. Earlier zero-fallback result applied only to the inspected prefix. Subsequent intervals include game5=27.1723 and short-window game=21.9973 near their first occurrence. After all four images, 20 logged intervals include four vsync5 values below 59.5, minimum 53.5888; minimum game5=26.5944. The residual performance issue is real.
+### Run 44 remaining VU1 variants / intermittent slowdown (2026-10-25)
+- Continued run_fps_final later encountered four additional interpreter images: 3ac7a4e440173559, c64a6b6132e49ac5, d87c1d800c5fc7d5 and a1eb8d82f0ed556c. Earlier zero-fallback result applied only to the inspected prefix. Subsequent intervals include game5=27.1723 and short-window game=21.9973 near their first occurrence. After all four images, 20 logged intervals include four vsync5 values below 59.5, minimum 53.5888; minimum game5=26.5944. The residual performance issue is real.
 - All four dumps retained in generated/vu1_profile and copied into ignored game/vu1. Entire corpus compiles 53/53. Incremental runner build succeeded; previous exe saved as ps2EntryRunner.previous.20261025_194410_894.exe. No runtime logic changes, button scripts or frame skipping.
-- Cold performance validation started as run_fps53_gpt6 (PID 6244 at launch), no watchpoints, sampler, opcode profiler or interpreter verification; image dumping retained. Early 3D intervals approximately 29.99 FPS / 59.99 vsync. Require all four target hashes and a sufficiently long later interval before claiming the rare dips resolved; validation remains in progress.
-- GPT6 follow-up: the 53-image run reached all four requested images, then exposed three additional variants: 9ee32defb4c4e710, 074cac351d7f4f94 (log omits the leading zero), d405762885afbaa4. Later game5 dropped to 16.5972 / 19.5961, VIF1 processing 4419 / 4280 ms per interval, before recovering to 29.9945. Run ended with a normal window-close request, not a crash. Four-image coverage alone was insufficient.
-- GPT6 added those three dumps as well; complete local corpus and successful runner build now 56/56. Previous 53-image runner backed up as ps2EntryRunner.previous.20261025_194802_881.exe. Started one cold run_fps56_gpt6 (PID 18012), normal performance mode with image dumping, no automated input/timer/watch/profiler. Verification of later scene coverage continues.
-- GPT6 build workflow now imports newly dumped local images before generation. Generator preserves identical output timestamps so adding a few images does not rebuild every existing VU unit; tested regeneration of 56 programs changes zero timestamps. This changes build behavior only, not game execution.
-- GPT6 further traversal: the 56-image runner encountered nine additional variants and fell to approximately 5 FPS. Expanded to 65, but that run encountered nine more and reached game5=1.79969, vsync5=3.59938. Repeatedly compiling only the last seen images is insufficient; these intermediate builds are not a verified rare-dip repair.
-- GPT6 structural finding: latest images differ from known ones only within VU code bytes 628..6AF (89 differing bytes). Two observed 136-byte variants occur verbatim in the ELF at file offsets 259848 and 2A89DC. Across the captured corpus, adjacent region 4E0..627 has three variants, and code outside 4E0..6AF has 37 variants. These are VU code offsets / ELF file offsets, not EE function addresses.
-- GPT6 added tools/windows/expand_vu_overlays.py: construct exact full-image candidates using observed bytes in those two instruction-aligned regions, retaining every byte outside them. Current corpus: 74 captured images, 148 additional candidates, 222 unique images total. Runtime dispatch still requires its original full 16-KiB hash; no masked/fuzzy lookup, guest bypass or frame skip. Candidates stay under ignored generated/vu1_overlay_candidates. Bound candidate growth at 1024 and validate captured file lengths/hashes before generation.
-- GPT6 validation of prediction: train on the earlier 65 images plus one newly observed overlay representative; all eight withheld later images are predicted exactly. Candidate file hashes, lengths and unchanged outer code checked. All 222 images generated and runner build succeeded. Standard/local Windows build paths now include this expansion; standard destructive reset/pull build was edited but not executed. Previous exe backed up as ps2EntryRunner.previous.20261025_195840_380.exe.
-- GPT6 cold validation started as run_fps222_gpt6 (PID 22740 at launch), image dumps enabled, no automated input, timer, watchpoints, sampler or interpreter comparison. FPS and actual coverage validation in progress; do not yet claim all rare dips eliminated.
+- Cold performance validation started as run_fps53 (PID 6244 at launch), no watchpoints, sampler, opcode profiler or interpreter verification; image dumping retained. Early 3D intervals approximately 29.99 FPS / 59.99 vsync. Require all four target hashes and a sufficiently long later interval before claiming the rare dips resolved; validation remains in progress.
+- Follow-up: the 53-image run reached all four requested images, then exposed three additional variants: 9ee32defb4c4e710, 074cac351d7f4f94 (log omits the leading zero), d405762885afbaa4. Later game5 dropped to 16.5972 / 19.5961, VIF1 processing 4419 / 4280 ms per interval, before recovering to 29.9945. Run ended with a normal window-close request, not a crash. Four-image coverage alone was insufficient.
+- Added those three dumps as well; complete local corpus and successful runner build now 56/56. Previous 53-image runner backed up as ps2EntryRunner.previous.20261025_194802_881.exe. Started one cold run_fps56 (PID 18012), normal performance mode with image dumping, no automated input/timer/watch/profiler. Verification of later scene coverage continues.
+- Build workflow now imports newly dumped local images before generation. Generator preserves identical output timestamps so adding a few images does not rebuild every existing VU unit; tested regeneration of 56 programs changes zero timestamps. This changes build behavior only, not game execution.
+- Further traversal: the 56-image runner encountered nine additional variants and fell to approximately 5 FPS. Expanded to 65, but that run encountered nine more and reached game5=1.79969, vsync5=3.59938. Repeatedly compiling only the last seen images is insufficient; these intermediate builds are not a verified rare-dip repair.
+- Structural finding: latest images differ from known ones only within VU code bytes 628..6AF (89 differing bytes). Two observed 136-byte variants occur verbatim in the ELF at file offsets 259848 and 2A89DC. Across the captured corpus, adjacent region 4E0..627 has three variants, and code outside 4E0..6AF has 37 variants. These are VU code offsets / ELF file offsets, not EE function addresses.
+- Added tools/windows/expand_vu_overlays.py: construct exact full-image candidates using observed bytes in those two instruction-aligned regions, retaining every byte outside them. Current corpus: 74 captured images, 148 additional candidates, 222 unique images total. Runtime dispatch still requires its original full 16-KiB hash; no masked/fuzzy lookup, guest bypass or frame skip. Candidates stay under ignored generated/vu1_overlay_candidates. Bound candidate growth at 1024 and validate captured file lengths/hashes before generation.
+- Validation of prediction: train on the earlier 65 images plus one newly observed overlay representative; all eight withheld later images are predicted exactly. Candidate file hashes, lengths and unchanged outer code checked. All 222 images generated and runner build succeeded. Standard/local Windows build paths now include this expansion; standard destructive reset/pull build was edited but not executed. Previous exe backed up as ps2EntryRunner.previous.20261025_195840_380.exe.
+- Cold validation started as run_fps222 (PID 22740 at launch), image dumps enabled, no automated input, timer, watchpoints, sampler or interpreter comparison. FPS and actual coverage validation in progress; do not yet claim all rare dips eliminated.
 
-### Run 45 actual allocation failure captured (2026-10-25, GPT6)
-- Owner reports crash. run_fps222_gpt6 instead records repeated EE PC 1A1440 / RA 1A1618 with frozen DMA/GIF, followed by window close; no native exception established. Preserved logs locally. Added one-shot watcher for three matching allocator-PC/counter samples: request RAM/frame, save unique run-tagged copies, never press buttons or stop the process. Trigger/progress-reset/idle-exclusion tests passed. Existing invalid-split override now enabled by the diagnostic launcher.
-- Cold run_heaploop_gpt6 (PID 24184) captured the first zero candidate before splitting: request 1000, alignment 40, resource heap 493640 with valid head 89BE80 / tail C1BA40. Audit: 746 linked blocks, no chain error or unaligned CBUF; only 1856 bytes free in the whole pool. Actual exhaustion is now proven. IBUF payload totals 3169792 bytes; CBUF 364608. First caller saved at stack 1FFFD40 is 1A97B8; parent return addresses 1A98BC, 1AAA5C, 1AAB64.
+### Run 45 actual allocation failure captured (2026-10-25)
+- Owner reports crash. run_fps222 instead records repeated EE PC 1A1440 / RA 1A1618 with frozen DMA/GIF, followed by window close; no native exception established. Preserved logs locally. Added one-shot watcher for three matching allocator-PC/counter samples: request RAM/frame, save unique run-tagged copies, never press buttons or stop the process. Trigger/progress-reset/idle-exclusion tests passed. Existing invalid-split override now enabled by the diagnostic launcher.
+- Cold run_heaploop (PID 24184) captured the first zero candidate before splitting: request 1000, alignment 40, resource heap 493640 with valid head 89BE80 / tail C1BA40. Audit: 746 linked blocks, no chain error or unaligned CBUF; only 1856 bytes free in the whole pool. Actual exhaustion is now proven. IBUF payload totals 3169792 bytes; CBUF 364608. First caller saved at stack 1FFFD40 is 1A97B8; parent return addresses 1A98BC, 1AAA5C, 1AAB64.
 - Offline replay of the ACTUAL first-failure snapshot, without --exhaust, request 1000: return 40, head 89BE80 -> 1040, marker written at zero, split header at 1040. This replaces the earlier synthetic-only reproduction with a real captured input. Why the pool reaches this demand remains unresolved.
-- Watcher automatically saved generated/hang_heaploop_gpt6_ram.bin and frame after the later loop: head 3C00 / tail FFFFFC00, while original base chain already has 2750528 free bytes. Thus later releases leave substantial capacity but cannot repair root damage. First snapshot: generated/heap_first_heaploop_gpt6.bin. Closed stalled runner normally after preserving both; no new runner started. No allocation bypass/pool enlargement or crash repair claimed. Owner then requested context compression; compact resume checkpoint added to STATUS.md.
+- Watcher automatically saved generated/hang_heaploop_ram.bin and frame after the later loop: head 3C00 / tail FFFFFC00, while original base chain already has 2750528 free bytes. Thus later releases leave substantial capacity but cannot repair root damage. First snapshot: generated/heap_first_heaploop.bin. Closed stalled runner normally after preserving both; no new runner started. No allocation bypass/pool enlargement or crash repair claimed. Owner then requested context compression; compact resume checkpoint added to STATUS.md.
 
 
-### Run 46 image ownership comparison (2026-10-25, GPT6)
-- GPT6: added read-only compare_buffer_heaps.py; both 32 MiB snapshots pass contiguous-block geometry, alignment and backward-link validation from the original heap base. Report: generated/heap_compare_gpt6.json (local only).
-- GPT6: active image table at 493680 / count 493684, stride 30; record +18 payload, +1C owner, +20 flags, +22 signed reference count. TMPI owner 4D16E0 holds 1508352 IBUF bytes / 200 active records before failure, later 132096 / 11; FILD owner 4D1710 holds 1653248 / 57, later 393216 / 42. No duplicate active owner/16-byte-identity pairs in the first snapshot. Owner labels are literal four-byte fields, not inferred asset names.
-- GPT6: 2636288 bytes of previously allocated IBUF payload lie in later free spans. Snapshot comparison cannot establish precise release ordering or exclude intervening reuse. 1A98D0 decrements signed reference count and frees IBUF through 1A16C0 when zero; 1AA9F0 releases the target slot via 1A9F60 before acquiring its replacement. Therefore a simple missing per-slot release is not established.
-- GPT6: opt-in buffer-heap diagnostic now retains the last 8192 acquire/release entry events (1A9880 / 1A98D0) without per-event file I/O; dumps them only at the first invalid split. Fresh entries only, original guest logic unchanged. New runner build started with previous executable backed up. No root fix or successful gameplay validation claimed.
-- GPT6 validation: incremental build completed successfully (exit 0), 222/222 VU images compiled; previous executable saved as ps2EntryRunner.previous.20261025_202057_444.exe. Cold start run_image_lifetime_gpt6, PID 25296, has advancing DMA/GIF counters and no buffer-heap-invalid event in the inspected startup prefix. Startup is not gameplay/crash validation. Launcher now rejects a second ps2EntryRunner process before touching shared control files.
+### Run 46 image ownership comparison (2026-10-25)
+- Added read-only compare_buffer_heaps.py; both 32 MiB snapshots pass contiguous-block geometry, alignment and backward-link validation from the original heap base. Report: generated/heap_compare.json (local only).
+- Active image table at 493680 / count 493684, stride 30; record +18 payload, +1C owner, +20 flags, +22 signed reference count. TMPI owner 4D16E0 holds 1508352 IBUF bytes / 200 active records before failure, later 132096 / 11; FILD owner 4D1710 holds 1653248 / 57, later 393216 / 42. No duplicate active owner/16-byte-identity pairs in the first snapshot. Owner labels are literal four-byte fields, not inferred asset names.
+- 2636288 bytes of previously allocated IBUF payload lie in later free spans. Snapshot comparison cannot establish precise release ordering or exclude intervening reuse. 1A98D0 decrements signed reference count and frees IBUF through 1A16C0 when zero; 1AA9F0 releases the target slot via 1A9F60 before acquiring its replacement. Therefore a simple missing per-slot release is not established.
+- Opt-in buffer-heap diagnostic now retains the last 8192 acquire/release entry events (1A9880 / 1A98D0) without per-event file I/O; dumps them only at the first invalid split. Fresh entries only, original guest logic unchanged. New runner build started with previous executable backed up. No root fix or successful gameplay validation claimed.
+- Validation: incremental build completed successfully (exit 0), 222/222 VU images compiled; previous executable saved as ps2EntryRunner.previous.20261025_202057_444.exe. Cold start run_image_lifetime, PID 25296, has advancing DMA/GIF counters and no buffer-heap-invalid event in the inspected startup prefix. Startup is not gameplay/crash validation. Launcher now rejects a second ps2EntryRunner process before touching shared control files.
 
-### Run 47 additional VU coverage and automatic queue (2026-10-25, GPT6)
-- GPT6: inspected completed run_image_lifetime_gpt6: 191 FPS intervals, median game5 29.9943, minimum 7.39861. Low intervals spend up to 4245 ms in MSCNT / five seconds. Window-close shutdown, no buffer-heap-invalid, VIF stall or exception text found. Of 87 observed image hashes, six lacked generated C++: f6e77cafe5421735, 3e4efe282fc759e8, 823a83ed1155567d, 81fcdd74c700c948, 7ee8230371ef46f4, f475e7b8f900fc24.
-- GPT6: imported all saved captures: 100 observed images, 43 outer-code variants, same 3x2 overlay choices, 158 candidate-only images, total 258 exact registrations. All 258 generate; incremental C++ build/link succeeds (exit 0). Previous exe retained as ps2EntryRunner.previous.20261025_203952_065.exe. Game-derived binaries/generated C++ stay ignored. This closes the six identified coverage gaps; no claim that all future FPS dips are eliminated.
-- GPT6: owner requested automatic additions after every new image. check_blockers_local.ps1 now always enables image dumping and starts watch_vu_coverage.py. Watcher validates full length/hash, retains each new image, generates missing exact C++ at below-normal priority, and rebuilds after its runner exits if coverage changed. No running executable replacement, game input, timer close or automatic restart. Bounded overlay expansion remains unchanged. Dedicated watcher lock prevents duplicate queue owners; failures appear in generated/vu_auto_<Tag>.err/log.
-- GPT6 validation: Python syntax passes; local synthetic retention check rejects a partial image, accepts a valid full hash and skips an identical duplicate. Cold-start validation uses run_fps258_auto_gpt6; automatic helper status inspected separately. Gameplay validation remains pending.
+### Run 47 additional VU coverage and automatic queue (2026-10-25)
+- Inspected completed run_image_lifetime: 191 FPS intervals, median game5 29.9943, minimum 7.39861. Low intervals spend up to 4245 ms in MSCNT / five seconds. Window-close shutdown, no buffer-heap-invalid, VIF stall or exception text found. Of 87 observed image hashes, six lacked generated C++: f6e77cafe5421735, 3e4efe282fc759e8, 823a83ed1155567d, 81fcdd74c700c948, 7ee8230371ef46f4, f475e7b8f900fc24.
+- Imported all saved captures: 100 observed images, 43 outer-code variants, same 3x2 overlay choices, 158 candidate-only images, total 258 exact registrations. All 258 generate; incremental C++ build/link succeeds (exit 0). Previous exe retained as ps2EntryRunner.previous.20261025_203952_065.exe. Game-derived binaries/generated C++ stay ignored. This closes the six identified coverage gaps; no claim that all future FPS dips are eliminated.
+- Owner requested automatic additions after every new image. check_blockers_local.ps1 now always enables image dumping and starts watch_vu_coverage.py. Watcher validates full length/hash, retains each new image, generates missing exact C++ at below-normal priority, and rebuilds after its runner exits if coverage changed. No running executable replacement, game input, timer close or automatic restart. Bounded overlay expansion remains unchanged. Dedicated watcher lock prevents duplicate queue owners; failures appear in generated/vu_auto_<Tag>.err/log.
+- Validation: Python syntax passes; local synthetic retention check rejects a partial image, accepts a valid full hash and skips an identical duplicate. Cold-start validation uses run_fps258_auto; automatic helper status inspected separately. Gameplay validation remains pending.
 
-### Run 48 automatic rebuild restart (2026-10-25, GPT6)
-- GPT6: automatic queue from run_fps258_auto_gpt6 retained seven new images and completed the 360-image native build successfully (exit 0). Last run dipped to 2.79947 game5, with MSCNT up to 4759 ms / interval; no heap-failure capture or exception text found. New coverage performance remains unverified.
-- GPT6: owner explicitly requested immediate launch after rebuilding. Watcher now starts the diagnostic launcher only after build success, releases its queue lock first, uses a unique log tag and preserves inherited memory-card directory via -KeepCards. Launcher still rejects parallel runners. Failed build or unchanged coverage does not start another game; no buttons or timed closing.
-- GPT6: started ready 360-image runner as run_fps360_auto_gpt6, PID 21008. Future successful coverage rebuilds restart automatically. Previous no-restart notes describe the superseded policy.
+### Run 48 automatic rebuild restart (2026-10-25)
+- Automatic queue from run_fps258_auto retained seven new images and completed the 360-image native build successfully (exit 0). Last run dipped to 2.79947 game5, with MSCNT up to 4759 ms / interval; no heap-failure capture or exception text found. New coverage performance remains unverified.
+- Owner explicitly requested immediate launch after rebuilding. Watcher now starts the diagnostic launcher only after build success, releases its queue lock first, uses a unique log tag and preserves inherited memory-card directory via -KeepCards. Launcher still rejects parallel runners. Failed build or unchanged coverage does not start another game; no buttons or timed closing.
+- Started ready 360-image runner as run_fps360_auto, PID 21008. Future successful coverage rebuilds restart automatically. Previous no-restart notes describe the superseded policy.
 
-### Run 49 restore existing memory-card selection (2026-10-25, GPT6)
-- GPT6: owner reported missing saves after manual launch of the 360-image runner. Cause: launcher default selected generated/mc_blockers while prior runs used generated/mc_blockers_reference. Eight gsave.dat files G00..G07 remain in the reference working copy; empty default directory had none. No save deletion established.
-- GPT6: corrected fresh-launch default to existing mc_blockers_reference/mc0 when present; automatic -KeepCards continues preserving inherited directory. Restart uses existing files directly, without -LoadReference or any copying/overwriting of saves. Stopped old helper if present and requested normal game-window close before relaunch. New tag run_fps360_saves_gpt6.
+### Run 49 restore existing memory-card selection (2026-10-25)
+- Owner reported missing saves after manual launch of the 360-image runner. Cause: launcher default selected generated/mc_blockers while prior runs used generated/mc_blockers_reference. Eight gsave.dat files G00..G07 remain in the reference working copy; empty default directory had none. No save deletion established.
+- Corrected fresh-launch default to existing mc_blockers_reference/mc0 when present; automatic -KeepCards continues preserving inherited directory. Restart uses existing files directly, without -LoadReference or any copying/overwriting of saves. Stopped old helper if present and requested normal game-window close before relaunch. New tag run_fps360_saves.
 
-## Run 53 (2026-10-25, GPT6): additional VU samples
-- GPT6: latest progressive run logged12 unique interpreter fallbacks; helper retained15 new exact images. Expanded450 ->570 registrations:131 captured +439 candidate-only,57 bases x5 x2 overlays. Confirmed generated source for each fallback hash.
-- GPT6: automatic safe build/link exit0, automatic cold start run_vu_auto_20261025_213911_gpt6. Progressive mode inherited, host~60Hz and guest VBlank~60Hz in startup; no fallback in inspected startup, helper error empty. Field replay/FPS improvement remains unverified. No inputs, parallel runner, save copying or timer close.
+## Run 53 (2026-10-25): additional VU samples
+- Latest progressive run logged12 unique interpreter fallbacks; helper retained15 new exact images. Expanded450 ->570 registrations:131 captured +439 candidate-only,57 bases x5 x2 overlays. Confirmed generated source for each fallback hash.
+- Automatic safe build/link exit0, automatic cold start run_vu_auto_20261025_213911. Progressive mode inherited, host~60Hz and guest VBlank~60Hz in startup; no fallback in inspected startup, helper error empty. Field replay/FPS improvement remains unverified. No inputs, parallel runner, save copying or timer close.
 
-## Run 58 — retain pre-recovery pressure evidence (2026-10-26, GPT6)
-- GPT6: previous run closed normally, without a pressure-retirement marker. Restarted
-  existing build as portrait_pressure_resume_gpt6 PID24312, the recorded test settings,
+## Run 58 — retain pre-recovery pressure evidence (2026-10-26)
+- Previous run closed normally, without a pressure-retirement marker. Restarted
+  existing build as portrait_pressure_resume PID24312, the recorded test settings,
   existing working cards, no input/parallel runner. This does not validate the dialogue.
-- GPT6: earlier null-split capture is bypassed by the recovery guard. Added one-shot
+- Earlier null-split capture is bypassed by the recovery guard. Added one-shot
   RAM capture before retirement or no-candidate stop, using PS2X_BUFFER_HEAP_CAPTURE
   plus .pressure.bin; log includes request, RA, SP, byte count and close result.
   Original capture path stays separate. Invalid-chain errors before pressure detection
   are not covered by this new capture. No allocation/lifetime policy changed.
-- GPT6: actual override compiled with dispatcher double; all prior cases pass. New
+- Actual override compiled with dispatcher double; all prior cases pass. New
   fail-closed test checks all33554432 bytes equal pre-recovery RAM and repeated pressure
   does not overwrite the first snapshot. Native build/cold test of this diagnostic
   addition deferred to preserve the active game.
-- GPT6: subsequent run58 log review confirms8 recovery markers, requests4096, entries
+- Subsequent run58 log review confirms8 recovery markers, requests4096, entries
   42AEA0/42AED8/42A8F0/42AEF4/42AF2C/42AEA0/42A90C/42ADDC. Guest continues until
   requested window closure, normal shutdown; no pressure exception observed. This is
   live evidence of recovery, not proof of correct portraits or all cutscene transitions.
   FPS166 windows median29.1969/min11.9606/81 below28, mixed workload. VU watcher
   retained6 captures and started build after exit; no second build/runner launched.
-- GPT6: next run vu_auto_20261026_105603_gpt6 still has severe dips:137 windows,
+- Next run vu_auto_20261026_105603 still has severe dips:137 windows,
   median29.9971,17 below10, min2.99934. Slow VIF1 totals4645-4828ms per5s, while
   host upload/draw are small. Unknown exact images: b7630cbdfa9b36e9,e09c005fc8c90a0a,
   6fcb91af38811ff8,dcfd1cee9fcb139d,d7d9ffd5957348e0,8e26dc0b291d32fc,
   98c72c2797999776,d71f9273e3b470e4. Same area can produce different16KiB hashes.
-- GPT6: code review confirms MSCNT calls resume without contributing to vu1ms/calls;
+- Code review confirms MSCNT calls resume without contributing to vu1ms/calls;
   existing small MSCAL-only totals do not rule out expensive compiled/resumed VU.
   No per-slow-interval proof yet that coverage alone explains all dips. Auto rebuild
   exit0, manifest164 captured/756total; new run110911 PID6660 alive, no missing-program
   warning yet and recent FPS about30. No input/closure/redundant runner/build initiated.
 
-## Confirmed original-aspect movie output in side mode (2026-10-28, GPT6)
-- GPT6: experimental side-expansion runner rebuilt and cold-launched PID15948,
+## Confirmed original-aspect movie output in side mode (2026-10-28)
+- Experimental side-expansion runner rebuilt and cold-launched PID15948,
   original interlaced guest, original filter, existing cards, no scripted input.
   Live movie presentation confirmed:684x416texture, source[86,0,512,416],
   destination[120,0,720,540] in960x540window, exactly4:3. This excludes stale
   host-side pixels without discarding any original movie columns/rows. Evidence
-  generated/side_movie_20261028_gpt6/present.json and captured source/window.
-- GPT6: the two observed framebuffer-copy ALPHA modes0/8000000044 pass GS fixture
+  generated/side_movie_20261028/present.json and captured source/window.
+- The two observed framebuffer-copy ALPHA modes0/8000000044 pass GS fixture
   checks: unchanged central512x416, real varying86px sides. These are synthetic
   validations, NOT confirmation of live gameplay side coverage. Gameplay camera
   has not appeared in this run yet. Full16:9, effects/menus and regression remain
   open; experimental launch is tools/windows/run_side_expansion.ps1.
-## Confirmed menu distortion across16:9 (2026-10-28, GPT6)
-- GPT6: owner confirms menu appearance corrected in PID18304. Final host copy
+## Confirmed menu distortion across16:9 (2026-10-28)
+- Owner confirms menu appearance corrected in PID18304. Final host copy
   now samples one expanded source across all684columns, eliminating the old
   canonical-center/host-side join. Canonical guest copy, original filter and
   existing cards remain available. This is a menu result, not whole-goal closure.
-- GPT6: live Warning/red surround is still unverified. Owner additionally reports
+- Live Warning/red surround is still unverified. Owner additionally reports
   <1FPS in-game; investigation continues. Gameplay highlight post-effect still
   needs its own16:9 correction after the current task.
 
-## Confirmed menu slowdown fix (2026-10-28, GPT6)
-- GPT6: owner confirms the menu slowdown corrected in PID25100. Physical host
+## Confirmed menu slowdown fix (2026-10-28)
+- Owner confirms the menu slowdown corrected in PID25100. Physical host
   texture address now reaches feedback/equal-address/region hazard checks;
   logical page504 no longer falsely aliases host framebuffer512 when the actual
   texture is at944. Actual-format GS regression:13322 ->12renderpasses with
   identical13326primitives. Earlier menu appearance fix remains accepted.
-- GPT6: continuing gameplay illumination coverage and Warning/red distortion;
+- Continuing gameplay illumination coverage and Warning/red distortion;
   no completed16:9 gameplay-post-effect claim yet.
 
 
-## Current graphics implementation cleanup (2026-10-28, GPT6)
-- GPT6: owner confirms Warning/red fill works in the latest iteration.
-- GPT6: retained native-density16:9 camera, coherent framebuffer copies, expanded
+## Current graphics implementation cleanup (2026-10-28)
+- Owner confirms Warning/red fill works in the latest iteration.
+- Retained native-density16:9 camera, coherent framebuffer copies, expanded
   menu snapshot/wave, physical-address feedback fix, gameplay glow/gradient and
   original-art movie aspect. Removed superseded HUD-coordinate adjustments,
   projection/filter/detail experiments, installers and their journal entries.
-- GPT6: retained the full VU corpus and generated registrations, automatic
+- Retained the full VU corpus and generated registrations, automatic
   coverage workflow, resource-pressure recovery and VIF/GIF/stall/crash fixes.
   No game/disc files or memory-card contents were changed by this cleanup.
-- GPT6: consolidated runtime/GS patches apply to clean pinned baselines. Same
+- Consolidated runtime/GS patches apply to clean pinned baselines. Same
   captured illumination frame preserves all central512columns; live illumination
   acceptance remains pending. Build/cold-start result follows after verification.
-- GPT6 validation: incremental build/link succeeded; cleaned runner cold-started
+- Validation: incremental build/link succeeded; cleaned runner cold-started
   as PID25412 with existing cards. All927preserved VU/config/critical-source
   hashes match. Captured684x416 RGBA is byte-identical to the last iteration;
   Warning and glow GS regressions pass. Python/PowerShell syntax checks pass.
 
-## Local obsolete graphics artifacts removed (2026-10-28, GPT6)
-- GPT6: removed1144obsolete experiment files (3779829200bytes) from C:/sfexa:
+## Local obsolete graphics artifacts removed (2026-10-28)
+- Removed1144obsolete experiment files (3779829200bytes) from C:/sfexa:
   old HUD/480p/sharp/detail/SSAA logs/captures, prototype replay directories,
   temporary source backups and15retired graphics EXEs. Shared PCSX2 resource
   junction removed without traversing or modifying its external destination.
-- GPT6: all983protected VU/config/override/patch/card/current-EXE hashes match.
+- All983protected VU/config/override/patch/card/current-EXE hashes match.
   Runner25412remains open; no guest input or runtime rebuild was required.
-- GPT6: retained only native camera scale, GS freeze and test headers required by
+- Retained only native camera scale, GS freeze and test headers required by
   current camera/menu fixtures under production_camera_fixture/support; tools
   now use that location. Camera fixture generation and Python syntax pass.
 
-## Progressive output retained (2026-10-28, GPT6)
-- GPT6: owner accepted the progressive trial and requested retaining it. Current
+## Progressive output retained (2026-10-28)
+- Owner accepted the progressive trial and requested retaining it. Current
   progressive adapter is included in the build; mode50/SMODE2=2 confirmed on
   cold-start PID28476. Both interlaced and progressive PCRTC cases pass tests.
-- GPT6: normal/side launchers now default to progressive; VU rebuild restarts
+- Normal/side launchers now default to progressive; VU rebuild restarts
   preserve the mode. Existing16:9/effect/VU/stall fixes, cards and samplers kept.
   Original4:3 comparison explicitly remains interlaced. No active game restart
   was needed: the latest open runner already uses the accepted progressive mode.
 
-## IOP sound-bank transfer buffer release (2026-10-28, GPT6)
-- GPT6: found an asymmetric SDK binding:10A8E0 allocation used the host IOP
+## IOP sound-bank transfer buffer release (2026-10-28)
+- Found an asymmetric SDK binding:10A8E0 allocation used the host IOP
   allocator, while10A9D0 free remained guest code. With guest heap client
   3A7158=FFFFFFFF the latter returned0 without releasing anything. Bank
   transfer cleanup18F030 calls this routine through10AA48.
-- GPT6: added matching host-backed release and the missing config binding.
+- Added matching host-backed release and the missing config binding.
   Incremental build/link and cold-start1156 succeeded with existing cards;
   progressive16:9, VU/critical fixes and original samplers are retained.
-- GPT6: run_audio_20261028_205643_gpt6 confirms actual releases (freed=1),
+- Run_audio_20261028_205643 confirms actual releases (freed=1),
   repeated reuse of temporary buffer32840, registered hero bank7D in slot8,
   and resolved80000..8000C voice handles instead of zero. Live requests from
   1D7D94 now include bank8 and translate to7EA9-qualified hero sounds;
   no A9 common-bank requests from that caller in the inspected trace.
-- GPT6: teleport/revisit verification remains pending. This establishes the
+- Teleport/revisit verification remains pending. This establishes the
   buffer leak repair and restored voice loading, not full route acceptance.
   Failed voice-bank retry experiment is disabled; no game buttons scripted.
-- GPT6 acceptance: owner subsequently confirmed the correction. The reported
+- Acceptance: owner subsequently confirmed the correction. The reported
   menu-sample substitution during hero attacks/voices is accepted as fixed.
 
-## Transition fade coverage (2026-10-28, GPT6)
-- GPT6: live presentation and adjacent GS captures preserve the stale-side
+## Transition fade coverage (2026-10-28)
+- Live presentation and adjacent GS captures preserve the stale-side
   artifact. PRIM44 black transition triangles remained512columns; sprite
   clears and the separate PRIM4C illumination expansion did not cover them.
-- GPT6: expanded the exact full-screen black geometry and scissor on private
+- Expanded the exact full-screen black geometry and scissor on private
   color targets, retaining RGBA/Y/blend/test and canonical guest geometry.
   Partial/colored/degenerate geometry is excluded. GS alpha0/64/128 replay
   passes: left/center/right all black at128, half-alpha rounding error<=1.
-- GPT6: incremental build/cold-run17164 succeeded. Owner confirms character
+- Incremental build/cold-run17164 succeeded. Owner confirms character
   switching corrected; menu/obelisk/other transitions are not accepted yet.
-- GPT6: owner reports remaining side/center appearance desynchronization.
-  Captures transition_sync_20261028_211829_gpt6 identify PRIM5C full-frame
+- Owner reports remaining side/center appearance desynchronization.
+  Captures transition_sync_20261028_211829 identify PRIM5C full-frame
   restoration TEX0264120D00 (display104->color0), plus PRIM4C/ALPHA44/
   TEST5000D color overlay. Added private655->512 restore with affineST
   extrapolation and full-width color coverage. Replay after deliberate clear
   restores all684columns within1RGB level; opaque color covers all columns.
   Black-fade and Warning regressions pass. Cold-run20564 launched with existing
   cards; live acceptance of menu/obelisk transitions remains pending.
-- GPT6 acceptance: owner subsequently confirmed all corrections and explicitly
+- Acceptance: owner subsequently confirmed all corrections and explicitly
   answered that desynchronization disappeared. Character switching, menu and
   save-obelisk transitions are accepted as fixed in the latest build.
 
-## Packet-trace lookup removed from GS hot path (2026-10-28, GPT6)
-- GPT6: owner reports another post-restart slowdown. Run213751 sustains
+## Packet-trace lookup removed from GS hot path (2026-10-28)
+- Owner reports another post-restart slowdown. Run213751 sustains
   about4.8-5FPS; VIF time includes backpressure and is not proof of missing
   compiled VU coverage. External GS sample:12/30 stacks in environment search
   from ProcessGIFWithViewport's per-packet PS2X_SIDE_PACKET_TRACE lookup.
-- GPT6: changed the immutable startup setting to a cached bool, preserving
+- Changed the immutable startup setting to a cached bool, preserving
   the existing64-message trace limit and packet viewport provenance. Updated
   consolidated runtime patch; incremental build/link and cold-start1932 pass.
-- GPT6: run_fps_cached_trace_20261028_214124_gpt6 has consecutive gameplay
+- Run_fps_cached_trace_20261028_214124 has consecutive gameplay
   windows29.999/29.9984/30.0992FPS. GS resample shows0/30 environment-search
   stacks and18/30 work waits. No graphics/audio/VU/card changes. Repeat-start
   acceptance and rare-dip coverage remain separate from this observed recovery.
-- GPT6: owner requested recording all fixes. Retained the matching IOP free,
+- Owner requested recording all fixes. Retained the matching IOP free,
   accepted transition coverage, cached packet-trace setting and current launcher.
   Failed voice-bank retry source and unsuccessful stack-sampler experiment are
   excluded from the fix commit; unrelated root files527340/527340+703340 untouched.
 
-## Authorized current-build cleanup (2026-10-28, GPT6)
-- GPT6: owner authorized removal of obsolete artifacts while retaining the current
+## Authorized current-build cleanup (2026-10-28)
+- Owner authorized removal of obsolete artifacts while retaining the current
   corrected build. Preserved compact JSON results and a representative transition
   capture before deleting bulk recordings. Every resolved target was checked to
   remain inside the project; reparse targets and protected directories excluded.
-- GPT6: removed1960files /4688332951logical bytes from352targets: obsolete capture
+- Removed1960files /4688332951logical bytes from352targets: obsolete capture
   batches, RAM dumps, old logs/objects and two unsuccessful experiment sources.
   Root527340/527340+703340 were subsequently inspected: both contained only the
   obsolete watch-request path, so owner-authorized cleanup removed these too.
-- GPT6: post-cleanup SHA256 verification passes18488/18488protected files,
+- Post-cleanup SHA256 verification passes18488/18488protected files,
   including current EXE/DLLs, all game/VU inputs, generated code, cards and test
   fixtures. Runner1932 remains live; disc unchanged. Detailed local manifest and
-  results: generated/cleanup_plan_gpt6.json, cleanup_result_gpt6.json and
-  cleanup_verification_gpt6.json. Compact evidence: generated/verified_fixes_gpt6.
-- GPT6: current GS transition regression re-ran successfully after cleanup:
+  results: generated/cleanup_plan.json, cleanup_result.json and
+  cleanup_verification.json. Compact evidence: generated/verified_fixes.
+- Current GS transition regression re-ran successfully after cleanup:
   alpha0/64/128, full-width restore(error<=1) and opaque color(min255) all pass.
 
 ## Run 59 (2026-10-28): native 60 fps on the current build; VU1 throughput limits gameplay
@@ -1221,7 +1221,7 @@
   vu1_3b7a03b58269ad2d). Program starts and JR targets assume nothing; an outside entry at any other pair
   (resume after an export) checks its mask (normEntryOk, kNormEntry table) and otherwise leaves the slice
   to the interpreter. VU1RECOMP_NORM=0 turns it off. All 780 images compile.
-- Build: two stale backups (audio_trace_*_before_gpt6.cpp, copies of ps2xIOP sources from
+- Build: two stale backups (audio_trace_*_before.cpp, copies of ps2xIOP sources from
   install_audio_trace.py) sat in ps2xRuntime/src/runner and broke the unity build after a CMake re-glob;
   moved to C:\sfexa\backups.
 - PS2X_VU1_VERIFY=1: run_ng -Fast 0 mismatches / 327k runs (stopped early); run_current.bat (field)
@@ -1405,3 +1405,470 @@
   return already has a resume point at +8. Only an unresolved JR keeps that fallback.
 - Generated totals: pc stores 859580 -> 403372 (the rest are branch/call exits), labels 109199 -> 80162,
   resume cases 80539 -> 49982, register_functions.cpp 88150 -> 57991 lines.
+- Run 70 at the drop spot (16:9, PS2X_60FPS=1): still 106-148 of 600 late, frame 20-21 ms avg. EE thread
+  ~6% less busy per frame than Run 69 (~15.8 vs ~16.9 ms); profile: 34% waiting for VBlank, 34% game code,
+  rest dispatch/scheduler; VIF1 thread ~50% busy, GS thread mostly waiting.
+- Late frames by logic tick (s_tick, new in [60fps:frames]): 74/300 and 112/300 tick frames late vs 33/300
+  and 36/300 other frames - the frame that runs the game-rate logic tick misses its VBlank about 3x as often
+  (the late others are partly knock-on: a late swap leaves the next frame less than a full interval).
+  Two frames together fit in 33 ms; one tick frame does not fit in 16.7 ms.
+- Rollback point before the fiber-based EE runtime: commit c0fbb13, tag rollback-pre-fibers,
+  out/build-clang/ps2xRuntime/ps2EntryRunner.pre-fibers.exe.
+- Unwind counters ([run:fps] unwinds / dispatches / transfers) at the drop spot: up to 2.5M guest unwinds and
+  6.9M scheduler dispatches per 5 s (~500k and ~1.4M per second), EeDispatcherTransfer throws ~300 per second.
+  The EE thread runs through the scheduler loop on most guest transfers, not only on yields - the main
+  structural cost. Breakdown by reason / source pc: PS2X_UNWIND_STATS=1 ([ee:unwind] lines).
+- [ee:unwind] at the spot: j (direct tail jump to another function) 1.0-1.75M per 5 s, callee-yield (the same
+  unwind passing through each caller) 1.7-2.9M, call checkpoints ~500, loop checkpoints ~100, jr ~100,
+  nonlocal ~3k. Top sources are plain tail calls / thunks: 0x12E570 (j 0x12F540), 0x12EB54 (j 0x12F2A0),
+  0x12EB64 (j 0x12F420), 0x155278 (j 0x155178), 0x155290 (j 0x1551D8), 0x151F14 (j 0x155268),
+  0x1BDA60 thunk (j 0x288B40), 0x12EC14 (j 0x12F7B0), 0x1A7AAC (j 0x12F8A0).
+- Fix (ps2_runtime.cpp dispatchGuestBranch): a J/JR to a known function runs the target in place (host call,
+  then the caller returns), up to 64 nested tail jumps; past that, or for an unknown target, the old unwind.
+- Tail jump fix at the drop spot: late frames 2-3 of 600 (was 106-236), game5 ~60, EE idle 2.0-3.3 s per 5 s
+  (was 1.4-1.9). Unwinds 3-10k per 5 s (was up to 2.5M), scheduler dispatches 50-160k (was up to 6.9M).
+  Left: nonlocal@0x20542C ~12.6k per 5 s with its callee-yield chain (0x204CE4, 0x204D58, 0x1C83EC).
+- Second drop spot (heavy VU1 scene, owner): steady 30 fps - frame 31-33 ms avg yet "vblanks at wait 0"
+  (frames are not late at the wait), vif1ms ~2200 per 5 s (~14.7 ms VIF1 thread per frame),
+  vu1kcyc ~1.1M per 5 s (~7M VU1 cycles per frame, ~1.7x the first spot). Threads: VIF1 44% busy, EE ~20%,
+  GS mostly waiting. EE profile: 34% in sceGsSyncPath -> readIORegister(D1_CHCR) -> waitVif1Idle, 48% in
+  the VBlank wait. EE build and VIF1/VU1 work run one after the other: ~5 ms + ~14.7 ms > 16.7 ms, so every
+  frame takes two VBlanks. VIF1 data is already copied at the kick (enqueueVif1), but D1_CHCR stays busy
+  until the VIF1 thread finishes, and GS privileged register accesses and PATH3 kicks wait for it too.
+  Candidate: PCSX2 MTVU/MTGS-style pipeline - report D1 done once queued, put GS privileged register
+  writes and PATH3 packets into the same ordered queue, sync only on reads (CSR, VIF1/VU1 state, downloads).
+
+## Run 71 - fiber EE runtime (PS2X_EE_FIBERS, out/build-clang-fibers)
+- Separate runtime: CMake option PS2X_EE_FIBERS, built by tools/windows/build_fibers_local.cmd, run by
+  tools/windows/run_fibers.bat (sets PS2X_60FPS=1). Each guest execution unit (thread base context or
+  interrupt/callback invocation depth) runs on its own Win32 fiber; a due checkpoint switches to the scheduler
+  fiber and resumes in place instead of unwinding the host stack. Single OS thread, same scheduling order.
+- First run (30 fps mode by mistake: the launcher did not set PS2X_60FPS): game ~30, no errors.
+- Second run (60 fps): hang right after the memory card load. Thread 3 stayed Running with only its VBlank
+  handler 0x1A1DE0 (callback via gp-0x6DF0, then jal 0x1B2960, counter gp-0x6DF8) re-dispatched; eeframes 0.
+- Cause: dispatchGuestBranch tells "callee yielded" from "callee returned" by comparing the scheduler's
+  unwind counter across the call. With fibers other units run (and unwind) while a unit is suspended in a
+  nested call, so a normal return looked like a yield: the caller unwound with ctx->pc at the callee's entry
+  and the scheduler re-ran the callee forever. Fix: per-unit counter (EeScheduler::unitUnwindCount, saved and
+  restored per fiber like the tail-jump depth); guestUnwindCount stays the global total for [run:fps].
+- The per-unit unwind counter fix alone did not stop the hang (third run hung the same way, unwinds 0).
+  A fourth fiber run with the [ee:fibers] idle dump loaded the same save fine, but frame rate dropped
+  in light places too: EE idle or waiting VIF1 in sceGsSyncPath, the VIF1 thread idle ~60%; fiber
+  switching itself ~2% of EE samples.
+- A/B with the regular build (out/build-clang, tail-jump fix, 10:13 exe, PS2X_60FPS=1): the SAME hang after
+  reading G10 gsave.dat (game5 0, EE idle 4.3 s of 5 s, sleep at 0x13B7F0). The hang is not fiber-specific;
+  the same exe loaded this save 4 times in run 101347_tail. Startup config lines are identical, the save is
+  unchanged since 07:20 - the hang is timing dependent (suspect: host-time EE clock since c0fbb13).
+- The [run:ee] thread lines can be stale during idling (thread 1 shown Ready while the idle key says it
+  sleeps at 0x13B7F0); [ee:fibers] is taken at the idle point itself.
+- Regular build with [ee:state] (scheduler state at the idle point, both builds) and [ee:clock-jump]
+  (host-time EE clock step over one VBlank): G10 loaded fine this time; 32 "Stalled compile" warnings as in
+  the hung runs, only 3 clock jumps of 17-19 ms (thread 1 at WaitVBlank 0x1A23A0). Large guest clock jumps
+  from host stalls are not confirmed as the hang trigger. The second drop spot is 30 fps in the regular
+  build too (vblanks at wait 1 for 582 of 600 frames) - not a fiber regression.
+- Same run: opening the field menu froze the game (no new game frames, EE ~95% idle, all threads sleeping
+  in the usual places, no semaphore waiters, no pending invocations) - the game loop keeps polling something
+  that never completes. Single ~100 ms frames on menu open before that (owner: these hitches are new).
+  Earlier runs today (09:16-10:13) also had single 100-117 ms frames, place unknown.
+- Same regular exe with PS2X_EE_CYCLE_SCALE=1 (accounted EE clock instead of host time): owner reports no
+  hang on G10 load and no menu hitches (2 loads, several menu opens). The host-time EE clock (c0fbb13) is
+  the prime suspect for both the load/menu freeze and the ~100 ms menu-open frames; mechanism not found yet
+  (logged clock jumps were only 17-19 ms, so it is not a single large jump).
+- Freeze caught with [ee:hot] + ram.req (host-time clock): all ADX threads asleep (main thread 1 in
+  ADXM_WaitVsync, SleepThread at 0x13B7F0); the VBlank handler still calls the ADXM VSync callback
+  0x13B668 -> 0x13B540 60 times per second, but 0x13B540 returns at once: its reentrancy flag 0x3B06DC is 1
+  (set at 0x13B58C, cleared at 0x13B628). 9896 callback calls (0x3AF918), 1006 full passes (0x3B0650).
+  One callback invocation was dropped between setting and clearing the flag, so nothing wakes the ADX
+  threads any more. The guarded section: iReferThreadStatus + iWakeupThread (0x13A7B8) for 0x3B0660 /
+  0x3B0664 / 0x3B065C, then the ADXM server pass 0x139E90 (long; with the host-time clock deadlines come due
+  inside it, so the handler checkpoints mid-way).
+- Correction: the "freeze" is a ~205 s stall that ends by itself, and it is the 60 fps override, not the
+  EE clock. Repro (owner): stand inside the glowing teleport orb in the middle of the room and open the menu.
+  During the stall [60fps:frames] reports "0 of 0 tick frames, 0 of 600 others": no game tick at all, so
+  every gated (frame-counting) function stops. [60fps:interval] showed the menu switching the requested
+  interval 2 -> 1 (SetFrameInterval call at 0x1B8BC0); s_tick is recomputed only in frameEnd (0x1A2360),
+  which this menu path does not call, so s_tick stayed at the last non-tick value from interval 2.
+  The earlier runs with the "stuck" ADX flag had the same tickless stretches; the 0x3B06DC = 1 reading was
+  most likely taken while the callback was mid-pass, not a dropped invocation (no invocation was ever
+  abandoned: [ee:invocation-abandoned] never fired; the [ee:adx-flag-stuck] trap fired on a timer handler
+  0x1A1DC0 completing during a main-thread ADXM pass).
+  Fix: setFrameInterval60 recomputes s_tick when the interval changes (a new interval starts on a tick).
+  The [ee:adx-flag-stuck] trap is removed again; still in: Q/D/P/R transfer tags, 512-entry ring,
+  [60fps:interval].
+
+## Run 72 (2026-10-30): static VU1 pipeline, post-load hang found in the EE clock
+
+- tools/vu1recomp VU1RECOMP_STATIC=1 (default): the generator runs the pipeline model itself. Code per
+  (pc, pipeline state), stalls and flag / Q commits fixed at generation time, no cycle budget, XGKICK sends
+  its packet at once (x.kickNow), a guard on backward jumps exports to the interpreter. Exe 182 -> 124 MB.
+- Hall with static VU1: ~60 fps, VIF1 busy ~40% (was ~45%), VU1 code ~27% of the time (was ~36%); commitDue,
+  finish and pushFlag gone from the profile. Owner: input lag better.
+- PS2X_VU1_VERIFY over a hall-sized load: 524288 runs, 0 mismatches; cycle counts differ (not compared by
+  default since nothing reads them; PS2X_VU1_VERIFY_CYCLES=1 for strict). A checked run costs ~47 us against
+  ~0.65 us, which gives ~1 fps in the hall: that is the verify, not the game. PS2X_VU1_VERIFY=N now checks
+  every Nth run.
+- Post-load hang (frequent, right after [60fps:interval] 1 -> 2; also in the 08:41 exe and with
+  PS2X_VU1_COMPILED=0, so not VU1): the game kept running at ~15 dispatches/s with [ee:clock-jump] of 133 and
+  266 ms. processDueDeadlines waits with wait_until for host time to catch up with the EE clock, and in
+  host-time mode that sleep was counted as guest time: each wait pushed the clock further ahead of the host
+  deadlines, so the next one grew. Fix: the wait resets the clock's lastTsc and carry. Result: no hang, hall
+  60 fps, 0 clock jumps.
+- The ADX trap (overrides/sfexa_adx_trap.cpp, still in) showed the VBlank handler on thread 1 being switched
+  to thread 3 mid-way after waking a thread: preemption inside an interrupt handler, which the PS2 does not
+  do. EeScheduler::inHandlerContext now defers that switch to the handler's end (applyPendingPreemption, run,
+  checkpointDue, which renews the slice instead of returning forever). Correct but not the hang's cause.
+- Step 3: compiled static programs keep no cycle count (cyc stays at the entry value, an export's ready
+  cycles are relative to it); only vu1kcyc and verify read it. The guard is now x.loopsLeft, 2^24 backward
+  jumps. vu1kcyc reads ~0 from here on. EFU ops are not compiled, so no cycle-based P timing is lost.
+- run_current.bat starts muted (M toggles).
+- Open: dark tint on entering a fortress area (new in these builds, owner; 0 VU1 mismatches so not a VU1
+  computation error as far as verified), menu-open ~100 ms hitch.
+
+## Interpolation over native 30 fps (2026-10-30)
+
+Decision: native 30 fps stays untouched; in-between frames are built from finished frame chains (RT64 model).
+Baseline: shop window present in 60/60 screenshots at native 30 fps (PS2X_60FPS unset).
+Menu flicker with PS2X_60FPS=1: ListMenuDraw 0x222590 (block 0x4C4FC0) draws only with one-shot flag 0x2, set by 0x222980 from tick logic. Not fixed: the mode is dropped.
+
+Frame chain (slot of manager 0x461430, entries of 16 bytes, about 1700 per frame): DMA tag, address, two VIF words. REF to packet data, CALL (0x5000) to lists at 0xC1xxxx/0xC2xxxx.
+VU1 uploads (UNPACK V4-32) per draw: 508/4 = projection and camera; 496/4 = lighting colours; 504/2, 506/2; 384..492 step 4 = bone matrices (up to 28, orthonormal 3x3, world translation in row 3); then geometry at 0/512 (V3-16 0x78, V2-16 0x74, V4-5 0x7E).
+Kick: 0x12F110 (D2_TADR, CHCR 0x145). Flip and wait: 0x1A23F0.
+First attempt failed (PS2X_INTERP=2, off by default, code in ps2_memory.cpp): image and sprites broke, still 30 fps. Assumption was wrong: frames do not alternate between two buffers, every chain renders to FBP 0 and ends with copies to other targets (FBP 208, 504), so the in-between chain overwrites the same target. Why sprites break is not measured yet.
+Fallback also failed (in-between chain sent before N+1, shown at VBlank, then N+1): owner reports a bad image. Cause not measured. Runtime hook removed; re-running a finished frame chain is not known to be safe in this game.
+
+## Frame counter survey for native 60 fps (2026-10-30)
+Direction (owner): logic really runs at 60, every frame counter rewritten, no interpolation, menus must work.
+- Method: 15 sets of 8 consecutive updates on the clean 30 fps build (fortress hall, Fortress Menu, field battles).
+  Words / halfwords with a constant step of up to 4 per update, floats with a linear step.
+- Result: 228-1027 int and up to 841 float values per set; 4903 distinct int entries overall (each word often
+  counted as word and halfword). Town about 250, battle 500-1000, Fortress Menu (state 36, interval 1) only 10.
+- Most live values sit in heap pools. 0x188AB0C..: stride 0x30, -1 per update (values 65554+). Elements at
+  0x173xxxx hold -2329 while 0x188AA54 holds +2329: same clock, so these may share one source (unverified).
+  Float timers +1.0 per update exist at 0x16Bxxxx-0x16Dxxxx.
+- Static scan of load / add / store: 1236 tight sites in 614 functions, 1580 wide sites in 844 game functions.
+  It finds no writer for the pool fields at +0xC / +0x2C, so address-to-writer mapping needs a write watchpoint.
+- Holding a counter for two updates is not enough: an equality check fires twice. Each counter kind needs its own fix.
+- Not covered yet: dialogue, shop, cutscenes.
+
+Write watch pass (runner watch.req, no rebuild, tag manual_20261030_232907_watch): 3703 counter kinds seen (region,
+low address bits, type, step), 178 requests covered at most 712 words, mostly state 28. 768 tagged hits, 377 distinct
+ee pc values in 286 functions. The ee pc is the last synced pc, so it can lag the real writer. Top: 0x2D6F50, 0x1AC9B0,
+0x1A3FB0, 0x274AF0, 0x2270D0, 0x1A68F0, 0x1A7580, 0x23C6A0, 0x196E40, 0x2CEAA0, 0x205470. The list also holds CRI / kernel
+code (0x13Axxx, 0x155xxx, 0x102320) and has not been classified. Generated functions have no host symbols (rip gives ??).
+Owner saw cutscene flicker during this run; cause unchecked, the collector is a suspect.
+
+Writer filter: of 286 functions seen by the watch, 215 have no field update (helpers, derived data), 55 are below
+0x190000 (system / CRI, overlapping the helpers), 56 game functions update fields (heuristic, 20% of the kinds).
+First rewrite: particlePool60 (0x274AF0): half move and half fade between ticks, undone before the original on the tick.
+Elements spawned between ticks get a small position error. Not tested in the game yet.
+
+## 60 fps: save window and pad edges (2026-10-31)
+
+- Save prompt flicker: `PS2X_60FPS_CALLERS=1a7b70` showed three tick-only, gated callers in state 28, all under
+  script command 0x273A10. It draws the window through 0x273B30 from gated script code. 0x273B30 only reads state,
+  so it is replayed on the next skipped update of the same gated function (Fix::Skipped keeps v0 = 0).
+  Owner confirmed the flicker is gone.
+- textReset60 (0x1DBE00) removed: it did not fix the window and left tick text in the buffer between ticks.
+- Yes/No selection lost presses: pad edges live one update and 0x273A10 reads them on ticks only. Edges of
+  skipped updates are collected at frame end and merged into the pad word for gated code on the next tick.
+  Owner confirmed selection works.
+- Still tick-only and unchecked: the other window script commands in the 0x23B190 switch.
+
+## 60 fps: character counters, first pass (2026-10-31)
+
+- Reach of 0x1C4FE0: 910 functions, 48 with +-1 read-modify-write sites. Most in 0x1CCCD0 are event counters.
+- Gated: timers 0x1FAC20, 0x1FAC80, 0x1FACE0, 0x1FB1E0; history ring 0x1FEB60.
+- Charge: 0x1CCCD0 counts block +0x34 per update up to 0x1D9B00; that result is doubled, so the equality that
+  starts the charged effect still fires once. All callers compare with per-update counters (HUD 0x349DF0).
+- Held between ticks (Fix::Held): 0x1C6EA0 chara+0x788, +0x4A4; 0x1F7640 chara+0x6B0. Physics timers block +0xC,
+  +0x10, +0x20 are held in the physics frame. Their checks may pass up to half a tick early.
+- Open: 0x1F9220 +0x10, chara+0x5D0 in 0x1C4FE0, character effects 0x2B3940 / 0x2B3A80, 0x28E360 family.
+- Not verified in game yet.
+
+## 60 fps: character counters, second pass (2026-10-31)
+
+- Owner on the first pass: better, no specific issue named.
+- Gated 0x2B3940, character effect manager 0x4D4280; nothing under it reaches the draw functions checked.
+- Not time counters: 0x28E360 / 0x28D530 / 0x28EDC0 (collision iterators), chara+0x5D0 (only compared between
+  characters in 0x1D9880). 0x1C85F0 registers hit volumes per update; hit timing there is unchecked.
+- 0x1F9220 chara+0x700 (+1 per update): no reader found yet.
+
+## Movie flicker: decoder output compared with the disc (2026-10-31)
+
+- The title movie is Sofdec, scene state 4, requested interval 1; it does not depend on game ticks.
+- PS2X_60FPS_MOVIE=path records frames at 0x1B1C70 (sparse sample; pixels are stored as 16x16 macroblocks).
+- Single-frame flashes at frames 1147 (white), 1531 and 1533 (pink) exist in the same positions in AFS file 0
+  of sfbgm.afs when decoded by ffmpeg. They are part of the video.
+- Presentation after 0x1B1C70 (texture upload, draw) was not compared.
+
+## Movie glitch frames: host latch between DISPLAY writes (2026-10-31)
+
+- Symptom: about one host frame in 800 showed the picture shifted right and clipped; the next frame was normal.
+- PS2X_FRAME_RAW=path (ps2_runtime.cpp) writes a reduced RGB copy of each presented frame, each with a {w,h} header
+  because the size changes with the window.
+- Cause: 0x1A1F10 writes DISPLAY with MAGH 4 (19f9ff0204327c), then the override in sfexa_progressive.cpp rewrites
+  it to the DTV value after the guest return (19f3ff008431be). latchHostPresentationFrame runs on the host thread
+  and can read the raw value in between. sfexaPcsx2Plan is then inactive and the frame goes out with CRTC offsets.
+- First theory (circuits disagree mid-swap) was wrong: that check never fired.
+- Fix in the latch: when the plan drops out, up to two latches keep the last set with a plan. It sits in the latch,
+  so it covers all movies and every other screen on that plan.
+- Check, run manual_20261031_104956_plan, 9969 frames: 18 single-latch drops logged, A-B-A frames 0
+  (8 and 6 in the runs before). Owner saw nothing abnormal.
+- [sfexa:scanout] logs each change of the register set with its latch number (first 512).
+
+## 2026-10-31: title side fill (run sides3)
+
+Title background is eight untextured full-height 64-wide sprites, drawn with alpha blending
+(`prim=46`) over a `prim=6` full-screen sprite; the GS trace of another boot frame showed `prim=6`, which
+misled the first rule. The outer columns now extend to host edges 0/684 on the private surface, and
+`SfexaSideRaster::sidesFilled()` keeps the 16:9 presentation for 8 scanouts after the last such column.
+Art keeps its native scale. Checked by screenshot: title white to all 684 columns, ESRB logo unchanged,
+aspect log shows no 4:3/16:9 flicker. The narrow bars left in a 2560x1369 window are the window
+pillarbox of a 16:9 image. Stretching the title was rejected by the owner and reverted.
+
+## 2026-10-31: enemy health bars past the 4:3 edge (run bars5)
+Live `gif.req` capture of a battle frame settled it. Enemy bars (`prim=56`, tbp 7168) and damage digits
+(`prim=de`, tbp 15312) use `test=0x5000d` and `zbuf=0x100031e`: bit 32 is ZMSK, so they write depth. Every
+earlier rule required ZMSK=1 and never fired; the Z24/Z32 explanation was wrong. Nothing writes colour to
+the side columns after the bars, so no overdraw either. Frame order in a battle: digits, then eight 64-wide
+colour-masked `prim=46` columns that rewrite depth over the native area, then the bars. Those columns also
+satisfy the boot art rule, so `sidesFilled()` stays set during battle. The fixed HUD shares tbp 14112/15312
+with `test` 5800d/5c00d (the latter with DATE), so the rule keys on `test`.
+The rule now lifts the HUD scissor and sets ZTST=always for these sprites. Checked by screenshot: a bar
+crosses host column 598 on the right with its end cap. Digits and the left side not yet seen in a frame.
+
+## 2026-10-31: effect object classes count updates (run fx1)
+Mithril chest flash looked glitchy at 60 fps; capture showed intact textures, palettes and F=255, and the
+owner suggested sped-up animation. Static check: 160 object classes in descriptors {size, init, update,
+message, draw}; 0x285C60 calls class +4 (update) and ignores the result. None of the 48 classes with code in
+0x2C4000-0x2DF800 (descriptors 0x43AA40-0x43B890) calls the frame step 0x1A2650, so lifetimes, fades and sizes
+ran at 2x. Their update functions are now gated to the 30 Hz tick (`kGatedEffects`), draw still runs every
+update. Particle pools inside them lose the half steps, so these effects move at 30 Hz. The other ~110
+classes (0x2E0000-0x35FFFF) are not audited. Result in game pending.
+
+## Particle half steps in gated effects (run fx2)
+- Run fx1: owner confirmed effect speed and the chest flash are correct with the 48 update functions on the tick,
+  but effect animation is visibly 30 fps.
+- Particle pools updated inside a gated function lost their half step. `s_gatePools` now records them per
+  (gated function, a0) on the tick; the skipped call between ticks applies the half step, and the tick takes it back.
+  Pools with a callback (+0xA0) stay at the tick.
+- Still at 30 Hz: non-particle fields in effect updates (fade block 0x27C920 +0xC, rotation phases, emitter
+  positions, lights 0x279340). Those need per-class work.
+- Run fx2: owner reports worse flashes. 0x274AF0 clamps colour at 0 (`vmaxx`), `particleHalfStep` did not, so a fading
+  element could go negative between ticks. Half step clamped (run fx3).
+- Owner reports a residual trail after flashes. 0x274C50 spawns before updating the pool, so the tick took the half
+  step back from elements spawned that tick too: half a step behind, half a fade brighter. The half now comes back
+  before the spawn (run fx4). Only 0x274A90 calls the spawner 0x2749C0.
+- Run fx4: owner confirmed flash glitch and trail are gone; particles are smooth, but some animations stay at 30 fps.
+- Queued (owner, run ob2): the automatic camera in cutscenes moves at 30 fps.
+- Run ob2, fountain in the deserted village: owner reports a fast approach / recede effect. Six live shots show orbs and
+  sparkles of changing size around the fountain; no object class seen in that scene clearly owns them (classes
+  0x279990..0x2958F0 are field gimmicks). Link between the two not confirmed.
+- Correction: owner says the fast approach / recede effect is not the fountain orbs. Not identified yet; the shots came after it.
+- Owner on that effect: the whole image shrinks and expands very fast, roughly at 30 Hz. Six later shots keep one size. If
+  the rate is right, tick and between-tick frames differ in screen scale or projection; not captured or verified yet.
+- Run ob2, image pulsing 3.5% between two zooms: confirmed live. fdump shows FOV +0xA2 0x14C3/0x140D, height +0x158 210/202.5 and
+  byte 0x4D2AD8 1/0 alternating per update. 0x295CF0 (camera zones) clears that close-up request every update, and script command 0x20BA90 -> 0x296090
+  sets it once per tick. The request is now kept for the missed update (run cz1). Not verified in game.
+- Open: the same function smooths with gain 0.2 and clamps per update, so camera approach runs faster at 60 updates.
+- Queued (owner): input is swallowed in the merchant menu again.
+- Run cz1: owner confirmed the camera pulsing is gone; merchant menu input is still bad.
+- Merchant menu: list cursors (0x222980, 0x220290) read pad +8 = block +0x144, press or auto-repeat edges, one update long. Only
+  +0x13C was collected for gated code, so cursor presses between ticks were lost. +0x144 is now collected too (run pd1).
+- Run pd1: owner confirmed merchant menu input works.
+- Run pd1, teleport to the arena and enemy appearance: the object list probe shows only field classes (0x279990..0x2958F0), no effect
+  class 0x2C.... So these two effects do not run as objects of 0x285C60. Candidates: gated managers 0x2B3940, 0x292010,
+  0x291580, 0x293000, 0x292AA0; not measured. Next: fdump during the effect.
+- Queued (owner): popup window animations to 60 fps; camera movement in cutscenes to 60 fps.
+- fdump in battle (run pd1, one set of 8 updates): 18267 tick-only words, nearly all in frame packet buffers 0x52xxxx/0x70xxxx, which swap
+  per frame (false positives). Heap state left: 12 words. Rotation +0xA8 +0x5B0 per tick on three objects of class
+  0x2C92F0 (descriptor 0x43ACA0, word at object +4, one 0xC80 apart), phase 0x1744A58 +0x2D8, fade 0x114EEFC +1/30, counters
+  0xEE890C / 0xEE894C / 0x17441C4. Their link to enemy appearance is not shown: the capture moment is unconfirmed.
+- Correction: the object probe reads the class at +0 only, while object 0x171F760 keeps descriptor 0x43ACA0 at +4, so "not objects of 0x285C60" above is unproven.
+- Burst fdump during teleport (run pd1, tool scratchpad fxburst): the live pools have no callback (+0xA0 = 0), so their elements take half steps;
+  life counters on ticks are expected. Manager 0x4D4280 and lights 0x4C79xx step on ticks. A 'PXMB' block (magic bytes 50 58 4D 42, name "1 - Default",
+  here at 0xFA9650) holds +0x10 length 35.0, +0x18 frame +1.0 per tick; a sibling at 0xFA9700 keeps fade +0x2C = frame / length. The enemy capture
+  had the same shape (0x114EEFC, +1/30). Writer not found; 0x196E40 matches the offsets, but +0x1C speed reads 0 here. Link to the effect is likely, not proven.
+- Write watch on the PXMB frame (run pd1, 33 ms per hit): writer is 0x1A5560, which samples material curves at a float time given by its caller; 94
+  blocks in memory, 5 advancing, all looping. New materialAnim60 samples half a step ahead between ticks when the time advanced on the last tick; the
+  tick stays the game's value. Rule at the time: a looping time wrap gives step <= 0 and skips one half step (run ma1). Not verified in game.
+- Run ma1, materialAnim60: owner reports teleport and enemy appearance still 30 fps, so material time was not the main cause.
+- Effect objects found in fdump by descriptor word (a0 + 0x24, descriptors 0x43A000..0x43C000): this also explains why the class probe missed them. Class 0x2D74A0 (50 objects, 18 active): pool at a0 + 0x30, elements step every update (position and colour at half steps), so its particles are 60 fps; only a0 + 0x12C (light level, 0x2D3ED0 -> 0x279380) stays tick-only. The dump moment is not tied to the effect; live capture tool: scratchpad fxwatch.py.
+- Live capture of the arena arrival (run ma2, fxwatch): the "teleport" and enemy appearance are the beams right after loading, about 2.5 s, classes 0x2C76B0 (size 0x6C0), 0x2C7FC0, 0x2CBAA0, 0x2D39E0, 0x2C92F0, 0x2C4A70. Their positions, fade +0x8C and 16-bit angles live inside the object and step on ticks only: 137 tick-only words inside objects; the largest runs outside are frame packets, the small remainder was not reviewed.
+- objectHalfTick / objectHalfStep (gated<I>, descriptor checked at a0 + 0x24): between ticks floats and 16-bit angles of a0 + 0x30 .. a0 + size take half of the last tick's change, the tick restores exact values. Pointers, small counters and jumps stay. Not verified yet.
+- Run ob1: owner reports arena beams "стало получше" and moves on to popup windows and cutscene camera. Lights of these effects stay on ticks.
+- ui trace (run ui1, PS2X_60FPS_UILOG, written per update): cutscene camera mode 2 moves only on ticks (distance 2319 on ticks, 0 between); mode 3 is even. Windows at interval 2: open / close counter +8 steps by 2 on ticks only, from gated script code (0x1A2650 returns the requested interval there), while the kept bit makes 0x220EC0 skip its own animation.
+- cameraView60 on 0x1DB1B0: an update that moves the camera after one that did not shows the midpoint of position and target, all modes; jumps over 200 stay as cuts; frameEnd restores. windowsUpdate60: between ticks a kept animating window sees counter - 1, restored in frameEnd. Not verified yet.
+- Run cv1: owner confirms cutscenes and popup windows are smooth ("стали плавными"). cameraView60 and the window counter midpoint stand.
+- Capture cw1 (context windows in the field): window target +0x98 / +0x9C moves on ticks only (52, 52, 50, 50, 49, 49, 48, 48) while the window follows its anchor. windowTargetHalf (windowsUpdate60) shows the midpoint on the update that moved it, as the camera does; jumps of 64 or more stay. Run cw2: owner confirms context windows ("все отлично").
+- Run cn1, PS2X_60FPS_COUNTERS=C:\sfexa\counters.txt: 66 bursts, nearly all state 28, about 1030 keys. Largest attributed tick-only groups: 0x43B7E0 (update 0x2DBF80), 0x43B1E0, 0x43AEC0 (update 0x2D2F70), 0x3DAF40, 0x43FCC0 (update 0x336CD0, not gated). Candidate for double speed: 0x43FD20 (update 0x3380C0) +0x70 steps every update. Large unattributed tick-only areas 0x524000.. and 0x70E000..0x731000. Not analysed further yet.
+- Run cn1, owner report in the grass field: black rectangle behind the plants around the character (generated/cn1_glitch.png) and an fps drop. Frame time rose from 16.7 to 18-20 ms in the last 6 of 18 reports, with one host hitch draw=166.6 ms. The collector ran during the 16.7 ms reports too, so it is unlikely to be the cause. Cause not known.
+- Grass field black blocks (cn1 glitch) fixed: a paraLLEl-GS pass of exactly 65536 primitives loses whole coarse tiles. Live limit test: 65535..4000 clean, 65536 black. MaxPrimitivesPerFlush = 64K-1 (gs_renderer.hpp). Run gb5: owner confirms the blocks are gone. Why 65536 fails was not traced.
+- Grass field drop (25 ms frames) sampled from outside the live process (RIP + stack scan, llvm-symbolizer). GS thread: 23% fence wait, 16.6% compute_page_rect. Fixed compute_page_rect with a thread-local cache (down to 2.5%) and frame contexts 4 -> 32 (paraLLEl-GS flushes every 4096 primitives). Run gb5: frame still 25 ms and the whole fence wait moved to Present, shown.fence->wait() on the synchronous readback; GS thread was then 30% idle, so GS CPU time was not the limit.
+- Run gb6, same build, PS2X_PGS_READBACK_ASYNC=1 and no PS2X_VU1_VERIFY: 16.7 ms frames at the spot, 60 fps, owner confirms. Both changed together, so their shares are not separated. How the GS side wait reaches the EE frame loop is not explained. Async readback is now the default (PS2X_PGS_READBACK_SYNC=1 for the old path), one host frame of extra latency; VU1 verify was only in the debug launch.
+- Same scene, gif.bin capture: triangle culling works. VU1 culls with ADC (17564 triangles not kicked, 29%), kept triangles 39938 cw vs 2415 ccw, 42.7K drawn. 51% of drawn triangles are under 4 px, 3.66 Mpx fill estimated on a 0.2 Mpx target, 63% of it from 382 large primitives.
+
+## 2026-10-31 — gb7: a second, transient 30 fps state at the grass spot
+- gb7 (async readback default, same env as gb6) stood at 33.2-33.7 ms for about a minute at the grass spot (15:23:45-15:25:15), then went back to 16.7 ms by itself at the same spot, no change made. gb6 did not show it.
+- Not overload: during the drop VIF1 idle 51%, GS work 31%, GPU 36-39% at 510-555 MHz; at 60 fps VIF1 idle 20%, GS work 48%, GPU 43% at 780 MHz. Main thread only sleeps in the timer (PS2X_PRESENT_PACING=0), so it is not what holds the rate.
+- `[ee:clock-jump]` lines appear only in the drop windows: gb7 101, gb5 4, gb6 0. The EE thread is held in host code for 17-26 ms; the printed pc is only the first checkpoint after the hold (0x169AC8 / 0x169CC0, DMA channels 8 and 9 helper, called from 0x169908). In the drop EE samples sit in waitVif1Idle (34%) under sceGsSyncPath. Cause not established.
+- Added always-on `[vif1:long-wait]` (>= 8 ms) in timedVif1Wait to pair with clock-jump.
+- Cause found (run gb8, drop caught live): GSRenderer's background pre-prime of all shader variants (gs_renderer.cpp, std::async on half the logical cores, 12 threads here at about 50% in create_pipeline / the NVIDIA compiler). With a warm driver cache it is instant (gb4-gb6: 0 `Stalled compile`); cold (gb3, gb7, gb8: 35) it runs about 130 s from launch. The drop ended the moment those threads went quiet (15:34:36: 33.5 -> 28.5 -> 17 ms, GPU back to 780 MHz). What makes the driver cache cold after some rebuilds and not others is unknown. Long VIF1 waits (10-12 ms on 0x10003C00) were a symptom. Change: 2 threads at background priority, remainder of the task split no longer dropped.
+- Correction: 2 background threads did not cure the drop (gb9: 32 ms at the grass while they ran), so it is not the number of busy cores; how the compile slows the frame is not established. gb10 with no precompile at all (PGS_SKIP_COMPILATION_TASKS=1): owner confirmed 60 fps at the grass. The pre-prime is a paraLLEl-GS default, never asked for by this project. Now off unless PGS_COMPILATION_TASKS=1; pipelines build on first use.
+- Pipeline cache file: gs_gl_interop loads pipeline_cache.bin next to the executable at device creation (PS2X_PGS_PIPELINE_CACHE overrides) and writes it when it grew, every 600 presents under the backend lock and at shutdown, replaced through a .tmp. Granite's own handling needs GRANITE_VULKAN_SYSTEM_HANDLES, which is off, so before this nothing was saved by the runtime. Log lines `[pgs:cache]`. Measured: gb12 (no file) 38 Stalled compile, 1255 ms total, 127.8 ms max, saved 1602739 bytes; gb13 (same exe, no rebuild) loaded 1602739 of 1602739 bytes, 0 Stalled compile for the whole run. gb13 ran about a minute; whether a new shader appears on later scenes is not covered, those still compile on first use and extend the file.
+
+## 60 fps: player speed and the Charge Attack tutorial (2026-10-31)
+
+- Owner in gb14: the script cannot finish Toma's tutorial technique; Toma runs noticeably too fast.
+- Writers of chara+0x520 by write watch: 0x1C25E4 / 0x1C2644 in 0x1C1D60 (stick run), 0x1BFE30 (move to target).
+- 0x1C1D60 and 0x1CC870 move by 0x1D2800 per update, with no frame step, so the player ran at 2x. Fix: both call sites get half.
+- 0x1BFE30 moves toward +0x5E0 by +0x600 per update when +0x611 is set (setters 0x1BFBB0..0x1BFD60). Fix: +0x600 scaled for the call.
+- Owner: the fix must cover all characters, enemies included. 0x1F8280 walks by 0x1D2800 * block +0xA percent on every update; its f12 is an arrival distance, so the run 33 note calling it a distance was wrong and the old enemyMove60 only shrank that distance. Removed; 0x1D2800 is now halved for 0x1F8280 too. 0x1F9750 aims 10 steps ahead with it (kept), 0x1F9220 drops it.
+- Other position writers not yet classified: 0x1C2890, 0x1CF730, 0x1D3914 / 0x1D39D0, 0x1D8BD8 / 0x1D8C5C, 0x1F8DE8.
+- The tutorial script text is the Charge Attack lesson (box broken only by a Charge Attack). Whether the speed caused the failure is not established: test in game.
+
+- gb15, owner: Toma walks instead of running. Halving 0x1D2800 was wrong: 0x1C1D60, 0x1CC870 and 0x1F8280 compare that distance with the motion thresholds (0x1D7E80 table, 0x1D7F30 / 0x1D7F50) to pick walk or run and derive the motion speed from it. The speed stays now and only the position change is halved: in 0x1F8280 after the call (Fix::HalfMove, jumps of 200 units or more left alone), in the player movers at their 0x1AB810 calls (return addresses 0x1C24D8, 0x1CCA2C).
+- gb17 (60 fps) vs gb18 (30 fps, our runner with PS2X_60FPS off), PS2X_CHARA_SPEED log: Toma's full run is 12.000 units per update at 60 and 24.000 at 30, both 720 units/s (steady stretches 719-720, about 4-8 s each). Enemies and the tutorial were not measured here.
+
+## 60 fps: combo window and scripted walk (2026-10-31)
+
+- The speed fix did not change the tutorial. Comparing gb20 (60) and gb21 (30): at 30 fps the actions run 23, 24, 27, 30
+  (attack state 1, then 4); at 60 fps action 23 played out and returned to 20.
+- Script trace (PS2X_SCRIPT_TRACE, every native of table 0x42D480): gb22 and gb23 run the same natives on every tick, and
+  none of them sets action 24. The script is not the cause. Natives 0x212620 / 0x212720 can set an action, but not here.
+- Cause: 0x1CCCD0 advances the combo when motion frame >= table +4 and 0x1B5350 sees the button. 0x1B5350 reads 0x495A50,
+  rebuilt by 0x1B5250 from 8-bit shift registers shifted per update, so the window was 0.27 s at 30 fps and 0.13 s at 60.
+  Fix: 0x1B5250 gated, with collected edges, so it counts ticks again. Applies to every combo, 0x1C1D60 reads it too.
+- gb24 (60): press at 31.10 s, action 24 at 31.25 s, 0.15 s later, outside the old window. Then 27 / state 1 while held.
+  Released 0.08 s into the charge: action 28, state 2, charge 5, back to 20. Charge to the end not exercised at 60.
+- gb24 actions follow pad bits at 0x49383C (X = 0x40), but those are not the player's: 0x1AD070 replays recorded input into
+  the pad state (mode 0x4936C0 == 2, 0x20-byte records at 0x4936CC, one per pad read). At 60 fps it ran twice as fast, which
+  is why the demonstration broke. Fix: padReplay60 advances records on ticks only, holds buttons and stick between them.
+- Scripted walk: 0x1BFE30 picks action 1 or 2 by its step +0x600, so scaling the step gave walk instead of jog. Step kept,
+  only the position change halved (0x1AB810 call at ra 0x1BFED8; the last step to the target stays whole). gb22: action 2.
+
+- Owner confirmed in gb25: the Charge Attack demonstration completes at 60 fps with the replay paced by ticks.
+
+## 60 fps: counter run, chapter 1 (2026-10-31)
+
+Counter run gb26, 315 bursts. None of the update functions of 18 classes reads the frame step except 0x34FDC0, and all of them
+stepped life or phase counters per update (descriptor: update): 0x43FC10: 0x3356D0, 0x43FC30: 0x335AB0, 0x43FC50: 0x336130,
+0x43FD00: 0x3379A0, 0x43FD20: 0x3380C0, 0x43FDA0: 0x339A10, 0x3D9630: 0x1E4D80, 0x3D9680: 0x1E5930, 0x3D96A0: 0x1E5FF0,
+0x3D96C0: 0x1E6860, 0x3D9CD0: 0x1EF840, 0x43E7E0: 0x2EB690, 0x43E800: 0x2EBA20, 0x43E9B0: 0x2F3300, 0x43EB80: 0x2FC430,
+0x43F1F0: 0x3079D0, 0x43F2B0: 0x30C140, 0x441D80: 0x34FDC0. All added to kGatedEffects with half steps. Not classified yet:
+0x495BF0, 0x4C4F64, 0xC5607C, 0xEE09C4, 0x496114, 0x1FF6EC8, 0xC67600.
+
+## 60 fps: counter run gb27, chapter 1 (2026-10-31)
+
+- Gating the 18 classes of gb26: update lines 527 -> 246, those classes at zero in `counters_gb27.txt`.
+- 182 of the 246 are live particles (+0xC life, +0xE = 1, stride 0x40), mostly attributed to false classes by the
+  backward owner search. Their updater is 0x2C4150 (class 0x437550, update 0x284470, single caller), which walks the
+  elements through 0x274910 and so never reached the 0x274AF0 gate. Fix: 0x284470 gated, 0x2C4150 feeds its pool
+  (a0 + 0x50) to the existing half-step path. The element spin +0x30/+0x32 stays at the tick.
+- Gated too: 0x1CC720, 0x336CD0, 0x338FE0: plain lifetime counters (`+= 1` per update, delete at limit).
+- Correct per update, left alone: 0x45117C (frame counter of 0x1A23F0), 0x451224 (play time from the VSync callback
+  0x1A1DE0 -> 0x1B2960).
+- Not resolved, no static writer found, need a watch in game: 0x461434, 0x45DFD0, 0x495BF0, 0x493860, 0x4C4F64
+  (reset 0x203200, read 0x2032E0), 0xC5607C, 0x1FF6EC8, 0x495CE0, the 11 words of form 0x0002xxxx at +0x14.
+- Class 0x43E5B0 +0xFC0 is a false owner: 0x2EAA70 reads that field as a float.
+- Not verified in game.
+
+## 60 fps: counter run gb29, chapter 1 (2026-10-31)
+
+- gb28 hung once: saved ra of 0x1A4090 at 0x1FFFFC0 overwritten with 0x64, main thread jumped to 0x64; textures were
+  already gone in a capture about 40 s before. Cause unknown. gb29, same code plus `stackTrap`, did not reproduce it:
+  the trap logged only its first line, no missing target, no report of lost textures.
+- Counters: 187 bursts, 99 update lines (gb27: 367 bursts, 246 lines). Live particles of 0x2C4150 (+0xC, flag 1) are gone.
+- New: class 0x4333D0 (update 0x26C820, size 0x1FA0): element timers +0xA8 at stride 0x50, follows the character
+  position through +0x30 every update. Elements of form 0x0002xxxx at +0x14: possibly 0x289D30 (caller 0x27E500), not verified.
+- Effect fixes not confirmed in game by the owner yet.
+
+## 60 fps: gb34, ring and texture loss (2026-10-31)
+
+- Owner: ring fixed. The same run then lost all textures; the game kept running at 60 fps (captures in `C:\sfexa\notex_gb34`).
+- Not the pipeline cache and not the GS: the game itself sends TEX0 = 0x10 in its draw lists (a good list has real TEX0 values
+  at the same place, e.g. 0x5270A8) and no valid TEX0 records remain for the materials in use.
+- Guest memory was stomped: words of the code image differ from the ELF (0x100040, 0x1A95E0, 0x2C0020), plus 0x440054, 0x4400A4,
+  0x4400F4 and records of stride 0x28 at 0x1A60020, 0x1BD0010. The values are {0x60 (TEX1), TEX0}, written through wrong
+  pointers. The gb33 dump matches the ELF exactly. Writer not found. Recompiled code does not read the code image, so these
+  stomps are silent. Same family as gb28 (0x64 on the stack, textures gone); cause unknown.
+- gb35: `codeTrap` logs the first update that changes the code image. The matrix half step no longer touches pointers
+  (+0x88 model of 0x27EBA0 objects lies in +0x60..+0x9F); whether that was the cause is not known.
+
+- Owner report: broken barrels and crates, and the pulsing ring on items and interaction spots, look double speed.
+  Gated 0x2811A0, 0x282990, 0x283F30 (fade 0x286EA0 +-0.1 per update, stage timers). Which class is the barrel or the ring
+  is not established; 0x280430, 0x27F9D0, 0x285220 (through 0x27EBA0) are not gated.
+
+- gb31/gb32: 0x285C60 clears bit 0 of +0x18 before each update, the update sets it: skipped updates now keep the last tick's bit.
+  Pickups are class 0x437220 (group 0x4C7800). Their drawn matrix +0x60 gets its own half step.
+- Owner (compared with the reference): pulsing ring and waterfalls double speed. 0x286A80 WrapTime is fed 1 per update by
+  class 0x436FD0 (49 objects) and 0x27EBA0; its step now follows the frame step. 0x27EBA0 gated too. Waterfall link not verified.
+- gb33, owner report: waterfalls, chimney smoke and crate break speed fixed, textures held. Pulsing ring still double speed, item pickup still jerks, crate break animation runs at 30 fps.
+  Ring source not found: not the frame counter 0x45117C (read only by the main loop), not the collision query list 0x4D17D0 readers 0x28D530/0x28E360/0x28EDC0. Next: fdump at a ring.
+- Ring found with an 8-frame dump at the fountain: 0x294AA0 updates state 0x4D2A70 (0.32 ease, pulse angle +0x30 += 0x71C per update), 0x294D00 draws it with two models 0x157B300, 0x157B540.
+  Target 0x4C79A0/A4 alternated 1 / -1 per update, so position and fade sat in a two-value cycle (441 <-> 412). It is reset in 0x278900 and set on ticks after 0x294AA0 has run, so only the update after a tick sees it. ringUpdate60 runs the game code on that update and adds half the pulse on each update.
+  Class 0x4375D0 (update through 0x27EBA0) added to worldObject: bit 0 of +0x18 alternated 1/0.
+
+## 60 fps: pickups and the interaction target (gb36, gb37)
+
+- Pickup flicker: half step extrapolated jumps of class 0x437220. objectHalfStep now skips an update where state +0x120 changed, and an update at rest where y moved (0x280DB0 puts the item on the rest position one tick after landing, a 40 unit jump). gb36 log still showed matrix y +20 for one update after landing; the second condition is for that.
+- Description of the selected item flickered at 30 Hz. fdump gb36 at a pickup: the grid 0x4D17D0 alternates 0x10 / 2 entries and target 0x4C79A0 alternates 1 / -1. The target is scanned at every update by 0x2788F0 -> 0x294530 -> 0x294410 (called at 0x1B86D0 after 0x278900), but gated objects enter the grid (0x28C3A0) on ticks only. 0x2788F0 added to kGated: the target of the tick holds to the next tick. Other grid readers still see the short grid between ticks.
+- Open: in the gb36 log pos +0x30 differs from matrix by a power of two (2, 8, 32) on some half updates. The drawn matrix is right.
+
+## 60 fps: debris spin, HUD halos, map arrow (gb38)
+
+- Debris of breakable objects: 0x283B00 spawns effect 0x284470 (descriptor 0x437558, list pool at +0x70+0x50). Position and fade were half stepped, spin +0x30/+0x32 stayed on ticks. particleHalfStep now takes half the spin for pools of 0x2C4150.
+- HUD halos: three parts add 0x444 per update to their angle: 0x2AB7D0 (0x4D40C2), 0x2ADB90 (0x4D4162), 0x2AFB90 (0x4D4272), all from 0x2A7590. kPulseUpdates takes half back when the interval is 2. The eases in the same functions still run per update.
+- gb38 owner report: map arrow fixed; debris and halos not. Debris spin half step did not change what the owner sees, so a dump at the break is added ([break] line, first object that reaches 0 hit points).
+- Map arrow (R2): angle 0x4D4E16 (state 0x4D4D00 +0x116) +0x5B0 per update in 0x2BC990. kPulseUpdates takes half back. Ease +0x124 in the same function still runs per update.
+
+## 2026-10-31: ogres stuck standing at 60 fps (runs gb40, gb41, gb41o)
+- Character script variables live at chara +0x300.. (+0x310 state, +0x354 time in state). State 1 (action 0x24) times out after 128 ticks into 0, 0x1A or 0xB.
+- At 30 fps: state 0xB, action 0x11 for 24 updates, then 0xC, 0xD, 0. At 60 fps the same state never left: action fell to 0 after 50 updates and the script kept waiting.
+- Cause: the clip-end flag chara +0x7A8 is written by 0x1C0E80 on every update, character scripts read it on ticks after 0x1C4FE0. An end between ticks was lost. charaMotion60 reports it on the next tick.
+- Confirmed in gb42: the owner saw ogres react after standing away; log shows slot 21 going 0xB -> 0xC (update 2409) -> 0xD (update 2531).
+- Debris of breakables in gb40 ([debris]): element 0 moves and spins by a half step on every update, so the 0x284470 pool itself runs at 60 fps. The 30 fps look of breaking objects is not explained by this pool.
+- gb39 froze after guest code was overwritten at 0x1A95D0 and 0x310690..0x310714 (updates 4331, 4335), thread pc 0xA8C496A4. Writer not found; gb40 onward run with the code pages read only ([code:guard]).
+- gb42 caught the code writer once: 0x19C3F0 (block split) with node a3 = 0x30305F31 ("1_00"), owner s0 = 0x10000, callback 0x1A95D0, about 150 updates after a scene start. Blocks are texture blocks: 0x19C520(heap, size, callback, texture), nodes at 0x47C520 (0x400 of 0x14 bytes: +0 offset | 0x8000 used, +2 size, +4 callback, +8 owner, +C prev, +10 next). The same text sits alone at 0x10014 and in the name m14_1_00 at 0x12A3A90. Owner 0x10000 is not a texture object: caller unknown, [block:alloc] added in gb43. Same writer as the gb39 records {0x8008, 0x1A95D0, 0x3D, 0x47E5DC}.
+- gb43 trap: block list check at each allocation and frame end ([block:bad], [block:last], one fdump), bad calls with guest stack ([block:alloc]), page 0x10000 read only ([code:guard] with write 10xxx).
+- Breakables, gb42 dump at the break of 0x1646D40: no field of the object or its debris pool steps only on ticks. 0x2C3300 reads pos +0x10, colour +0x20 and angles +0x30/+0x32 of each element on every draw, so the debris is 60 fps in guest data. Tick-only data in the same dumps belongs to other pools (stride 0x30 emitters tagged INV0, block 0x174F040 at 7546, 5, 748; pool 0x15EA5xx): velocity and colour step on ticks, position on every update. Their position step was not compared with 30 fps.
+
+## 2026-10-31: freeze in gb43, material table overwritten
+- [block:alloc] fired at update 1200 from text drawing: 0x2A8800 -> 0x275BB0 -> 0x1A7B70 -> 0x1AA9A0 -> 0x1AA4E0 -> 0x1AA290, then other draws. 0x1AA9A0(sheet, index) reads the table [0x493654] = 0x89BEC0 (8 byte entries, +4 materials of 0x28 bytes), which held code words, so the owners were garbage and the block lists were damaged afterwards. The writes over guest code are a consequence.
+- RAM 0x700000..0x940000 was being rewritten over and over, about 0x50000+ per frame, with pieces of guest code and zero gaps (16 byte runs). Pool at 0x89BE80, size 0x380000 (0x493640). Writer unknown: gb44 guards the table page and logs each new host instruction with host registers.
+
+## 2026-10-31: writer of RAM 0x700000..0x940000 found (gb45)
+
+- gb44 crashed at boot with the trap; handler and red loop fixed, cause not proven.
+- gb45 froze at update 440 with the full trap. First write on the table page: 0x274D90 (particle pool draw), into the
+  packet buffer. Buffer 1 of context 0x461430: tags 0x6BFE00, data 0x6FFE00, capacity 0x19C000, end 0x89BE00, right
+  below the texture pool 0x89BE80.
+- Chain tag at 0x71F0B0 shows qwc 0x16BC, next data at 0x935C70: the real size was 0x216BC, the 16-bit tag field
+  (0x12F330) cut it. One draw wrote 2.1 MB.
+- Cause: pool 0x17520F0 (block tag BOMB, spawn callback 0x2D1FD0, 8 live elements) has live count +0x60 = 0xFFFC.
+  0x274D90 walks elements until it has found that many live ones, with no limit, wraps RAM and copies code into the
+  packet. This explains code words over 0x700000..0x940000, the material table damage and the text freeze.
+- Who wrote 0xFFFC is open. The game only changes the count as a word by one; high half 0 means a 16-bit write. The
+  debris spin half step (element +0x30) was checked and refuted: floats of that element are untouched.
+- gb46: 0x274D90 recounts live elements and corrects the count ([pool:live]); [pool:writer]/[pool:jump] trap on the
+  count page of the last 16 drawn pools.
+- The crate test of gb45 had no [break] and no [debris] lines, so red paint says nothing yet.
+- Owner broke crates in gb45: pieces not red, and 0 [break], 0 [debris] in that run, so these pieces did not come from 0x283B00/0x2C3300. gb46 paints BOMB pools (spawn 0x2D1FD0) red and other 0x274D90 pools blue, and logs each spawn callback.
+- gb46: crates, pots and chests paint blue: their pieces are 0x274D90 pools but not BOMB. Spawn callbacks seen: 0x2C4270, 0x2D1890, 0x2D6F50 (all with +0xA0 = 0 at setup 0x2C45C0; drawn by 0x27CE20, updated through 0x274C50). gb47 traces the first live element at every draw instead of painting.
+- gb47 crate trace (3 pools, 332 lines, updates 144..207): spawn 0x2C4270/0x2D1890/0x2D6F50 are all drawn on every update, half 1 between ticks, positions advance evenly (0x2C4270: 14.75, 14.75, 13.28, 13.27), colour fades every update. 0x274D90 reads no life or age, so no tick-rate flipbook there. Particle data is 60 fps. Not checked: origin matrix of draw mode 3 pools (0x2D6F50, local coordinates).
+- Hitch at crate hit: gb42/gb45 (no pool guard) show 0..2 late frames per 600 with crate hits; gb46/gb47 (pool page guard, each element write two exceptions) show up to 91. The hitch measured there is the trap. Separately every 5 s window has one 70..90 ms frame, also idle (queued). gb48 removes the guard and trace, keeps the count correction and [pool:live]. The writer of 0xFFFC stays unknown.
+- Owner asked to keep the pool guard: restored in gb48 (only the position trace is gone). Late frames at crate hits in gb46..gb48 are the guard, not the game.
+
+### Particle live count corruption: root cause (gb48)
+- gb48 pool guard caught `[pool:jump] count 175ae10 c to 4 host +0x2380af`, then `[pool:live] pool 175adb0 live 4 actual 12`. Host function 0x237ce0 is `objectHalfStep`, gate of BOMB update 0x2D2340 (object 0x175AD80, embedded pool at +0x30).
+- `angleMotion` took the pool live count for an angle: count falling by 16 on two ticks gives to + step / 2, so 12 -> 4 and 4 -> 0xFFFC. High half stays 0, as seen. This is the 0xFFFC that ran 0x274D90 over the packet buffer.
+- Fix: `objectHalfStep` skips header (+0..+0xB0) and elements of the pools registered under the object's gate key. `particleDraw60` correction stays as a check; `[pool:live]` now should never fire.
+- Page guard of the pool count caused the late frames at hits (two exceptions per element write on the page); now only with PS2X_POOL_GUARD=1.
+
+### Crate break on screen (gb50)
+- 24-frame burst at a crate hit: particles move on every frame (data and screen agree), but the crate panels and lid stand still for two frames: the 30 fps part is the crate mesh, not the 0x274D90 pools. No [break] line in that run, so this crate does not go through 0x283B00. gb51 adds 8 fdumps 10 updates after the hit to find the mesh state.
+- gb51 fdumps: crate pieces are a soft body. Object class 0x437180 (update 0x27EBA0), body at +0x170, solver 0x289D30 (tick), matrices 0x289E20, nodes and springs in pieces of 0x260 bytes, 0x27DFF0 node collision. gb52 half-steps the nodes between ticks, rebuilds the matrices, restores exact positions at the tick.
+
+## gb52: soft body half step on screen
+
+Three crate/pot breaks captured at 60 Hz (24-frame bursts). The hottest tiles change on every step and no longer alternate between change and no change; `[pool:live]` and `[host:fault]` are absent from the run. One burst holds one fully repeated frame (step 7 of burst 2), which belongs to the queued periodic long frame, not to the soft bodies.

@@ -1,10 +1,12 @@
-"""GPT6: install the single current native-density GS implementation."""
+"""Install the single current native-density GS implementation."""
 from pathlib import Path
 import subprocess
 
 root=Path(__file__).resolve().parents[2]
 runtime=root.parent/'PS2Recomp'
-build=runtime/'out/build-clang'
+import sys
+# Optional argument: another build dir (the fiber runtime builds in out/build-clang-fibers).
+build=Path(sys.argv[1]) if len(sys.argv)>1 else runtime/'out/build-clang'
 vendor=build/'_deps/parallel_gs-src'
 patch=root/'patches/sfexa-side-gs.patch'
 if not (vendor/'.git').exists():
@@ -12,7 +14,7 @@ if not (vendor/'.git').exists():
 def check(*args):
     return subprocess.run(['git','-C',str(vendor),'apply','--check',*args,str(patch)],capture_output=True).returncode==0
 if check('--reverse'):
-    print('GPT6: current GS patch already installed')
+    print('Current GS patch already installed')
 elif check():
     subprocess.run(['git','-C',str(vendor),'apply','--whitespace=nowarn',str(patch)],check=True)
 else:

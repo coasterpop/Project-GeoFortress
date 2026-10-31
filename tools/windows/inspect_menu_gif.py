@@ -1,4 +1,4 @@
-# GPT6: inspect captured GIF primitives without modifying runtime data.
+# Inspect captured GIF primitives without modifying runtime data.
 import argparse, struct, pathlib
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('capture',nargs='?',default='generated/ctl_blockers/gif.bin')

@@ -1,4 +1,4 @@
-// GPT6: packet ownership and native-density coordinate/scissor invariants.
+// Packet ownership and native-density coordinate/scissor invariants.
 #include "sfexa_side_raster.h"
 #include "gs_packet_viewport.h"
 #include <cassert>
@@ -41,5 +41,5 @@ int main() {
         assert(SfexaSideRaster::expandedWorld());
     }
     assert(!SfexaSideRaster::expandedWorld());
-    std::puts("GPT6: expanded world, native HUD/radar, clipping and packet scope PASS");
+    std::puts("Expanded world, native HUD/radar, clipping and packet scope PASS");
 }

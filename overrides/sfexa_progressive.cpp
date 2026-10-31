@@ -1,4 +1,4 @@
-// GPT6: opt-in progressive timing for the current native-density side renderer.
+// Opt-in progressive timing for the current native-density side renderer.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"

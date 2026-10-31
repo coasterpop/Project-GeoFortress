@@ -1,4 +1,4 @@
-"""GPT6: read-only GS snapshot provenance probe; no debugger injection/writes."""
+"""Read-only GS snapshot provenance probe; no debugger injection/writes."""
 from pathlib import Path
 import json,re,subprocess,sys,ctypes as c
 from ctypes import wintypes as w

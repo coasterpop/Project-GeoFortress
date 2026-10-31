@@ -1,4 +1,4 @@
-"""GPT6: compare a synchronized texture/window pair against its actual rectangles.
+"""Compare a synchronized texture/window pair against its actual rectangles.
 
 No resizing, registration, sharpening, or image filtering is performed. The
 prediction follows the current unforced GL_NEAREST presentation sampler.

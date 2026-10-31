@@ -1,4 +1,4 @@
-"""GPT6: verify source rows/columns survive the actual minimum-window policy."""
+"""Verify source rows/columns survive the actual minimum-window policy."""
 from pathlib import Path
 import subprocess
 
@@ -27,7 +27,7 @@ int main() {
         assert(samples(c.w,width)==c.w);assert(samples(c.h,height)==c.h);
     }
     assert(samples(416,540)==416); // new960x540 desktop output
-    std::puts("GPT6: old window loses56rows; native minimum and960x540 retain all source rows/columns");
+    std::puts("Old window loses56rows; native minimum and960x540 retain all source rows/columns");
 }
 '''
 (work/'test.cpp').write_text(source)

@@ -1,4 +1,4 @@
-"""GPT6: inspect saved native rows without modifying the runner or game state."""
+"""Inspect saved native rows without modifying the runner or game state."""
 import argparse
 import json
 from pathlib import Path
@@ -37,7 +37,7 @@ def main():
         report['vram_rgb_exact_fraction'] = float(same.mean())
         report['vram_exact_rows'] = int(np.all(same, axis=1).sum())
         report['capture_caveat'] = 'VRAM and scanout may represent different frame times; mismatch alone is not a rendering error.'
-    output = args.capture / 'row_audit_gpt6.json'
+    output = args.capture / 'row_audit.json'
     output.write_text(json.dumps(report, indent=2))
     print(json.dumps(report))
 

@@ -1,4 +1,4 @@
-"""GPT6: replay the original ELF's small buffer allocator, without a runner.
+"""Replay the original ELF's small buffer allocator, without a runner.
 
 Only the integer instructions used by 0x1A13E0..0x1A1650 are supported.
 An unsupported instruction aborts; this is not a general EE emulator.

@@ -1,4 +1,4 @@
-"""GPT6: request RAM/frame snapshots on a repeated allocator stall; never send input or stop a runner."""
+"""Request RAM/frame snapshots on a repeated allocator stall; never send input or stop a runner."""
 from pathlib import Path
 import argparse
 import re
@@ -54,7 +54,7 @@ def main():
                         baseline[name] = path.stat().st_mtime_ns if path.exists() else None
                     (args.control / 'ram.req').touch()
                     (args.control / 'shot.req').touch()
-                    print('[GPT6:hang] allocator PC/counters repeated; snapshots requested', flush=True)
+                    print('[hang] allocator PC/counters repeated; snapshots requested', flush=True)
                 if '[run] exiting loop' in line:
                     return
         if pending is not None:
@@ -71,10 +71,10 @@ def main():
                 destination = args.output.with_name(args.output.name + '_' + name)
                 shutil.copyfile(path, destination)
                 saved.add(name)
-                print(f'[GPT6:hang] saved {destination}', flush=True)
+                print(f'[hang] saved {destination}', flush=True)
             if len(saved) == 2 or time.monotonic() - pending > 30:
                 if len(saved) != 2:
-                    print('[GPT6:hang] snapshot request incomplete; runner not stopped', flush=True)
+                    print('[hang] snapshot request incomplete; runner not stopped', flush=True)
                 return
         time.sleep(0.5)
 

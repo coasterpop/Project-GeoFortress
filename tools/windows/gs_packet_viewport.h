@@ -1,4 +1,4 @@
-// GPT6: immutable per-packet viewport provenance; no guest GIF bits are changed.
+// Immutable per-packet viewport provenance; no guest GIF bits are changed.
 #pragma once
 #include <array>
 #include <cstddef>

@@ -1,4 +1,4 @@
-"""GPT6: compare actual live VRAM with replayed raster pixels from the SAME GIF.
+"""Compare actual live VRAM with replayed raster pixels from the SAME GIF.
 
 Validates CT32/CT24 at an explicit FRAME target. It does not compare different
 game scenes or treat an untouched front buffer as evidence about new draws.

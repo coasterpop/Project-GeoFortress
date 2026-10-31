@@ -1,4 +1,4 @@
-"""GPT6: isolated PCSX2 data folder for GS-only comparisons; keep owner config intact."""
+"""Isolated PCSX2 data folder for GS-only comparisons; keep owner config intact."""
 import configparser
 from pathlib import Path
 
@@ -33,4 +33,4 @@ config['EmuCore/GS'].update({'dump':'true','savef':'true','save':'false',
 config['Folders']['Snapshots']=str(work/'snaps')
 config['Folders']['Bios']=str((installation/config['Folders']['Bios']).resolve())
 with (work/'PCSX2/inis/PCSX2.ini').open('w',encoding='utf-8') as output:config.write(output)
-print(f'GPT6: isolated replay config: {work}; screenshots at native internal size')
+print(f'Isolated replay config: {work}; screenshots at native internal size')

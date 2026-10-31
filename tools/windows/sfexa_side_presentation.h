@@ -1,4 +1,4 @@
-// GPT6: original-aspect artwork inside an expanded host surface.
+// Original-aspect artwork inside an expanded host surface.
 #pragma once
 struct SfexaSidePresentation {
     float x,width,aspect;

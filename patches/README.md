@@ -294,15 +294,18 @@ git diff --binary eb8688b HEAD > ../Project-GeoFortress/patches/ps2recomp-upstre
 Re-run the PS2Recomp test suite (`out/build/ps2xTest/ps2x_tests`, from the repo root) after regenerating.
 When PRs land upstream, bump the pinned commit and drop them from the set.
 
-## GPT6 current graphics packaging (2026-10-28)
+## Current graphics packaging (2026-10-28)
 
-GPT6: sfexa-runtime.patch is the consolidated diff after the pinned upstream PR
+Sfexa-runtime.patch is the consolidated diff after the pinned upstream PR
 set. It includes runtime fixes, video-mode display, native packed scanout,
 viewport metadata transport and diagnostics. No old HUD/projection overrides,
 point/sharp switches or ordered2x2 detail rendering are installed.
 
-GPT6: sfexa-side-gs.patch is the sole paraLLEl-GS patch, against its pinned vendor
+Sfexa-side-gs.patch is the sole paraLLEl-GS patch, against its pinned vendor
 commit. It contains the current private surfaces, raster/copy/feedback handling,
 menu wave, Warning and illumination passes. install_current_gs.py checks the
 complete patch or its reverse and reconfigures CMake to regenerate the actual
 transfer-tail translation unit. No sequence of historical installers is needed.
+
+Since 2026-10-31 it also holds the VU1 and recompiler changes of the former
+sfexa-vu1.patch; there is no separate VU1 install step.
