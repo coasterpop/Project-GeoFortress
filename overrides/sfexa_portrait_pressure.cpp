@@ -3,10 +3,12 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace SfexaPortraitPressure {
@@ -69,16 +71,57 @@ bool dmaIdle(PS2Runtime *runtime) {
     return true;
 }
 
+bool drainDma(PS2Runtime *runtime) {
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        if (dmaIdle(runtime)) return true;
+        runtime->memory().processPendingTransfers();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return dmaIdle(runtime);
+}
+
 uint32_t retiredPortrait(uint8_t *rdram) {
+    uint32_t best = 0, bestTicks = 0;
     for (uint32_t i = 0; i < 118; ++i) {
         const uint32_t portrait = 0x42A8F0u + i * 28u;
-        // 201420 schedules three ticks; 201470 normally destroys at zero.
-        // Only shorten the final tick, after two completed retirement ticks.
-        if (FAST_READ32(portrait + 8) == 0 && FAST_READ32(portrait + 24) == 1 &&
-            FAST_READ32(portrait + 12) < 256u)
-            return portrait;
+        // 201420 schedules three ticks; 201470 normally destroys at zero, but
+        // only some scene states tick it. Take the unused one nearest to its end.
+        const uint32_t ticks = FAST_READ32(portrait + 24);
+        if (FAST_READ32(portrait + 8) == 0 && int32_t(ticks) > 0 &&
+            FAST_READ32(portrait + 12) < 256u && (!best || ticks < bestTicks)) {
+            best = portrait;
+            bestTicks = ticks;
+        }
     }
-    return 0;
+    return best;
+}
+
+void reportExhausted(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+    uint32_t freeBytes = 0, largest = 0, blocks = 0;
+    for (uint32_t block = FAST_READ32(heapAddress + 8); block && blocks < 0x10000u; ++blocks) {
+        if (!FAST_READ32(block)) {
+            const uint32_t length = FAST_READ32(block + 4);
+            freeBytes += length;
+            if (length > largest) largest = length;
+        }
+        block = FAST_READ32(block + 12);
+    }
+    std::fprintf(stderr, "[sfexa:resource-exhausted] request=%u ra=%08x sp=%08x s0=%08x s1=%08x dma=%d blocks=%u free=%u largest=%u\n",
+                 GPR_U32(ctx, 5), GPR_U32(ctx, 31), GPR_U32(ctx, 29), GPR_U32(ctx, 16), GPR_U32(ctx, 17),
+                 dmaIdle(runtime) ? 1 : 0, blocks, freeBytes, largest);
+    for (uint32_t i = 0; i < 118; ++i) {
+        const uint32_t portrait = 0x42A8F0u + i * 28u;
+        if (FAST_READ32(portrait + 12) != 0xFFFFFFFFu || FAST_READ32(portrait + 8) || FAST_READ32(portrait + 24))
+            std::fprintf(stderr, "[sfexa:resource-exhausted] portrait=%08x refs=%d list=%d ticks=%d\n", portrait,
+                         int32_t(FAST_READ32(portrait + 8)), int32_t(FAST_READ32(portrait + 12)), int32_t(FAST_READ32(portrait + 24)));
+    }
+    const char *path = std::getenv("PS2X_BUFFER_HEAP_CAPTURE");
+    if (!path || !*path) return;
+    const std::string target = std::string(path) + ".exhausted.bin";
+    if (FILE *out = std::fopen(target.c_str(), "wb")) {
+        std::fwrite(rdram, 1, 32u * 1024u * 1024u, out);
+        std::fclose(out);
+    }
 }
 
 void allocateWithPressure(uint8_t *, R5900Context *, PS2Runtime *);
@@ -109,9 +152,11 @@ void allocateWithPressure(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
         return;
     }
     capturePressure(rdram, ctx);
-    const uint32_t portrait = dmaIdle(runtime) ? retiredPortrait(rdram) : 0;
-    if (!portrait)
+    const uint32_t portrait = drainDma(runtime) ? retiredPortrait(rdram) : 0;
+    if (!portrait) {
+        reportExhausted(rdram, ctx, runtime);
         throw std::runtime_error("[sfexa:resource-pressure] exhausted; no safely retired portrait (null split prevented)");
+    }
     pending.push_back({ctx, *ctx, portrait});
     // Same clearing as the normal retirement pass. The original destructor
     // releases slots/images/palettes and coalesces their resource blocks.

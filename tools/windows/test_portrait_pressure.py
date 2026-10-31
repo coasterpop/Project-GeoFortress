@@ -14,7 +14,7 @@ work.mkdir(parents=True, exist_ok=True)
 #include <cstdint>
 #include <map>
 struct R5900Context { uint64_t regs[32]{}; uint32_t pc{}; };
-struct Memory { uint32_t busy{}; uint32_t readIORegister(uint32_t) { return busy; } };
+struct Memory { uint32_t busy{}; uint32_t readIORegister(uint32_t) { return busy; } void processPendingTransfers() {} };
 struct PS2Runtime {
  using RecompiledFunction = void (*)(uint8_t *, R5900Context *, PS2Runtime *);
  std::map<uint32_t, RecompiledFunction> funcs; Memory mem;
@@ -81,12 +81,16 @@ int main() {
  for (int exclusion=0; exclusion<4; ++exclusion) {
   setup(r,rt); a=context();
   if (exclusion==0) wr(r,cache+8,1); // live portrait
-  if (exclusion==1) wr(r,cache+24,2); // not on final retirement tick
+  if (exclusion==1) wr(r,cache+24,0); // not scheduled for retirement
   if (exclusion==2) rt.mem.busy=0x100; // DMA still reads RAM
   if (exclusion==3) wr(r,base+12,base); // corrupt cyclic chain
   bool threw=false; try { allocateWithPressure(r,&a,&rt); } catch (const std::runtime_error &) { threw=true; }
   assert(threw && allocations==0 && destructions==0);
  }
+ // Any scheduled unused portrait qualifies; the one nearest to its end goes first.
+ setup(r,rt); a=context(); wr(r,cache+24,3); wr(r,cache+28+12,4); wr(r,cache+28+24,2);
+ yieldDestructor=true; allocateWithPressure(r,&a,&rt);
+ assert(pending.size()==1 && pending[0].portrait==cache+28 && rd(r,cache+28+24)==0 && rd(r,cache+24)==3);
  setup(r,rt); a=context(); wr(r,base,0); allocateWithPressure(r,&a,&rt);
  assert(allocations==1 && destructions==0); // normal allocation unchanged
  setup(r,rt); a=context(); a.regs[4]=0x1234; allocateWithPressure(r,&a,&rt);

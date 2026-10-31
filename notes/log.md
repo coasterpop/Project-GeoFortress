@@ -1872,3 +1872,100 @@ stepped life or phase counters per update (descriptor: update): 0x43FC10: 0x3356
 ## gb52: soft body half step on screen
 
 Three crate/pot breaks captured at 60 Hz (24-frame bursts). The hottest tiles change on every step and no longer alternate between change and no change; `[pool:live]` and `[host:fault]` are absent from the run. One burst holds one fully repeated frame (step 7 of burst 2), which belongs to the queued periodic long frame, not to the soft bodies.
+
+## Generator glow at 30 Hz, gb53
+
+Generator is character table entry 8 at (833, 404, -1000). Model, crystals and skeleton change every update. A 24-frame capture with a still camera shows the big glow blobs changing on one parity only. Effect object tags ME21 (class 0x43AB60) and ME24 (class 0x43ABC0) hold emitters with an embedded pool; draw 0x2CD790 puts a billboard quad at the pool position, spun by the halfword 0xC before it. The update moves that position on ticks. The gb49 pool exclusion in objectHalfStep also skipped pool +0x00..+0x0B, so the regression came from that fix. gb54 keeps the exclusion from pool +0x0C.
+
+## Metal Core at 30 Hz, gb55
+Generator glow confirmed at 60 by the owner in gb54. Metal Core: objects of classes 0x4371E0 (0x165F280) and 0x437180 (0x1664B00), update through 0x27EBA0, model at +0x88. A 24-frame burst shows the rings and the sphere changing on one parity only, the rest of the scene on both. Gating 0x27EBA0 left the model pose on ticks. 0x196EE0(model, flags): bit 0 evaluates the pose at frame +0x18 (0x196D50), bit 1 adds step +0x1C (0x196E40); the update calls it with 3. gb55 `modelHalfStep` evaluates the real pose at the middle of the last step between ticks (0x196EE0 with 1, 0x190B00, 0x190B90 at object +0xD0) and restores the frame. Covers every animated model of 0x27EBA0 objects. Not verified in game yet.
+
+Owner confirmed Metal Core at 60 in gb55.
+
+## Chapter 2 run, gb56
+Fatal trap added, always on and passive: `[trap:fault]` on the first host faults (also illegal instruction, division,
+heap corruption; stack overflow is logged only) and `[trap:hang]` when field frames stop for 10 s. Each logs tick, gate
+key, guest registers and code addresses on the stack, and writes RAM to `generated/ctl_blockers/<kind>_<update>.bin`
+(8 files at most). Code guard report limit raised from 40 to 200. Counters go to `C:\sfexa\counters_ch2.txt`.
+
+Zoom pulse again in chapter 2 (mounted knight fight, gb56): 24-frame burst, step diff 9.1, two-step diff 0.3, camera +0x158
+70 / 86.116 per update, close-up byte 0. 0x295CF0 smoothed every update while scripts write the same values on ticks. gb57
+runs 0x295CF0 on ticks only (replaces the close-up request hack) and leaves the half steps to cameraView60. Also fixes the
+double gain noted earlier. Not verified yet.
+
+gb57 result: pulse stays, camera +0x158 is now 70 at every frame end, but the view still alternates. Order of a tick: 0x295CF0
+(base + zones), view, then a script back to the preset (0x20B2C0 -> 0x1DA830 -> 0x1DA9D0). Without zones between ticks the
+view gets the bare base. gb58: 0x295AC0 wrapper keeps the values of the tick, non-tick updates show them, frameEnd restores
+the base. Fields: +0x184 roll, +0x188 yaw, +0x18A pitch, +0x18E fov, +0x158 height. Not verified yet.
+
+## gb58 camera confirmed; resource heap crash in chapter 2, gb59 (2026-11-01)
+
+gb58 fixed the zoom pulse (owner: the screen no longer jerks). The same run then stopped with
+`[sfexa:resource-pressure] exhausted; no safely retired portrait`, in scene state 36, about 22 minutes
+after the first recovery (retired 42AB04, request 4096). Not caused by the camera or by a trap.
+Resource heap 493640: 0x380000 bytes at 89BE80, at the first pressure 1664 bytes free, 3.17 MB IBUF,
+0.36 MB CBUF, 1 live/1 retired/1 live portrait. A portrait takes up to 56 images of 4096+64 bytes.
+No dump exists of the failing moment, so which check failed is unknown: no portrait with ticks 1, or busy DMA.
+201470 (the retirement tick) runs through 2021F0 only from 1B8114/1B8724, so not in every scene state.
+gb59: any zero-ref portrait with ticks>0 qualifies, nearest to its end first; busy DMA is drained for up to
+about 100 ms instead of failing at once; a failure logs `[sfexa:resource-exhausted]` (request, ra, heap, DMA,
+portraits) and writes `<heap capture>.exhausted.bin`. Early retirement could show one stale frame of a portrait.
+
+## Chapter 2 counters, first pass, gb60 (2026-11-01)
+
+The counter files hold 126 update-kind fields. A net change of 5 over a burst is a real counter; a net change of 1 over
+the same 5 steps is a word flipping between two values. Worked with cnt2.py logic on counters_ch2*.txt, all state 28.
+
+Closed in gb60, skipped between ticks by tickOnly:
+- 0x1E3470: low health pulse, block 0x495C40: +0 / +4 fade to 30, +8 wraps at 60, +C wraps at 20, +0x10 fade to 20, result +0x14.
+- 0x203590: battle music hold 0x4C4F64, 150 updates after 0x495BAC (count made by 0x1C5380) falls to 0, then 0x1E1860 fades.
+- 0x1E1E00: sound fade 0x495D9C, +1 up to +4 and lerp, then voice volumes.
+
+Fine as they are:
+- 0x45117C, 0x451224: frame counter and play time. 0x45DFD0, 0x461434: library code around 0x11B000 and 0x12E000.
+- 0x495B64, 0x495B68: 0x1BCCB0 adds the frame step 0x1A2650, the counter run shows step 1 per update.
+- chara+0x4A4: already in kHeld. 0x4D17D0: grid known. 0x1754498 and class 0x437180 +0x18: bit 0 is the world active flag,
+  set by our half step and cleared by the game, so the flip is ours.
+- 0x495BF0: read by the text drawer 0x1DC1D0, flips per update. Looks harmless, writer not found.
+
+Left open:
+- chara+0x810: lock fade 0..10 in 0x1C5380, +0x814 = value / 10. Runs at double speed. Not gated: the function also counts
+  0x495BAC and calls camera code 0x1DAE30, so gating it blind could break something.
+- No writer found: chara+0x700 (read by 0x1D8C80), chara+0x7A8, 0x493860, 0x4C4D30, 0x4C4D58, 0x4D4168, 0x4D40CC, 0x495CE0, 0x495CF8,
+  0x495D0C, 0xC5607C, 0xC55E5C, 0x1FF5348 / 0x1FF5688 / 0x1FF5888 / 0x1FF6EC8, 0x15652C0, 0x17B7FD4, class 0x432560 +0x40, class 0x432540 +0x11FC.
+
+## Level up animation at double speed, gb61 (2026-11-01)
+
+Owner report: the level up animation runs twice as fast. Its class is not identified. Open counters pointed at effect classes outside the
+gate list (0x43E5B0 +0xFC0, 0x441BC0 +0x54). A scan of the descriptors {size, init, update, message, draw} in 0x3D9600..0x3DA000
+and 0x43A000..0x442000 found 103 update functions not gated: 12 call the frame step 0x1A2650 and stay out, the other 91 joined
+kGatedEffects, kMaxGated 200. This should cover spell effects too. Only direct calls of 0x1A2650 were checked, callees were not.
+
+NPC talk zoom, gb62 trap: fov +0x18E and height +0x158 change on ticks by 228 / 8-11, while the update after a tick still moves
+position and target (y 309.3, 306.2, 301.4, 298.9, ...) because the camera update runs with the new pitch. Both updates move, so the
+midpoint test (moved after an update that did not) failed and fov stepped at 30 Hz with uneven y; half=1 only at the end of the zoom.
+gb63: between ticks that changed fov or height the view walks tick to tick (midpoint on the tick, the tick's values on the next update).
+Owner confirmed in gb63: talk zoom is smooth.
+
+Frame pacing: guest frames are even (16.7 ms avg, 0 late) but the picture stuttered in places. The launch used the raylib 60 fps timer next
+to the free guest VBlank clock (16667 us). gb64: monitor vsync (239.97 Hz) and [run:pace] (time each new picture stayed on screen); owner:
+better. The log shows the beat: 300 of 300 frames even, then up to 70 pairs of 12.5 / 20.8 ms, then even again, a cycle of about 40 s. gb65:
+the host deadline of the VBlank slews to half a refresh after a swap on a grid of 4 refreshes (max 0.5 ms per frame); only when a whole
+number of refreshes is within 1 ms of 16.667 ms. Launch default is vsync now. Separate: single frames of 60-85 ms every 5-40 s remain.
+
+gb65 log: lock near 0, frame 16.66, but the 12.5 / 20.8 pairs became constant (about 75 of 300). The lock aligned the wrong moment: the GS
+latch ends some ms after the VBlank, close to a swap, and the host loop took any new picture on any swap. gb66: on the swap grid a new picture
+is taken only once per frame (the other swaps repeat it), and the slew now targets the end of the latch midway between two grid swaps
+(filtered error / 16, max 0.5 ms). [run:pace] counts pictures at the grid and prints lock (min..max) for the raw latch phase.
+gb66 log: 300 of 300 frames in the 18.5 ms bucket, lock range about +-2 ms; owner: good.
+
+Hill drop in gb66: 36 fps, frames alternate 16.7 / 33 ms, vsync5 60. External sample at the spot: EE 33% in waitVif1Idle under the first
+sceGsSyncPath of frame end 0x1A2360 (ra 0x1A2374), 30% in the VBlank wait; VIF1 thread 55% idle, GS thread 56% idle. Nobody is saturated:
+EE (about 10 ms) and the VIF1 tail (about 9 ms) run in series and miss the VBlank by little, then a whole VBlank is lost. gb67: that one
+sync returns at once (PS2X_FRAME_QUEUE=0 restores it). enqueueVif1 keeps its own copy of the packets, and the swap packet after the frame
+wait still waits for VIF1 in submitGifPacket, so frame order holds. Expected: one frame more of latency at the spot.
+Owner in gb67: the hill is even. Log: game5 60, 300 of 300 frames in most windows, no fault lines. Left: single frames of 66 ms.
+
+NPC talk zoom not smooth since gb57 (owner report). 0x295CF0 now runs on ticks and the view midpoint covered position and target only, while
+0x1DB1B0 also reads the field of view +0xA2 (copied from +0x18E). cameraView60 now takes the midpoint of +0xA2 too, restored in cameraRestore.
+Roll +0x184 goes through the matrix +0x20 and is still stepped on ticks.

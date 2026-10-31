@@ -472,8 +472,22 @@ namespace
         // World objects of the 0x285C60 lists (classes 0x437220, 0x4372B0, 0x437520): stage timers, and the fade 0x286EA0
         // moves 0.1 per update.
         0x2811A0u, 0x282990u, 0x283F30u, 0x27EBA0u,
+        // The rest of the effect descriptors 0x3D96E0..0x441E70: spells, level up and the like. Same layout, none of these
+        // calls the frame step directly; the ones that do (0x321BF0, 0x3274C0, 0x32C8B0, ...) stay out.
+        0x1E7710u, 0x1E8150u, 0x1EA9B0u, 0x1EB3F0u, 0x1ECC30u, 0x1EE500u, 0x1EF360u, 0x2B53F0u,
+        0x2E0000u, 0x2E0CA0u, 0x2EAA70u, 0x2EBDC0u, 0x2ECC90u, 0x2EDAF0u, 0x2EE1E0u, 0x2EE750u,
+        0x2EEED0u, 0x2F1360u, 0x2F1780u, 0x2F20F0u, 0x2F2820u, 0x2F4FC0u, 0x2F52D0u, 0x2F5800u,
+        0x2F60D0u, 0x2F67A0u, 0x2F72F0u, 0x2F7E50u, 0x2F8380u, 0x2F9940u, 0x2F9C30u, 0x2FAA60u,
+        0x2FAE60u, 0x2FCAC0u, 0x2FD200u, 0x2FD860u, 0x300600u, 0x300AB0u, 0x301200u, 0x301950u,
+        0x303A30u, 0x303ED0u, 0x3042E0u, 0x3056A0u, 0x305D60u, 0x306C20u, 0x307D60u, 0x308220u,
+        0x308AB0u, 0x30B840u, 0x30BA10u, 0x30CAE0u, 0x30CBF0u, 0x30D5A0u, 0x30DA80u, 0x30E2C0u,
+        0x30E6D0u, 0x30FA20u, 0x310330u, 0x3105F0u, 0x310990u, 0x3113E0u, 0x311960u, 0x3121D0u,
+        0x312810u, 0x313290u, 0x3138E0u, 0x314230u, 0x314E30u, 0x3158C0u, 0x315EE0u, 0x316490u,
+        0x3171C0u, 0x317760u, 0x318020u, 0x318980u, 0x319000u, 0x3366B0u, 0x337330u, 0x338CD0u,
+        0x339220u, 0x349DF0u, 0x34AF30u, 0x34BF30u, 0x34C570u, 0x34C970u, 0x34CE40u, 0x34D4B0u,
+        0x34DA20u, 0x34EB70u, 0x355F70u,
     };
-    constexpr int kMaxGated = 100;
+    constexpr int kMaxGated = 200;
     PS2Runtime::RecompiledFunction s_gatedOrig[kMaxGated] = {};
     uint32_t s_gatedAddress[kMaxGated] = {};
     int s_outerGate = -1;  // gated function now running at depth 1
@@ -631,6 +645,7 @@ namespace
         }
         // Pools embedded in the object (BOMB: a0 + 0x30) step on their own. Their live count +0x60 falling by 16 on two ticks
         // looks like an angle here: 4 + (-16 / 2) wrote 0xFFFC, and 0x274D90 then walked all of RAM into the packet buffer.
+        // The pool position +0x00 is object motion: glow quads of emitters are drawn at it (0x2CD790), so it still half steps.
         const auto pools = s_gatePools.find(key);
         const auto inPool = [&](uint32_t address)
         {
@@ -638,7 +653,7 @@ namespace
                 return false;
             for (const uint32_t pool : pools->second)
             {
-                if (address >= pool && address < pool + 0xB0u)
+                if (address >= pool + 0xCu && address < pool + 0xB0u)
                     return true;
                 const uint32_t elements = FAST_READ32(pool + 0x88u);
                 if (address >= elements && address < elements + FAST_READ32(pool + 0x8Cu) * FAST_READ32(pool + 0x90u))
@@ -744,6 +759,50 @@ namespace
         SET_GPR_U32(ctx, 4, object);
     }
 
+    // Animated models of 0x27EBA0 objects (Metal Core, +0x88 model): 0x196EE0(model, 3) evaluates the pose at frame +0x18,
+    // then adds step +0x1C, so a tick shows the frame it found. Between ticks the pose is evaluated for real at the middle of
+    // the last step: 0x196EE0(model, 1), 0x190B00 local matrices, 0x190B90 world matrices at object + 0xD0.
+    PS2Runtime::RecompiledFunction s_modelPose = nullptr;
+    PS2Runtime::RecompiledFunction s_modelLocals = nullptr;
+    PS2Runtime::RecompiledFunction s_modelWorld = nullptr;
+    std::unordered_map<uint64_t, uint32_t> s_modelFrame;
+
+    void modelHalfStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint64_t key, uint32_t object)
+    {
+        const uint32_t model = FAST_READ32(object + 0x88u);
+        if (model < 0x100000u || model >= 0x2000000u)
+            return;
+        const uint32_t control = FAST_READ32(model + 0xCu);
+        if ((control & 0xFFu) != 2u || (control & 0x200u) != 0u || FAST_READ32(model + 4u) == 0u)
+            return;
+        const uint32_t exact = FAST_READ32(model + 0x18u);
+        const auto last = s_modelFrame.find(key);
+        if (last == s_modelFrame.end())
+        {
+            s_modelFrame[key] = exact;
+            return;
+        }
+        float before, frame;
+        std::memcpy(&before, &last->second, 4u);
+        std::memcpy(&frame, &exact, 4u);
+        last->second = exact;
+        const float step = frame - before;
+        // A wrap of the clip is not motion.
+        if (step == 0.0f || step != step || std::fabs(step) > 4.0f)
+            return;
+        writeFloat(rdram, model + 0x18u, before + step * 0.5f);
+        SET_GPR_U32(ctx, 4, model);
+        SET_GPR_U32(ctx, 5, 1u);
+        s_modelPose(rdram, ctx, runtime);
+        FAST_WRITE32(model + 0x18u, exact);
+        SET_GPR_U32(ctx, 4, model);
+        s_modelLocals(rdram, ctx, runtime);
+        SET_GPR_U32(ctx, 4, model);
+        SET_GPR_U32(ctx, 5, object + 0xD0u);
+        s_modelWorld(rdram, ctx, runtime);
+        SET_GPR_U32(ctx, 4, object);
+    }
+
     bool worldObject(uint8_t *rdram, uint32_t object)
     {
         const uint32_t worldClass = FAST_READ32(object);
@@ -792,7 +851,10 @@ namespace
             if (s_requested == 2u)
                 objectHalfStep(rdram, key, GPR_U32(ctx, 4), s_gatedAddress[I]);
             if (s_requested == 2u && s_gatedAddress[I] == 0x27EBA0u)
+            {
                 softBodyHalfStep(rdram, ctx, runtime, key, GPR_U32(ctx, 4));
+                modelHalfStep(rdram, ctx, runtime, key, GPR_U32(ctx, 4));
+            }
             if (worldObject(rdram, GPR_U32(ctx, 4)) && s_worldActive[key])
                 FAST_WRITE16(GPR_U32(ctx, 4) + 0x18u, static_cast<uint16_t>(FAST_READ16(GPR_U32(ctx, 4) + 0x18u) | 1u));
             pickupLog(rdram, GPR_U32(ctx, 4));
@@ -1277,7 +1339,59 @@ namespace
     float s_cameraShown[6] = {};
     bool s_cameraValid = false;
     bool s_cameraMoved = false;
+    int16_t s_cameraFovTrue = 0; // +0xA2, the field of view the view reads
+    int16_t s_cameraFovShown = 0;
     uint32_t s_cameraHalf = 0u; // camera holding the midpoint until frameEnd
+    float s_cameraTick[6] = {}; // values of the last tick
+    int16_t s_cameraTickFov = 0;
+    float s_cameraTickHeight = 0.0f;
+    bool s_cameraZoom = false;
+
+    // Debug: passive zoom trap. A change of fov, height, roll or distance opens a window of 16 updates; each update in it
+    // logs the camera as the view gets it, and the script functions that write the camera log their calls.
+    uint32_t s_zoomLogUntil = 0u;
+    uint32_t s_zoomLines = 0u;
+    float s_zoomLast[4] = {};
+    constexpr uint32_t kZoomCalls[] = {0x1DA2F0u, 0x1DAD50u, 0x1DA830u, 0x1DA9D0u, 0x296090u, 0x295AC0u};
+    PS2Runtime::RecompiledFunction s_zoomCalls[6] = {};
+
+    template <int I>
+    void zoomCall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_update < s_zoomLogUntil && s_zoomLines < 60000u)
+        {
+            ++s_zoomLines;
+            std::fprintf(stderr, "[zoom:call] u %u tick %d 0x%x ra 0x%x a0 0x%x a1 0x%x f12 %g f13 %g\n", s_update, s_tick ? 1 : 0,
+                         kZoomCalls[I], GPR_U32(ctx, 31), GPR_U32(ctx, 4), GPR_U32(ctx, 5), ctx->f[12], ctx->f[13]);
+        }
+        s_zoomCalls[I](rdram, ctx, runtime);
+    }
+
+    void zoomLog(uint8_t *rdram, uint32_t camera, const float *raw, bool half)
+    {
+        const float dx = raw[0] - raw[3], dy = raw[1] - raw[4], dz = raw[2] - raw[5];
+        const float values[4] = {static_cast<float>(static_cast<int16_t>(FAST_READ16(camera + 0x18Eu))), readFloat(rdram, camera + 0x158u),
+                                 readFloat(rdram, camera + 0x184u), dx * dx + dy * dy + dz * dz};
+        for (int i = 0; i < 4; ++i)
+        {
+            const float change = values[i] - s_zoomLast[i];
+            if ((change > 0.001f || change < -0.001f) && (i != 3 || change > 1.0f || change < -1.0f))
+                s_zoomLogUntil = s_update + 16u;
+            s_zoomLast[i] = values[i];
+        }
+        if (s_update >= s_zoomLogUntil || s_zoomLines >= 60000u)
+            return;
+        ++s_zoomLines;
+        std::fprintf(stderr,
+                     "[zoom] u %u tick %d half %d mode %u fov %g a2 %d h %g roll %g yaw %d pitch %d dist2 %g pos %g %g %g tgt %g %g %g "
+                     "shown %g %g %g mat20 %g %g %g\n",
+                     s_update, s_tick ? 1 : 0, half ? 1 : 0, FAST_READ32(camera + 0x140u), values[0],
+                     static_cast<int16_t>(FAST_READ16(camera + 0xA2u)), values[1], values[2],
+                     static_cast<int16_t>(FAST_READ16(camera + 0x188u)), static_cast<int16_t>(FAST_READ16(camera + 0x18Au)),
+                     values[3], raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], readFloat(rdram, camera), readFloat(rdram, camera + 4u),
+                     readFloat(rdram, camera + 8u), readFloat(rdram, camera + 0x20u), readFloat(rdram, camera + 0x24u),
+                     readFloat(rdram, camera + 0x28u));
+    }
 
     void cameraView60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
@@ -1285,7 +1399,8 @@ namespace
         if (s_requested == 2u && camera && s_cameraHalf == 0u)
         {
             float now[6];
-            bool moved = false;
+            const int16_t fov = static_cast<int16_t>(FAST_READ16(camera + 0xA2u));
+            bool moved = fov != s_cameraFovTrue;
             float position = 0.0f, target = 0.0f;
             for (int i = 0; i < 6; ++i)
             {
@@ -1294,7 +1409,39 @@ namespace
                 moved = moved || step != 0.0f;
                 (i < 3 ? position : target) += step * step;
             }
-            if (moved && s_cameraValid && !s_cameraMoved && position < kCameraCut * kCameraCut &&
+            // A zoom changes fov and height on ticks while the update after a tick still moves position and target with the
+            // new pitch, so both kinds of update move and the test below never passes. Between two ticks that changed fov or
+            // height the view walks tick to tick: the midpoint on the tick, the values of that tick on the update after it.
+            const float height = readFloat(rdram, camera + 0x158u);
+            if (s_tick)
+            {
+                float tickPosition = 0.0f, tickTarget = 0.0f;
+                for (int i = 0; i < 6; ++i)
+                {
+                    const float step = now[i] - s_cameraTick[i];
+                    (i < 3 ? tickPosition : tickTarget) += step * step;
+                }
+                s_cameraZoom = s_cameraValid && (fov != s_cameraTickFov || height != s_cameraTickHeight) &&
+                               tickPosition < kCameraCut * kCameraCut && tickTarget < kCameraCut * kCameraCut;
+            }
+            if (s_cameraZoom)
+            {
+                for (int i = 0; i < 6; ++i)
+                {
+                    s_cameraShown[i] = s_tick ? (s_cameraTick[i] + now[i]) * 0.5f : s_cameraTick[i];
+                    writeFloat(rdram, camera + kCameraFields[i], s_cameraShown[i]);
+                }
+                s_cameraFovShown = static_cast<int16_t>(s_tick ? (s_cameraTickFov + fov) / 2 : s_cameraTickFov);
+                FAST_WRITE16(camera + 0xA2u, static_cast<uint16_t>(s_cameraFovShown));
+                s_cameraHalf = camera;
+            }
+            if (s_tick)
+            {
+                std::memcpy(s_cameraTick, now, sizeof(now));
+                s_cameraTickFov = fov;
+                s_cameraTickHeight = height;
+            }
+            if (!s_cameraZoom && moved && s_cameraValid && !s_cameraMoved && position < kCameraCut * kCameraCut &&
                 target < kCameraCut * kCameraCut)
             {
                 for (int i = 0; i < 6; ++i)
@@ -1302,11 +1449,15 @@ namespace
                     s_cameraShown[i] = (s_cameraTrue[i] + now[i]) * 0.5f;
                     writeFloat(rdram, camera + kCameraFields[i], s_cameraShown[i]);
                 }
+                s_cameraFovShown = static_cast<int16_t>((s_cameraFovTrue + fov) / 2);
+                FAST_WRITE16(camera + 0xA2u, static_cast<uint16_t>(s_cameraFovShown));
                 s_cameraHalf = camera;
             }
+            s_cameraFovTrue = fov;
             std::memcpy(s_cameraTrue, now, sizeof(now));
             s_cameraMoved = moved;
             s_cameraValid = true;
+            zoomLog(rdram, camera, now, s_cameraHalf != 0u);
         }
         s_cameraView(rdram, ctx, runtime);
     }
@@ -1318,6 +1469,8 @@ namespace
         for (int i = 0; i < 6; ++i)
             if (readFloat(rdram, s_cameraHalf + kCameraFields[i]) == s_cameraShown[i])
                 writeFloat(rdram, s_cameraHalf + kCameraFields[i], s_cameraTrue[i]);
+        if (static_cast<int16_t>(FAST_READ16(s_cameraHalf + 0xA2u)) == s_cameraFovShown)
+            FAST_WRITE16(s_cameraHalf + 0xA2u, static_cast<uint16_t>(s_cameraFovTrue));
         s_cameraHalf = 0u;
     }
 
@@ -1376,20 +1529,89 @@ namespace
     }
 
     // 0x295CF0 CameraZonesApply(): moves the camera toward the average of the zones, block 0x4D2AC0. Byte +0x18 asks for the
-    // close-up target (+0x1C..+0x28) and is cleared here every update; the gated script command 0x20BA90 -> 0x296090 sets it once per game tick, so
-    // the updates without it pulled the camera back to the far target: the image pulsed between two zooms at 30 Hz.
-    // Like the list menu request, it stays valid for the update it misses, whichever side of the tick the setter runs.
+    // close-up target (+0x1C..+0x28). Everything else that writes these camera values runs on ticks: scripts (0x20B2F0, 0x20B330,
+    // 0x20B680 set the height +0x158 through 0x1DA2F0 and 0x1DAD50) and the close-up request 0x20BA90 -> 0x296090. Running every
+    // update it fought them and the image pulsed between two zooms at 30 Hz, and its gain 0.2 ran at double speed. So it runs on
+    // ticks too, in its original order with them; the view takes the half steps (cameraView60).
+    // The order of a tick is zones, view, then a script back to the base preset (0x20B2C0 -> 0x1DA830), so at the end of each
+    // update the camera holds the base. Between ticks the view gets what 0x295AC0 last set, and frameEnd puts the base back.
     PS2Runtime::RecompiledFunction s_cameraZones = nullptr;
-    uint32_t s_closeUpAge = 2u;
+    PS2Runtime::RecompiledFunction s_cameraZonesSet = nullptr;
+    struct CameraParams
+    {
+        float roll, height;
+        uint16_t yaw, pitch, fov;
+    };
+    CameraParams s_zonesSet = {};
+    CameraParams s_zonesBase = {};
+    uint32_t s_zonesSetUpdate = 0xFFFFFFFFu;
+    uint32_t s_zonesHeld = 0u; // camera holding the zones result until frameEnd
+
+    CameraParams cameraParams(uint8_t *rdram, uint32_t camera)
+    {
+        return {readFloat(rdram, camera + 0x184u), readFloat(rdram, camera + 0x158u), static_cast<uint16_t>(FAST_READ16(camera + 0x188u)),
+                static_cast<uint16_t>(FAST_READ16(camera + 0x18Au)), static_cast<uint16_t>(FAST_READ16(camera + 0x18Eu))};
+    }
+
+    void cameraParamsWrite(uint8_t *rdram, uint32_t camera, const CameraParams &params)
+    {
+        writeFloat(rdram, camera + 0x184u, params.roll);
+        writeFloat(rdram, camera + 0x158u, params.height);
+        FAST_WRITE16(camera + 0x188u, params.yaw);
+        FAST_WRITE16(camera + 0x18Au, params.pitch);
+        FAST_WRITE16(camera + 0x18Eu, params.fov);
+    }
+
+    void cameraZonesSet60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        constexpr float kToAngle = 182.0444f; // 0x43360B61
+        const uint32_t values = GPR_U32(ctx, 4);
+        const auto angle = [&](uint32_t offset)
+        { return static_cast<uint16_t>(static_cast<int32_t>(readFloat(rdram, values + offset) * kToAngle)); };
+        s_zonesSet = {readFloat(rdram, values), readFloat(rdram, values + 0x10u), angle(4u), angle(8u), angle(0xCu)};
+        s_zonesSetUpdate = s_update;
+        s_cameraZonesSet(rdram, ctx, runtime);
+    }
 
     void cameraZones60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        constexpr uint32_t kCloseUp = 0x4D2AD8u;
-        if (FAST_READ8(kCloseUp))
-            s_closeUpAge = 0u;
-        else if (s_requested == 2u && ++s_closeUpAge == 1u)
-            FAST_WRITE8(kCloseUp, 1u);
+        if (s_requested == 2u && !s_tick)
+        {
+            const uint32_t camera = FAST_READ32(0x451244u);
+            if (camera != 0u && s_zonesSetUpdate + 1u == s_update && FAST_READ32(camera + 0x140u) != 2u)
+            {
+                s_zonesBase = cameraParams(rdram, camera);
+                cameraParamsWrite(rdram, camera, s_zonesSet);
+                s_zonesHeld = camera;
+            }
+            ctx->pc = GPR_U32(ctx, 31);
+            return;
+        }
         s_cameraZones(rdram, ctx, runtime);
+    }
+
+    // Plain +1 per update, nothing drawn, results read later: low health pulse 0x1E3470 (fade 30, blink 60 / 20),
+    // battle music hold 0x203590 (150 updates), sound fades 0x1E1E00.
+    constexpr uint32_t kTickOnly[] = {0x1E3470u, 0x203590u, 0x1E1E00u};
+    PS2Runtime::RecompiledFunction s_tickOnly[3] = {};
+
+    template <int I>
+    void tickOnly(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_requested == 2u && !s_tick)
+        {
+            ctx->pc = GPR_U32(ctx, 31);
+            return;
+        }
+        s_tickOnly[I](rdram, ctx, runtime);
+    }
+
+    void cameraZonesRestore(uint8_t *rdram)
+    {
+        if (s_zonesHeld == 0u)
+            return;
+        cameraParamsWrite(rdram, s_zonesHeld, s_zonesBase);
+        s_zonesHeld = 0u;
     }
 
     // 0x286A80 WrapTime(f12 = time, f13 = step, f14 = length): callers count 1 per update (class 0x436FD0 and the
@@ -2081,6 +2303,39 @@ namespace
     thread_local uint32_t s_poolStepBefore = 0u;
     thread_local uint64_t s_poolStepRip = 0u;
 
+    // Debug: what a fatal fault or a hang leaves behind: game state in the log and all of RAM in the control directory.
+    void trapReport(const char *kind, uint8_t *rdram)
+    {
+        static std::atomic<int> dumps{0};
+        std::fprintf(stderr, "[trap:%s] update %u tick %d requested %u gate %llx\n", kind, s_update, s_tick ? 1 : 0, s_requested, static_cast<unsigned long long>(s_gateKey));
+        if (R5900Context *const ctx = s_guardCtx)
+        {
+            std::fprintf(stderr, "[trap:%s] pc %x ra %x sp %x v0 %x v1 %x a0 %x a1 %x a2 %x a3 %x s0 %x s1 %x s2 %x s3 %x\n", kind, ctx->pc,
+                         GPR_U32(ctx, 31), GPR_U32(ctx, 29), GPR_U32(ctx, 2), GPR_U32(ctx, 3), GPR_U32(ctx, 4), GPR_U32(ctx, 5),
+                         GPR_U32(ctx, 6), GPR_U32(ctx, 7), GPR_U32(ctx, 16), GPR_U32(ctx, 17), GPR_U32(ctx, 18), GPR_U32(ctx, 19));
+            const uint32_t sp = GPR_U32(ctx, 29);
+            if (rdram != nullptr && sp >= 0x100000u && sp < 0x1FFF000u)
+                for (uint32_t offset = 0u; offset < 0x400u; offset += 4u)
+                {
+                    uint32_t word;
+                    std::memcpy(&word, rdram + sp + offset, 4u);
+                    if (word >= kGuardStart && word < kGuardStart + kGuardSize && (word & 3u) == 0u)
+                        std::fprintf(stderr, "[trap:%s] stack +%x %x\n", kind, offset, word);
+                }
+        }
+        const char *ctl = std::getenv("PS2X_CONTROL");
+        if (ctl == nullptr || rdram == nullptr || dumps.fetch_add(1) >= 8)
+            return;
+        char path[640];
+        std::snprintf(path, sizeof(path), "%s/%s_%u.bin", ctl, kind, s_update);
+        if (FILE *out = std::fopen(path, "wb"))
+        {
+            std::fwrite(rdram, 1u, 0x2000000u, out);
+            std::fclose(out);
+            std::fprintf(stderr, "[trap:%s] ram %s\n", kind, path);
+        }
+    }
+
     long __stdcall codeGuardHandler(void *pointers)
     {
         using VirtualProtectFn = int(__stdcall *)(void *, size_t, unsigned long, unsigned long *);
@@ -2107,8 +2362,20 @@ namespace
             }
             return -1;
         }
-        if (*reinterpret_cast<uint32_t *>(record) != kAccessViolation)
+        const uint32_t code = *reinterpret_cast<uint32_t *>(record);
+        if (code != kAccessViolation)
+        {
+            // Illegal instruction, division, stack overflow, heap corruption. C++ exceptions are 0xE0000000 and up.
+            static int others = 0;
+            if (code >= 0xC0000000u && code < 0xE0000000u && ++others <= 8)
+            {
+                std::fprintf(stderr, "[host:fault] code %x rip +0x%llx frame %u\n", code,
+                             static_cast<unsigned long long>(*reinterpret_cast<uint64_t *>(context + 0xF8u) - reinterpret_cast<uint64_t>(&__ImageBase)), s_update);
+                if (code != 0xC00000FDu)
+                    trapReport("fault", base);
+            }
             return 0;
+        }
         // Pages are host pages: RDRAM need not be page aligned, so a guarded guest page can cover two of them.
         const uintptr_t targetPage = reinterpret_cast<uintptr_t>(target) & ~uintptr_t(0xFFFu);
         const auto inGuestPages = [&](uint32_t guestStart, uint32_t size)
@@ -2183,6 +2450,8 @@ namespace
             if (++crashes <= 8)
                 std::fprintf(stderr, "[host:fault] kind %llu target %p rip +0x%llx base %p frame %u\n", static_cast<unsigned long long>(kind), static_cast<void *>(target),
                              static_cast<unsigned long long>(*reinterpret_cast<uint64_t *>(context + 0xF8u) - reinterpret_cast<uint64_t>(&__ImageBase)), static_cast<void *>(base), s_update);
+            if (crashes <= 8)
+                trapReport("fault", base);
             return 0;
         }
         const uint32_t guest = static_cast<uint32_t>(target - base);
@@ -2204,7 +2473,7 @@ namespace
             }
         }
         else
-            report = ++(low ? s_lowGuardLines : s_guardLines) <= 40;
+            report = ++(low ? s_lowGuardLines : s_guardLines) <= 200;
         if (report)
         {
             const uint64_t *host = reinterpret_cast<const uint64_t *>(context + 0x78u);
@@ -2314,7 +2583,26 @@ namespace
         s_particleDraw(rdram, ctx, runtime);
     }
 
-    uint32_t s_frameCount = 0u;
+    volatile uint32_t s_frameCount = 0u;
+
+    // Debug: field frames stopped for 10 s. Reports once per stop.
+    void hangWatch(uint8_t *rdram)
+    {
+        uint32_t last = 0u;
+        int still = 0;
+        for (;;)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            const uint32_t now = s_frameCount;
+            still = now == last ? still + 1 : 0;
+            last = now;
+            if (still == 10 && s_requested == 2u)
+            {
+                std::fprintf(stderr, "[trap:hang] frame %u\n", now);
+                trapReport("hang", rdram);
+            }
+        }
+    }
 
     void codeGuard(uint8_t *rdram, R5900Context *ctx)
     {
@@ -2338,6 +2626,7 @@ namespace
         {
             reinterpret_cast<AddHandlerFn>(__imp_AddVectoredExceptionHandler)(1u, &codeGuardHandler);
             s_guardRdram = rdram;
+            std::thread(hangWatch, rdram).detach();
         }
         s_guardOpen = false;
         unsigned long old = 0u;
@@ -2387,6 +2676,7 @@ namespace
             std::fflush(s_nativeOut);
         windowHalfRestore(rdram);
         cameraRestore(rdram);
+        cameraZonesRestore(rdram);
         counterSample(rdram);
         // Advances before the original: a thread switch in the frame wait unwinds through this function, and code
         // after the call is then skipped (ticks stuck for dozens of frames, dialogs drawn in bursts).
@@ -2566,6 +2856,26 @@ namespace
         runtime.registerFunction(0x1A5560u, &materialAnim60);
         s_cameraZones = runtime.lookupFunction(0x295CF0u);
         runtime.registerFunction(0x295CF0u, &cameraZones60);
+        s_cameraZonesSet = runtime.lookupFunction(0x295AC0u);
+        runtime.registerFunction(0x295AC0u, &cameraZonesSet60);
+        s_zoomCalls[0] = runtime.lookupFunction(kZoomCalls[0]);
+        runtime.registerFunction(kZoomCalls[0], &zoomCall<0>);
+        s_zoomCalls[1] = runtime.lookupFunction(kZoomCalls[1]);
+        runtime.registerFunction(kZoomCalls[1], &zoomCall<1>);
+        s_zoomCalls[2] = runtime.lookupFunction(kZoomCalls[2]);
+        runtime.registerFunction(kZoomCalls[2], &zoomCall<2>);
+        s_zoomCalls[3] = runtime.lookupFunction(kZoomCalls[3]);
+        runtime.registerFunction(kZoomCalls[3], &zoomCall<3>);
+        s_zoomCalls[4] = runtime.lookupFunction(kZoomCalls[4]);
+        runtime.registerFunction(kZoomCalls[4], &zoomCall<4>);
+        s_zoomCalls[5] = runtime.lookupFunction(kZoomCalls[5]);
+        runtime.registerFunction(kZoomCalls[5], &zoomCall<5>);
+        s_tickOnly[0] = runtime.lookupFunction(kTickOnly[0]);
+        runtime.registerFunction(kTickOnly[0], &tickOnly<0>);
+        s_tickOnly[1] = runtime.lookupFunction(kTickOnly[1]);
+        runtime.registerFunction(kTickOnly[1], &tickOnly<1>);
+        s_tickOnly[2] = runtime.lookupFunction(kTickOnly[2]);
+        runtime.registerFunction(kTickOnly[2], &tickOnly<2>);
         s_fadeUpdate = runtime.lookupFunction(0x1DFB90u);
         runtime.registerFunction(0x1DFB90u, &fadeUpdate60);
         s_attackMove = runtime.lookupFunction(0x1F7060u);
@@ -2573,6 +2883,9 @@ namespace
         s_particlePool = runtime.lookupFunction(0x274AF0u);
         runtime.registerFunction(0x274AF0u, &particlePool60);
         s_softBodyMatrices = runtime.lookupFunction(0x289E20u);
+        s_modelPose = runtime.lookupFunction(0x196EE0u);
+        s_modelLocals = runtime.lookupFunction(0x190B00u);
+        s_modelWorld = runtime.lookupFunction(0x190B90u);
         s_particleDraw = runtime.lookupFunction(0x274D90u);
         runtime.registerFunction(0x274D90u, &particleDraw60);
         s_particleSpawn = runtime.lookupFunction(0x274A90u);

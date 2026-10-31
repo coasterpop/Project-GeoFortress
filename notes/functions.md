@@ -1,4 +1,4 @@
-# Functions of SLUS_215.67
+﻿# Functions of SLUS_215.67
 
 | Address | Name | Purpose | Status |
 |---|---|---|---|
@@ -210,6 +210,10 @@
 | 0x1D2800 | Character move speed per update: 20 * 2 * stat / 100 |
 | 0x1BF6E0 | Set character motion (-> 0x192F00 sets clip on the motion object) |
 | 0x1BC390..0x1BC470 | Event object class 0x190 (descriptor 0x3CFCE0): init / update (ticks its script with 0x204C60) / end / draw |
+| 0x1E3470 | Low health pulse: 0x495C40, fades +0, +4, +0x10, wraps +8 (60), +C (20), result +0x14; reads chara +0x490 / +0x494 |
+| 0x203590 | Battle music hold: 0x4C4F64 set to 150 while 0x495BAC > 0, then -1 per update, fades through 0x1E1860 |
+| 0x1E1E00 | Sound fade 0x495D9C: +0 to +4, lerp +0xC to +0x10 into +8, then voice volumes |
+| 0x1C5380 | Per-update character scan: clears and counts 0x495BAC, lock fade chara+0x810 (0..10), +0x814 |
 | 0x1DFB90 | Fade / caption manager (gp-0x6D08): step counter +0x10 up to +0x14 (0x1E01F0 per step), level +0x1C += rate +0x20, counter +0x28 toward +0x2C |
 | 0x1BD760 / 0x1BE210 / 0x1CDC80 / 0x1FA330 | Area load: spawns characters (0x1BD890 per spawn list entry), character setup, starts its script via 0x1C7F50 -> 0x204BF0 |
 | 0x204A30 / 0x204C60 / 0x204DE0 | Script context start+run / tick / end (VM 0x205350) |
@@ -401,7 +405,9 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | Address | Purpose |
 |---|---|
 | 0x2958F0 | Camera zone class 0x438770 update: adds its weighted target through 0x295FF0 |
-| 0x295CF0 | Applies the average target, block 0x4D2AC0: gain 0.2, clamps; +0x18 close-up request, cleared each update |
+| 0x295CF0 | Applies the average target, block 0x4D2AC0: gain 0.2, clamps; +0x18 close-up request, cleared each update; runs on ticks only at 60 fps |
+| 0x295AC0 | Writes camera +0x184, +0x188, +0x18A, +0x18E, +0x158 from five floats (result of 0x295CF0) |
+| 0x1DA830 | Sets the camera to a preset through 0x1DA9D0; script command 0x20B2C0 |
 | 0x296090 | Sets the close-up request (+0x18); script command 0x20BA90 |
 | 0x295CC0 | Sets the close-up parameters (+0x1C..+0x28); script command 0x20BAB0 |
 | 0x2960C0 | Sets the zones enable byte (+0x16) |
@@ -460,3 +466,7 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 ## Soft bodies (SLUS_215.67)
 - 0x27E390 creates the soft body of a broken object (classes on 0x27EBA0, object +0x170), 0x289920 init, 0x289D30 step (returns 0 when done), 0x289A20 piece step, 0x289E20 piece matrices, 0x27DFF0 node ground collision, 0x27E500 per-tick driver.
 - Body: +0x10 fade, +0x14 timer, +0x18 piece count, +0x1C pieces (stride 0x260), +0x24 node callback. Piece: 8 nodes stride 0x30 (pos, velocity, copy), springs to +0x240, scale +0x240, matrix pointer +0x250.
+
+- 0x196EE0: model animation: bit 0 of a1 evaluates the pose at frame +0x18 (0x196D50), bit 1 adds step +0x1C (0x196E40).
+- 0x190B00: model local matrices of dirty nodes; 0x190B90(model, parent): model world matrices.
+- 0x286C30: model clip control of 0x27EBA0 objects, state at control +8 (2 loop, 3 one-shot).

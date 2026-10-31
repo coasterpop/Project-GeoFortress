@@ -33,7 +33,7 @@ $env:PS2X_ORIGINAL_43=if ($SideExpansion) { '0' } else { '1' }
 # 240-Hz monitors otherwise repeat GS upload/readback four times per 60-Hz tick.
 # Timer pacing changes host presentation only, never guest update/VBlank frequency.
 if ($MonitorPacing) { $env:PS2X_PRESENT_PACING = 'vsync' }
-elseif (!$env:PS2X_PRESENT_PACING) { $env:PS2X_PRESENT_PACING = '0' }
+elseif (!$env:PS2X_PRESENT_PACING) { $env:PS2X_PRESENT_PACING = 'vsync' }
 # Detailed GS counters allocate strings/lock a map on millions of VIF/GIF events,
 # and scan VRAM every 120 presents. Keep them explicit even in sampling-profile runs.
 if ($DetailedStats) { $env:PS2X_GS_STATS = '1' }
