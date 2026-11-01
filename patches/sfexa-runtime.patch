@@ -1605,11 +1605,11 @@ index ff51b9f..4ad4107 100644
  }
 diff --git a/ps2xIOP/src/emulator/core/sfexa_spu_voice_trace.h b/ps2xIOP/src/emulator/core/sfexa_spu_voice_trace.h
 new file mode 100644
-index 0000000..352320d
+index 0000000..8c7e029
 --- /dev/null
 +++ b/ps2xIOP/src/emulator/core/sfexa_spu_voice_trace.h
 @@ -0,0 +1,109 @@
-+// GPT6: opt-in evidence only. No voice registers, sound RAM or mixer state modified.
++// Opt-in evidence only. No voice registers, sound RAM or mixer state modified.
 +#pragma once
 +#include <chrono>
 +#include <cstdio>
@@ -1619,7 +1619,7 @@ index 0000000..352320d
 +#include <utility>
 +#include <vector>
 +
-+// GPT6: capture the actual SNDF reply, rather than inferring allocation failure
++// Capture the actual SNDF reply, rather than inferring allocation failure
 +// from an EE wrapper. Called after the reply has been copied to EE memory.
 +template<class Host, class Request>
 +inline void sfexaTraceSoundRpcReply(Host& host, const Request& request)
