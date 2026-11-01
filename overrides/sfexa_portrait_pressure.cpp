@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <stdexcept>
 #include <thread>
@@ -81,42 +82,43 @@ bool drainDma(PS2Runtime *runtime) {
     return dmaIdle(runtime);
 }
 
-// Overflow pool for the 4096 byte portrait images. A dialog can hold three portraits of 47 images while the map, the
-// party and the menu fill the heap (gb77, map m35: 39 of 47 images of the third portrait fitted, both others in use).
-// The pool is the top of the second frame packet buffer (0x6BFE00..0x89BE00): both captures of gb77 show it untouched
-// above 0x815C1B. A slot is a 64 byte header as in the heap, its first word is the tag and 0 when free, so the
-// pool state lives in guest memory and follows savestates.
-constexpr uint32_t spillBase = 0x83BE00u;
-constexpr uint32_t spillEnd = 0x89BE00u;
+// Overflow pool for small resource blocks. A dialog can hold three portraits of 47 images while the map, the party and
+// the menu fill the heap (map m35: 39 of 47 images of the third portrait fitted, both others in use). The pool sits in
+// the EE kernel area, which the game cannot allocate from: all dumps show 0x13000..0x73000 zero and the runtime keeps
+// its callback stacks at 0x90000 and up. The frame packet buffers are no place for it, they reached 0x853A5C.
+// A slot is a 64 byte header as in the heap, its first word is the tag and 0 when free, so the pool state lives in
+// guest memory and follows savestates. A free slot is all zero: anything else there is a foreign writer.
+constexpr uint32_t spillBase = 0x20000u;
+constexpr uint32_t spillEnd = 0x70000u;
 constexpr uint32_t spillImage = 4096u;
 constexpr uint32_t spillStride = spillImage + 64u;
 constexpr uint32_t spillSlots = (spillEnd - spillBase) / spillStride;
 unsigned spillReports{};
 
-bool packetsReachedSpill(uint8_t *rdram) {
-    for (uint32_t address = spillBase - 0x1000u; address < spillBase; address += 4u)
-        if (FAST_READ32(address)) return true;
-    return false;
+bool slotClear(uint8_t *rdram, uint32_t block) {
+    for (uint32_t offset = 0; offset < spillStride; offset += 4u)
+        if (FAST_READ32(block + offset)) return false;
+    return true;
 }
 
-uint32_t spillAllocate(uint8_t *rdram, uint32_t tag) {
-    if (packetsReachedSpill(rdram)) {
-        if (spillReports++ < 32)
-            std::fprintf(stderr, "[sfexa:resource-spill] packets reached the pool\n");
-        return 0;
-    }
+uint32_t spillAllocate(uint8_t *rdram, uint32_t bytes, uint32_t tag) {
+    if (bytes == 0u || bytes > spillImage) return 0;
     uint32_t used = 0;
     uint32_t found = 0;
     for (uint32_t slot = 0; slot < spillSlots; ++slot) {
         const uint32_t block = spillBase + slot * spillStride;
         if (FAST_READ32(block)) ++used;
-        else if (!found) found = block;
+        else if (!found) {
+            if (slotClear(rdram, block)) found = block;
+            else if (spillReports++ < 32)
+                std::fprintf(stderr, "[sfexa:resource-spill] foreign data in free slot %08x\n", block);
+        }
     }
     if (!found) return 0;
     FAST_WRITE32(found, tag);
-    FAST_WRITE32(found + 4u, spillImage);
+    FAST_WRITE32(found + 4u, (bytes + 63u) & ~63u);
     if (spillReports++ < 32)
-        std::fprintf(stderr, "[sfexa:resource-spill] block=%08x used=%u of %u\n", found, used + 1u, spillSlots);
+        std::fprintf(stderr, "[sfexa:resource-spill] block=%08x request=%u used=%u of %u\n", found, bytes, used + 1u, spillSlots);
     return found + 64u;
 }
 
@@ -194,7 +196,7 @@ void allocateWithPressure(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     capturePressure(rdram, ctx);
     const uint32_t portrait = drainDma(runtime) ? retiredPortrait(rdram) : 0;
     if (!portrait) {
-        const uint32_t spilled = GPR_U32(ctx, 5) == spillImage ? spillAllocate(rdram, GPR_U32(ctx, 6)) : 0;
+        const uint32_t spilled = spillAllocate(rdram, GPR_U32(ctx, 5), GPR_U32(ctx, 6));
         if (spilled) {
             SET_GPR_U32(ctx, 2, spilled);
             ctx->pc = GPR_U32(ctx, 31);
@@ -220,7 +222,7 @@ void freeWithSpill(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
         freeOriginal(rdram, ctx, runtime);
         return;
     }
-    FAST_WRITE32(address - 64u, 0u);
+    std::memset(rdram + address - 64u, 0, spillStride);
     ctx->pc = GPR_U32(ctx, 31);
 }
 

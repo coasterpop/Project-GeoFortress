@@ -200,6 +200,7 @@ namespace
         Held,      // down counters of a function, kept between ticks
         DoubleResult, // limit in game ticks for a counter that advances per update
         HalfMove,  // position change of a mover that walks a tick's distance on every update
+        OrbAngles, // four procedural glow angles, restored after drawing
     };
 
     struct Frame
@@ -244,6 +245,10 @@ namespace
             break;
         case Fix::Restore:
             FAST_WRITE32(f.addr[0], f.bits[0]);
+            break;
+        case Fix::OrbAngles:
+            FAST_WRITE32(f.addr[0], f.bits[0]);
+            FAST_WRITE32(f.addr[0] + 4u, f.bits[1]);
             break;
         case Fix::Physics:
         {
@@ -402,6 +407,32 @@ namespace
         frame.bits[0] = FAST_READ32(field);
         writeFloat(rdram, field, readFloat(rdram, field) * static_cast<float>(step) / static_cast<float>(s_requested));
         callFramed(orig, frame, rdram, ctx, runtime);
+    }
+
+    // Shared glow renderer for all three 0x282990 orb variants, not one map instance. 0x281C30 advances
+    // the pulse angle by 0xDA and the three orbit angles by cvt.w.s((3 + 2 * state+0x24) * 182.04445).
+    // The parent updates on ticks, while drawing runs every frame. Evaluate the native half-angle step
+    // for the intervening draw; the return frame also restores it after a scheduler unwind.
+    PS2Runtime::RecompiledFunction s_orbDraw = nullptr;
+    void orbDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_requested != 2u || s_tick || s_gatedDepth > 0)
+        {
+            s_orbDraw(rdram, ctx, runtime);
+            return;
+        }
+        const uint32_t orb = GPR_U32(ctx, 4);
+        Frame frame{};
+        frame.fix = Fix::OrbAngles;
+        frame.addr[0] = orb + 0x18u;
+        frame.bits[0] = FAST_READ32(orb + 0x18u);
+        frame.bits[1] = FAST_READ32(orb + 0x1Cu);
+        const int32_t step = FPU_CVT_W_S(FPU_MUL_S(182.0444488525390625f,
+            FPU_ADD_S(3.0f, FPU_MUL_S(2.0f, readFloat(rdram, orb + 0x24u)))));
+        FAST_WRITE16(orb + 0x18u, static_cast<uint16_t>(FAST_READ16(orb + 0x18u) + 0x6Du));
+        for (uint32_t offset = 0x1Au; offset <= 0x1Eu; offset += 2u)
+            FAST_WRITE16(orb + offset, static_cast<uint16_t>(FAST_READ16(orb + offset) + static_cast<int16_t>(step) / 2));
+        callFramed(s_orbDraw, frame, rdram, ctx, runtime);
     }
 
     // 0x196E40 MotionAdvance(motion): frame (+0x18) += speed (+0x1C), loops or ends at the clip length.
@@ -780,6 +811,83 @@ namespace
     PS2Runtime::RecompiledFunction s_modelWorld = nullptr;
     std::unordered_map<uint64_t, uint32_t> s_modelFrame;
 
+    struct EffectModelPose
+    {
+        uint32_t update = 0xFFFFFFFFu, matrixUpdate = 0xFFFFFFFFu;
+        float time = 0.0f, step = 0.0f;
+        std::array<uint32_t, 16> matrix{};
+    };
+    std::unordered_map<uint32_t, EffectModelPose> s_effectModelPoses;
+    PS2Runtime::RecompiledFunction s_effectModelUpdate = nullptr;
+    PS2Runtime::RecompiledFunction s_effectModelDraw = nullptr;
+    PS2Runtime::RecompiledFunction s_effectModelMatrix = nullptr;
+
+    // Common model-effect helpers (SPN0 and every other caller of 0x2C3610/0x2C3660).
+    // Flags 3 sample the native pose then advance its clock. Remember the sampled time, not the
+    // advanced clock, and capture the root matrix subsequently supplied by the effect's updater.
+    void effectModelUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_requested != 2u || s_gatedDepth == 0)
+        {
+            s_effectModelUpdate(rdram, ctx, runtime);
+            return;
+        }
+        const uint32_t model = FAST_READ32(GPR_U32(ctx, 4) + 4u);
+        const float before = readFloat(rdram, model + 0x18u);
+        callToReturn(s_effectModelUpdate, 0x2C3610u, rdram, ctx, runtime);
+        EffectModelPose &pose = s_effectModelPoses[model];
+        pose.update = s_update;
+        pose.time = before;
+        const float step = readFloat(rdram, model + 0x18u) - before;
+        pose.step = step > 0.0f && step <= 4.0f ? step : 0.0f;
+    }
+
+    void effectModelMatrix60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const auto found = s_effectModelPoses.find(GPR_U32(ctx, 4));
+        if (s_requested == 2u && s_tick && found != s_effectModelPoses.end() && found->second.update == s_update)
+        {
+            EffectModelPose &pose = found->second;
+            std::memcpy(pose.matrix.data(), rdram + (GPR_U32(ctx, 5) & 0x1FFFFFFu), 0x40u);
+            pose.matrixUpdate = s_update;
+        }
+        s_effectModelMatrix(rdram, ctx, runtime);
+    }
+
+    void effectModelDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t block = GPR_U32(ctx, 4);
+        const uint32_t model = FAST_READ32(block + 4u);
+        const auto found = s_effectModelPoses.find(model);
+        if (s_requested == 2u && !s_tick && found != s_effectModelPoses.end() &&
+            s_update - found->second.update == 1u && found->second.matrixUpdate == found->second.update &&
+            found->second.step > 0.0f)
+        {
+            const EffectModelPose pose = found->second;
+            const R5900Context saved = *ctx;
+            const uint32_t exact = FAST_READ32(model + 0x18u);
+            const uint32_t scratch = GPR_U32(ctx, 29) - 0x40u;
+            const uint32_t scratchPhysical = scratch & 0x1FFFFFFu;
+            std::array<uint32_t, 16> previous{};
+            std::memcpy(previous.data(), rdram + scratchPhysical, 0x40u);
+            std::memcpy(rdram + scratchPhysical, pose.matrix.data(), 0x40u);
+            SET_GPR_U32(ctx, 29, scratch);
+            writeFloat(rdram, model + 0x18u, pose.time + pose.step * 0.5f);
+            SET_GPR_U32(ctx, 4, model);
+            SET_GPR_U32(ctx, 5, 1u);
+            callToReturn(s_modelPose, 0x196EE0u, rdram, ctx, runtime);
+            FAST_WRITE32(model + 0x18u, exact);
+            SET_GPR_U32(ctx, 4, model);
+            callToReturn(s_modelLocals, 0x190B00u, rdram, ctx, runtime);
+            SET_GPR_U32(ctx, 4, model);
+            SET_GPR_U32(ctx, 5, scratch);
+            callToReturn(s_modelWorld, 0x190B90u, rdram, ctx, runtime);
+            std::memcpy(rdram + scratchPhysical, previous.data(), 0x40u);
+            *ctx = saved;
+        }
+        s_effectModelDraw(rdram, ctx, runtime);
+    }
+
     void modelHalfStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint64_t key, uint32_t object)
     {
         const uint32_t model = FAST_READ32(object + 0x88u);
@@ -823,6 +931,62 @@ namespace
                worldClass == 0x4371E0u || worldClass == 0x437630u || worldClass == 0x4375D0u;
     }
 
+    // The four model-based warp variants share the appearance ramp 0x282680: approach the active
+    // flag by 1/12 per tick. Their model matrices live outside the object, so objectHalfStep cannot
+    // update the visible appearance. Re-evaluate the game's own rotation/scale builder at a native
+    // half ramp step, including the squared ramp used by variants 0x55/0x56. Never advance the clip.
+    PS2Runtime::RecompiledFunction s_warpActive = nullptr;
+    PS2Runtime::RecompiledFunction s_warpMatrices = nullptr;
+    void warpHalfStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint64_t key, uint32_t object)
+    {
+        if (FAST_READ32(object) != 0x4372B0u)
+            return;
+        const uint16_t kind = FAST_READ16(object + 0x130u);
+        if (kind < 0x53u || kind > 0x56u || FAST_READ32(object + 0x128u) == 0u || FAST_READ32(object + 0x10Cu) == 0u)
+            return;
+        const auto found = s_objectHalf.find(key);
+        if (found == s_objectHalf.end() || s_update - found->second.tickUpdate != 1u)
+            return;
+        ObjectHalf &entry = found->second;
+        const uint32_t fadeAddress = object + 0x150u;
+        uint32_t exact = FAST_READ32(fadeAddress);
+        size_t saved = entry.written.size();
+        for (size_t i = 0u; i + 2u < entry.written.size(); i += 3u)
+            if (entry.written[i] == fadeAddress)
+            {
+                exact = entry.written[i + 1u];
+                saved = i;
+                break;
+            }
+        float fade;
+        std::memcpy(&fade, &exact, 4u);
+        SET_GPR_U32(ctx, 4, object);
+        callToReturn(s_warpActive, 0x2832F0u, rdram, ctx, runtime);
+        const float target = GPR_U32(ctx, 2) != 0u ? 1.0f : 0.0f;
+        const float delta = FPU_SUB_S(target, fade);
+        const float halfRate = FPU_MUL_S(0.0833333358168602f, 0.5f);
+        const float half = std::fabs(delta) < halfRate ? target : FPU_ADD_S(fade, delta < 0.0f ? -halfRate : halfRate);
+        uint32_t halfBits;
+        std::memcpy(&halfBits, &half, 4u);
+        if (saved < entry.written.size())
+            entry.written[saved + 2u] = halfBits;
+        else if (halfBits != exact)
+            entry.written.insert(entry.written.end(), {fadeAddress, exact, halfBits});
+        FAST_WRITE32(fadeAddress, halfBits);
+        if (halfBits != exact)
+        {
+            const uint32_t time = FAST_READ32(object + 0x154u);
+            if (kind >= 0x55u)
+                writeFloat(rdram, fadeAddress, FPU_MUL_S(half, half));
+            SET_GPR_U32(ctx, 4, object);
+            SET_GPR_U32(ctx, 5, 2u);
+            callToReturn(s_warpMatrices, 0x2827C0u, rdram, ctx, runtime);
+            FAST_WRITE32(object + 0x154u, time);
+            FAST_WRITE32(fadeAddress, halfBits);
+        }
+        SET_GPR_U32(ctx, 4, object);
+    }
+
     template <int I>
     void gated(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
@@ -845,6 +1009,8 @@ namespace
             particleHalfStepGated(rdram, key);
             if (s_requested == 2u)
                 objectHalfStep(rdram, key, GPR_U32(ctx, 4), s_gatedAddress[I]);
+            if (s_requested == 2u && s_gatedAddress[I] == 0x282990u)
+                warpHalfStep(rdram, ctx, runtime, key, GPR_U32(ctx, 4));
             if (s_requested == 2u && s_gatedAddress[I] == 0x27EBA0u)
             {
                 softBodyHalfStep(rdram, ctx, runtime, key, GPR_U32(ctx, 4));
@@ -1488,6 +1654,9 @@ namespace
     CameraParams s_zonesBase = {};
     uint32_t s_zonesSetUpdate = 0xFFFFFFFFu;
     uint32_t s_zonesHeld = 0u; // camera holding the zones result until frameEnd
+    bool s_zonesHalfEval = false;
+    uint32_t s_zonesHalfSourceUpdate = 0xFFFFFFFFu;
+    uint8_t s_zonesTickCloseup = 0u;
 
     CameraParams cameraParams(uint8_t *rdram, uint32_t camera)
     {
@@ -1506,7 +1675,28 @@ namespace
 
     void cameraZonesSet60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        constexpr float kToAngle = 182.0444f; // 0x43360B61
+        if (s_zonesHalfEval)
+        {
+            // 0x295CF0 has computed the native gain and rate clamps from the current zone target.
+            // Take half its angular step, before float-to-angle quantization. Keep the existing
+            // zoom/height path at its exact tick values; this is the missing yaw/pitch update.
+            const uint32_t values = GPR_U32(ctx, 4);
+            std::array<uint32_t, 5> exact{};
+            std::memcpy(exact.data(), rdram + (values & 0x1FFFFFFu), 0x14u);
+            constexpr float kToDegrees = 0.0054931640625f; // native getter: 0x3BB40000
+            const float yaw = FPU_MUL_S(static_cast<float>(static_cast<int16_t>(s_zonesSet.yaw)), kToDegrees);
+            const float pitch = FPU_MUL_S(static_cast<float>(static_cast<int16_t>(s_zonesSet.pitch)), kToDegrees);
+            writeFloat(rdram, values, s_zonesSet.roll);
+            writeFloat(rdram, values + 4u, FPU_ADD_S(yaw, FPU_MUL_S(FPU_SUB_S(readFloat(rdram, values + 4u), yaw), 0.5f)));
+            writeFloat(rdram, values + 8u, FPU_ADD_S(pitch, FPU_MUL_S(FPU_SUB_S(readFloat(rdram, values + 8u), pitch), 0.5f)));
+            writeFloat(rdram, values + 0xCu, FPU_MUL_S(static_cast<float>(static_cast<int16_t>(s_zonesSet.fov)), kToDegrees));
+            writeFloat(rdram, values + 0x10u, s_zonesSet.height);
+            callToReturn(s_cameraZonesSet, 0x295AC0u, rdram, ctx, runtime);
+            std::memcpy(rdram + (values & 0x1FFFFFFu), exact.data(), 0x14u);
+            ctx->pc = GPR_U32(ctx, 31);
+            return;
+        }
+        constexpr float kToAngle = 182.0444488525390625f; // native 0x43360B61
         const uint32_t values = GPR_U32(ctx, 4);
         const auto angle = [&](uint32_t offset)
         { return static_cast<uint16_t>(static_cast<int32_t>(readFloat(rdram, values + offset) * kToAngle)); };
@@ -1525,9 +1715,26 @@ namespace
                 s_zonesBase = cameraParams(rdram, camera);
                 cameraParamsWrite(rdram, camera, s_zonesSet);
                 s_zonesHeld = camera;
+                if (s_zonesHalfSourceUpdate + 1u == s_update)
+                {
+                    // Zone contributions are accumulated for the original tick. Evaluate the
+                    // native angular solver without consuming them or its one-tick close-up request.
+                    std::array<uint32_t, 12> manager{};
+                    std::memcpy(manager.data(), rdram + 0x4D2AC0u, 0x30u);
+                    rdram[0x4D2AD8u] = s_zonesTickCloseup;
+                    s_zonesHalfEval = true;
+                    callToReturn(s_cameraZones, 0x295CF0u, rdram, ctx, runtime);
+                    s_zonesHalfEval = false;
+                    std::memcpy(rdram + 0x4D2AC0u, manager.data(), 0x30u);
+                }
             }
             ctx->pc = GPR_U32(ctx, 31);
             return;
+        }
+        if (s_requested == 2u && s_tick)
+        {
+            s_zonesTickCloseup = rdram[0x4D2AD8u];
+            s_zonesHalfSourceUpdate = s_update;
         }
         s_cameraZones(rdram, ctx, runtime);
     }
@@ -2348,6 +2555,13 @@ namespace
     // counters stay out.
     void stateIo60(ps2x::StateIo &s)
     {
+        // Transient render cache: rebuild after load, keeping the existing save-section layout intact.
+        if (s.loading())
+        {
+            s_effectModelPoses.clear();
+            s_zonesHalfEval = false;
+            s_zonesHalfSourceUpdate = 0xFFFFFFFFu;
+        }
         s.io(s_requested);
         s.io(s_update);
         s.io(s_tick);
@@ -2472,8 +2686,18 @@ namespace
         runtime.registerFunction(0x274AF0u, &particlePool60);
         s_softBodyMatrices = runtime.lookupFunction(0x289E20u);
         s_modelPose = runtime.lookupFunction(0x196EE0u);
+        s_orbDraw = runtime.lookupFunction(0x281DE0u);
+        runtime.registerFunction(0x281DE0u, &orbDraw60);
+        s_warpActive = runtime.lookupFunction(0x2832F0u);
+        s_warpMatrices = runtime.lookupFunction(0x2827C0u);
         s_modelLocals = runtime.lookupFunction(0x190B00u);
         s_modelWorld = runtime.lookupFunction(0x190B90u);
+        s_effectModelUpdate = runtime.lookupFunction(0x2C3610u);
+        runtime.registerFunction(0x2C3610u, &effectModelUpdate60);
+        s_effectModelDraw = runtime.lookupFunction(0x2C3660u);
+        runtime.registerFunction(0x2C3660u, &effectModelDraw60);
+        s_effectModelMatrix = runtime.lookupFunction(0x190C70u);
+        runtime.registerFunction(0x190C70u, &effectModelMatrix60);
         s_particleDraw = runtime.lookupFunction(0x274D90u);
         runtime.registerFunction(0x274D90u, &particleDraw60);
         s_particleSpawn = runtime.lookupFunction(0x274A90u);

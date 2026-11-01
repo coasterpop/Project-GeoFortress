@@ -476,3 +476,39 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | 0x002B93B0 | — | calls 0x2B8DB0, stores the texture at +0x3C | game code |
 | 0x002BBBF0 | — | minimap setup, called from 0x2786D0 | game code |
 | 0x002786D0 | field setup | called from 0x288AB0, includes the minimap build | game code |
+
+## Shared orbiting glow (2026-11-01)
+
+| Address | Finding (SLUS_215.67 USA) |
+| --- | --- |
+| 0x281AD0 | Initializes a 0x28-byte glow block: position +0, RGBA bytes +0x10, mode +0x14, four angle halfwords +0x18..+0x1E, fade/expansion +0x20/+0x24. Used by 0x282990 variants at object+0x160. |
+| 0x281C30 | Shared glow update: pulse angle +0xDA; three orbit angles += int16(cvt.w.s((3+2*expansion)*float(0x43360B61))); eases +0x20/+0x24 according to mode. |
+| 0x281DE0 | Shared central glow / three orbiting lights draw; called by 0x282BA0, 0x282C00, 0x282C90. orbDraw60 supplies native half-angle steps between ticks, restores exact words through the return-frame stack. Owner confirmed platform glow at 60 fps. |
+
+## Model-based warp appearance (2026-11-01)
+
+| Address | Finding (SLUS_215.67 USA) |
+| --- | --- |
+| 0x282680 | Class 0x4372B0 appearance ramp: object+0x150 approaches active script flag 0x2832F0 by 1/12 per tick. |
+| 0x2827C0 | Warp variants 0x53/0x54: advances material time +0x154, then builds rotation (360*ramp-180 degrees) and uniform ramp scale from object+0x60; writes external model+0x128 node matrices through 0x190C70. warpHalfStep reuses this native builder between ticks, restoring its time advance. |
+| 0x282890 | Warp variants 0x55/0x56: same appearance transform with squared ramp; also updates model animation on ticks. Covered between ticks by 0x2827C0 with squared input, without advancing that animation. |
+
+## Shared animated effect model helpers (2026-11-01)
+
+| Address | Finding (SLUS_215.67 USA) |
+| --- | --- |
+| 0x2C3540 | Initializes effect model block: resource ID +0, instance pointer +4. |
+| 0x2C3610 | Tail calls 0x196EE0(instance, 3): samples effect pose then advances model time. Common path now records tick sample time for native half-step pose evaluation. |
+| 0x2C3660 | Common effect model draw: material animation at instance+0x18, then 0x1914B0. Evaluates native halfway pose and matrices between ticks for tracked gated effect models. |
+| 0x2C4830 | SPN0 root transform builder: chara position and constant dimensions +0x89C/+0x8A0, effect angle +0x9C; writes object+0x30 and applies it to model+0x98 via 0x190C70. |
+| 0x190C70 | Applies supplied root transform to a model hierarchy. Tracked effect models retain the root for the between-tick native pose rebuild. |
+
+Enemywarp60 validation: owner confirmed golden enemy appearance smooth at 60 fps with unchanged speed/shape; old slots 1 and 8 load successfully.
+
+## Camera angular half-step / resource-spill evidence (2026-11-01)
+
+| Address | Finding (SLUS_215.67 USA) |
+| --- | --- |
+| 0x295CF0 | Common camera zone solver: native gain 0.2 and rate clamps. Between ticks it is evaluated with manager state restored; yaw/pitch use half its native clamped step. Existing zoom fields remain held. Owner confirmed camera smooth. |
+| 0x295AC0 | Zone result setter; cached angle conversion now exactly native float 0x43360B61. Half-step evaluation preserves its temporary input and does not replace the tick cache. |
+| 0x83BE00..0x89BE00 | Not free: frame packets reach 0x853A5C. The overflow pool moved to 0x20000..0x70000 in the EE kernel area. |

@@ -1,5 +1,48 @@
 # Current state (resume point)
 
+## Latest session (2026-11-01, camera60; runner exited on resource pressure)
+- Owner confirmed fortress camera rotation smooth at 60 fps, original speed and no zoom pulse. Native half
+  yaw/pitch step in the common zones solver; wrapper tests, incremental build and cold slot-1 load passed.
+- Later game stopped in state 36: resource heap request 4096, free 2816, largest 1856, no safe portrait retirement.
+  SPILL WAS REFUSED, NOT FULL: guard logged packets reached pool. Dump proves packets occupy the proposed
+  spill region 0x83BE00..0x89BE00 through 0x853A58. Prior 'unused packet tail' assumption is invalid.
+  Keep guard; do not reuse that area without real reservation. Resource fix remains open; no allocator edit made.
+- Logs C:/sfexa/run_manual_20261101_215338.{log,err}; dumps generated/heap_first_manual_20261101_215338.bin.
+  pressure.bin and .exhausted.bin. Runner exited. Camera-change causality for resource pressure is not established.
+- Previous accepted exe suffix previous.20261101_215249_250.exe. Slot 1 is owner's latest fortress save;
+  diagnostic slots 8 and 9 retained. Changes uncommitted. Runtime patch unchanged; rebuild its base before regeneration.
+
+## Latest fix (2026-11-01, enemywarp60)
+- Golden enemy appearance: shared effect-model native half-pose evaluation added for all users of
+  0x2C3610/0x2C3660; root matrices captured through 0x190C70. No instance/map binding or pose blending.
+- Wrapper-state test and incremental build passed. Cold start and old slot 1 load passed; initial field pace
+  16.7 ms, zero late frames and no faults. Owner confirmed appearance smooth, normal speed/shape.
+- Current run C:/sfexa/run_manual_20261101_212330.{log,err}; slot 1 is before enemy appearance.
+  Original play from slot 8 (21:13:53) restored after confirmation; slot 9 is the earlier hall save.
+  Owner saved a newer slot 1 during testing; it is retained. Both old slots loaded successfully.
+- Previous accepted exe suffix previous.20261101_212044_489.exe. Runner open; changes uncommitted.
+- Test fixture sources moved into generated/diagnostic_tests, away from root *.cpp runner synchronization.
+  sfexa-runtime.patch unchanged; its base still needs rebuilding before regeneration.
+
+## Latest fix (2026-11-01, warp60)
+- Owner confirmed the short blue teleport appearance is now smooth at 60 fps with unchanged duration/appearance.
+- Shared model-based warp variants 0x53..0x56 (class 0x4372B0): native half ramp step and native model matrix
+  rebuild between ticks. Covers appearance/disappearance and all instances; no map address binding.
+- 40 wrapper-state cases passed, incremental build and cold start passed. Current runner launched with
+  run_current.bat; owner's latest slot 1 loaded. Log C:/sfexa/run_manual_20261101_205915.{log,err}.
+- Previous accepted orb60 exe retained as previous.20261101_205846_615.exe beside the current executable.
+  Runner left open. Diagnostic slot 9 also exists (created without overwriting a slot). Changes uncommitted.
+- Orb60 fix below remains. sfexa-runtime.patch unchanged; rebuild its base before full regeneration.
+
+## Latest fix (2026-11-01, orb60)
+- Owner confirmed teleport-platform orbiting lights are smooth at 60 fps with normal speed/appearance.
+- Common 0x281DE0 glow renderer now evaluates native half-angle steps between ticks for every caller/variant;
+  exact tick angles restore through the return-frame stack. No per-instance/map binding. See log.md and functions.md.
+- Incremental clang build and cold start passed; owner's slot 1 loaded. Current run:
+  C:/sfexa/run_manual_20261101_191356.{log,err}; runner left open. Previous exe saved beside the current exe
+  with suffix previous.20261101_191244_616.exe. Changes uncommitted.
+- sfexa-runtime.patch unchanged (override-only fix); its base still needs rebuilding before full regeneration.
+
 ## Current tasks (2026-11-01, build after gb79)
 Runtime: `tools\windows\run_current.bat` (native 60 fps, vsync pacing, starts muted, M toggles). Binary:
 `C:\sfexa\PS2Recomp\out\build-clang\ps2xRuntime\ps2EntryRunner.exe`. Set `PS2X_60FPS=0` first for the original rate. F5 save, F9 load,
@@ -16,8 +59,8 @@ when asked. Never commit `game/`, never edit `C:\sfexa\disc\`. The owner closes 
    verified. Run with `PS2X_RATE_TRAP=1`, stay 90 s or more on an open location without menus (leaving state 28 resets the trap), read
    `[rate]` lines from the .err log, compare with two radar readings. Save block at 0xC51DE0 (pointer 0x4957F4) is inside the trap range.
    Already ruled out: see "Event timer of the radar" in notes/log.md. If it is double speed, gate or halve its writer.
-2. Overflow pool of the resource heap: gb77 crash fixed in gb78 by 92 slots at 0x83BE00..0x89BE00, never seen in use. Look for
-   `[sfexa:resource-spill]` around map m35, state 36.
+2. Resource overflow pool: camera60 state-36 stop proved packets reach 0x853A58 inside the proposed spill area.
+   Guard refused spill, resource heap exhausted. See latest session above; real reservation/allocation fix required.
 3. Chapter 4 counters: counters_ch4_part_gb77.txt done, C:\sfexa\counters_ch4_gb78.txt and script_ch4_gb78.txt not analysed. Continue
    chapter 4 with PS2X_60FPS_COUNTERS and PS2X_SCRIPT_TRACE. Open: class 0x43AAA0 (+0x114 steps 2 per tick).
 4. 2633.9 ms hold on return to the field after states 34 and 31 (also 2350, 1166 ms), then up to 29 frames of 33 ms. Cause unknown,

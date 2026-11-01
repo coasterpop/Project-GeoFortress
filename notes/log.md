@@ -2073,3 +2073,145 @@ not change in runs gb69-gb73 (no "[pgs:cache] saved"), so these are not Vulkan p
 - Build checked: boots to the title at 60 fps mode through run_current.bat, no faults in the first 20 s. Field not played on this build.
 - The scratchpad patch base was lost, so sfexa-runtime.patch got the `gameState != 4u` change as a direct edit of its one added line. The base must be rebuilt (upstream pin plus ps2recomp-upstream-prs.patch) before the next full regeneration.
 - Old logs, counters of chapters 2 and 3, gb77 heap dumps and fdumps moved to C:\sfexa\trash\cleanup_20261101.
+
+## Teleport platform glow at native 60 fps (2026-11-01, orb60)
+
+- Owner identified the red orbiting lights beside the character on the Cantore Village teleport platform.
+  Attached through generated/ctl_blockers; captured eight consecutive EE updates before changing code.
+- Instance 0x1656300, class 0x4372B0, update 0x282990, subtype +0x130 = 0x51. Shared glow block at +0x160:
+  position (-1034.9465, 2.9, -971.4243), colour bytes FF 50 50 78. Its four angle halfwords at +0x178..+0x17E
+  changed only on ticks: pulse +0xDA, orbit angles +0x38E in this state. Existing effectObjectSize returns 0x160
+  for this class, excluding the entire glow block from objectHalfStep. Ordinary particle positions already half-step;
+  their tick-only velocities are expected and were left alone.
+- Shared functions: 0x281AD0 initializes the glow block; 0x281C30 updates it; 0x281DE0 draws the central glow and
+  three orbiting lights. Update advances pulse +0x18 by 0xDA and angles +0x1A/+0x1C/+0x1E by
+  int16(cvt.w.s((3 + 2 * block[+0x24]) * float(0x43360B61))). All three variants drawn by
+  0x282BA0/0x282C00/0x282C90 use this mechanism.
+- orbDraw60 wraps the common 0x281DE0 renderer, covering every instance/caller rather than one class or map address.
+  Between ticks it evaluates half of the native angular step. Both exact angle words are restored by the existing
+  return-frame mechanism, including scheduler unwinds. Original ticks, RNG, object update, fades and other pools unchanged.
+  No frame blending or pose interpolation. No runtime-tree fix or sfexa-runtime.patch regeneration required.
+- Incremental clang build succeeded (23 s). Previous executable retained as
+  C:/sfexa/PS2Recomp/out/build-clang/ps2xRuntime/ps2EntryRunner.previous.20261101_191244_616.exe.
+  Owner closed the old window. Cold start through run_current.bat, then loaded the owner's slot 1 (saved 19:05).
+  Runtime log: C:/sfexa/run_manual_20261101_191356.{log,err}. Field runs at ~16.7 ms per guest update.
+- Two 24-picture captures in generated/ctl_blockers/burst_{0,1}_*.png. Capture samples host presentation at
+  ~120 Hz (second burst 24 frames / 0.19675 s), so identical pairs are expected at 60 Hz. Glow changes about every
+  second host sample; some whole-picture extra repeats remain and are not specific to this effect. ROI data in
+  generated/orb60_capture{,2}.json and contact sheets generated/orb60_frames{,2}.png.
+- Owner confirmed: lights are smooth and speed/appearance are normal. Runner left open; nothing committed.
+
+## Teleport model appearance at native 60 fps (2026-11-01, warp60)
+
+- Owner clarified the target: the short appearance animation of the blue teleport in the hall, not the idle column.
+  Initial screenshot and 8-update memory capture retained in generated/teleport60_20261101_204835 (directory
+  timestamp may differ; see generated/teleport60_*). The captured column was already idle. A later 55 s observer
+  did not catch a transition; no claim of a baseline appearance video. Known particle effects absent from those dumps.
+- Live hall objects use class 0x4372B0, subtype +0x130 = 0x53. Active instance 0x1599DC0, model +0x128 =
+  0x159BC80, world position (0, -498, -3199); nine siblings inactive. These addresses are diagnostic only.
+- Common appearance update 0x282680 approaches the script flag (0x2832F0) at 1/12 per tick in object+0x150.
+  0x2827C0 (variants 0x53/0x54) rebuilds rotation and uniform scale from that ramp, copying matrices into the
+  external model with 0x190C70. 0x282890 (0x55/0x56) uses the squared ramp. Existing objectHalfStep affects
+  object fields, but does not rebuild those external model matrices: the visible appearance stayed on ticks.
+- warpHalfStep covers all four variants of this shared mechanism, not one map/instance. Between ticks it reads
+  the same active flag, applies a native half rate (1/24), clamps at the target, records exact tick restoration in
+  ObjectHalf::written, and evaluates the game's 0x2827C0 matrix builder. Squared variants pass the squared ramp.
+  The helper's incidental +0x154 material-clock advance is restored; no extra model animation or script tick.
+  All guest calls use callToReturn, avoiding post-call work on an unwound context. Original-rate mode unchanged.
+- Extracted-helper C++ check passed 40 cases: four variants, both directions, endpoints, squared ramp, preserved
+  material clock and restoration records. This checks wrapper state handling, not rendering. Source/binary locally
+  in generated/warp_half_test.*; driver generated/test_warp_half.cmd.
+- Incremental clang compilation succeeded; final link 3 s. Previous accepted orb60 exe saved beside the runner as
+  ps2EntryRunner.previous.20261101_205846_615.exe. No runtime patch changes needed.
+- Owner closed the old runner. Cold launch via run_current.bat, loaded the owner's freshly saved slot 1 (20:58).
+  Log C:/sfexa/run_manual_20261101_205915.{log,err}, no host:fault / trap:hang in initial field check.
+  Owner reproduced the short appearance and confirmed it is fixed. Runner left open. No commit.
+- Diagnostic slot 9 was created at 20:49:51 without overwriting any existing slot; owner's slot 1 retained.
+  Old hardware watch ended with the previous process; current launch has no watch armed.
+
+## Teleporting enemies: shared model effect poses (2026-11-01, enemywarp60)
+
+- Owner identified the short golden appearance of enemies in the corridor. First individual screenshots missed
+  the effect; 120 consecutive host pictures caught it (generated/enemywarp60_series_20261101_210812,
+  overview generated/enemywarp60_contact.png). Gold ROI changes alternate large/small on successive guest
+  pictures, while the player advances evenly. Do not infer the effect rate from duplicate host pictures alone.
+- Owner confirmed slot 1 (21:05:50) is before the appearance. Current play was preserved into previously absent
+  slot 8 at 21:13:53 before replaying slot 1. Slot 9 remains the prior hall diagnostic save.
+- Correct synchronized capture: generated/enemywarp60_event_20261101_211409 (trigger RAM, eight fdumps,
+  and burst_3_*.png). Early automatic captures at 21:09 and 21:11 were loading/ordinary combat, not this effect.
+- Golden models are SPN0, descriptor 0x43AA40, update 0x2C4A70, size 0xA0. Observed instances
+  0x1A80780 / 0x1A98E80 / 0x1AA4540, model pointers +0x98 = 0x1A93C80 / 0x1AA4140 / 0x1A94400.
+  Model controls 0x40002, speed +0x1C = 1; frame +0x18 steps 3,4,4,5,5,6,6,7. Object fields already half-step,
+  but external model pose/matrices still tick. Chara IDs 0x35..0x37: +0x89C/+0x8A0 are constant dimensions
+  (112/313.6 or 63/180), not the missing appearance step.
+- Shared path: 0x2C3610(block) -> 0x196EE0(block+4 model, flags 3) samples pose then advances clock.
+  SPN0 0x2C4830 builds the root transform and calls 0x190C70. Shared draw 0x2C3660(block) samples material
+  curves using model+0x18 and draws the model. Other effect classes also use these helpers.
+- Fix covers the shared helpers, without binding SPN0 instance addresses. effectModelUpdate60 records sampled
+  time and actual positive clock advance; effectModelMatrix60 retains the subsequently supplied root matrix.
+  Between ticks effectModelDraw60 evaluates the native pose at sampledTime+halfStep with flags 1, rebuilds local
+  and world matrices, then draws normally. Exact clock, complete guest context, and temporary stack bytes restore.
+  Only models updated in gated effects participate; stale/root-less/zero-step entries bypass it. Loop-wrap updates
+  with nonpositive measured step currently bypass the extra sample (same limitation as the prior world-model helper).
+- Render caches clear on state load; the 60fps save-section byte layout is unchanged. No runtime patch changes.
+- Extracted-helper test passed native half pose, exact clock, root matrix, full register/stack restoration, plus
+  tick/stale/original-rate bypasses. Source in generated/diagnostic_tests/enemywarp_half_test.cpp; driver
+  generated/test_enemywarp_half.cmd. This checks wrapper behavior, not pixel correctness.
+- First full link attempt exposed the identical prior warp_half_test.cpp inside runtime/src/runner. Its SHA256
+  matched our fixture; moved (not deleted) to generated/diagnostic_tests/warp_half_test.from_runner.cpp.saved.
+  Local standalone test sources now live under generated/diagnostic_tests so root *.cpp sync cannot include them.
+  Retry build passed in 32 s including configure. Previous accepted exe saved as
+  ps2EntryRunner.previous.20261101_212044_489.exe beside the current exe.
+- Owner closed old window. Cold launch through run_current.bat; old slot 1 loads successfully. Current log
+  C:/sfexa/run_manual_20261101_212330.{log,err}; initial field check: 16.7 ms average, zero late tick/other frames,
+  no host:fault/trap:hang. Owner's appearance check pending; current progress can be restored from slot 8.
+
+- Final enemywarp60 result: owner reproduced the golden enemy appearance and confirmed it is fixed, with normal
+  speed/shape. New-build synchronized capture: generated/enemywarp60_event_20261101_212728; use its
+  native_frames/burst_0_0..47.png only (higher-index root burst files are stale tails from the prior 120-frame
+  control capture and are not part of this verification). Trigger RAM retained there too.
+- After confirmation restored original play from slot 8; log confirms state loaded slot 8 in 97 ms. Both old
+  slot 1 and slot 8 load successfully with the new render cache. Owner also saved a newer slot 1 during testing;
+  it was retained. Runner left open at restored slot 8. No commit, no game/disc files modified.
+
+## Camera zone rotation at native 60 fps; resource-pressure stop (2026-11-01, camera60)
+
+- Owner reported rough camera in the fortress hall. Baseline eight-update capture and frame:
+  generated/camera60_20261101_214435. Camera 0x10FD680, mode 0. Target moves each update but yaw/pitch
+  +0x188/+0x18A move only every other update (yaw +146 units/tick). View rotation matrix repeats in pairs.
+  Example camera X: -959.1054, -946.4172, -947.0706, -934.8112; target X advances each frame. Thus the
+  existing view movement heuristic misses angular stepping while target position is already moving.
+- cameraZones60 now evaluates the native 0x295CF0 solver between ticks from the last zone result.
+  cameraZonesSet60 takes half of its native gain/clamped yaw/pitch step before angle quantization; roll, height,
+  and FOV retain the held tick values. Snapshot/restoration of the 0x30-byte zone manager preserves accumulated
+  targets and tick semantics; one-tick close-up request is retained for the evaluation. Existing camera base
+  restoration remains in use. Applies to the common zone path, no map/instance binding; mode 2 excluded as before.
+- Corrected the cached degrees-to-angle multiplier to the native float 0x43360B61. All positive signed angles
+  round-trip exactly through native getter/setter factors. New transient evaluation state resets on load;
+  existing 60fps save-section layout unchanged.
+- Extracted native-wrapper check passed: half yaw/pitch, exact tick cache, accumulated targets/close-up and
+  temporary values restored, base-camera restore, mode/stale bypass. Test source under
+  generated/diagnostic_tests/camera_zone_half_test.cpp; driver generated/test_camera_zone_half.cmd.
+- Owner saved slot 1 and closed the old runner. Incremental clang build passed (23 s). Previous accepted exe
+  saved as ps2EntryRunner.previous.20261101_215249_250.exe beside the runner. Cold launch run_current.bat,
+  old slot 1 loads in 81 ms. Current log C:/sfexa/run_manual_20261101_215338.{log,err}. Field after load:
+  16.7 ms average, zero late ticks/others in two consecutive windows. Owner confirmed camera smooth,
+  normal speed and no zoom pulse.
+- Later owner reported the game exited. This log ends in scene state 36 with a protected resource-heap
+  exhaustion: request 4096, RA 0x1A97B8, SP 0x1FFFD50, 732 blocks, 2816 bytes free, largest free 1856,
+  DMA idle. Two live portraits 0x42ACC4 / 0x42ADF8 (refs 1, lists 117/118, ticks 0), none safe to retire.
+- IMPORTANT: spill pool was refused, not filled. '[sfexa:resource-spill] packets reached the pool' precedes
+  '[sfexa:resource-pressure] exhausted; no safely retired portrait (null split prevented)'. Offline exhausted
+  dump has 736 nonzero words in guard page 0x83AE00..0x83BE00 and packet data INSIDE the proposed pool,
+  through 0x853A58. Thus the prior assumption that 0x83BE00..0x89BE00 stays unused is disproven.
+  Guard prevented unsafe fallback. Do not merely disable it or treat the spare region as reserved memory.
+- Preserved 32 MiB dumps: generated/heap_first_manual_20261101_215338.bin.{pressure,exhausted}.bin.
+  Resource heap descriptor is valid (0x89BE80, size 0x380000, alignment 64); this is the protected exhaustion
+  path, not a reported host:fault. No proof that the camera change caused the pressure. Runtime exited.
+  No resource allocator changes in this session; current crash triage is recorded for the next fix.
+
+## Overflow pool moved to the EE kernel area (2026-11-01)
+
+- run_manual_20261101_215338: the pool at 0x83BE00 refused itself, packets reach 0x853A5C. The packet buffers have no free tail to take.
+- Pool now at 0x20000..0x70000, 76 slots of 4096+64, any request up to 4096. The game has no allocator there, five dumps show 0x13000..0x73000 zero, the runtime callback stacks start at 0x90000. A free slot must be all zero, a freed slot is cleared, other data gives `[sfexa:resource-spill] foreign data`. Log line now shows the request and the slots in use.
+- Build boots, no faults at start. The dialog in state 36 has not been replayed on it. Whether the original fits the same three portraits is still unknown.
