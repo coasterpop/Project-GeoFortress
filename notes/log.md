@@ -1966,6 +1966,35 @@ sync returns at once (PS2X_FRAME_QUEUE=0 restores it). enqueueVif1 keeps its own
 wait still waits for VIF1 in submitGifPacket, so frame order holds. Expected: one frame more of latency at the spot.
 Owner in gb67: the hill is even. Log: game5 60, 300 of 300 frames in most windows, no fault lines. Left: single frames of 66 ms.
 
+Single long frames, gb66 and gb67 logs: the 66-83 ms frames ([60fps:frames] 3+) come right after a scene entry, the [sfexa:aspect] states 17..23 ->
+28 and [60fps:class] then [sfexa:side-camera]; long field play between entries has none. Two swaps took 110 and 507 ms inside EndDrawing
+in gb67 (guest frames normal, cause not known). gb68: passive trap [run:long], the EE pc, ra and stack return addresses at every swap, printed
+for any picture held 40..390 ms (first 60 only).
+
 NPC talk zoom not smooth since gb57 (owner report). 0x295CF0 now runs on ticks and the view midpoint covered position and target only, while
 0x1DB1B0 also reads the field of view +0xA2 (copied from +0x18E). cameraView60 now takes the midpoint of +0xA2 too, restored in cameraRestore.
 Roll +0x184 goes through the matrix +0x20 and is still stepped on ticks.
+
+## gb69 - one work stream for VIF1 and PATH3
+VIF1 and PATH3 packets go through one ordered stream on the worker thread; a GIF kick no longer waits. sceGsSyncPath(0) is a
+frame fence (the EE stays at most one frame ahead), which replaces the gb67 return-address check and PS2X_FRAME_QUEUE. A CSR read no
+longer waits. `[ee:waits]` reports EE blocking every 2 s. Owner: hill, saves, transitions and menu OK; EE waits 0.3-0.5 ms/s, fence 0.
+
+River flicker (pre-existing, not gb69): water brightness pulses by about 15% (blue 126..148) with a period of about 2.5 s, measured from
+live frames at two sampling steps. The frames repeat exactly, so it is a looping animation. 2.5 s = 150 frames at 60 fps, so a doubled
+counter is suspected but not proven; 75 frames at 60 fps would be 5 s at the original rate. Queued after timing.
+
+## gb70: VBlank placed on the monitor swap grid
+
+EeScheduler: the lock filter and slew limit are gone. Each VBlank now lands on the midpoint of the
+swap grid, so a stall recovers in one frame. The EE cycle deadline is scaled to the same host period.
+The emulated VBlank stays as an event because IOP still runs on EE cycles. Without a measured frame
+period it falls back to 16.667 ms. Built and launched; in-game result pending.
+
+## gb71, gb72: water loop seam
+
+The water UV curve (0x192FA0 keys 0, 75, 76, 150, ...) jumps 1 to 0 in a one frame key. gb71 stopped half steps
+landing inside the jump: owner reports much better, seam still not perfect. Frames paired with animation time showed
+the seam pause. gb72 removes it on linear curves whose jump is a whole number: the jump is taken at once and the next
+segment starts a frame early. Other one frame keys still hold. RAM plus frame capture costs about 190 ms per sample.
+gb70 and gb72 confirmed by the owner: pacing, hill, menu and transitions smooth, river seam clean, no microstutter.

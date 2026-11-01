@@ -470,3 +470,5 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 - 0x196EE0: model animation: bit 0 of a1 evaluates the pose at frame +0x18 (0x196D50), bit 1 adds step +0x1C (0x196E40).
 - 0x190B00: model local matrices of dirty nodes; 0x190B90(model, parent): model world matrices.
 - 0x286C30: model clip control of 0x27EBA0 objects, state at control +8 (2 loop, 3 one-shot).
+
+| 0x192FA0 | CurveSegment(a0 curve, f12 time; a1, a2 receive key indices; returns the fraction): truncates time, key table at curve +0xC, bit 15 = step. One-frame keys mark jumps (water UV 0, 75, 76, 150) |

@@ -1625,6 +1625,60 @@ namespace
         s_wrapTime(rdram, ctx, runtime);
     }
 
+    // 0x192FA0 CurveSegment(a0 = curve, f12 = time; a1, a2 receive the key indices, returns the fraction): curves mark a
+    // jump with a key one frame long (0, 75, 76, 150: UV scroll of water). Whole times never land inside it, half
+    // steps do and draw the value halfway through the jump for one frame. The time holds the value before the jump.
+    // On a linear curve a jump by a whole number is a wrapped scroll, and its one frame pause shows at 60 fps: the
+    // jump is taken at once and the next segment starts one frame early, so the scroll keeps its speed.
+    bool curveWraps(uint8_t *rdram, uint32_t curve, int32_t first)
+    {
+        if ((FAST_READ8(ADD32(curve, 2u)) & 0xFu) != 0u)
+            return false;
+        const uint32_t values = FAST_READ32(ADD32(curve, 0x10u));
+        const uint32_t scaleBits = FAST_READ32(ADD32(curve, 4u));
+        float scale;
+        std::memcpy(&scale, &scaleBits, sizeof(scale));
+        const int32_t a = FAST_READ16(values + static_cast<uint32_t>(first) * 2u);
+        const int32_t b = FAST_READ16(values + static_cast<uint32_t>(first + 1) * 2u);
+        const float jump = std::fabs(static_cast<float>(a - b) * scale);
+        return jump > 0.5f && std::fabs(jump - std::round(jump)) < 0.001f;
+    }
+
+    PS2Runtime::RecompiledFunction s_curveSegment = nullptr;
+    void curveSegment60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        s_curveSegment(rdram, ctx, runtime);
+        const uint32_t firstOut = GPR_U32(ctx, 5);
+        const uint32_t nextOut = GPR_U32(ctx, 6);
+        const int32_t previous = static_cast<int32_t>(FAST_READ32(firstOut));
+        const int32_t next = static_cast<int32_t>(FAST_READ32(nextOut));
+        if (previous < 0 || next < 0)
+            return;
+        const uint32_t curve = GPR_U32(ctx, 4);
+        const int32_t count = FAST_READ16(curve);
+        const uint32_t keys = FAST_READ32(ADD32(curve, 0xCu));
+        const auto key = [&](int32_t index)
+        { return static_cast<int32_t>(FAST_READ16(keys + static_cast<uint32_t>(index) * 2u) & 0x3FFFu); };
+        if ((FAST_READ16(keys + static_cast<uint32_t>(next) * 2u) & 0x8000u) != 0u)
+            return;
+        const int32_t from = key(previous);
+        const int32_t to = key(next);
+        if (to == from + 1)
+        {
+            if (next + 1 < count && curveWraps(rdram, curve, previous))
+            {
+                FAST_WRITE32(firstOut, static_cast<uint32_t>(next));
+                FAST_WRITE32(nextOut, static_cast<uint32_t>(next + 1));
+                ctx->f[0] = (ctx->f[12] - static_cast<float>(from)) / static_cast<float>(key(next + 1) - from);
+            }
+            else if (ctx->f[0] > 0.0f)
+                ctx->f[0] = 0.0f;
+            return;
+        }
+        if (previous > 0 && key(previous - 1) + 1 == from && curveWraps(rdram, curve, previous - 1))
+            ctx->f[0] = (ctx->f[12] - static_cast<float>(from - 1)) / static_cast<float>(to - from + 1);
+    }
+
     // 0x294AA0 InteractionRingUpdate (state 0x4D2A70, drawn by 0x294D00): eases position and fade 0.32 towards the target and
     // adds 0x71C to the pulse angle +0x30 on each update. The target (0x4C79A0, 0x4C79A4) is set after this update on
     // ticks and held to the next tick. The update after a tick runs the game's code, and the pulse takes half a step on
@@ -2839,6 +2893,8 @@ namespace
         runtime.registerFunction(0x1C6040u, &charaPhysics60);
         s_wrapTime = runtime.lookupFunction(0x286A80u);
         runtime.registerFunction(0x286A80u, &wrapTime60);
+        s_curveSegment = runtime.lookupFunction(0x192FA0u);
+        runtime.registerFunction(0x192FA0u, &curveSegment60);
         s_ringUpdate = runtime.lookupFunction(0x294AA0u);
         runtime.registerFunction(0x294AA0u, &ringUpdate60);
         for (int i = 0; i < kPulseCount; ++i)

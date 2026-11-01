@@ -1,5 +1,11 @@
 # Current state (resume point)
 
+## Render stream, timing, water seam (2026-11-01, build gb72)
+- Owner confirmed: VIF1 stream with one ordered queue and a frame fence (gb69), VBlank on the monitor swap grid (gb70),
+  water loop seam at half steps (gb72). The emulated VBlank stays as an event because IOP still runs on EE cycles.
+- Still in the runtime: the `[run:long]` trap and `[ee:waits]` line.
+- Next: scene entry frames of 66-83 ms (`[run:long]`), level-up animation and spells unconfirmed, chapter 2 counters.
+
 ## Native 60 fps, chapter 1 (2026-10-31, build gb53)
 - Owner confirmed in game: breakable crate shards at 60 fps (soft body half step on 0x27EBA0, all callers covered).
 - 0xFFFC particle live count corruption: root cause fixed (embedded BOMB pool treated as an angle by objectHalfStep);
