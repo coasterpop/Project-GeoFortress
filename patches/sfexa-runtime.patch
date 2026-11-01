@@ -1,8 +1,13 @@
 diff --git a/ps2xIOP/CMakeLists.txt b/ps2xIOP/CMakeLists.txt
-index 6a99d34..00e5038 100644
+index 6a99d34..629ebee 100644
 --- a/ps2xIOP/CMakeLists.txt
 +++ b/ps2xIOP/CMakeLists.txt
-@@ -13,6 +13,7 @@ add_library(ps2_iop STATIC
+@@ -9,10 +9,12 @@ add_library(ps2_iop STATIC
+     src/iop_module_manager.cpp
+     src/iop_subsystem.cpp
+     src/emulator/iop_emulator.cpp
++    src/emulator/iop_state.cpp
+     src/emulator/core/iop_cpu.cpp
      src/emulator/core/iop_kernel.cpp
      src/emulator/core/iop_memory.cpp
      src/emulator/core/iop_spu2.cpp
@@ -39,6 +44,264 @@ index 7c233c2..4614050 100644
          virtual bool readIopMemory(uint32_t address, void *destination, size_t size) const
          {
              (void)address;
+diff --git a/ps2xIOP/include/ps2x/iop/iop_subsystem.h b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+index 4ff66b2..5e5d14e 100644
+--- a/ps2xIOP/include/ps2x/iop/iop_subsystem.h
++++ b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include "ps2x/iop/iop_host.h"
+ #include "ps2x/iop/iop_types.h"
+ 
+@@ -22,6 +23,9 @@ namespace ps2x::iop
+         IopSubsystem &operator=(IopSubsystem &&) noexcept;
+ 
+         void reset();
++        // Savestate: everything the IOP holds, modules included. Only outside runEeCycles.
++        void stateIo(ps2x::StateIo &s);
++        void resyncClock() noexcept;
+ 
+         [[nodiscard]] ModuleLoadResult loadModule(std::string_view path, const void *arguments = nullptr, uint32_t argumentSize = 0);
+         [[nodiscard]] ModuleLoadResult loadModuleBuffer(uint32_t guestAddress, const void *arguments = nullptr, uint32_t argumentSize = 0);
+diff --git a/ps2xIOP/include/ps2x/iop/state_io.h b/ps2xIOP/include/ps2x/iop/state_io.h
+new file mode 100644
+index 0000000..0c55159
+--- /dev/null
++++ b/ps2xIOP/include/ps2x/iop/state_io.h
+@@ -0,0 +1,231 @@
++#pragma once
++
++// Savestate serializer: one io() per field serves both directions, so a block's save and load cannot
++// drift apart. Types with a stateIo(StateIo &) member write themselves; anything trivially copyable is
++// written as raw bytes (so a host pointer must never be left in one).
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <deque>
++#include <map>
++#include <optional>
++#include <string>
++#include <type_traits>
++#include <unordered_map>
++#include <unordered_set>
++#include <utility>
++#include <vector>
++
++namespace ps2x
++{
++    class StateIo
++    {
++    public:
++        // Save: appends to `out`.
++        explicit StateIo(std::vector<uint8_t> &out) : m_out(&out) {}
++        // Load: reads from [data, data + size).
++        StateIo(const uint8_t *data, size_t size) : m_in(data), m_inSize(size) {}
++
++        [[nodiscard]] bool saving() const noexcept { return m_out != nullptr; }
++        [[nodiscard]] bool loading() const noexcept { return m_out == nullptr; }
++        // Load only: the data ran out, or was left over.
++        [[nodiscard]] bool failed() const noexcept { return m_failed; }
++        [[nodiscard]] bool atEnd() const noexcept { return m_pos == m_inSize; }
++
++        void bytes(void *data, size_t size)
++        {
++            if (saving())
++            {
++                const auto *begin = static_cast<const uint8_t *>(data);
++                m_out->insert(m_out->end(), begin, begin + size);
++                return;
++            }
++            if (size > m_inSize - m_pos)
++            {
++                m_failed = true;
++                std::memset(data, 0, size);
++                return;
++            }
++            std::memcpy(data, m_in + m_pos, size);
++            m_pos += size;
++        }
++
++        template <class T>
++        void io(T &value)
++        {
++            if constexpr (requires(T &v, StateIo &s) { v.stateIo(s); })
++            {
++                value.stateIo(*this);
++            }
++            else
++            {
++                static_assert(std::is_trivially_copyable_v<T>, "state field needs a stateIo member");
++                bytes(const_cast<std::remove_cv_t<T> *>(&value), sizeof(T));
++            }
++        }
++
++        void io(std::string &value)
++        {
++            uint64_t size = value.size();
++            io(size);
++            if (loading())
++                value.resize(checkedCount(size, 1u));
++            if (!value.empty())
++                bytes(value.data(), value.size());
++        }
++
++        template <class T, size_t N>
++            requires(!std::is_trivially_copyable_v<T>)
++        void io(std::array<T, N> &value)
++        {
++            for (T &item : value)
++                io(item);
++        }
++
++        template <class T>
++        void io(std::vector<T> &value)
++        {
++            uint64_t size = value.size();
++            io(size);
++            if (loading())
++                value.resize(checkedCount(size, sizeof(T)));
++            if constexpr (std::is_trivially_copyable_v<T>)
++            {
++                if (!value.empty())
++                    bytes(value.data(), value.size() * sizeof(T));
++            }
++            else
++            {
++                for (T &item : value)
++                    io(item);
++            }
++        }
++
++        void io(std::vector<bool> &value)
++        {
++            uint64_t size = value.size();
++            io(size);
++            if (loading())
++                value.resize(checkedCount(size, 1u));
++            for (size_t i = 0; i < value.size(); ++i)
++            {
++                uint8_t bit = value[i] ? 1u : 0u;
++                io(bit);
++                value[i] = bit != 0u;
++            }
++        }
++
++        template <class T>
++        void io(std::deque<T> &value)
++        {
++            uint64_t size = value.size();
++            io(size);
++            if (loading())
++                value.resize(checkedCount(size, sizeof(T)));
++            for (T &item : value)
++                io(item);
++        }
++
++        template <class T>
++        void io(std::optional<T> &value)
++        {
++            uint8_t present = value.has_value() ? 1u : 0u;
++            io(present);
++            if (loading())
++            {
++                if (present == 0u)
++                {
++                    value.reset();
++                    return;
++                }
++                value.emplace();
++            }
++            if (present != 0u)
++                io(*value);
++        }
++
++        template <class A, class B>
++            requires(!std::is_trivially_copyable_v<std::pair<A, B>>)
++        void io(std::pair<A, B> &value)
++        {
++            io(value.first);
++            io(value.second);
++        }
++
++        template <class K, class V>
++        void io(std::map<K, V> &value) { mapIo(value); }
++        template <class K, class V>
++        void io(std::multimap<K, V> &value) { mapIo(value); }
++        template <class K, class V>
++        void io(std::unordered_map<K, V> &value) { mapIo(value); }
++
++        template <class K>
++        void io(std::unordered_set<K> &value)
++        {
++            uint64_t size = value.size();
++            io(size);
++            if (saving())
++            {
++                for (K item : value)
++                    io(item);
++                return;
++            }
++            value.clear();
++            for (uint64_t i = 0, n = checkedCount(size, sizeof(K)); i < n; ++i)
++            {
++                K item{};
++                io(item);
++                value.insert(std::move(item));
++            }
++        }
++
++    private:
++        template <class M>
++        void mapIo(M &value)
++        {
++            using K = typename M::key_type;
++            using V = typename M::mapped_type;
++            uint64_t size = value.size();
++            io(size);
++            if (saving())
++            {
++                for (auto &[key, item] : value)
++                {
++                    K keyCopy = key;
++                    io(keyCopy);
++                    io(item);
++                }
++                return;
++            }
++            value.clear();
++            for (uint64_t i = 0, n = checkedCount(size, sizeof(K)); i < n; ++i)
++            {
++                K key{};
++                V item{};
++                io(key);
++                io(item);
++                value.emplace(std::move(key), std::move(item));
++            }
++        }
++
++        // A count from a damaged file must not allocate the world: every element takes at least one byte.
++        size_t checkedCount(uint64_t count, size_t elementSize)
++        {
++            (void)elementSize;
++            if (count > m_inSize - m_pos)
++            {
++                m_failed = true;
++                return 0u;
++            }
++            return static_cast<size_t>(count);
++        }
++
++        std::vector<uint8_t> *m_out = nullptr;
++        const uint8_t *m_in = nullptr;
++        size_t m_inSize = 0u;
++        size_t m_pos = 0u;
++        bool m_failed = false;
++    };
++}
 diff --git a/ps2xIOP/src/emulator/core/iop_cpu.cpp b/ps2xIOP/src/emulator/core/iop_cpu.cpp
 index 77d7084..9c8ddae 100644
 --- a/ps2xIOP/src/emulator/core/iop_cpu.cpp
@@ -265,10 +528,16 @@ index a09f876..05e1dde 100644
 +    }
  }
 diff --git a/ps2xIOP/src/emulator/core/iop_kernel.h b/ps2xIOP/src/emulator/core/iop_kernel.h
-index 1005b80..d19d7ed 100644
+index 1005b80..e314e63 100644
 --- a/ps2xIOP/src/emulator/core/iop_kernel.h
 +++ b/ps2xIOP/src/emulator/core/iop_kernel.h
-@@ -6,6 +6,7 @@
+@@ -1,11 +1,13 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include "iop_cpu.h"
+ 
+ #include <cstddef>
  #include <cstdint>
  #include <map>
  #include <optional>
@@ -276,7 +545,15 @@ index 1005b80..d19d7ed 100644
  
  namespace ps2x::iop::detail
  {
-@@ -89,6 +90,7 @@ namespace ps2x::iop::detail
+@@ -55,6 +57,7 @@ namespace ps2x::iop::detail
+         explicit IopKernel(IopMemory &memory) noexcept;
+ 
+         void reset();
++        void stateIo(ps2x::StateIo &s);
+ 
+         [[nodiscard]] bool dispatchThreadImport(uint16_t ordinal, IopCpuState &cpu, uint64_t currentCycle);
+         [[nodiscard]] bool dispatchSemaphoreImport(uint16_t ordinal, IopCpuState &cpu);
+@@ -89,6 +92,7 @@ namespace ps2x::iop::detail
          void finishNestedCall(IopThread &thread);
  
          [[nodiscard]] size_t threadCount() const noexcept { return m_threads.size(); }
@@ -284,7 +561,7 @@ index 1005b80..d19d7ed 100644
  
      private:
          struct Semaphore
-@@ -98,6 +100,12 @@ namespace ps2x::iop::detail
+@@ -98,6 +102,12 @@ namespace ps2x::iop::detail
              uint32_t option = 0;
              int current = 0;
              int maximum = 1;
@@ -474,10 +751,17 @@ index 8a71945..0a9667a 100644
      {
          const auto block = std::find_if(m_allocations.begin(), m_allocations.end(),
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.h b/ps2xIOP/src/emulator/core/iop_memory.h
-index cb1914f..adf184b 100644
+index cb1914f..02b1bac 100644
 --- a/ps2xIOP/src/emulator/core/iop_memory.h
 +++ b/ps2xIOP/src/emulator/core/iop_memory.h
-@@ -8,6 +8,7 @@
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include <cstddef>
+ #include <cstdint>
+ #include <optional>
+@@ -8,6 +9,7 @@
  #include <unordered_map>
  #include <vector>
  
@@ -485,7 +769,7 @@ index cb1914f..adf184b 100644
  #include "iop_spu2.h"
  
  namespace ps2x::iop::detail
-@@ -24,7 +25,10 @@ namespace ps2x::iop::detail
+@@ -24,7 +26,10 @@ namespace ps2x::iop::detail
          static constexpr uint32_t Spu2End = 0x1FA00000u;
          static constexpr uint32_t SifBase = 0x1D000000u;
          static constexpr uint32_t SifEnd = 0x1D001000u;
@@ -497,7 +781,15 @@ index cb1914f..adf184b 100644
          static constexpr uint32_t HeapLimit = 0x001F0000u;
  
          struct Allocation
-@@ -59,7 +63,10 @@ namespace ps2x::iop::detail
+@@ -42,6 +47,7 @@ namespace ps2x::iop::detail
+         IopMemory();
+ 
+         void reset();
++        void stateIo(ps2x::StateIo &s);
+ 
+         [[nodiscard]] uint8_t read8(uint32_t address) const;
+         [[nodiscard]] uint16_t read16(uint32_t address) const;
+@@ -59,7 +65,10 @@ namespace ps2x::iop::detail
  
          [[nodiscard]] uint32_t allocate(uint32_t size, uint32_t alignment = 16u, std::optional<uint32_t> fixed = std::nullopt);
          [[nodiscard]] bool freeAllocation(uint32_t address);
@@ -508,7 +800,7 @@ index cb1914f..adf184b 100644
          [[nodiscard]] std::optional<Allocation> allocationContaining(uint32_t address) const;
  
          [[nodiscard]] uint32_t interruptStatus() const noexcept { return m_interruptStatus; }
-@@ -70,17 +77,23 @@ namespace ps2x::iop::detail
+@@ -70,17 +79,23 @@ namespace ps2x::iop::detail
          void setInterruptControl(uint32_t value) noexcept { m_interruptControl = value & 1u; }
  
          [[nodiscard]] std::optional<DmaStart> takeDmaStart() noexcept;
@@ -532,7 +824,7 @@ index cb1914f..adf184b 100644
          [[nodiscard]] static bool isSpu2Address(uint32_t phys) noexcept { return phys >= Spu2Base && phys < Spu2End; }
  
          std::vector<uint8_t> m_ram;
-@@ -92,6 +105,13 @@ namespace ps2x::iop::detail
+@@ -92,6 +107,13 @@ namespace ps2x::iop::detail
          uint32_t m_interruptMask = 0;
          uint32_t m_interruptControl = 1;
          std::optional<DmaStart> m_dmaStart;
@@ -954,12 +1246,13 @@ index 0000000..ef2e060
 +}
 diff --git a/ps2xIOP/src/emulator/core/iop_sio2.h b/ps2xIOP/src/emulator/core/iop_sio2.h
 new file mode 100644
-index 0000000..c34edaf
+index 0000000..0d3ec1d
 --- /dev/null
 +++ b/ps2xIOP/src/emulator/core/iop_sio2.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,120 @@
 +#pragma once
 +
++#include "ps2x/iop/state_io.h"
 +#include <array>
 +#include <cstdint>
 +#include <deque>
@@ -1036,6 +1329,7 @@ index 0000000..c34edaf
 +        };
 +
 +        void reset();
++        void stateIo(ps2x::StateIo &s);
 +        void setPadSource(PadSource source) { m_padSource = std::move(source); }
 +        void setRumbleSink(RumbleSink sink) { m_rumbleSink = std::move(sink); }
 +        void setLogging(bool enabled) noexcept { m_logging = enabled; }
@@ -1503,11 +1797,13 @@ index 00676ed..747374b 100644
      {
          Core &core = m_cores[coreIndex & 1];
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
-index ff51b9f..4ad4107 100644
+index ff51b9f..163fa2b 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.h
 +++ b/ps2xIOP/src/emulator/core/iop_spu2.h
-@@ -2,13 +2,15 @@
+@@ -1,14 +1,17 @@
+ #pragma once
  
++#include "ps2x/iop/state_io.h"
  #include <array>
  #include <cstdint>
 +#include <deque>
@@ -1523,7 +1819,15 @@ index ff51b9f..4ad4107 100644
      class IopSpu2
      {
      public:
-@@ -26,14 +28,30 @@ namespace ps2x::iop::detail
+@@ -20,20 +23,38 @@ namespace ps2x::iop::detail
+         IopSpu2();
+ 
+         void reset();
++        // `ram`: IOP RAM, which the queued AutoDMA regions point into.
++        void stateIo(ps2x::StateIo &s, const uint8_t *ram, size_t ramSize);
+ 
+         // `offset` is the byte offset from 0x1F900000.
+         [[nodiscard]] uint16_t read16(uint32_t offset) const;
          void write16(uint32_t offset, uint16_t value);
  
          void dmaWrite(int core, const uint8_t *source, uint32_t bytes);
@@ -1556,7 +1860,7 @@ index ff51b9f..4ad4107 100644
      private:
          enum class Phase : uint8_t
          {
-@@ -116,6 +134,30 @@ namespace ps2x::iop::detail
+@@ -116,6 +137,30 @@ namespace ps2x::iop::detail
              int16_t bvolR = 0;
              int16_t evolL = 0;
              int16_t evolR = 0;
@@ -1587,7 +1891,7 @@ index ff51b9f..4ad4107 100644
          };
  
          void writeVoiceParam(Core &core, Voice &voice, uint32_t reg, uint16_t value);
-@@ -131,10 +173,15 @@ namespace ps2x::iop::detail
+@@ -131,10 +176,15 @@ namespace ps2x::iop::detail
          [[nodiscard]] int32_t sampleVoice(Core &core, int voiceIndex, int32_t previousOutput);
          void tickEnvelope(Voice &voice);
          void checkIrq(uint32_t begin, uint32_t count);
@@ -1718,6 +2022,146 @@ index 0000000..8c7e029
 +                 voice.volR.current, voice.lsax, bytes.size(), static_cast<unsigned long long>(hash));
 +    std::fflush(log);
 +}
+diff --git a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+index ad58fb4..4c8139a 100644
+--- a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+@@ -355,6 +355,19 @@ namespace ps2x::iop::detail
+             return result;
+         }
+ 
++        void stateIo(ps2x::StateIo &s)
++        {
++            s.io(callback);
++            s.io(completionCallback);
++            s.io(initialized);
++            s.io(mediaMode);
++            s.io(currentLsn);
++            s.io(lastError);
++            s.io(streamFlag);
++            s.io(lastReadTimeout);
++            s.io(interruptEventFlagId);
++        }
++
+     private:
+         int ensureInterruptEventFlag()
+         {
+@@ -734,6 +747,12 @@ namespace ps2x::iop::detail
+ 
+     IopCdvd::~IopCdvd() = default;
+ 
++    // Host handles, the virtual ISO and the sector cache are rebuilt on demand from the disc folder.
++    void IopCdvd::stateIo(ps2x::StateIo &s)
++    {
++        m_impl->stateIo(s);
++    }
++
+     void IopCdvd::reset() noexcept
+     {
+         m_impl->reset();
+diff --git a/ps2xIOP/src/emulator/imports/iop_cdvd.h b/ps2xIOP/src/emulator/imports/iop_cdvd.h
+index 2ca6048..8342d76 100644
+--- a/ps2xIOP/src/emulator/imports/iop_cdvd.h
++++ b/ps2xIOP/src/emulator/imports/iop_cdvd.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include <cstdint>
+ #include <memory>
+ #include <optional>
+@@ -32,6 +33,7 @@ namespace ps2x::iop::detail
+         IopCdvd &operator=(const IopCdvd &) = delete;
+ 
+         void reset() noexcept;
++        void stateIo(ps2x::StateIo &s);
+ 
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu);
+         [[nodiscard]] std::optional<CompletionCallback> takeCompletionCallback() noexcept;
+diff --git a/ps2xIOP/src/emulator/imports/iop_imports.h b/ps2xIOP/src/emulator/imports/iop_imports.h
+index cae8d91..de6b411 100644
+--- a/ps2xIOP/src/emulator/imports/iop_imports.h
++++ b/ps2xIOP/src/emulator/imports/iop_imports.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include <cstddef>
+ #include <cstdint>
+ #include <map>
+@@ -25,6 +26,7 @@ namespace ps2x::iop::detail
+         explicit IopImportRegistry(IopMemory &memory) noexcept;
+ 
+         void reset();
++        void stateIo(ps2x::StateIo &s);
+         [[nodiscard]] std::optional<IopImportCall> decode(uint32_t pc) const;
+         [[nodiscard]] bool registerExportTable(uint32_t address);
+         [[nodiscard]] bool releaseExportTable(uint32_t address);
+@@ -40,6 +42,13 @@ namespace ps2x::iop::detail
+             uint16_t version = 0;
+             std::string name;
+             std::vector<uint32_t> functions;
++            void stateIo(ps2x::StateIo &s)
++            {
++                s.io(tableAddress);
++                s.io(version);
++                s.io(name);
++                s.io(functions);
++            }
+         };
+ 
+         [[nodiscard]] const ExportLibrary *findLibrary(std::string_view name, std::optional<uint16_t> version) const;
+diff --git a/ps2xIOP/src/emulator/imports/iop_intrman.h b/ps2xIOP/src/emulator/imports/iop_intrman.h
+index 48fdb14..b5b8350 100644
+--- a/ps2xIOP/src/emulator/imports/iop_intrman.h
++++ b/ps2xIOP/src/emulator/imports/iop_intrman.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include <cstdint>
+ #include <map>
+ 
+@@ -15,6 +16,7 @@ namespace ps2x::iop::detail
+         explicit IopIntrman(IopMemory &memory) noexcept;
+ 
+         void reset();
++        void stateIo(ps2x::StateIo &s);
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu, IopGuestExecutor &executor);
+         [[nodiscard]] bool dispatchInterrupt(int irq, IopGuestExecutor &executor) const;
+ 
+diff --git a/ps2xIOP/src/emulator/imports/iop_ioman.h b/ps2xIOP/src/emulator/imports/iop_ioman.h
+index 182f786..668d268 100644
+--- a/ps2xIOP/src/emulator/imports/iop_ioman.h
++++ b/ps2xIOP/src/emulator/imports/iop_ioman.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include <cstdint>
+ #include <string>
+ #include <vector>
+@@ -16,6 +17,7 @@ namespace ps2x::iop::detail
+         explicit IopIoman(IopMemory &memory) noexcept;
+ 
+         void reset();
++        void stateIo(ps2x::StateIo &s);
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu, IopGuestExecutor &executor);
+ 
+     private:
+@@ -24,6 +26,12 @@ namespace ps2x::iop::detail
+             uint32_t address = 0u;
+             uint32_t gp = 0u;
+             std::string name;
++            void stateIo(ps2x::StateIo &s)
++            {
++                s.io(address);
++                s.io(gp);
++                s.io(name);
++            }
+         };
+ 
+         IopMemory &m_memory;
 diff --git a/ps2xIOP/src/emulator/imports/iop_sysmem.cpp b/ps2xIOP/src/emulator/imports/iop_sysmem.cpp
 index 2c8d8f7..72528e1 100644
 --- a/ps2xIOP/src/emulator/imports/iop_sysmem.cpp
@@ -1772,8 +2216,61 @@ index 2c8d8f7..72528e1 100644
          case 9: // QueryBlockTopAddress
              if (const auto block = m_memory.allocationContaining(a0))
                  setV0(block->address);
+diff --git a/ps2xIOP/src/emulator/imports/iop_thfpool.h b/ps2xIOP/src/emulator/imports/iop_thfpool.h
+index 97fcefd..b44ff9f 100644
+--- a/ps2xIOP/src/emulator/imports/iop_thfpool.h
++++ b/ps2xIOP/src/emulator/imports/iop_thfpool.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include "../core/iop_cpu.h"
+ #include "../core/iop_memory.h"
+ 
+@@ -22,6 +23,7 @@ namespace ps2x::iop::detail
+         IopThfpool(IopMemory &memory, IopKernel &kernel) noexcept;
+ 
+         void reset();
++        void stateIo(ps2x::StateIo &s);
+ 
+         // Returns false when the ordinal is not a thfpool import.
+         bool dispatchImport(uint16_t ordinal, IopCpuState &cpu);
+@@ -34,6 +36,14 @@ namespace ps2x::iop::detail
+             uint32_t stride = 0;
+             uint32_t blockCount = 0;
+             std::vector<bool> used;
++            void stateIo(ps2x::StateIo &s)
++            {
++                s.io(attr);
++                s.io(base);
++                s.io(stride);
++                s.io(blockCount);
++                s.io(used);
++            }
+         };
+ 
+         IopMemory &m_memory;
+diff --git a/ps2xIOP/src/emulator/imports/iop_timrman.h b/ps2xIOP/src/emulator/imports/iop_timrman.h
+index 11b53b6..0526a8e 100644
+--- a/ps2xIOP/src/emulator/imports/iop_timrman.h
++++ b/ps2xIOP/src/emulator/imports/iop_timrman.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
+@@ -13,6 +14,7 @@ namespace ps2x::iop::detail
+     {
+     public:
+         void reset() noexcept;
++        void stateIo(ps2x::StateIo &s);
+ 
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu, uint64_t currentCycle);
+         void serviceDue(uint64_t currentCycle, IopGuestExecutor &executor);
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
-index 97de9f0..9facc5c 100644
+index 97de9f0..209f3e0 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
 @@ -22,6 +22,8 @@
@@ -1794,7 +2291,65 @@ index 97de9f0..9facc5c 100644
  
          uint32_t physicalAddress(uint32_t address)
          {
-@@ -118,6 +122,22 @@ namespace ps2x::iop::detail
+@@ -84,6 +88,18 @@ namespace ps2x::iop::detail
+             uint32_t entry = 0;
+             uint32_t gp = 0;
+             bool resident = false;
++
++            void stateIo(ps2x::StateIo &s)
++            {
++                s.io(id);
++                s.io(path);
++                s.io(name);
++                s.io(base);
++                s.io(size);
++                s.io(entry);
++                s.io(gp);
++                s.io(resident);
++            }
+         };
+ 
+         struct GuestCallback
+@@ -99,6 +115,38 @@ namespace ps2x::iop::detail
+             uint32_t argument = 0u;
+         };
+ 
++        void stateIo(ps2x::StateIo &s)
++        {
++            memory.stateIo(s);
++            kernel.stateIo(s);
++            cdvd.stateIo(s);
++            rpc.stateIo(s);
++            imports.stateIo(s);
++            intrman.stateIo(s);
++            ioman.stateIo(s);
++            thfpool.stateIo(s);
++            timrman.stateIo(s);
++            s.io(modules);
++            s.io(pendingDmaInterrupts);
++            s.io(pendingGuestCallbacks);
++            s.io(nextModuleId);
++            s.io(totalCycles);
++            s.io(spuCycle);
++            s.io(totalInstructions);
++            s.io(eeCycleCarry);
++            s.io(leadCycles);
++            s.io(rpcCallThread);
++            s.io(rpcCallDone);
++            s.io(rpcCallResult);
++            s.io(slicesEndedWithInterruptsOff);
++            s.io(interruptOwner);
++            s.io(threadInterruptControl);
++            s.io(secrMcCommandHandler);
++            s.io(secrMcDevIdHandler);
++            s.io(checkKelfPathCallback);
++            realtimeStarted = false;
++        }
++
+         explicit Impl(IopHost &hostRef)
+             : host(hostRef),
+               sysmem(host, memory),
+@@ -118,6 +166,22 @@ namespace ps2x::iop::detail
                loadcore(memory, imports)
          {
              reset();
@@ -1817,7 +2372,7 @@ index 97de9f0..9facc5c 100644
          }
  
          void reset()
-@@ -135,7 +155,6 @@ namespace ps2x::iop::detail
+@@ -135,7 +199,6 @@ namespace ps2x::iop::detail
              pendingDmaInterrupts.clear();
              pendingGuestCallbacks.clear();
              nextModuleId = 1;
@@ -1825,7 +2380,7 @@ index 97de9f0..9facc5c 100644
              totalCycles = 0;
              spuCycle = 0;
              realtimeStarted = false;
-@@ -333,9 +352,15 @@ namespace ps2x::iop::detail
+@@ -333,9 +396,15 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "sifman"))
              {
@@ -1844,7 +2399,7 @@ index 97de9f0..9facc5c 100644
              }
              if (iequals(call.library, "vblank") && vblank.dispatchImport(call.ordinal, cpu, totalCycles))
                  return ImportDisposition::Handled;
-@@ -343,7 +368,7 @@ namespace ps2x::iop::detail
+@@ -343,7 +412,7 @@ namespace ps2x::iop::detail
                  return ImportDisposition::Handled;
              if (iequals(call.library, "dmacman"))
              {
@@ -1853,7 +2408,7 @@ index 97de9f0..9facc5c 100644
                  return ImportDisposition::Handled;
              }
              if (iequals(call.library, "stdio") && stdio.dispatchImport(call.ordinal, cpu))
-@@ -375,6 +400,48 @@ namespace ps2x::iop::detail
+@@ -375,6 +444,48 @@ namespace ps2x::iop::detail
              return ImportDisposition::Missing;
          }
  
@@ -1902,7 +2457,7 @@ index 97de9f0..9facc5c 100644
          bool step(CpuState &cpu)
          {
              if (cpu.stopped)
-@@ -445,6 +512,14 @@ namespace ps2x::iop::detail
+@@ -445,6 +556,14 @@ namespace ps2x::iop::detail
                  if (!servicingGuestCallbacks && !pendingGuestCallbacks.empty())
                      servicePendingGuestCallbacks();
              }
@@ -1917,7 +2472,7 @@ index 97de9f0..9facc5c 100644
              activeCpu = previous;
              return static_cast<uint32_t>(totalInstructions - start);
          }
-@@ -565,7 +640,9 @@ namespace ps2x::iop::detail
+@@ -565,7 +684,9 @@ namespace ps2x::iop::detail
                  std::ostringstream out;
                  out << "[IOP:rpc-stuck] server 0x" << std::hex << address << " rpc=0x" << a0
                      << " thread=" << std::dec << loopThreadId << " did not return within "
@@ -1928,7 +2483,7 @@ index 97de9f0..9facc5c 100644
                  log(LogLevel::Error, out.str());
                  return 0u;
              }
-@@ -573,9 +650,28 @@ namespace ps2x::iop::detail
+@@ -573,9 +694,28 @@ namespace ps2x::iop::detail
          }
  
          // Not that good to use exception handling for control flow but will do for now
@@ -1958,7 +2513,7 @@ index 97de9f0..9facc5c 100644
                  return;
  
              servicingDmaInterrupts = true;
-@@ -594,7 +690,10 @@ namespace ps2x::iop::detail
+@@ -594,7 +734,10 @@ namespace ps2x::iop::detail
              try
              {
                  for (const int irq : completed)
@@ -1969,7 +2524,7 @@ index 97de9f0..9facc5c 100644
              }
              catch (...)
              {
-@@ -606,7 +705,7 @@ namespace ps2x::iop::detail
+@@ -606,7 +749,7 @@ namespace ps2x::iop::detail
  
          void servicePendingGuestCallbacks()
          {
@@ -1978,7 +2533,7 @@ index 97de9f0..9facc5c 100644
                  return;
  
              std::vector<ScheduledGuestCallback> callbacks;
-@@ -657,11 +756,22 @@ namespace ps2x::iop::detail
+@@ -657,11 +800,22 @@ namespace ps2x::iop::detail
                  const uint32_t frames = static_cast<uint32_t>(
                      std::min<uint64_t>((totalCycles - spuCycle) / kCyclesPerSample, kChunkFrames));
                  spuBuffer.resize(static_cast<size_t>(frames) * 2u);
@@ -2004,7 +2559,7 @@ index 97de9f0..9facc5c 100644
              }
              if (spu.takeIrq())
                  pendingDmaInterrupts[kSpu2Irq] = totalCycles;
-@@ -709,6 +819,28 @@ namespace ps2x::iop::detail
+@@ -709,6 +863,28 @@ namespace ps2x::iop::detail
              return std::min(behind, kMaxCatchUp);
          }
  
@@ -2033,7 +2588,7 @@ index 97de9f0..9facc5c 100644
          void runCycles(uint64_t cycles) noexcept
          {
              const bool wasDriving = drivingCycles;
-@@ -721,8 +853,10 @@ namespace ps2x::iop::detail
+@@ -721,8 +897,10 @@ namespace ps2x::iop::detail
                      advanceSpu();
                      servicePendingDmaInterrupts();
                      servicePendingGuestCallbacks();
@@ -2045,7 +2600,7 @@ index 97de9f0..9facc5c 100644
                      if (!next)
                      {
                          uint64_t nextWake = kernel.nextWakeCycle(target);
-@@ -736,6 +870,21 @@ namespace ps2x::iop::detail
+@@ -736,6 +914,21 @@ namespace ps2x::iop::detail
                      }
                      const uint64_t before = totalCycles;
                      runCpu(next->cpu, static_cast<uint32_t>(std::min<uint64_t>(kDefaultSlice, target - totalCycles)));
@@ -2067,7 +2622,7 @@ index 97de9f0..9facc5c 100644
                      if (next->nestedSavedCpu && next->cpu.pc == kRpcReturnSentinel)
                      {
                          // An RPC server returned on its loop thread: hand its
-@@ -763,8 +912,7 @@ namespace ps2x::iop::detail
+@@ -763,8 +956,7 @@ namespace ps2x::iop::detail
          ModuleLoadResult loadImage(std::string path, std::span<const uint8_t> image, const void *arguments, uint32_t argumentSize)
          {
              ModuleLoadResult result{true, -1, -1};
@@ -2077,7 +2632,7 @@ index 97de9f0..9facc5c 100644
              if (!loaded)
              {
                  if (loaded.error == IopImageLoadError::InvalidElf)
-@@ -856,6 +1004,7 @@ namespace ps2x::iop::detail
+@@ -856,6 +1048,7 @@ namespace ps2x::iop::detail
              kernel.terminateThreadsInRange(it->second.base, it->second.size);
              rpc.removeServersInRange(it->second.base, it->second.size);
              imports.eraseRange(it->second.base, it->second.size);
@@ -2085,7 +2640,7 @@ index 97de9f0..9facc5c 100644
              modules.erase(it);
              kernel.cleanupDeadThreads();
              if (result)
-@@ -884,7 +1033,6 @@ namespace ps2x::iop::detail
+@@ -884,7 +1077,6 @@ namespace ps2x::iop::detail
          std::map<int, uint64_t> pendingDmaInterrupts;
          std::multimap<uint64_t, ScheduledGuestCallback> pendingGuestCallbacks;
          uint32_t nextModuleId = 1;
@@ -2093,7 +2648,7 @@ index 97de9f0..9facc5c 100644
          uint64_t totalCycles = 0;
          uint64_t spuCycle = 0;
          std::vector<int16_t> spuBuffer;
-@@ -903,6 +1051,9 @@ namespace ps2x::iop::detail
+@@ -903,6 +1095,9 @@ namespace ps2x::iop::detail
          CpuState *activeCpu = nullptr;
          std::string lastError;
          bool servicingDmaInterrupts = false;
@@ -2103,7 +2658,24 @@ index 97de9f0..9facc5c 100644
          bool servicingGuestCallbacks = false;
          uint32_t callDepth = 0u;
          GuestCallback secrMcCommandHandler;
-@@ -951,8 +1102,65 @@ namespace ps2x::iop::detail
+@@ -942,6 +1137,16 @@ namespace ps2x::iop::detail
+         return m_impl->stopModule(moduleId, result);
+     }
+ 
++    void IopEmulator::stateIo(ps2x::StateIo &s)
++    {
++        m_impl->stateIo(s);
++    }
++
++    void IopEmulator::resyncClock() noexcept
++    {
++        m_impl->realtimeStarted = false;
++    }
++
+     void IopEmulator::runEeCycles(uint64_t eeCycles) noexcept
+     {
+         const uint64_t total = m_impl->eeCycleCarry + eeCycles;
+@@ -951,8 +1156,65 @@ namespace ps2x::iop::detail
          m_impl->leadCycles -= repaid;
          iopCycles -= repaid;
          iopCycles += m_impl->realtimeCatchUp(iopCycles);
@@ -2169,6 +2741,27 @@ index 97de9f0..9facc5c 100644
      }
  
      RpcResult IopEmulator::handleRpc(const RpcRequest &request)
+diff --git a/ps2xIOP/src/emulator/iop_emulator.h b/ps2xIOP/src/emulator/iop_emulator.h
+index 97028e9..f4994d9 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.h
++++ b/ps2xIOP/src/emulator/iop_emulator.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include "ps2x/iop/iop_host.h"
+ #include "ps2x/iop/iop_types.h"
+ 
+@@ -21,6 +22,9 @@ namespace ps2x::iop::detail
+         IopEmulator &operator=(const IopEmulator &) = delete;
+ 
+         void reset();
++        void stateIo(ps2x::StateIo &s);
++        // After a stall on the host (savestate): the IOP clock restarts from now instead of catching up.
++        void resyncClock() noexcept;
+         [[nodiscard]] ModuleLoadResult loadModule(std::string_view path, const void *arguments, uint32_t argumentSize);
+         [[nodiscard]] ModuleLoadResult loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize);
+         [[nodiscard]] int32_t findModuleByName(std::string_view name) const;
 diff --git a/ps2xIOP/src/emulator/iop_emulator_const.h b/ps2xIOP/src/emulator/iop_emulator_const.h
 index 256b4f5..888ee73 100644
 --- a/ps2xIOP/src/emulator/iop_emulator_const.h
@@ -2180,6 +2773,164 @@ index 256b4f5..888ee73 100644
 -constexpr uint32_t kModuleLoadBase = 0x00010000u;
  constexpr uint32_t kStackGuardBytes = 64u;
 \ No newline at end of file
+diff --git a/ps2xIOP/src/emulator/iop_state.cpp b/ps2xIOP/src/emulator/iop_state.cpp
+new file mode 100644
+index 0000000..a75ecdf
+--- /dev/null
++++ b/ps2xIOP/src/emulator/iop_state.cpp
+@@ -0,0 +1,152 @@
++// Savestate of the IOP blocks whose members are declared in headers (cdvd and the emulator core keep
++// theirs next to their Impl). The IOP runs on the EE thread, so outside runEeCycles all of this is data.
++
++#include "core/iop_kernel.h"
++#include "core/iop_memory.h"
++#include "core/iop_sio2.h"
++#include "core/iop_spu2.h"
++#include "imports/iop_imports.h"
++#include "imports/iop_intrman.h"
++#include "imports/iop_ioman.h"
++#include "imports/iop_thfpool.h"
++#include "imports/iop_timrman.h"
++#include "services/iop_rpc.h"
++#include "../iop_module_manager.h"
++
++#include <cstddef>
++
++namespace ps2x::iop::detail
++{
++    void IopKernel::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_threads);
++        s.io(m_semaphores);
++        s.io(m_eventFlags);
++        s.io(m_nextThreadId);
++        s.io(m_nextSemaphoreId);
++        s.io(m_nextEventFlagId);
++        s.io(m_nextWaitSequence);
++        int current = m_currentThread ? m_currentThread->id : 0;
++        s.io(current);
++        if (s.loading())
++        {
++            const auto it = m_threads.find(current);
++            m_currentThread = it == m_threads.end() ? nullptr : &it->second;
++        }
++    }
++
++    void IopMemory::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_ram);
++        s.io(m_owned);
++        s.io(m_scratch);
++        s.io(m_hardware);
++        s.io(m_allocations);
++        s.io(m_interruptStatus);
++        s.io(m_interruptMask);
++        s.io(m_interruptControl);
++        s.io(m_dmaStart);
++        s.io(m_spu2DmaEnd[0]);
++        s.io(m_spu2DmaEnd[1]);
++        m_spu2.stateIo(s, m_ram.data(), m_ram.size());
++        m_sio2.stateIo(s);
++    }
++
++    void IopSpu2::stateIo(ps2x::StateIo &s, const uint8_t *ram, size_t ramSize)
++    {
++        s.io(m_ram);
++        s.io(m_regs);
++        for (Core &core : m_cores)
++        {
++            // Everything but the region queue is plain data; the regions become offsets into IOP RAM.
++            auto *base = reinterpret_cast<uint8_t *>(&core);
++            const size_t queue = offsetof(Core, inputRegions);
++            const size_t rest = offsetof(Core, inputPos);
++            s.bytes(base, queue);
++            s.bytes(base + rest, sizeof(Core) - rest);
++
++            std::vector<std::array<uint32_t, 3>> regions;
++            for (const Core::AutoDmaRegion &region : core.inputRegions)
++            {
++                const auto offset = static_cast<size_t>(region.data - ram);
++                if (region.data >= ram && offset + region.bytes <= ramSize)
++                    regions.push_back({static_cast<uint32_t>(offset), region.bytes, region.offset});
++            }
++            s.io(regions);
++            if (s.loading())
++            {
++                core.inputRegions.clear();
++                for (const auto &region : regions)
++                    core.inputRegions.push_back({ram + region[0], region[1], region[2]});
++            }
++        }
++        s.io(m_irqPending);
++        s.io(m_autoDmaDone);
++    }
++
++    void IopSio2::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_send3);
++        s.io(m_portCtrl);
++        s.io(m_ctrl);
++        s.io(m_recv1);
++        s.io(m_recv2);
++        s.io(m_recv3);
++        s.io(m_unk78);
++        s.io(m_unk7c);
++        s.io(m_istat);
++        s.io(m_startPending);
++        s.io(m_sendFifo);
++        s.io(m_recvFifo);
++        s.io(m_pads);
++        s.io(m_lastSmall);
++        s.io(m_lastLarge);
++    }
++
++    void IopRpcBridge::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_servers);
++        s.io(m_queueThreads);
++        s.io(m_nextDmaId);
++        s.io(m_dmaCallback);
++        s.io(m_sifInitialized);
++        s.io(m_sregs);
++    }
++
++    void IopImportRegistry::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_libraries);
++    }
++
++    void IopIntrman::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_handlers);
++        s.io(m_enabled);
++    }
++
++    void IopIoman::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_devices);
++    }
++
++    void IopThfpool::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_pools);
++        s.io(m_nextId);
++    }
++
++    void IopTimrman::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_timers);
++        s.io(m_holdMode);
++        s.io(m_servicing);
++    }
++
++    void IopModuleManager::stateIo(ps2x::StateIo &s)
++    {
++        s.io(m_records);
++        s.io(m_hleIdsByKey);
++        s.io(m_loadedKeyReferences);
++        s.io(m_nextHleId);
++    }
++}
 diff --git a/ps2xIOP/src/emulator/services/iop_module_loader.cpp b/ps2xIOP/src/emulator/services/iop_module_loader.cpp
 index 0754fdf..7eaf82d 100644
 --- a/ps2xIOP/src/emulator/services/iop_module_loader.cpp
@@ -2481,10 +3232,13 @@ index 1cc5c6e..4e609c5 100644
          result.resultAddress = request.receive.address;
          result.serverDispatchPolicy = ServerDispatchPolicy::Suppress;
 diff --git a/ps2xIOP/src/emulator/services/iop_rpc.h b/ps2xIOP/src/emulator/services/iop_rpc.h
-index 1ef0862..96661e5 100644
+index 1ef0862..fbda581 100644
 --- a/ps2xIOP/src/emulator/services/iop_rpc.h
 +++ b/ps2xIOP/src/emulator/services/iop_rpc.h
-@@ -3,6 +3,7 @@
+@@ -1,8 +1,10 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
  #include "ps2x/iop/iop_types.h"
  
  #include <array>
@@ -2492,9 +3246,11 @@ index 1ef0862..96661e5 100644
  #include <cstddef>
  #include <cstdint>
  #include <unordered_map>
-@@ -61,6 +62,21 @@ namespace ps2x::iop::detail
+@@ -60,7 +62,23 @@ namespace ps2x::iop::detail
+         IopRpcBridge(IopHost &host, IopMemory &memory, IopKernel &kernel) noexcept;
  
          void reset();
++        void stateIo(ps2x::StateIo &s);
          [[nodiscard]] bool dispatchSifManImport(uint16_t ordinal, IopCpuState &cpu);
 +        void logSetDmaFailure(const char *reason, uint32_t source, uint32_t destination, uint32_t size);
 +
@@ -2514,7 +3270,7 @@ index 1ef0862..96661e5 100644
          [[nodiscard]] bool dispatchSifCmdImport(uint16_t ordinal, IopCpuState &cpu);
          [[nodiscard]] RpcResult handleRpc(const RpcRequest &request, IopGuestExecutor &executor);
          void onSifTransfer(const SifTransfer &transfer);
-@@ -92,6 +108,7 @@ namespace ps2x::iop::detail
+@@ -92,6 +110,7 @@ namespace ps2x::iop::detail
          // sceSifSetRpcQueue: queue descriptor -> thread that serves it.
          std::unordered_map<uint32_t, int> m_queueThreads;
          uint32_t m_nextDmaId = 1u;
@@ -2522,8 +3278,40 @@ index 1ef0862..96661e5 100644
          bool m_sifInitialized = false;
          // SIF software registers: written by the EE's SIF_CMD_SET_SREG,
          // read by sceSifGetSreg.
+diff --git a/ps2xIOP/src/iop_module_manager.h b/ps2xIOP/src/iop_module_manager.h
+index 7821699..91d2a6f 100644
+--- a/ps2xIOP/src/iop_module_manager.h
++++ b/ps2xIOP/src/iop_module_manager.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps2x/iop/state_io.h"
+ #include "ps2x/iop/iop_types.h"
+ 
+ #include <cstdint>
+@@ -18,6 +19,7 @@ namespace ps2x::iop::detail
+         IopModuleManager();
+ 
+         void reset();
++        void stateIo(ps2x::StateIo &s);
+         void setServiceModuleKeys(std::vector<std::string> keys);
+ 
+         [[nodiscard]] ModuleLoadResult loadHle(std::string_view path);
+@@ -36,6 +38,12 @@ namespace ps2x::iop::detail
+             std::string key;
+             uint32_t references = 0u;
+             bool physical = false;
++            void stateIo(ps2x::StateIo &s)
++            {
++                s.io(key);
++                s.io(references);
++                s.io(physical);
++            }
+         };
+ 
+         void addLoadedKey(std::string_view key);
 diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
-index 21f35cf..646554d 100644
+index 21f35cf..1f5c56a 100644
 --- a/ps2xIOP/src/iop_subsystem.cpp
 +++ b/ps2xIOP/src/iop_subsystem.cpp
 @@ -6,6 +6,7 @@
@@ -2534,7 +3322,27 @@ index 21f35cf..646554d 100644
  #include <sstream>
  #include <unordered_map>
  #include <unordered_set>
-@@ -206,6 +207,15 @@ namespace ps2x::iop
+@@ -97,6 +98,19 @@ namespace ps2x::iop
+     IopSubsystem::IopSubsystem(IopSubsystem &&) noexcept = default;
+     IopSubsystem &IopSubsystem::operator=(IopSubsystem &&) noexcept = default;
+ 
++    void IopSubsystem::stateIo(ps2x::StateIo &s)
++    {
++        m_impl->moduleManager.stateIo(s);
++        m_impl->emulator.stateIo(s);
++        if (s.loading())
++            m_impl->rebuildRoutes();
++    }
++
++    void IopSubsystem::resyncClock() noexcept
++    {
++        m_impl->emulator.resyncClock();
++    }
++
+     void IopSubsystem::reset()
+     {
+         m_impl->moduleManager.reset();
+@@ -206,6 +220,15 @@ namespace ps2x::iop
          detail::IopService *hle = route != m_impl->routes.end() ? route->second : nullptr;
  
          RpcResult emulated = m_impl->emulator.handleRpc(request);
@@ -2890,7 +3698,7 @@ index 3192e90..56173a6 100644
                      {
                          ss << " // MMIO: 0x" << std::hex << inst.mmioAddress << std::dec;
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index bbfce20..96a89f0 100644
+index bbfce20..60ac308 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -5,6 +5,19 @@ project(PS2Runtime VERSION 0.1.0 LANGUAGES CXX)
@@ -2950,7 +3758,7 @@ index bbfce20..96a89f0 100644
      if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_ANDROID)
          FetchContent_Declare(
              imgui
-@@ -387,16 +423,24 @@ add_library(ps2_runtime STATIC
+@@ -387,16 +423,25 @@ add_library(ps2_runtime STATIC
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_pad.cpp
@@ -2959,6 +3767,7 @@ index bbfce20..96a89f0 100644
      src/lib/ps2_vfs.cpp
      src/lib/ps2_runtime.cpp
      src/lib/ps2_vif1_interpreter.cpp
++    src/lib/ps2_savestate.cpp
 +    src/lib/ipu/ps2_ipu.cpp
      src/lib/vu/ps2_vu1_core.cpp
 +    src/lib/vu/vu1_registry.cpp
@@ -2975,7 +3784,7 @@ index bbfce20..96a89f0 100644
  if(PS2X_ENABLE_RUNTIME_LOGS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2_RUNTIME_LOGS=1
-@@ -420,6 +464,10 @@ else()
+@@ -420,6 +465,10 @@ else()
      )
  endif()
  
@@ -2986,7 +3795,7 @@ index bbfce20..96a89f0 100644
  if(PS2X_STRICT_RETURN_DIAGNOSTICS)
      target_compile_definitions(ps2_runtime PUBLIC
          PS2X_STRICT_RETURN_DIAGNOSTICS=1
-@@ -508,11 +556,45 @@ target_include_directories(ps2_runtime PUBLIC
+@@ -508,11 +557,45 @@ target_include_directories(ps2_runtime PUBLIC
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
@@ -3183,8 +3992,21 @@ index 803ac58..87f1886 100644
      X(sceMpegAddBs)                           \
      X(sceMpegAddCallback)                     \
      X(sceMpegAddStrCallback)                  \
+diff --git a/ps2xRuntime/include/ps2_debug_panel.h b/ps2xRuntime/include/ps2_debug_panel.h
+index b9933d5..6de0ed6 100644
+--- a/ps2xRuntime/include/ps2_debug_panel.h
++++ b/ps2xRuntime/include/ps2_debug_panel.h
+@@ -16,7 +16,7 @@ public:
+ 
+ private:
+     bool m_initialized = false;
+-    bool m_visible = true;
++    bool m_visible = false;
+     bool m_showRegisters = true;
+     unsigned int m_memoryAddress = 0x00100000u;
+     unsigned int m_memoryBytes = 0x100u;
 diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
-index d893aff..4bcdcbe 100644
+index d893aff..bd12c7a 100644
 --- a/ps2xRuntime/include/ps2_runtime.h
 +++ b/ps2xRuntime/include/ps2_runtime.h
 @@ -2,6 +2,7 @@
@@ -3195,7 +4017,35 @@ index d893aff..4bcdcbe 100644
  #include <cstdint>
  #include <vector>
  #include <string>
-@@ -452,8 +453,20 @@ public:
+@@ -16,6 +17,8 @@
+ #include <smmintrin.h> // For SSE4.1 instructions
+ #endif
+ #include <atomic>
++#include <chrono>
++#include <utility>
+ #include <array>
+ #include <mutex>
+ #include <filesystem>
+@@ -402,6 +405,18 @@ public:
+     EeScheduler &eeScheduler();
+     const EeScheduler &eeScheduler() const;
+     void postEeEvent(EeEvent event);
++
++    // Savestates (ps2_savestate.cpp): a request from any thread is carried out by the EE thread at the top
++    // of the dispatch loop, in a file <PS2X_STATE_DIR or "states">/slot<slot>.state. Overrides add the host
++    // state they keep with addStateSection.
++    using StateSection = void (*)(ps2x::StateIo &);
++    void addStateSection(const char *name, StateSection section);
++    void requestStateSave(int slot);
++    void requestStateLoad(int slot);
++    [[nodiscard]] bool stateRequestPending() const noexcept { return m_stateRequest.load(std::memory_order_relaxed) != 0; }
++    void serviceStateRequest();
++    // Text for the screen while the last state action is fresh, empty otherwise.
++    [[nodiscard]] std::string stateNotice() const;
+     bool eeCheckpointDue(uint32_t cycles = 32u) noexcept;
+     // COP0 Count ticks once per EE cycle; it follows the scheduler's cycle clock.
+     uint32_t readCop0Count() const noexcept;
+@@ -452,8 +467,20 @@ public:
      inline PS2Memory &memory() { return m_memory; }
      inline const PS2Memory &memory() const { return m_memory; }
  
@@ -3218,7 +4068,25 @@ index d893aff..4bcdcbe 100644
      inline GifArbiter &gifArbiter() { return m_gifArbiter; }
      inline const GifArbiter &gifArbiter() const { return m_gifArbiter; }
      inline VU1Interpreter &vu0() { return m_vu0; }
-@@ -557,6 +570,38 @@ public:
+@@ -523,6 +550,17 @@ private:
+     R5900Context m_cpuContext;
+     std::unique_ptr<EeScheduler> m_eeScheduler;
+     uint32_t m_cop0CountBias = 0u;
++    bool saveStateFile(const std::string &path);
++    bool loadStateFile(const std::string &path);
++    void runtimeStateIo(ps2x::StateIo &s);
++    void setStateNotice(std::string text);
++    std::vector<std::pair<std::string, StateSection>> m_stateSections;
++    std::atomic<int> m_stateRequest{0}; // 0 none, 1 save, 2 load
++    std::atomic<int> m_stateSlot{1};
++    std::chrono::steady_clock::time_point m_stateRequestTime{};
++    mutable std::mutex m_stateNoticeMutex;
++    std::string m_stateNotice;
++    std::chrono::steady_clock::time_point m_stateNoticeTime{};
+     mutable std::mutex m_eeKernelStateMutex;
+     std::unordered_map<int, std::vector<EeExitHandlerRegistration>> m_eeExitHandlers;
+     std::unordered_map<uint32_t, uint32_t> m_eeSyscallOverrides;
+@@ -557,6 +595,38 @@ public:
      std::atomic<uint32_t> m_debugRa{0};
      std::atomic<uint32_t> m_debugSp{0};
      std::atomic<uint32_t> m_debugGp{0};
@@ -3340,7 +4208,7 @@ index ce1f350..c9db233 100644
  #define PS2_PCGTW(a, b) _mm_cmpgt_epi32((__m128i)(a), (__m128i)(b))
  #define PS2_PCGTH(a, b) _mm_cmpgt_epi16((__m128i)(a), (__m128i)(b))
 diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
-index 7138cfd..dea13ad 100644
+index 7138cfd..37db511 100644
 --- a/ps2xRuntime/include/runtime/ee_scheduler.h
 +++ b/ps2xRuntime/include/runtime/ee_scheduler.h
 @@ -9,6 +9,7 @@
@@ -3351,7 +4219,52 @@ index 7138cfd..dea13ad 100644
  #include <mutex>
  #include <optional>
  #include <thread>
-@@ -284,6 +285,19 @@ public:
+@@ -125,6 +126,9 @@ struct GuestThread
+     std::function<void(R5900Context &)> resumeCompletion;
+     std::vector<GuestInvocation> invocations;
+ 
++    // Savestate: closures and invocations do not go to a file, EeScheduler::stateBlocker keeps them out.
++    void stateIo(ps2x::StateIo &s);
++
+     [[nodiscard]] R5900Context &activeContext()
+     {
+         return invocations.empty() ? context : invocations.back().context;
+@@ -145,6 +149,17 @@ struct EeSemaphore
+     uint32_t attr = 0;
+     uint32_t option = 0;
+     std::deque<int> waiters;
++
++    void stateIo(ps2x::StateIo &s)
++    {
++        s.io(id);
++        s.io(count);
++        s.io(maxCount);
++        s.io(initCount);
++        s.io(attr);
++        s.io(option);
++        s.io(waiters);
++    }
+ };
+ 
+ struct EeEventFlag
+@@ -155,6 +170,16 @@ struct EeEventFlag
+     uint32_t initBits = 0;
+     uint32_t bits = 0;
+     std::deque<int> waiters;
++
++    void stateIo(ps2x::StateIo &s)
++    {
++        s.io(id);
++        s.io(attr);
++        s.io(option);
++        s.io(initBits);
++        s.io(bits);
++        s.io(waiters);
++    }
+ };
+ 
+ struct EeAlarm
+@@ -284,6 +309,19 @@ public:
      [[nodiscard]] uint64_t eeCycle() const noexcept { return m_eeCycle; }
      [[nodiscard]] bool isExecutingGuest() const noexcept;
  
@@ -3371,7 +4284,21 @@ index 7138cfd..dea13ad 100644
      // Kernel object API. All calls except postEvent/requestStop execute on the
      // EE executor and therefore need no host synchronization.
      void setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_t gp);
-@@ -383,6 +397,7 @@ private:
+@@ -359,6 +397,13 @@ public:
+     // second executor. Production execution calls reset() before run().
+     void bindMainContextForSyscall(R5900Context &ctx, uint8_t *rdram);
+ 
++    // Savestate. Called from the top of the dispatch loop, where the host stack holds no guest code.
++    // stateBlocker: why this instant cannot go to a file (a closure or a running handler), or nullptr.
++    [[nodiscard]] const char *stateBlocker() const;
++    void stateIo(ps2x::StateIo &s);
++    // After a stall on the host: the EE clock continues from now instead of accounting the stall.
++    void resyncHostClock() noexcept;
++
+     [[nodiscard]] EeKernelSnapshot snapshot() const;
+     void publishSnapshot();
+ 
+@@ -383,6 +428,7 @@ private:
      [[noreturn]] void blockCurrent(EeWaitState wait);
      void makeReady(GuestThread &thread, int result, bool interruptSafe);
      void requestPreemptionIfHigher(const GuestThread &readyThread, bool interruptSafe);
@@ -3379,7 +4306,7 @@ index 7138cfd..dea13ad 100644
      void applyPendingPreemption();
      void processPendingEvents();
      void processDueDeadlines();
-@@ -437,6 +452,8 @@ private:
+@@ -437,6 +483,8 @@ private:
      std::thread::id m_executorThread{};
      std::atomic<bool> m_running{false};
      std::atomic<bool> m_guestExecuting{false};
@@ -3388,7 +4315,7 @@ index 7138cfd..dea13ad 100644
      std::atomic<bool> m_stopRequested{false};
      std::atomic<bool> m_checkpointPending{false};
      uint32_t m_debugPublishCountdown = 0u;
-@@ -460,4 +477,17 @@ private:
+@@ -460,4 +508,17 @@ private:
      mutable std::mutex m_snapshotMutex;
      EeKernelSnapshot m_snapshot;
      uint64_t m_snapshotSequence = 0;
@@ -3407,11 +4334,14 @@ index 7138cfd..dea13ad 100644
 +#endif
  };
 diff --git a/ps2xRuntime/include/runtime/gs/gs_backend.h b/ps2xRuntime/include/runtime/gs/gs_backend.h
-index 3f00d01..02c8a1a 100644
+index 3f00d01..f394c54 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_backend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_backend.h
-@@ -3,8 +3,11 @@
+@@ -1,10 +1,14 @@
+ #pragma once
+ 
  #include "runtime/gs/gs_types.h"
++#include "ps2x/iop/state_io.h"
  
  #include <cstdint>
 +#include "runtime/gs/gs_packet_viewport.h"
@@ -3422,10 +4352,13 @@ index 3f00d01..02c8a1a 100644
  class GSRasterBackend
  {
  public:
-@@ -13,6 +16,15 @@ public:
+@@ -12,6 +16,17 @@ public:
+ 
      virtual void Initialize(uint8_t *vram, uint32_t vramSize) = 0;
      virtual void Reset() = 0;
- 
++    // Savestate: the whole GS as the backend holds it (VRAM, registers, GIF paths). The queue is idle.
++    virtual void SaveLoadState(ps2x::StateIo &) {}
++
 +    // Backends that emulate the GS from raw GIF data and register writes (paraLLEl-GS) take
 +    // these instead of the frontend's decoded primitive batches.
 +    virtual bool UsesRawCommands() const { return false; }
@@ -3434,12 +4367,11 @@ index 3f00d01..02c8a1a 100644
 +    virtual void WriteRegisterRaw(uint8_t, uint64_t) {}
 +    virtual void ReadRegisterState(GSDebugSnapshot &) const {}
 +    virtual uint64_t GetReadbackCount() const { return 0; }
-+
+ 
      virtual void Submit(const GSPrimitiveBatch &batch) = 0;
      virtual void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) = 0;
- 
 diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
-index 4c3f641..798ddc8 100644
+index 4c3f641..fe7ffb5 100644
 --- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
 +++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
 @@ -2,10 +2,14 @@
@@ -3457,7 +4389,7 @@ index 4c3f641..798ddc8 100644
  #include <vector>
  
  #include "runtime/gs/gs_backend.h"
-@@ -100,13 +104,30 @@ class GS
+@@ -100,13 +104,31 @@ class GS
  {
  public:
      GS();
@@ -3470,6 +4402,7 @@ index 4c3f641..798ddc8 100644
 +    void startGsThread();
 +    void stopGsThread();
 +    void waitGsIdle() const;
++    void stateIo(ps2x::StateIo &s);
 +    // Queued packets wait in batches until enough has piled up (or a latch / wait asks): a guest that polls
 +    // GS state (CSR FINISH/SIGNAL) calls this so the GS thread processes what is queued now.
 +    void kickGsThread() const;
@@ -3490,7 +4423,7 @@ index 4c3f641..798ddc8 100644
      bool processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes);
      void uploadImageNative(uint64_t bitbltbuf,
                             uint64_t trxpos,
-@@ -119,9 +140,9 @@ public:
+@@ -119,9 +141,9 @@ public:
      const uint8_t *lockDisplaySnapshot(uint32_t &outSize);
      void unlockDisplaySnapshot();
      uint32_t getLastDisplayBaseBytes() const;
@@ -3502,7 +4435,7 @@ index 4c3f641..798ddc8 100644
      }
      GSDebugSnapshot getDebugSnapshot() const;
      std::vector<GSDebugHistoryEntry> getDebugHistory() const;
-@@ -130,6 +151,9 @@ public:
+@@ -130,6 +152,9 @@ public:
      void setDebugHistoryPaused(bool paused);
      bool getPreferredDisplaySource(GSFrameReg &outSource, uint32_t &outDestFbp) const;
      void latchHostPresentationFrame();
@@ -3512,7 +4445,7 @@ index 4c3f641..798ddc8 100644
      bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
                                            uint32_t &outWidth,
                                            uint32_t &outHeight,
-@@ -149,6 +173,34 @@ public:
+@@ -149,6 +174,34 @@ public:
      uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const;
  
  private:
@@ -3547,7 +4480,7 @@ index 4c3f641..798ddc8 100644
      void snapshotVRAM();
      void writeRegisterUnlocked(uint8_t regAddr, uint64_t value);
      void writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi);
-@@ -223,6 +275,10 @@ private:
+@@ -223,6 +276,10 @@ private:
      uint32_t m_preferredDisplayDestFbp = 0;
      bool m_hasPreferredDisplaySource = false;
      std::vector<uint8_t> m_hostPresentationFrame;
@@ -3714,10 +4647,19 @@ index 2012083..83a5b29 100644
  
      static bool isImagePacket(const uint8_t *data, uint32_t sizeBytes);
 diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
-index a2b22be..313c5d8 100644
+index a2b22be..82ec176 100644
 --- a/ps2xRuntime/include/runtime/ps2_memory.h
 +++ b/ps2xRuntime/include/runtime/ps2_memory.h
-@@ -9,7 +9,12 @@
+@@ -1,6 +1,8 @@
+ #ifndef PS2_MEMORY_H
+ #define PS2_MEMORY_H
+ 
++#include "ps2x/iop/state_io.h"
++
+ #include <cstddef>
+ #include <cstdint>
+ #include <array>
+@@ -9,7 +11,12 @@
  #include <unordered_map>
  #include <atomic>
  #include <iostream>
@@ -3730,7 +4672,7 @@ index a2b22be..313c5d8 100644
  
  #include "gs/ps2_gif_arbiter.h"
  #if defined(_MSC_VER)
-@@ -279,6 +284,8 @@ struct JumpTable
+@@ -279,6 +286,8 @@ struct JumpTable
      std::vector<uint32_t> targets; // Jump targets
  };
  
@@ -3739,7 +4681,7 @@ index a2b22be..313c5d8 100644
  class PS2Memory
  {
  public:
-@@ -298,6 +305,7 @@ public:
+@@ -298,6 +307,7 @@ public:
      uint8_t *getScratchpad() { return m_scratchpad; }
      uint8_t *getIOPRAM() { return iop_ram; }
      uint64_t dmaStartCount() const { return m_dmaStartCount.load(std::memory_order_relaxed); }
@@ -3747,7 +4689,7 @@ index a2b22be..313c5d8 100644
      uint64_t gifCopyCount() const { return m_gifCopyCount.load(std::memory_order_relaxed); }
      uint64_t gsWriteCount() const { return m_gsWriteCount.load(std::memory_order_relaxed); }
      uint64_t vifWriteCount() const { return m_vifWriteCount.load(std::memory_order_relaxed); }
-@@ -359,7 +367,7 @@ public:
+@@ -359,7 +369,7 @@ public:
      bool isPath3Masked() const { return m_path3Masked; }
      void flushMaskedPath3Packets(bool drainImmediately = true);
  
@@ -3756,7 +4698,7 @@ index a2b22be..313c5d8 100644
      void processGIFPacket(uint32_t srcPhysAddr, uint32_t qwCount);
      void processGIFPacket(const uint8_t *data, uint32_t sizeBytes);
      bool tryProcessNativeGifImageUploadChain(GS &gs, uint32_t tadr, uint32_t chcr);
-@@ -368,6 +376,18 @@ public:
+@@ -368,6 +378,20 @@ public:
      void processVIF0Data(const uint8_t *data, uint32_t sizeBytes);
      void processVIF1Data(uint32_t srcPhysAddr, uint32_t sizeBytes);
      void processVIF1Data(const uint8_t *data, uint32_t sizeBytes);
@@ -3764,6 +4706,8 @@ index a2b22be..313c5d8 100644
 +    // starts) on its own host thread, in parallel with the EE like the hardware. VIF1 DMA completes when its
 +    // data is queued; EE accesses that observe VIF1/VU1/GS state wait until the queue is empty.
 +    void waitVif1Idle() const;
++    // Savestate: guest memory and the DMA / VIF / GIF state. The VIF1 thread must be idle.
++    void stateIo(ps2x::StateIo &s);
 +    void stopVif1Thread();
 +    bool vif1ThreadEnabled() const { return m_vif1Async; }
 +    static bool onVif1Thread();
@@ -3775,7 +4719,7 @@ index a2b22be..313c5d8 100644
      void processPendingTransfers();
      std::vector<uint32_t> consumeCompletedDmacCauses();
      std::vector<uint32_t> consumeCompletedIntcCauses();
-@@ -440,8 +460,18 @@ public:
+@@ -440,8 +464,18 @@ public:
      uint8_t *m_vu1Code = nullptr;
      uint8_t *m_vu1Data = nullptr;
      bool m_path3Masked = false;
@@ -3796,7 +4740,22 @@ index a2b22be..313c5d8 100644
      std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
  
      struct PendingTransfer
-@@ -466,6 +496,22 @@ public:
+@@ -450,6 +484,14 @@ public:
+         uint32_t srcAddr = 0;
+         uint32_t qwc = 0;
+         std::vector<uint8_t> chainData;
++
++        void stateIo(ps2x::StateIo &s)
++        {
++            s.io(fromScratchpad);
++            s.io(srcAddr);
++            s.io(qwc);
++            s.io(chainData);
++        }
+     };
+     std::vector<PendingTransfer> m_pendingGifTransfers;
+     std::vector<PendingTransfer> m_pendingVif0Transfers;
+@@ -466,6 +508,22 @@ public:
      bool m_vif1Stalled = false;
      bool m_vif1DmaHeld = false;
      std::vector<uint8_t> m_vif1StalledData;
@@ -3819,7 +4778,7 @@ index a2b22be..313c5d8 100644
      std::atomic<bool> m_completedDmacPending{false};
  
      struct CodeRegion
-@@ -494,6 +540,7 @@ public:
+@@ -494,6 +552,7 @@ public:
  
      std::array<EeTimer, 4> m_eeTimers{};
      bool tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr);
@@ -3827,7 +4786,7 @@ index a2b22be..313c5d8 100644
      void completeDmacChannel(uint32_t channelBase, uint32_t cause);
      void transferVif1ToMemory();
      void queueCompletedDmacCause(uint32_t cause);
-@@ -504,6 +551,16 @@ public:
+@@ -504,6 +563,16 @@ public:
      uint32_t mfifoWrap(uint32_t address);
      void drainMfifo();
      bool m_mfifoDraining = false;
@@ -3938,6 +4897,173 @@ index fca5e2b..5b2dd70 100644
          uint32_t sourceAddress = 0;
          uint32_t totalBytes = 0;
          uint32_t copiedBytes = 0;
+diff --git a/ps2xRuntime/include/runtime/sfexa_hitch.h b/ps2xRuntime/include/runtime/sfexa_hitch.h
+new file mode 100644
+index 0000000..17bd6d9
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/sfexa_hitch.h
+@@ -0,0 +1,161 @@
++// sfexa debug: passive trap for long frames. Every thread records its spans of 2 ms or more into one ring, and a
++// sampler thread records the EE every millisecond. Nothing is printed until a picture stays 40 ms or more on screen.
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <map>
++#include <utility>
++#include <vector>
++
++namespace sfexa_hitch
++{
++    uint64_t threadCycles(); // ps2_runtime.cpp
++
++    struct Event
++    {
++        int64_t endUs;
++        uint32_t us;
++        uint32_t kcycles;
++        uint32_t value;
++        const char *name;
++    };
++
++    struct Sample
++    {
++        int64_t atUs;
++        uint32_t pc, ra;
++        uint32_t vifBytes, gsBytes;
++        int32_t thread;
++        uint32_t vblanks, adxSleeping, adxPasses, frames; // gp-0x6DF8, 0x3B061C, 0x3B0630, frame waits
++    };
++
++    inline constexpr uint32_t kEvents = 8192u;
++    inline constexpr uint32_t kSamples = 4096u;
++    inline constexpr int64_t kMinUs = 2000;
++    inline constexpr int64_t kLapMinUs = 6000; // an ordinary swap on a 240 Hz monitor is 4 ms
++    inline Event g_events[kEvents];
++    inline std::atomic<uint32_t> g_eventPos{0u};
++    inline Sample g_samples[kSamples];
++    inline std::atomic<uint32_t> g_samplePos{0u};
++    inline std::atomic<uint32_t> g_vifBytes{0u};
++    inline std::atomic<uint32_t> g_gsBytes{0u};
++    inline std::atomic<uint32_t> g_frames{0u};
++    inline thread_local int64_t t_lapUs = 0;
++
++    inline int64_t nowUs()
++    {
++        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    }
++
++    inline void record(const char *name, int64_t startUs, int64_t endUs, uint64_t cycles, uint32_t value)
++    {
++        Event &event = g_events[g_eventPos.fetch_add(1u, std::memory_order_relaxed) % kEvents];
++        event.name = name;
++        event.us = static_cast<uint32_t>(endUs - startUs);
++        event.kcycles = static_cast<uint32_t>(cycles / 1000u);
++        event.value = value;
++        event.endUs = endUs;
++    }
++
++    class Span
++    {
++    public:
++        explicit Span(const char *name, uint32_t value = 0u)
++            : m_name(name), m_value(value), m_startUs(nowUs()), m_startCycles(threadCycles())
++        {
++        }
++        ~Span()
++        {
++            const int64_t endUs = nowUs();
++            if (endUs - m_startUs >= kMinUs)
++                record(m_name, m_startUs, endUs, threadCycles() - m_startCycles, m_value);
++        }
++        Span(const Span &) = delete;
++        Span &operator=(const Span &) = delete;
++
++    private:
++        const char *m_name;
++        uint32_t m_value;
++        int64_t m_startUs;
++        uint64_t m_startCycles;
++    };
++
++    // Consecutive steps of one thread: each lap ends the step before it.
++    inline void lapStart()
++    {
++        t_lapUs = nowUs();
++    }
++
++    inline void lap(const char *name)
++    {
++        const int64_t endUs = nowUs();
++        if (endUs - t_lapUs >= kLapMinUs)
++            record(name, t_lapUs, endUs, 0u, 0u);
++        t_lapUs = endUs;
++    }
++
++    inline void dump(double heldMs)
++    {
++        const int64_t endUs = nowUs();
++        const int64_t startUs = endUs - static_cast<int64_t>(heldMs * 1000.0) - 5000;
++        std::vector<Event> events;
++        const uint32_t eventPos = g_eventPos.load(std::memory_order_relaxed);
++        for (uint32_t k = 1u; k <= std::min(eventPos, kEvents); ++k)
++        {
++            const Event &event = g_events[(eventPos - k) % kEvents];
++            if (event.endUs >= startUs && event.endUs <= endUs && event.name != nullptr)
++                events.push_back(event);
++        }
++        std::sort(events.begin(), events.end(), [](const Event &a, const Event &b) { return a.us > b.us; });
++        if (events.size() > 24u)
++            events.resize(24u);
++        std::sort(events.begin(), events.end(), [](const Event &a, const Event &b) { return a.endUs < b.endUs; });
++        for (const Event &event : events)
++            std::fprintf(stderr, "[hitch] -%.1f %s %.1f ms cpu %u Mcyc value %x%c", static_cast<double>(endUs - event.endUs) / 1000.0, event.name,
++                         static_cast<double>(event.us) / 1000.0, event.kcycles / 1000u, event.value, 10);
++
++        std::map<std::pair<uint32_t, uint32_t>, uint32_t> places;
++        uint32_t samples = 0u, vifMax = 0u, gsMax = 0u, lines = 0u, lastState[5] = {~0u, 0u, 0u, 0u, 0u};
++        int64_t gapUs = 0, lastUs = 0;
++        const uint32_t samplePos = g_samplePos.load(std::memory_order_relaxed);
++        for (uint32_t k = std::min(samplePos, kSamples); k > 0u; --k)
++        {
++            const Sample &sample = g_samples[(samplePos - k) % kSamples];
++            if (sample.atUs < startUs || sample.atUs > endUs)
++                continue;
++            ++samples;
++            ++places[{sample.pc, sample.ra}];
++            vifMax = std::max(vifMax, sample.vifBytes);
++            gsMax = std::max(gsMax, sample.gsBytes);
++            if (lastUs != 0)
++                gapUs = std::max(gapUs, sample.atUs - lastUs);
++            lastUs = sample.atUs;
++            // What the EE did, one line per change of the running thread or a counter.
++            const uint32_t state[5] = {static_cast<uint32_t>(sample.thread), sample.vblanks, sample.adxSleeping, sample.adxPasses, sample.frames};
++            if (lines < 120u && !std::equal(state, state + 5, lastState))
++            {
++                ++lines;
++                std::copy(state, state + 5, lastState);
++                std::fprintf(stderr, "[hitch]   -%.1f thread %d vblanks %u adx sleeping %u passes %u frames %u pc %x ra %x%c",
++                             static_cast<double>(endUs - sample.atUs) / 1000.0, sample.thread, sample.vblanks, sample.adxSleeping, sample.adxPasses,
++                             sample.frames, sample.pc, sample.ra, 10);
++            }
++        }
++        std::vector<std::pair<uint32_t, std::pair<uint32_t, uint32_t>>> top;
++        for (const auto &[place, count] : places)
++            top.push_back({count, place});
++        std::sort(top.rbegin(), top.rend());
++        if (top.size() > 10u)
++            top.resize(10u);
++        // A long gap means the sampler itself did not run: the whole machine stalled, not one thread.
++        std::fprintf(stderr, "[hitch] ee samples %u longest gap %.1f ms vif queue max %u gs queue max %u top", samples,
++                     static_cast<double>(gapUs) / 1000.0, vifMax, gsMax);
++        for (const auto &[count, place] : top)
++            std::fprintf(stderr, " %x/%x=%u", place.first, place.second, count);
++        std::fprintf(stderr, "%c", 10);
++    }
++}
 diff --git a/ps2xRuntime/include/runtime/vu/vu1_exec.h b/ps2xRuntime/include/runtime/vu/vu1_exec.h
 new file mode 100644
 index 0000000..c3243ac
@@ -5052,7 +6178,7 @@ index 0000000..a04d911
 +void sfexaArmCodeGuard(uint8_t *, uint32_t, uint32_t) {}
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index da6316f..1c9dbe8 100644
+index da6316f..96ee557 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 @@ -4,15 +4,161 @@
@@ -5230,7 +6356,7 @@ index da6316f..1c9dbe8 100644
      m_readyQueues = {};
      m_threads.clear();
      m_semaphores.clear();
-@@ -216,10 +368,78 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+@@ -216,13 +368,204 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
      publishSnapshot();
  }
  
@@ -5289,6 +6415,127 @@ index da6316f..1c9dbe8 100644
 +// sfexa: guest entries from the dispatch loop and EeDispatcherTransfer unwinds, for [run:fps].
 +std::atomic<uint64_t> g_sfexaSchedDispatches{0u}, g_sfexaSchedTransfers{0u};
 +
++void GuestThread::stateIo(ps2x::StateIo &s)
++{
++    s.io(id);
++    s.io(context);
++    s.io(entry);
++    s.io(stack);
++    s.io(stackSize);
++    s.io(gp);
++    s.io(attr);
++    s.io(option);
++    s.io(arg);
++    s.io(initialPriority);
++    s.io(currentPriority);
++    s.io(status);
++    s.io(suspendCount);
++    s.io(wakeupCount);
++    s.io(ownsStack);
++    s.io(tlsBase);
++    s.io(wait.reason);
++    s.io(wait.payload);
++}
++
++const char *EeScheduler::stateBlocker() const
++{
++#if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
++    return "the fiber runtime keeps guest stacks on the host";
++#else
++    if (!m_pendingInvocations.empty())
++        return "pending invocation";
++    for (const auto &[id, item] : m_threads)
++    {
++        if (!item.invocations.empty())
++            return "running invocation";
++        if (item.wait.completion || item.resumeCompletion)
++            return "wait with a host completion";
++    }
++    return nullptr;
++#endif
++}
++
++void EeScheduler::stateIo(ps2x::StateIo &s)
++{
++    {
++        std::lock_guard<std::mutex> lock(m_eventMutex);
++        for (auto &queue : m_readyQueues)
++            s.io(queue);
++        s.io(m_threads);
++        s.io(m_semaphores);
++        s.io(m_eventFlags);
++        s.io(m_alarms);
++        s.io(m_intcHandlers);
++        s.io(m_dmacHandlers);
++        s.io(m_nextThreadId);
++        s.io(m_nextInvocationThreadId);
++        s.io(m_nextSemaphoreId);
++        s.io(m_nextEventFlagId);
++        s.io(m_nextAlarmId);
++        s.io(m_nextIntcHandlerId);
++        s.io(m_nextDmacHandlerId);
++        s.io(m_intcHeadOrder);
++        s.io(m_intcTailOrder);
++        s.io(m_dmacHeadOrder);
++        s.io(m_dmacTailOrder);
++        s.io(m_enabledIntcMask);
++        s.io(m_enabledDmacMask);
++        s.io(m_pendingIntcMask);
++        s.io(m_pendingDmacMask);
++        s.io(m_currentThreadId);
++        s.io(m_rescheduleRequested);
++        s.io(m_timeSliceExpired);
++        s.io(m_pendingEeTimerInterrupts);
++        s.io(m_eeCycle);
++        s.io(m_unflushedSubsystemCycles);
++        s.io(m_sliceEndCycle);
++        s.io(m_events);
++        s.io(m_eventSequence);
++        s.io(m_invocationSequence);
++        s.io(m_vsyncTick);
++        s.io(m_vsyncFlagAddress);
++        s.io(m_vsyncTickAddress);
++        s.io(m_gsVSyncCallback);
++        s.io(m_gsVSyncCallbackGp);
++        s.io(m_gsVSyncCallbackSp);
++        s.io(m_invocationStackTops);
++
++        // Host deadlines go to the file as time left: a load runs at another host time.
++        constexpr int64_t kNoHostDeadline = INT64_MIN;
++        const auto now = std::chrono::steady_clock::now();
++        uint64_t count = m_deadlines.size();
++        s.io(count);
++        if (s.loading())
++            m_deadlines.resize(static_cast<size_t>(count));
++        for (ScheduledEvent &item : m_deadlines)
++        {
++            int64_t leftNs = item.hostDeadline == std::chrono::steady_clock::time_point{}
++                                 ? kNoHostDeadline
++                                 : std::chrono::duration_cast<std::chrono::nanoseconds>(item.hostDeadline - now).count();
++            s.io(item.deadlineCycle);
++            s.io(leftNs);
++            s.io(item.event);
++            s.io(item.sequence);
++            if (s.loading())
++                item.hostDeadline = leftNs == kNoHostDeadline ? std::chrono::steady_clock::time_point{}
++                                                              : now + std::chrono::nanoseconds(leftNs);
++        }
++    }
++    if (s.loading())
++    {
++        m_checkpointPending.store(false, std::memory_order_release);
++        updateNextDeadline();
++        publishSnapshot();
++    }
++}
++
++void EeScheduler::resyncHostClock() noexcept
++{
++    EeCycleClock &clock = eeCycleClock();
++    clock.lastTsc = __rdtsc();
++    clock.untilTsc = 0u;
++}
++
  void EeScheduler::run()
  {
      assertExecutor();
@@ -5309,7 +6556,12 @@ index da6316f..1c9dbe8 100644
  
      while (!m_stopRequested.load(std::memory_order_acquire))
      {
-@@ -237,7 +457,76 @@ void EeScheduler::run()
++        if (m_runtime.stateRequestPending())
++            m_runtime.serviceStateRequest();
+         processPendingEvents();
+         if (m_stopRequested.load(std::memory_order_acquire))
+         {
+@@ -237,7 +580,76 @@ void EeScheduler::run()
                  copyMainContextToRuntime();
                  publishIdleDebugContext();
                  publishSnapshot();
@@ -5386,7 +6638,7 @@ index da6316f..1c9dbe8 100644
                  continue;
              }
              if (next)
-@@ -256,7 +545,10 @@ void EeScheduler::run()
+@@ -256,7 +668,10 @@ void EeScheduler::run()
                  {
                      SET_GPR_U32(&invocation.context, 29, invocationStackTop());
                  }
@@ -5398,7 +6650,7 @@ index da6316f..1c9dbe8 100644
              }
          }
  
-@@ -298,6 +590,9 @@ void EeScheduler::run()
+@@ -298,6 +713,9 @@ void EeScheduler::run()
              {
                  GuestInvocation completed = std::move(running->invocations.back());
                  running->invocations.pop_back();
@@ -5408,7 +6660,7 @@ index da6316f..1c9dbe8 100644
                  if (completed.onComplete)
                  {
                      try
-@@ -310,6 +605,33 @@ void EeScheduler::run()
+@@ -310,6 +728,33 @@ void EeScheduler::run()
                  }
                  continue;
              }
@@ -5442,7 +6694,7 @@ index da6316f..1c9dbe8 100644
              makeDormant(*running);
              m_currentThreadId = 0;
              copyMainContextToRuntime();
-@@ -332,7 +654,10 @@ void EeScheduler::run()
+@@ -332,7 +777,10 @@ void EeScheduler::run()
              {
                  SET_GPR_U32(&invocation.context, 29, invocationStackTop());
              }
@@ -5454,7 +6706,7 @@ index da6316f..1c9dbe8 100644
              continue;
          }
  
-@@ -340,6 +665,17 @@ void EeScheduler::run()
+@@ -340,6 +788,17 @@ void EeScheduler::run()
          {
              if (!running->invocations.empty())
              {
@@ -5472,7 +6724,7 @@ index da6316f..1c9dbe8 100644
                  context.pc = 0u;
              }
              else
-@@ -355,6 +691,21 @@ void EeScheduler::run()
+@@ -355,6 +814,21 @@ void EeScheduler::run()
              }
              continue;
          }
@@ -5494,7 +6746,7 @@ index da6316f..1c9dbe8 100644
          PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
  
          if (checkpointDue(kGuestDispatchCycles))
-@@ -366,13 +717,19 @@ void EeScheduler::run()
+@@ -366,13 +840,19 @@ void EeScheduler::run()
          {
              m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
              m_guestExecuting.store(true, std::memory_order_release);
@@ -5514,7 +6766,7 @@ index da6316f..1c9dbe8 100644
              m_insideInterrupt = false;
          }
          catch (...)
-@@ -383,11 +740,15 @@ void EeScheduler::run()
+@@ -383,11 +863,15 @@ void EeScheduler::run()
              throw;
          }
  
@@ -5531,7 +6783,7 @@ index da6316f..1c9dbe8 100644
              enqueueReady(*preempted, !m_timeSliceExpired);
              m_currentThreadId = 0;
              m_rescheduleRequested = false;
-@@ -399,6 +760,9 @@ void EeScheduler::run()
+@@ -399,6 +883,9 @@ void EeScheduler::run()
      m_running.store(false, std::memory_order_release);
      copyMainContextToRuntime();
      publishSnapshot();
@@ -5541,7 +6793,7 @@ index da6316f..1c9dbe8 100644
  }
  
  void EeScheduler::requestStop()
-@@ -426,6 +790,10 @@ void EeScheduler::postEvent(EeEvent event)
+@@ -426,6 +913,10 @@ void EeScheduler::postEvent(EeEvent event)
  
  bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
  {
@@ -5552,7 +6804,7 @@ index da6316f..1c9dbe8 100644
      accountCycles(cycles);
  
      if (m_checkpointPending.load(std::memory_order_acquire) ||
-@@ -451,16 +819,70 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+@@ -451,16 +942,70 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
      {
          m_rescheduleRequested = true;
          m_timeSliceExpired = true;
@@ -5625,7 +6877,7 @@ index da6316f..1c9dbe8 100644
      m_eeCycle += elapsed;
      // Batch the expensive per-cycle subsystem advances: generated code
      // accounts in 8/32-cycle increments, and advancing the IOP (a full
-@@ -508,7 +930,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
+@@ -508,7 +1053,8 @@ void EeScheduler::setupCurrentThread(uint32_t stack, uint32_t stackSize, uint32_
  int EeScheduler::createThread(const EeThreadCreateParams &params)
  {
      assertExecutor();
@@ -5635,7 +6887,7 @@ index da6316f..1c9dbe8 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -794,7 +1217,7 @@ int EeScheduler::cancelWakeup(int id)
+@@ -794,7 +1340,7 @@ int EeScheduler::cancelWakeup(int id)
  int EeScheduler::changePriority(int id, int priority, bool interruptSafe, int &oldPriority)
  {
      assertExecutor();
@@ -5644,7 +6896,7 @@ index da6316f..1c9dbe8 100644
      {
          return KE_ILLEGAL_PRIORITY;
      }
-@@ -1211,7 +1634,7 @@ void EeScheduler::queueInvocation(GuestInvocation invocation)
+@@ -1211,7 +1757,7 @@ void EeScheduler::queueInvocation(GuestInvocation invocation)
          SET_GPR_U32(&invocation.context, 29, invocationStackTop());
      }
      invocation.sequence = ++m_invocationSequence;
@@ -5653,7 +6905,7 @@ index da6316f..1c9dbe8 100644
      publishSnapshot();
      throw EeDispatcherTransfer{};
  }
-@@ -1230,7 +1653,7 @@ void EeScheduler::queueInvocation(GuestInvocation invocation)
+@@ -1230,7 +1776,7 @@ void EeScheduler::queueInvocation(GuestInvocation invocation)
              SET_GPR_U32(&it->context, 29, invocationStackTop());
          }
          it->sequence = ++m_invocationSequence;
@@ -5662,7 +6914,7 @@ index da6316f..1c9dbe8 100644
      }
      publishSnapshot();
      throw EeDispatcherTransfer{};
-@@ -1739,11 +2162,22 @@ void EeScheduler::makeRunning(GuestThread &item)
+@@ -1739,11 +2285,22 @@ void EeScheduler::makeRunning(GuestThread &item)
      assert(item.status == EeThreadStatus::Ready);
      item.status = EeThreadStatus::Running;
      m_currentThreadId = item.id;
@@ -5685,7 +6937,7 @@ index da6316f..1c9dbe8 100644
      removeReady(item);
      removeFromWaitObject(item);
      item.status = EeThreadStatus::Dormant;
-@@ -1824,6 +2258,19 @@ void EeScheduler::requestPreemptionIfHigher(const GuestThread &readyThread, bool
+@@ -1824,6 +2381,19 @@ void EeScheduler::requestPreemptionIfHigher(const GuestThread &readyThread, bool
      }
  }
  
@@ -5705,7 +6957,7 @@ index da6316f..1c9dbe8 100644
  void EeScheduler::applyPendingPreemption()
  {
      if (!m_rescheduleRequested)
-@@ -1838,6 +2285,8 @@ void EeScheduler::applyPendingPreemption()
+@@ -1838,6 +2408,8 @@ void EeScheduler::applyPendingPreemption()
      }
      GuestThread *self = currentThread();
      assert(self != nullptr);
@@ -5714,7 +6966,7 @@ index da6316f..1c9dbe8 100644
      enqueueReady(*self, !m_timeSliceExpired);
      m_currentThreadId = 0;
      m_rescheduleRequested = false;
-@@ -1857,7 +2306,20 @@ void EeScheduler::processPendingEvents()
+@@ -1857,7 +2429,20 @@ void EeScheduler::processPendingEvents()
              dispatchIrq(false, 9u + timer);
          }
      }
@@ -5736,7 +6988,7 @@ index da6316f..1c9dbe8 100644
      {
          std::lock_guard lock(m_eventMutex);
          pending.swap(m_events);
-@@ -1866,6 +2328,7 @@ void EeScheduler::processPendingEvents()
+@@ -1866,6 +2451,7 @@ void EeScheduler::processPendingEvents()
      {
          processEvent(event);
      }
@@ -5744,7 +6996,7 @@ index da6316f..1c9dbe8 100644
  
      {
          std::lock_guard lock(m_eventMutex);
-@@ -1879,6 +2342,13 @@ void EeScheduler::processPendingEvents()
+@@ -1879,6 +2465,13 @@ void EeScheduler::processPendingEvents()
  
  void EeScheduler::processDueDeadlines()
  {
@@ -5758,7 +7010,7 @@ index da6316f..1c9dbe8 100644
      for (;;)
      {
          std::vector<ScheduledEvent> due;
-@@ -1907,6 +2377,12 @@ void EeScheduler::processDueDeadlines()
+@@ -1907,6 +2500,12 @@ void EeScheduler::processDueDeadlines()
                  m_eventCv.wait_until(lock, pacingDeadline, [this]()
                                       { return !m_events.empty() ||
                                                m_stopRequested.load(std::memory_order_acquire); });
@@ -5771,7 +7023,7 @@ index da6316f..1c9dbe8 100644
                  if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
                  {
                      updateNextDeadline();
-@@ -1961,8 +2437,33 @@ void EeScheduler::processDueDeadlines()
+@@ -1961,8 +2560,33 @@ void EeScheduler::processDueDeadlines()
                  scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                                paced + kVBlankDuration,
                                EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
@@ -5807,7 +7059,7 @@ index da6316f..1c9dbe8 100644
                                EeEvent{EeEventType::VBlankStart, 0, 0});
              }
              processEvent(scheduled.event);
-@@ -1983,6 +2484,8 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1983,6 +2607,8 @@ void EeScheduler::processEvent(const EeEvent &event)
          m_runtime.drainCompletedDmacHandlers(m_rdram);
          ++m_vsyncTick;
          m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
@@ -5816,7 +7068,7 @@ index da6316f..1c9dbe8 100644
          if ((m_vsyncTick & 1u) != 0u)
          {
              m_runtime.memory().gs().csr.fetch_or(0x2000ull, std::memory_order_acq_rel);
-@@ -2158,12 +2661,14 @@ void EeScheduler::waitForEvent()
+@@ -2158,12 +2784,14 @@ void EeScheduler::waitForEvent()
          const uint64_t elapsed = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
          lock.unlock();
          uint64_t remaining = elapsed;
@@ -5831,7 +7083,7 @@ index da6316f..1c9dbe8 100644
          m_checkpointPending.store(true, std::memory_order_release);
      }
  }
-@@ -2233,6 +2738,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
+@@ -2233,6 +2861,7 @@ void EeScheduler::publishDebugContext(const R5900Context &context)
      m_runtime.m_debugRa.store(getRegU32(&context, 31), std::memory_order_relaxed);
      m_runtime.m_debugSp.store(getRegU32(&context, 29), std::memory_order_relaxed);
      m_runtime.m_debugGp.store(getRegU32(&context, 28), std::memory_order_relaxed);
@@ -5839,7 +7091,7 @@ index da6316f..1c9dbe8 100644
  }
  
  void EeScheduler::publishIdleDebugContext()
-@@ -2258,3 +2764,150 @@ void EeScheduler::publishIdleDebugContext()
+@@ -2258,3 +2887,150 @@ void EeScheduler::publishIdleDebugContext()
          publishDebugContext(selected->activeContext());
      }
  }
@@ -6239,7 +7491,7 @@ index 0000000..88f8dc7
 +void sfexaStartGsHostProfiler() {}
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
-index 0f68aff..32ba60d 100644
+index 0f68aff..e5da0dd 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
 @@ -48,6 +48,11 @@ namespace ps2_stubs
@@ -6278,8 +7530,25 @@ index 0f68aff..32ba60d 100644
          setReturnU32(ctx, previous);
      }
  
+@@ -1025,4 +1040,16 @@ namespace ps2_stubs
+         }
+         setReturnS32(ctx, 1);
+     }
++
++    void sfexaCdStateIo(ps2x::StateIo &s)
++    {
++        s.io(g_cdCallback);
++        s.io(g_cdCallbackGp);
++        s.io(g_cdStreamTiming);
++        s.io(g_cdMode);
++        s.io(g_cdStreamingLbn);
++        s.io(g_cdStreamingEndLbn);
++        s.io(g_cdInitialized);
++        s.io(g_lastCdError);
++    }
+ }
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/DMA.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/DMA.cpp
-index b32e44a..faf32cf 100644
+index b32e44a..56b1951 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/DMA.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/DMA.cpp
 @@ -165,9 +165,23 @@ namespace ps2_stubs
@@ -6307,6 +7576,17 @@ index b32e44a..faf32cf 100644
      }
  
      void sceDmaReset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+@@ -233,4 +247,10 @@ namespace ps2_stubs
+     {
+         TODO_NAMED("sceDmaWatch", rdram, ctx, runtime);
+     }
++
++    void sfexaDmaStateIo(ps2x::StateIo &s)
++    {
++        s.io(g_dmaCurrentEnv);
++        s.io(g_dmaPendingPolls);
++    }
+ }
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
 index b5b6ffd..9a994a1 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
@@ -6488,7 +7768,7 @@ index b5b6ffd..9a994a1 100644
              constexpr uint32_t kTimeout = 0x1000000;
  
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
-index 564d873..deb30e4 100644
+index 564d873..cd8390e 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
 @@ -433,10 +433,13 @@ namespace ps2_stubs
@@ -6572,6 +7852,25 @@ index 564d873..deb30e4 100644
          setReturnS32(ctx, 0);
      }
  
+@@ -1529,4 +1552,18 @@ namespace ps2_stubs
+     {
+         setReturnS32(ctx, 1);
+     }
++
++    void sfexaMcStateIo(ps2x::StateIo &s)
++    {
++        s.io(g_mcNextFd);
++        s.io(g_mcLastCmd);
++        s.io(g_mcCommandPending);
++        s.io(g_mcLastResult);
++        s.io(g_cvMcFileCursor);
++        for (McPortState &port : g_mcPorts)
++        {
++            s.io(port.currentDir);
++            s.io(port.formatted);
++        }
++    }
+ }
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
 index 2a71bb2..f224f5e 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.h
@@ -6585,8 +7884,23 @@ index 2a71bb2..f224f5e 100644
      void mcCallMessageTypeSe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
      void mcCheckReadStartConfigFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
      void mcCheckReadStartSaveFile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
+index deda48f..79271e2 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
+@@ -811,4 +811,10 @@ namespace ps2_stubs
+         g_padOverrideEnabled = false;
+         g_padOverrideState = PadInputState{};
+     }
++
++    void sfexaPadStateIo(ps2x::StateIo &s)
++    {
++        for (PadPortState &port : g_padPorts)
++            s.io(port);
++    }
+ }
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
-index d7a5691..b6086d6 100644
+index d7a5691..4742087 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp
 @@ -7,6 +7,8 @@
@@ -6624,6 +7938,72 @@ index d7a5691..b6086d6 100644
                  std::vector<uint8_t> payload(sizeBytes);
                  if (!readEeRange(rdram, xfer.src, payload.data(), sizeBytes) || !runtime->writeIopMemory(xfer.dest, payload.data(), payload.size()))
                  {
+@@ -870,4 +891,16 @@ namespace ps2_stubs
+     {
+         setReturnS32(ctx, 0);
+     }
++
++    void sfexaSifStateIo(ps2x::StateIo &s)
++    {
++        s.io(g_nextSifDmaTransferId);
++        s.io(g_sifRegs);
++        s.io(g_sifSregs);
++        s.io(g_sifCmdHandlers);
++        s.io(g_sifCmdBuffer);
++        s.io(g_sifSysCmdBuffer);
++        s.io(g_sifCmdInitialized);
++        s.io(g_sifCmdPacketSlotsInUse);
++    }
+ }
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
+index 94d4e7f..b8fe867 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
+@@ -347,6 +347,15 @@ struct SifModuleRecord
+     std::string pathKey;
+     uint32_t refCount = 0;
+     bool loaded = false;
++
++    void stateIo(ps2x::StateIo &s)
++    {
++        s.io(id);
++        s.io(path);
++        s.io(pathKey);
++        s.io(refCount);
++        s.io(loaded);
++    }
+ };
+ 
+ inline std::mutex g_sif_module_mutex;
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+index 36073d2..40b7faf 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+@@ -1032,4 +1032,24 @@ namespace ps2_syscalls
+         uint32_t queuePtr = getRegU32(ctx, 4);
+         setReturnS32(ctx, static_cast<int32_t>(queuePtr));
+     }
++
++    void sfexaSyscallStateIo(ps2x::StateIo &s)
++    {
++        s.io(g_rpc_servers);
++        s.io(g_rpc_clients);
++        s.io(g_rpc_initialized);
++        s.io(g_rpc_next_id);
++        s.io(g_rpc_server_index);
++        s.io(g_rpc_active_queue);
++        s.io(g_bootmode_initialized);
++        s.io(g_bootmode_pool_offset);
++        s.io(g_bootmode_addresses);
++        s.io(g_tls_index);
++        s.io(g_osd_config_initialized);
++        s.io(g_osd_config_raw);
++        s.io(g_osd_config2_raw);
++        s.io(g_sif_modules_by_id);
++        s.io(g_sif_module_id_by_path);
++        s.io(g_next_sif_module_id);
++    }
+ }
 diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
 index 9614016..37f2378 100644
 --- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
@@ -6867,18 +8247,20 @@ index 6c1facc..3671872 100644
      m_transferState.x = command.trxpos.dsax;
      m_transferState.y = command.trxpos.dsay;
 diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-index abeef51..5a7777b 100644
+index abeef51..94b1b26 100644
 --- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
-@@ -2,6 +2,7 @@
+@@ -1,7 +1,9 @@
+ #include "runtime/gs/gs_frontend.h"
  #include "runtime/gs/gs_cpu_backend.h"
++#include "runtime/sfexa_hitch.h"
  #include "ps2_log.h"
  #include "runtime/ps2_memory.h"
 +#include "sfexa_pcsx2_scanout.h"
  #include <atomic>
  #include <algorithm>
  #include <cmath>
-@@ -9,6 +10,38 @@
+@@ -9,6 +11,38 @@
  #include <cstring>
  #include <iostream>
  #include <sstream>
@@ -6917,7 +8299,7 @@ index abeef51..5a7777b 100644
  
  namespace
  {
-@@ -159,6 +192,268 @@ GS::GS()
+@@ -159,6 +193,280 @@ GS::GS()
      reset();
  }
  
@@ -7043,10 +8425,19 @@ index abeef51..5a7777b 100644
 +    m_gsIdleCv.notify_all();
 +}
 +
++void GS::stateIo(ps2x::StateIo &s)
++{
++    waitGsIdle();
++    std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
++    if (m_backend)
++        m_backend->SaveLoadState(s);
++}
++
 +void GS::waitGsIdle() const
 +{
 +    if (!m_gsAsync.load(std::memory_order_acquire) || t_onGsThread || m_gsIdle.load(std::memory_order_acquire))
 +        return;
++    sfexa_hitch::Span span("gs.idle-wait");
 +    std::unique_lock<std::mutex> lock(m_gsQueueMutex);
 +    if ((m_gsQueue.empty() && !m_gsBusy) || m_gsStop)
 +        return;
@@ -7140,10 +8531,12 @@ index abeef51..5a7777b 100644
 +            const bool latch = item.path == GsQueuedPacket::kLatch;
 +            if (latch)
 +                m_gsLatchQueued = false;
++            sfexa_hitch::g_gsBytes.store(static_cast<uint32_t>(m_gsQueuedBytes), std::memory_order_relaxed);
 +            lock.unlock();
 +
 +            if (latch)
 +            {
++                sfexa_hitch::Span span("gs.latch");
 +                latchHostPresentationFrame();
 +                const std::string vramPath = gifCaptureOnLatch();
 +                if (!vramPath.empty() && m_backend)
@@ -7162,6 +8555,7 @@ index abeef51..5a7777b 100644
 +            }
 +            else
 +            {
++                sfexa_hitch::Span span("gs.batch", static_cast<uint32_t>(item.data.size()));
 +                const uint8_t *part = item.data.data();
 +                for (const auto &[size, path, viewport] : item.parts)
 +                {
@@ -7186,7 +8580,7 @@ index abeef51..5a7777b 100644
  void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
  {
      m_localMemoryStorage = vram;
-@@ -216,6 +511,7 @@ void GS::reset()
+@@ -216,6 +524,7 @@ void GS::reset()
      {
          std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
          m_hostPresentationFrame.clear();
@@ -7194,7 +8588,7 @@ index abeef51..5a7777b 100644
          m_hostPresentationWidth = 0u;
          m_hostPresentationHeight = 0u;
          m_hostPresentationDisplayFbp = 0u;
-@@ -308,6 +604,9 @@ GSDebugSnapshot GS::getDebugSnapshot() const
+@@ -308,6 +617,9 @@ GSDebugSnapshot GS::getDebugSnapshot() const
          snapshot.hasHostPresentationFrame = m_hasHostPresentationFrame;
      }
      snapshot.localToHostPendingBytes = transfer.localToHostPendingBytes;
@@ -7204,7 +8598,7 @@ index abeef51..5a7777b 100644
      return snapshot;
  }
  
-@@ -557,6 +856,9 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
+@@ -557,6 +869,9 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
      if (!m_privRegs)
          return request;
      request.pmode = m_privRegs->pmode;
@@ -7214,7 +8608,7 @@ index abeef51..5a7777b 100644
      request.smode2 = m_privRegs->smode2;
      request.dispfb1 = m_privRegs->dispfb1;
      request.display1 = m_privRegs->display1;
-@@ -580,6 +882,7 @@ void GS::latchHostPresentationFrame()
+@@ -580,6 +895,7 @@ void GS::latchHostPresentationFrame()
          {
              std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
              m_hostPresentationFrame.clear();
@@ -7222,7 +8616,7 @@ index abeef51..5a7777b 100644
              m_hasHostPresentationFrame = false;
              m_hostPresentationWidth = m_hostPresentationHeight = 0u;
              return;
-@@ -587,18 +890,95 @@ void GS::latchHostPresentationFrame()
+@@ -587,18 +903,95 @@ void GS::latchHostPresentationFrame()
          request = buildPresentationRequestUnlocked();
      }
  
@@ -7318,7 +8712,7 @@ index abeef51..5a7777b 100644
      const uint32_t displayFbp = frame.displayFbp;
      const uint32_t sourceFbp = frame.sourceFbp;
      const uint32_t width = frame.width;
-@@ -607,6 +987,8 @@ void GS::latchHostPresentationFrame()
+@@ -607,6 +1000,8 @@ void GS::latchHostPresentationFrame()
      {
          std::lock_guard<std::mutex> presentationLock(m_presentationMutex);
          m_hostPresentationFrame = std::move(frame.pixels);
@@ -7327,7 +8721,7 @@ index abeef51..5a7777b 100644
          m_hostPresentationWidth = width;
          m_hostPresentationHeight = height;
          m_hostPresentationDisplayFbp = displayFbp;
-@@ -614,6 +996,9 @@ void GS::latchHostPresentationFrame()
+@@ -614,6 +1009,9 @@ void GS::latchHostPresentationFrame()
          m_hostPresentationUsedPreferred = usedPreferred;
          m_hasHostPresentationFrame = hasFrame;
      }
@@ -7337,7 +8731,7 @@ index abeef51..5a7777b 100644
  
      if (hasFrame)
      {
-@@ -657,7 +1042,11 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+@@ -657,7 +1055,11 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
      outPixels.resize(packedRowBytes * static_cast<size_t>(outHeight));
      if (outWidth != 0u && outHeight != 0u)
      {
@@ -7350,7 +8744,7 @@ index abeef51..5a7777b 100644
          for (uint32_t y = 0; y < outHeight; ++y)
          {
              const size_t srcOffset = static_cast<size_t>(y) * sourceRowBytes;
-@@ -685,9 +1074,62 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+@@ -685,9 +1087,62 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
      return true;
  }
  
@@ -7414,7 +8808,7 @@ index abeef51..5a7777b 100644
      if (!data || sizeBytes < 16 || !m_backend)
          return;
  
-@@ -785,6 +1227,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+@@ -785,6 +1240,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
  
  bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
  {
@@ -7422,7 +8816,7 @@ index abeef51..5a7777b 100644
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
      if (!data || sizeBytes < 16u || !m_backend)
          return false;
-@@ -792,6 +1235,13 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+@@ -792,6 +1248,13 @@ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
      if (!validatePackedGifPacket(data, sizeBytes))
          return false;
  
@@ -7436,7 +8830,7 @@ index abeef51..5a7777b 100644
      const bool processed = visitPackedGifPacket(data, sizeBytes, [&](const PackedGifPacketTag &tag)
                                                  {
          m_curQ = 1.0f;
-@@ -830,6 +1280,7 @@ void GS::uploadImageNative(uint64_t bitbltbuf,
+@@ -830,6 +1293,7 @@ void GS::uploadImageNative(uint64_t bitbltbuf,
                             const uint8_t *data,
                             uint32_t sizeBytes)
  {
@@ -7444,7 +8838,7 @@ index abeef51..5a7777b 100644
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
      uploadImageNativeUnlocked(bitbltbuf, trxpos, trxreg, trxdir, data, sizeBytes);
  }
-@@ -1108,12 +1559,28 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+@@ -1108,12 +1572,28 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
  
  void GS::writeRegister(uint8_t regAddr, uint64_t value)
  {
@@ -7473,7 +8867,7 @@ index abeef51..5a7777b 100644
      const bool interestingReg =
          regAddr == GS_REG_PRIM ||
          regAddr == GS_REG_RGBAQ ||
-@@ -1665,18 +2132,26 @@ void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
+@@ -1665,18 +2145,26 @@ void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
  
  bool GS::clearFramebufferContext(uint32_t contextIndex, uint32_t rgba)
  {
@@ -7501,7 +8895,7 @@ index abeef51..5a7777b 100644
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
      return m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
  }
-@@ -1686,6 +2161,7 @@ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+@@ -1686,6 +2174,7 @@ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
      if (!backend)
          backend = std::make_unique<GSCpuBackend>();
  
@@ -7509,7 +8903,7 @@ index abeef51..5a7777b 100644
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
      std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
      if (m_backend)
-@@ -1712,12 +2188,14 @@ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+@@ -1712,12 +2201,14 @@ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
  
  uint32_t GS::ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const
  {
@@ -7524,7 +8918,7 @@ index abeef51..5a7777b 100644
      std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
      if (m_backend)
          m_backend->WriteVram(psm, base, bw, x, y, value);
-@@ -1783,3 +2261,32 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
+@@ -1783,3 +2274,32 @@ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
          m_hasPreferredDisplaySource = true;
      }
  }
@@ -8075,12 +9469,13 @@ index 0000000..3fc4881
 +};
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 new file mode 100644
-index 0000000..c3e50ed
+index 0000000..7227a37
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-@@ -0,0 +1,910 @@
+@@ -0,0 +1,967 @@
 +#include "runtime/gs/gs_parallel_backend.h"
 +#include "runtime/gs/gs_frontend.h"
++#include "runtime/sfexa_hitch.h"
 +#include "runtime/gs/ps2_gs_memory.h"
 +#include "runtime/ps2_memory.h"
 +#include "ps2_log.h"
@@ -8425,6 +9820,55 @@ index 0000000..c3e50ed
 +            transfer = {};
 +        }
 +
++        void SaveLoadState(ps2x::StateIo &s) override
++        {
++            Lock lock(mutex);
++            const size_t vramBytes = SfexaSideRaster::enabled() ? 8u * 1024u * 1024u : VramSize;
++            std::vector<uint8_t> vram;
++            auto registers = gs.get_register_state();
++            std::array<ParallelGS::GIFPath, 4> paths{};
++            gs.flush();
++            interop.device().wait_idle();
++            if (s.saving())
++            {
++                const auto *mapped = static_cast<const uint8_t *>(gs.map_vram_read(0, vramBytes));
++                vram.assign(mapped, mapped + vramBytes);
++                for (uint32_t i = 0; i < 4u; ++i)
++                    paths[i] = gs.get_gif_path(i);
++            }
++            s.io(vram);
++            s.bytes(&registers, sizeof(registers));
++            s.bytes(paths.data(), sizeof(paths));
++            s.bytes(&gs.get_priv_register_state(), sizeof(ParallelGS::PrivRegisterState));
++            s.io(bitblt);
++            s.io(trxreg);
++            s.io(transfer);
++            s.io(transferBytes);
++            s.io(uploadedBytes);
++            s.io(uploadTail);
++            s.io(uploadTailSize);
++            s.io(fifoTail);
++            s.io(fifoOffset);
++            if (s.loading())
++            {
++                if (vram.size() != vramBytes)
++                {
++                    std::fprintf(stderr, "[state] VRAM size %zu in the file, %zu here (widescreen differs): GS not restored\n",
++                                 vram.size(), vramBytes);
++                    return;
++                }
++                // reset_context_state marks every derived state dirty, so the next draw rebuilds it from these registers.
++                gs.reset_context_state();
++                std::memcpy(gs.map_vram_write(0, vramBytes), vram.data(), vramBytes);
++                gs.end_vram_write(0, vramBytes);
++                gs.flush();
++                interop.device().wait_idle();
++                gs.get_register_state() = registers;
++                for (uint32_t i = 0; i < 4u; ++i)
++                    gs.get_gif_path(i) = paths[i];
++            }
++        }
++
 +        void ProcessGIF(uint32_t path,const uint8_t *data,uint32_t size) override { ProcessGIFWithViewport(path,data,size,{}); }
 +        void ProcessGIFWithViewport(uint32_t path, const uint8_t *data, uint32_t size, const GsPacketViewport &viewport) override
 +        {
@@ -8569,10 +10013,13 @@ index 0000000..c3e50ed
 +        {
 +            // A unique_lock: the readback below waits for the GPU after releasing it, so the VIF1/GS
 +            // thread keeps feeding GIF packets meanwhile.
++            sfexa_hitch::lapStart();
 +            std::unique_lock<std::recursive_mutex> lock(mutex);
++            sfexa_hitch::lap("present.lock");
 +            Util::register_thread_index(0);
 +            Timed timed(usPresent);
 +            gs.flush();
++            sfexa_hitch::lap("present.flush");
 +            auto &p = gs.get_priv_register_state();
 +            p.qwords_lo[0] = request.pmode;
 +            p.qwords_lo[2] = request.smode1;
@@ -8632,6 +10079,7 @@ index 0000000..c3e50ed
 +                SfexaSideRaster::hostScanout()=true;
 +            }
 +            const ParallelGS::ScanoutResult scanout = gs.vsync(info);
++            sfexa_hitch::lap("present.vsync");
 +            SfexaSideRaster::hostScanout()=false;
 +            if(sideOutput)p=sidePriv;
 +            if(SfexaSideRaster::sidesFilled()>0)--SfexaSideRaster::sidesFilled();
@@ -8740,6 +10188,7 @@ index 0000000..c3e50ed
 +                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
 +            slot.fence.reset();
 +            device.submit(cmd, &slot.fence);
++            sfexa_hitch::lap("present.submit");
 +            slot.width = width;
 +            slot.height = height;
 +            slot.sourceRequest = request;
@@ -8749,6 +10198,7 @@ index 0000000..c3e50ed
 +            // The readback slots are used by Present only (the presenting thread).
 +            lock.unlock();
 +            shown.fence->wait();
++            sfexa_hitch::lap("present.gpu-fence");
 +            const VkDeviceSize shownSize = VkDeviceSize(shown.width) * shown.height * 4u;
 +            const auto *pixels = static_cast<const uint8_t *>(device.map_host_buffer(*shown.buffer, Vulkan::MEMORY_ACCESS_READ_BIT));
 +            PresentationFrame frame;
@@ -8758,6 +10208,7 @@ index 0000000..c3e50ed
 +            for (size_t i = 3; i < frame.pixels.size(); i += 4)
 +                frame.pixels[i] = 0xFF;
 +            device.unmap_host_buffer(*shown.buffer, Vulkan::MEMORY_ACCESS_READ_BIT);
++            sfexa_hitch::lap("present.pixels");
 +            frame.width = shown.width;
 +            frame.height = shown.height;
 +            if(SfexaSideRaster::enabled() && shown.width==684 && shown.height==416)frame.aspectRatio=16.f/9.f;
@@ -9128,11 +10579,41 @@ index 0000000..faeb0f3
 +}
 diff --git a/ps2xRuntime/src/lib/ipu/ps2_ipu.cpp b/ps2xRuntime/src/lib/ipu/ps2_ipu.cpp
 new file mode 100644
-index 0000000..93400ac
+index 0000000..bbc96a7
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ipu/ps2_ipu.cpp
-@@ -0,0 +1,1203 @@
+@@ -0,0 +1,1233 @@
 +#include "ps2_ipu.h"
++
++void Ps2Ipu::stateIo(ps2x::StateIo &s)
++{
++    s.io(m_input);
++    s.io(m_bitPos);
++    s.io(m_output);
++    s.io(m_outputPartial);
++    s.io(m_ctrl);
++    s.io(m_cmdData);
++    s.io(m_cbp);
++    s.io(m_ecd);
++    s.io(m_scd);
++    s.io(m_busy);
++    s.io(m_th0);
++    s.io(m_th1);
++    s.io(m_cmd);
++    s.io(m_cmdValue);
++    s.io(m_cmdActive);
++    s.io(m_mbRemaining);
++    s.io(m_idecFirst);
++    s.io(m_idecQsc);
++    s.io(m_inPump);
++    s.io(m_cmdCount);
++    s.io(m_ecdCount);
++    s.io(m_intraQ);
++    s.io(m_nonIntraQ);
++    s.io(m_vqClut);
++    s.io(m_dcPred);
++    s.io(m_qsc);
++}
 +
 +#include <algorithm>
 +#include <cmath>
@@ -10337,12 +11818,14 @@ index 0000000..93400ac
 +}
 diff --git a/ps2xRuntime/src/lib/ipu/ps2_ipu.h b/ps2xRuntime/src/lib/ipu/ps2_ipu.h
 new file mode 100644
-index 0000000..bbb9224
+index 0000000..ec6136f
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ipu/ps2_ipu.h
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,174 @@
 +#ifndef PS2_IPU_H
 +#define PS2_IPU_H
++
++#include "ps2x/iop/state_io.h"
 +
 +#include <array>
 +#include <cstdint>
@@ -10398,6 +11881,7 @@ index 0000000..bbb9224
 +    void pump();
 +
 +    bool busy() const { return m_busy; }
++    void stateIo(ps2x::StateIo &s);
 +    std::string debugState() const;
 +
 +private:
@@ -10701,7 +12185,7 @@ index 85e1b9d..e6c4e32 100644
      bool hasGuestFunction(uint32_t address) const override;
      bool invokeGuestFunction(uint64_t callToken,
 diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
-index 4678fef..1431621 100644
+index 4678fef..33f77a4 100644
 --- a/ps2xRuntime/src/lib/ps2_memory.cpp
 +++ b/ps2xRuntime/src/lib/ps2_memory.cpp
 @@ -1,17 +1,81 @@
@@ -10786,7 +12270,65 @@ index 4678fef..1431621 100644
      inline void inRange(uint32_t offset, size_t bytes, size_t regionSize, const char *op, uint32_t address)
      {
          if (static_cast<uint64_t>(offset) + static_cast<uint64_t>(bytes) > static_cast<uint64_t>(regionSize))
-@@ -242,10 +306,12 @@ PS2Memory::PS2Memory()
+@@ -238,14 +302,70 @@ static inline uint32_t gs_vram_offset(uint32_t basePage, uint32_t x, uint32_t y,
+     return basePage * 2048 + y * strideBytes + x * 4;
+ }
+ 
++void PS2Memory::stateIo(ps2x::StateIo &s)
++{
++    s.bytes(m_rdram, PS2_RAM_SIZE);
++    s.bytes(m_scratchpad, PS2_SCRATCHPAD_SIZE);
++    s.bytes(m_vu0Code, PS2_VU0_CODE_SIZE);
++    s.bytes(m_vu0Data, PS2_VU0_DATA_SIZE);
++    s.bytes(m_vu1Code, PS2_VU1_CODE_SIZE);
++    s.bytes(m_vu1Data, PS2_VU1_DATA_SIZE);
++    s.bytes(&gs_regs, sizeof(gs_regs));
++    s.bytes(&vif0_regs, sizeof(vif0_regs));
++    s.bytes(&vif1_regs, sizeof(vif1_regs));
++    s.bytes(dma_regs, sizeof(dma_regs));
++    s.io(m_ioRegisters);
++    s.io(m_tlbEntries);
++    s.io(m_seenGifCopy);
++    s.io(m_path3Masked);
++    s.io(m_vif1DirectRemainingBytes);
++    s.io(m_vif1DirectHl);
++    s.io(m_vif1DirectPartial);
++    s.io(m_vif1DirectPartialBytes);
++    s.io(m_path2CutTagLo);
++    s.io(m_path2CutTagHi);
++    s.io(m_path2CutDoneRegs);
++    s.io(m_path2CutRemainingBytes);
++    s.io(m_path2CutDirectHl);
++    s.io(m_gifPathsKeepState);
++    s.io(m_path3MaskedFifo);
++    s.io(m_pendingGifTransfers);
++    s.io(m_pendingVif0Transfers);
++    s.io(m_pendingVif1Transfers);
++    {
++        std::lock_guard<std::mutex> lock(m_completedDmacMutex);
++        s.io(m_completedDmacCauses);
++        s.io(m_completedIntcCauses);
++        if (s.loading())
++            m_completedDmacPending.store(!m_completedDmacCauses.empty() || !m_completedIntcCauses.empty(),
++                                         std::memory_order_release);
++    }
++    s.io(m_vif1IrqStallPending);
++    s.io(m_vif1Stalled);
++    s.io(m_vif1DmaHeld);
++    s.io(m_vif1StalledData);
++    s.io(m_eeTimers);
++    s.io(m_mfifoDraining);
++    s.io(m_ipuCh4ChainEnd);
++    if (m_ipu)
++        m_ipu->stateIo(s);
++    if (s.loading())
++    {
++        markVU0CodeModified();
++        markVU1CodeModified();
++    }
++}
++
+ PS2Memory::PS2Memory()
      : m_rdram(nullptr), m_scratchpad(nullptr), iop_ram(nullptr), m_seenGifCopy(false), m_gsVRAM(nullptr)
  {
      ps2SetScratchpadHostPtr(nullptr);
@@ -10799,7 +12341,7 @@ index 4678fef..1431621 100644
      if (m_rdram)
      {
          delete[] m_rdram;
-@@ -316,6 +382,7 @@ bool PS2Memory::initialize(size_t ramSize)
+@@ -316,6 +436,7 @@ bool PS2Memory::initialize(size_t ramSize)
          m_vu1Data = nullptr;
      };
  
@@ -10807,7 +12349,7 @@ index 4678fef..1431621 100644
      cleanup();
      m_seenGifCopy = false;
      m_dmaStartCount.store(0, std::memory_order_relaxed);
-@@ -335,9 +402,12 @@ bool PS2Memory::initialize(size_t ramSize)
+@@ -335,9 +456,12 @@ bool PS2Memory::initialize(size_t ramSize)
      m_codeRegions.clear();
      m_path3Masked = false;
      m_path3MaskedFifo.clear();
@@ -10822,7 +12364,7 @@ index 4678fef..1431621 100644
  
      try
      {
-@@ -395,6 +465,10 @@ bool PS2Memory::initialize(size_t ramSize)
+@@ -395,6 +519,10 @@ bool PS2Memory::initialize(size_t ramSize)
          // Initialize DMA registers
          memset(dma_regs, 0, sizeof(dma_regs));
  
@@ -10833,7 +12375,7 @@ index 4678fef..1431621 100644
          return true;
      }
      catch (const std::exception &e)
-@@ -540,6 +614,10 @@ uint8_t *PS2Memory::mapVuMemory(uint32_t physAddr, uint32_t size, uint32_t &offs
+@@ -540,6 +668,10 @@ uint8_t *PS2Memory::mapVuMemory(uint32_t physAddr, uint32_t size, uint32_t &offs
  
  const uint8_t *PS2Memory::mapVuMemory(uint32_t physAddr, uint32_t size, uint32_t &offset, uint32_t &limit) const
  {
@@ -10844,7 +12386,7 @@ index 4678fef..1431621 100644
      auto mapRange = [&](uint32_t base, uint32_t rangeSize, const uint8_t *ptr) -> const uint8_t *
      {
          if (!ptr || physAddr < base)
-@@ -750,8 +828,12 @@ uint32_t PS2Memory::read32(uint32_t address)
+@@ -750,8 +882,12 @@ uint32_t PS2Memory::read32(uint32_t address)
  
      if (isGsPrivReg(address))
      {
@@ -10858,7 +12400,7 @@ index 4678fef..1431621 100644
          if (regOff == kGsCsrRegOffset)
          {
              uint64_t val = gs_regs.csr.load();
-@@ -799,6 +881,9 @@ uint64_t PS2Memory::read64(uint32_t address)
+@@ -799,6 +935,9 @@ uint64_t PS2Memory::read64(uint32_t address)
      if (isGsPrivReg(address))
      {
          const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
@@ -10868,7 +12410,7 @@ index 4678fef..1431621 100644
          if (regOff == kGsCsrRegOffset)
          {
              return gs_regs.csr.load();
-@@ -827,6 +912,10 @@ uint64_t PS2Memory::read64(uint32_t address)
+@@ -827,6 +966,10 @@ uint64_t PS2Memory::read64(uint32_t address)
  
      // 64-bit IO read: compose from the two adjacent 32-bit IO register slots
      // to avoid any side-effects from read32 handlers.
@@ -10879,7 +12421,7 @@ index 4678fef..1431621 100644
      if (isIoRegister(address))
      {
          uint32_t lo = m_ioRegisters.count(address) ? m_ioRegisters[address] : 0u;
-@@ -864,6 +953,12 @@ __m128i PS2Memory::read128(uint32_t address)
+@@ -864,6 +1007,12 @@ __m128i PS2Memory::read128(uint32_t address)
          return _mm_loadu_si128(reinterpret_cast<const __m128i *>(vuMem + vuOffset));
      }
  
@@ -10892,7 +12434,7 @@ index 4678fef..1431621 100644
      // 128-bit reads are primarily for quad-word loads in the EE, which are only valid for RAM areas
      // Return zeroes for unsupported areas
      return _mm_setzero_si128();
-@@ -959,6 +1054,7 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
+@@ -959,6 +1108,7 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
  
      if (isGsPrivReg(address))
      {
@@ -10900,7 +12442,7 @@ index 4678fef..1431621 100644
          uint32_t off = address & 7;
          const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
          if (regOff == kGsCsrRegOffset)
-@@ -1019,6 +1115,7 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
+@@ -1019,6 +1169,7 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
  
      if (isGsPrivReg(address))
      {
@@ -10908,7 +12450,7 @@ index 4678fef..1431621 100644
          const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
          if (regOff == kGsCsrRegOffset)
          {
-@@ -1090,6 +1187,13 @@ void PS2Memory::write128(uint32_t address, __m128i value)
+@@ -1090,6 +1241,13 @@ void PS2Memory::write128(uint32_t address, __m128i value)
          processVIF1Data(fifoData, sizeof(fifoData));
          return;
      }
@@ -10922,7 +12464,7 @@ index 4678fef..1431621 100644
  
      if (scratch)
      {
-@@ -1130,6 +1234,8 @@ void PS2Memory::write128(uint32_t address, __m128i value)
+@@ -1130,6 +1288,8 @@ void PS2Memory::write128(uint32_t address, __m128i value)
  
  bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
  {
@@ -10931,7 +12473,7 @@ index 4678fef..1431621 100644
      size_t timerIndex = 0u;
      uint32_t timerOffset = 0u;
      if (decodeEeTimerRegister(address, timerIndex, timerOffset))
-@@ -1185,22 +1291,12 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1185,22 +1345,12 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
          return true;
      }
  
@@ -10959,7 +12501,7 @@ index 4678fef..1431621 100644
          return true;
      }
  
-@@ -1244,8 +1340,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1244,8 +1394,9 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
              {
                  const bool wasPath3Masked = m_path3Masked;
                  std::memset(&vif1_regs, 0, sizeof(vif1_regs));
@@ -10971,7 +12513,7 @@ index 4678fef..1431621 100644
                  m_path3Masked = false;
                  m_vif1IrqStallPending = false;
                  m_vif1Stalled = false;
-@@ -1332,6 +1429,21 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1332,6 +1483,21 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
              const uint32_t madr = m_ioRegisters[channelBase + 0x10];
              const uint32_t qwc = m_ioRegisters[channelBase + 0x20];
              m_dmaStartCount.fetch_add(1, std::memory_order_relaxed);
@@ -10993,7 +12535,7 @@ index 4678fef..1431621 100644
  
              if (tryProcessScratchpadDma(channelBase, value))
              {
-@@ -1389,7 +1501,11 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1389,7 +1555,11 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                      // Only a guard against tag loops: a long frame can need
                      // far more than a few thousand tags.
                      const int kMaxChainTags = 1 << 20;
@@ -11006,7 +12548,7 @@ index 4678fef..1431621 100644
  
                      auto appendData = [&](uint32_t srcAddr, uint32_t qwCount)
                      {
-@@ -1420,6 +1536,8 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1420,6 +1590,8 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                                  chunk = maxSz2 - src;
                              if (chunk == 0)
                                  break;
@@ -11015,7 +12557,7 @@ index 4678fef..1431621 100644
                              chainBuf.insert(chainBuf.end(), base2 + src, base2 + src + chunk);
                              bytes -= chunk;
                              src += chunk;
-@@ -1439,6 +1557,8 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1439,6 +1611,8 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
  
                          // CHCR.TTE sends the DMAtag's upper 64 bits to the channel before
                          // the tag payload. VIF chains use those bytes for two VIFcodes.
@@ -11024,7 +12566,7 @@ index 4678fef..1431621 100644
                          chainBuf.insert(chainBuf.end(), localBase + tagPhys + 8u, localBase + tagPhys + 16u);
                      };
  
-@@ -1447,11 +1567,13 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1447,11 +1621,13 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                      const bool transferTagData = isVifChannel && (chcr & 0x40u) != 0u;
  
                      int tagsProcessed = 0;
@@ -11038,7 +12580,7 @@ index 4678fef..1431621 100644
                          const bool tagInSPR = isScratchpad(tagAddr);
                          uint32_t physTag = 0;
                          try
-@@ -1562,7 +1684,33 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1562,7 +1738,33 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                          if (irq && tieEnabled)
                              endChain = true;
                          if (endChain)
@@ -11072,7 +12614,7 @@ index 4678fef..1431621 100644
                      }
  
                      if (tagsProcessed >= kMaxChainTags)
-@@ -1597,10 +1745,14 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+@@ -1597,10 +1799,14 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
                              m_pendingVif0Transfers.push_back(std::move(pt));
                          }
                      }
@@ -11091,7 +12633,7 @@ index 4678fef..1431621 100644
                  }
                  else if (qwc > 0)
                  {
-@@ -1641,6 +1793,8 @@ bool PS2Memory::tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr)
+@@ -1641,6 +1847,8 @@ bool PS2Memory::tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr)
          return false;
  
      const uint32_t mode = (chcr >> 2u) & 0x3u;
@@ -11100,7 +12642,7 @@ index 4678fef..1431621 100644
      if (mode != 0u)
          return false;
  
-@@ -1713,6 +1867,160 @@ bool PS2Memory::tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr)
+@@ -1713,6 +1921,160 @@ bool PS2Memory::tryProcessScratchpadDma(uint32_t channelBase, uint32_t chcr)
      return true;
  }
  
@@ -11261,7 +12803,7 @@ index 4678fef..1431621 100644
  void PS2Memory::completeDmacChannel(uint32_t channelBase, uint32_t cause)
  {
      static constexpr uint32_t kDStat = 0x1000E010u;
-@@ -1906,7 +2214,7 @@ void PS2Memory::drainMfifo()
+@@ -1906,7 +2268,7 @@ void PS2Memory::drainMfifo()
              m_gifCopyCount.fetch_add(1, std::memory_order_relaxed);
              submitGifPacket(GifPathId::Path3, out.data(), static_cast<uint32_t>(out.size()), false);
          }
@@ -11270,7 +12812,7 @@ index 4678fef..1431621 100644
              m_gifArbiter->drain();
      }
      if (ended)
-@@ -1917,6 +2225,125 @@ void PS2Memory::drainMfifo()
+@@ -1917,6 +2279,125 @@ void PS2Memory::drainMfifo()
      m_mfifoDraining = false;
  }
  
@@ -11396,7 +12938,7 @@ index 4678fef..1431621 100644
  void PS2Memory::processPendingTransfers()
  {
      const bool hadGif = !m_pendingGifTransfers.empty();
-@@ -1998,6 +2425,8 @@ void PS2Memory::processPendingTransfers()
+@@ -1998,6 +2479,8 @@ void PS2Memory::processPendingTransfers()
              }
          }
      }
@@ -11405,7 +12947,7 @@ index 4678fef..1431621 100644
      m_pendingGifTransfers.clear();
  
      const bool hadVif0 = !m_pendingVif0Transfers.empty();
-@@ -2056,6 +2485,8 @@ void PS2Memory::processPendingTransfers()
+@@ -2056,6 +2539,8 @@ void PS2Memory::processPendingTransfers()
              }
          }
      }
@@ -11414,7 +12956,7 @@ index 4678fef..1431621 100644
      m_pendingVif0Transfers.clear();
  
      const bool hadVif1 = !m_pendingVif1Transfers.empty();
-@@ -2114,9 +2545,11 @@ void PS2Memory::processPendingTransfers()
+@@ -2114,9 +2599,11 @@ void PS2Memory::processPendingTransfers()
              }
          }
      }
@@ -11427,7 +12969,7 @@ index 4678fef..1431621 100644
          m_gifArbiter->drain();
  
      static constexpr uint32_t GIF_CHANNEL = 0x1000A000;
-@@ -2156,8 +2589,11 @@ void PS2Memory::processPendingTransfers()
+@@ -2156,8 +2643,11 @@ void PS2Memory::processPendingTransfers()
      if (hadVif1)
      {
          // A transfer stalled on a VIFcode i-bit isn't finished until the
@@ -11441,7 +12983,7 @@ index 4678fef..1431621 100644
              m_vif1DmaHeld = true;
          else
              completeVif1Dma();
-@@ -2234,10 +2670,28 @@ void PS2Memory::flushMaskedPath3Packets(bool drainImmediately)
+@@ -2234,10 +2724,28 @@ void PS2Memory::flushMaskedPath3Packets(bool drainImmediately)
          m_gifArbiter->drain();
  }
  
@@ -11471,7 +13013,7 @@ index 4678fef..1431621 100644
  
      if (pathId == GifPathId::Path3)
      {
-@@ -2249,8 +2703,15 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
+@@ -2249,8 +2757,15 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
          flushMaskedPath3Packets(false);
      }
  
@@ -11488,7 +13030,7 @@ index 4678fef..1431621 100644
      else if (m_gifPacketCallback)
          m_gifPacketCallback(data, sizeBytes);
  
-@@ -2571,6 +3032,10 @@ int PS2Memory::pollDmaRegisters()
+@@ -2571,6 +3086,10 @@ int PS2Memory::pollDmaRegisters()
  
  uint32_t PS2Memory::readIORegister(uint32_t address)
  {
@@ -11499,7 +13041,7 @@ index 4678fef..1431621 100644
      size_t timerIndex = 0u;
      uint32_t timerOffset = 0u;
      if (decodeEeTimerRegister(address, timerIndex, timerOffset))
-@@ -2608,26 +3073,25 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
+@@ -2608,26 +3127,25 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
          return 0u;
      }
  
@@ -11536,7 +13078,7 @@ index 4678fef..1431621 100644
      }
  
      if (address == 0x10003020u) // GIF_STAT
-@@ -2809,9 +3273,17 @@ void PS2Memory::markModified(uint32_t address, uint32_t size)
+@@ -2809,9 +3327,17 @@ void PS2Memory::markModified(uint32_t address, uint32_t size)
              if (bitIndex < region.modified.size())
              {
                  region.modified[bitIndex] = true;
@@ -12177,10 +13719,10 @@ index 0000000..7eb2713
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..4d71e5a 100644
+index 4eaf802..ac3645e 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -1,10 +1,17 @@
+@@ -1,11 +1,19 @@
  #include "ps2_runtime.h"
 +extern "C" volatile int g_sfexaShotBurst;
 +#include "sfexa_side_presentation.h"
@@ -12196,9 +13738,11 @@ index 4eaf802..4d71e5a 100644
 +#include "runtime/gs/gs_parallel_backend.h"
 +#endif
  #include "runtime/ee_scheduler.h"
++#include "runtime/sfexa_hitch.h"
  #include "StackSizedThread.h"
  #include "ThreadNaming.h"
-@@ -14,18 +21,31 @@
+ #include "Kernel/Stubs/Audio.h"
+@@ -14,18 +22,46 @@
  #include "ps2_host_backend.h"
  #include "ps2_iop_host.h"
  #include "ps2x/iop/iop_subsystem.h"
@@ -12208,6 +13752,21 @@ index 4eaf802..4d71e5a 100644
  
  #include <cstdio>
  #include <iostream>
++
++#ifdef _WIN32
++extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
++#endif
++
++uint64_t sfexa_hitch::threadCycles()
++{
++#ifdef _WIN32
++    unsigned long long cycles = 0;
++    QueryThreadCycleTime(reinterpret_cast<void *>(static_cast<intptr_t>(-2)), &cycles); // the calling thread
++    return cycles;
++#else
++    return 0u;
++#endif
++}
 +
 +// sfexa debug: Kernel/DebugWatch.cpp
 +extern void (*g_sfexaWatchReport)(uint64_t hostRip, uint32_t value);
@@ -12230,7 +13789,7 @@ index 4eaf802..4d71e5a 100644
  #include <unordered_map>
  #include <sstream>
  
-@@ -48,9 +68,138 @@ static constexpr uint32_t DEFAULT_FB_ADDR = (PS2_RAM_SIZE - DEFAULT_FB_SIZE - 0x
+@@ -48,9 +84,138 @@ static constexpr uint32_t DEFAULT_FB_ADDR = (PS2_RAM_SIZE - DEFAULT_FB_SIZE - 0x
  static constexpr int HOST_WINDOW_WIDTH = 960;
  static constexpr int HOST_WINDOW_HEIGHT = 544;
  #else
@@ -12371,7 +13930,7 @@ index 4eaf802..4d71e5a 100644
  struct ElfHeader
  {
      uint32_t magic;
-@@ -381,8 +530,12 @@ namespace
+@@ -381,8 +546,12 @@ namespace
      }
  }
  
@@ -12385,7 +13944,7 @@ index 4eaf802..4d71e5a 100644
      static uint64_t s_lastPresentationTick = std::numeric_limits<uint64_t>::max();
      static bool s_hasLatchedInitialFrame = false;
      static uint32_t s_lastDisplayFbp = std::numeric_limits<uint32_t>::max();
-@@ -394,15 +547,36 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -394,15 +563,36 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      static std::vector<uint8_t> s_scratch;
      static std::vector<uint8_t> s_uploadBuffer(DEFAULT_FB_SIZE, 0u);
  
@@ -12397,15 +13956,15 @@ index 4eaf802..4d71e5a 100644
 +    static uint64_t s_lastLatchCount = 0;
 +    bool needsLatch = !s_hasLatchedInitialFrame || currentTick != s_lastPresentationTick;
 +    if (gs.latchesOnGsThread())
-     {
--        rt->gs().latchHostPresentationFrame();
++    {
 +        // The GS thread latches on its own (EE scheduler VBlank): upload whenever it has latched again.
 +        const uint64_t latches = gs.latchCount();
 +        needsLatch = latches != s_lastLatchCount;
 +        s_lastLatchCount = latches;
 +    }
 +    else if (needsLatch)
-+    {
+     {
+-        rt->gs().latchHostPresentationFrame();
 +        gs.latchHostPresentationFrame();
          s_lastPresentationTick = currentTick;
          s_hasLatchedInitialFrame = true;
@@ -12426,7 +13985,7 @@ index 4eaf802..4d71e5a 100644
      {
          outWidth = (s_lastWidth != 0u) ? s_lastWidth : FB_WIDTH;
          outHeight = (s_lastHeight != 0u) ? s_lastHeight : DEFAULT_DISPLAY_HEIGHT;
-@@ -415,15 +589,27 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -415,15 +605,27 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      uint32_t displayFbp = 0u;
      uint32_t sourceFbp = 0u;
      bool usedPreferredDisplaySource = false;
@@ -12456,7 +14015,7 @@ index 4eaf802..4d71e5a 100644
          UnloadImage(blank);
          outWidth = FB_WIDTH;
          outHeight = DEFAULT_DISPLAY_HEIGHT;
-@@ -433,6 +619,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -433,6 +635,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
          return;
      }
  
@@ -12473,7 +14032,7 @@ index 4eaf802..4d71e5a 100644
      PS2_IF_AGRESSIVE_LOGS({
          static uint32_t s_uploadDebugCount = 0u;
          if (s_uploadDebugCount < 128u ||
-@@ -458,28 +654,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -458,28 +670,16 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      s_lastWidth = width;
      s_lastHeight = height;
  
@@ -12511,7 +14070,7 @@ index 4eaf802..4d71e5a 100644
      outWidth = width;
      outHeight = height;
      s_hasUploadedFrame = true;
-@@ -539,6 +723,7 @@ PS2Runtime::~PS2Runtime()
+@@ -539,6 +739,7 @@ PS2Runtime::~PS2Runtime()
      try
      {
          requestStop();
@@ -12519,7 +14078,7 @@ index 4eaf802..4d71e5a 100644
          m_iopSubsystem.reset();
          m_iopHost.reset();
  #if defined(PLATFORM_VITA)
-@@ -559,6 +744,7 @@ PS2Runtime::~PS2Runtime()
+@@ -559,6 +760,7 @@ PS2Runtime::~PS2Runtime()
  
          if (IsWindowReady())
          {
@@ -12527,7 +14086,7 @@ index 4eaf802..4d71e5a 100644
              CloseWindow();
          }
  
-@@ -658,6 +844,25 @@ bool PS2Runtime::readIopMemory(uint32_t address, void *destination, size_t size)
+@@ -658,6 +860,25 @@ bool PS2Runtime::readIopMemory(uint32_t address, void *destination, size_t size)
  
  bool PS2Runtime::writeIopMemory(uint32_t address, const void *source, size_t size)
  {
@@ -12553,7 +14112,7 @@ index 4eaf802..4d71e5a 100644
      return m_iopSubsystem && m_iopSubsystem->writeMemory(address, source, size);
  }
  
-@@ -686,8 +891,8 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -686,8 +907,8 @@ bool PS2Runtime::syncCoreSubsystems()
      }
  
      m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
@@ -12564,7 +14123,7 @@ index 4eaf802..4d71e5a 100644
      m_memory.setGifArbiter(&m_gifArbiter);
      m_memory.setGsDownloadCallback([this](uint8_t *dst, uint32_t maxBytes)
                                     { return m_gs.consumeLocalToHostBytes(dst, maxBytes); });
-@@ -702,13 +907,23 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -702,13 +923,23 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -12590,7 +14149,7 @@ index 4eaf802..4d71e5a 100644
      m_memory.setVu1MscntCallback([this](uint32_t top, uint32_t itop)
                                   {
                                       R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
-@@ -720,13 +935,20 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -720,13 +951,20 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -12613,7 +14172,7 @@ index 4eaf802..4d71e5a 100644
      resetIop();
      m_vu0.reset();
      m_vu1.reset();
-@@ -754,12 +976,36 @@ bool PS2Runtime::initialize(const char *title)
+@@ -754,12 +992,36 @@ bool PS2Runtime::initialize(const char *title)
  #if defined(PLATFORM_VITA)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
  #else
@@ -12652,7 +14211,7 @@ index 4eaf802..4d71e5a 100644
          if (m_debugUiInitCallback)
          {
              m_debugUiInitCallback(*this, m_debugUiUserData);
-@@ -1104,6 +1350,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -1104,6 +1366,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
          paths.cdRoot = paths.elfDirectory;
          paths.mcRoot = paths.elfDirectory / "mc0";
      }
@@ -12662,7 +14221,7 @@ index 4eaf802..4d71e5a 100644
  
      setIoPaths(paths);
  }
-@@ -1219,6 +1468,106 @@ const char *describeGuestBranchKind(PS2Runtime::GuestBranchKind kind)
+@@ -1219,6 +1484,106 @@ const char *describeGuestBranchKind(PS2Runtime::GuestBranchKind kind)
      }
  }
  
@@ -12769,7 +14328,7 @@ index 4eaf802..4d71e5a 100644
  PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
  {
      pushDispatchPc(address);
-@@ -1450,6 +1799,15 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1815,15 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          }
      }
  
@@ -12785,7 +14344,7 @@ index 4eaf802..4d71e5a 100644
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -1458,17 +1816,40 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1458,17 +1832,40 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -12826,7 +14385,7 @@ index 4eaf802..4d71e5a 100644
          return false;
      }
  
-@@ -1496,6 +1877,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1496,6 +1893,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -12834,7 +14393,7 @@ index 4eaf802..4d71e5a 100644
      targetFn(rdram, ctx, this);
  
      if (isStopRequested() || ctx->pc == 0u)
-@@ -1503,12 +1885,32 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1503,12 +1901,32 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -12868,7 +14427,7 @@ index 4eaf802..4d71e5a 100644
  }
  
  uint32_t PS2Runtime::resolveRewrittenDirectBranch(uint8_t *rdram,
-@@ -2356,12 +2758,14 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+@@ -2356,12 +2774,14 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
      ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
      m_memory.writeIORegister(GIF_TADR, tadr);
      ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
@@ -12885,7 +14444,7 @@ index 4eaf802..4d71e5a 100644
      {
          drainCompletedDmacHandlers(rdram);
          return;
-@@ -2412,7 +2816,20 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2412,7 +2832,20 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -12907,7 +14466,7 @@ index 4eaf802..4d71e5a 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2560,7 +2977,14 @@ void PS2Runtime::run()
+@@ -2560,7 +2993,14 @@ void PS2Runtime::run()
  
      // A blank image to use as a framebuffer
      Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, BLANK);
@@ -12923,7 +14482,66 @@ index 4eaf802..4d71e5a 100644
      UnloadImage(blank);
  
      std::atomic<bool> gameThreadFinished{false};
-@@ -2621,31 +3045,757 @@ void PS2Runtime::run()
+@@ -2571,6 +3011,8 @@ void PS2Runtime::run()
+         try
+         {
+             m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
++            if (const char *slot = std::getenv("PS2X_STATE_LOAD"); slot && *slot)
++                requestStateLoad(std::atoi(slot));
+             m_eeScheduler->run();
+             uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
+             RUNTIME_LOG("Game thread returned. PC=0x" << std::hex << pc
+@@ -2586,6 +3028,49 @@ void PS2Runtime::run()
+         }
+         gameThreadFinished.store(true, std::memory_order_release); });
+ 
++    // sfexa debug: the EE every millisecond, read back by sfexa_hitch::dump.
++    struct HitchSampler
++    {
++        std::atomic<bool> stopping{false};
++        std::thread thread;
++        void stop()
++        {
++            stopping.store(true, std::memory_order_relaxed);
++            if (thread.joinable())
++                thread.join();
++        }
++        ~HitchSampler() { stop(); }
++    } hitchSampler;
++    hitchSampler.thread = std::thread([this, &hitchSampler]()
++                                      {
++        ThreadNaming::SetCurrentThreadName("HitchSampler");
++        while (!hitchSampler.stopping.load(std::memory_order_relaxed))
++        {
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++            sfexa_hitch::Sample &sample = sfexa_hitch::g_samples[sfexa_hitch::g_samplePos.load(std::memory_order_relaxed) % sfexa_hitch::kSamples];
++            sample.pc = sample.ra = 0u;
++            if (const R5900Context *sampled = m_sampleContext.load(std::memory_order_relaxed))
++            {
++                sample.pc = *reinterpret_cast<const volatile uint32_t *>(&sampled->pc);
++                sample.ra = getRegU32(sampled, 31);
++            }
++            const auto guestWord = [this](uint32_t address)
++            {
++                uint32_t word = 0;
++                std::memcpy(&word, m_memory.getRDRAM() + address, sizeof(word));
++                return word;
++            };
++            sample.thread = m_eeScheduler->currentThreadId();
++            sample.vblanks = guestWord(0x457F70u - 0x6DF8u);
++            sample.adxSleeping = guestWord(0x3B061Cu);
++            sample.adxPasses = guestWord(0x3B0630u);
++            sample.frames = sfexa_hitch::g_frames.load(std::memory_order_relaxed);
++            sample.vifBytes = sfexa_hitch::g_vifBytes.load(std::memory_order_relaxed);
++            sample.gsBytes = sfexa_hitch::g_gsBytes.load(std::memory_order_relaxed);
++            sample.atUs = sfexa_hitch::nowUs();
++            sfexa_hitch::g_samplePos.fetch_add(1u, std::memory_order_relaxed);
++        } });
++
+     uint64_t tick = 0;
+     while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
+     {
+@@ -2621,31 +3106,798 @@ void PS2Runtime::run()
  
              }
          });
@@ -13212,6 +14830,7 @@ index 4eaf802..4d71e5a 100644
 -        UploadFrame(frameTex, this, presentWidth, presentHeight);
 -
 +        const auto hitchStart = std::chrono::steady_clock::now();
++        sfexa_hitch::lapStart();
 +        // sfexa: with a whole number of refreshes per frame a new picture is taken only on the grid, so a latch that
 +        // ends close to a swap cannot make one picture 3 refreshes long and the next 5.
 +        static auto gridSwap = hitchStart;
@@ -13228,6 +14847,7 @@ index 4eaf802..4d71e5a 100644
 +            UploadFrame(frameTexRing, frameTex, this, presentWidth, presentHeight);
 +        }
 +        const auto hitchUploaded = std::chrono::steady_clock::now();
++        sfexa_hitch::lap("host.upload");
 +
 +        Texture2D presentationTexture = frameTex;
 +        float aspectRatio = 0.0f;
@@ -13367,6 +14987,7 @@ index 4eaf802..4d71e5a 100644
 +                }
 +            }
 +        }
++        sfexa_hitch::lap("host.draw-frame");
 +        // sfexa debug: PS2X_CONTROL=<folder> (live control, pad side in ps2_pad.cpp): creating
 +        // <folder>/shot.req saves the next presented frame as <folder>/shot.png and removes the request.
 +        {
@@ -13412,6 +15033,22 @@ index 4eaf802..4d71e5a 100644
 +                        std::rename(temp.c_str(), path.c_str());
 +                    }
 +                    std::remove(ramRequest.c_str());
++                }
++                // <folder>/state_save.req and state_load.req: savestate slot in the file (a digit, default 1).
++                for (const bool save : {true, false})
++                {
++                    const std::string stateRequest = std::string(controlDir) + (save ? "/state_save.req" : "/state_load.req");
++                    if (FILE *file = std::fopen(stateRequest.c_str(), "rb"))
++                    {
++                        const int digit = std::fgetc(file);
++                        std::fclose(file);
++                        std::remove(stateRequest.c_str());
++                        const int slot = digit >= '1' && digit <= '9' ? digit - '0' : 1;
++                        if (save)
++                            requestStateSave(slot);
++                        else
++                            requestStateLoad(slot);
++                    }
 +                }
 +            }
 +        }
@@ -13487,6 +15124,19 @@ index 4eaf802..4d71e5a 100644
 +                showFps = !showFps;
 +            if (IsKeyPressed(KEY_M))
 +                ps2AudioToggleMute();
++            // Savestates: F5 save, F9 load, F6 / F7 previous / next of slots 1-9.
++            {
++                static int stateSlot = 1;
++                if (IsKeyPressed(KEY_F6) || IsKeyPressed(KEY_F7))
++                {
++                    stateSlot = (stateSlot + (IsKeyPressed(KEY_F7) ? 0 : 7)) % 9 + 1;
++                    setStateNotice("state slot " + std::to_string(stateSlot));
++                }
++                if (IsKeyPressed(KEY_F5))
++                    requestStateSave(stateSlot);
++                if (IsKeyPressed(KEY_F9))
++                    requestStateLoad(stateSlot);
++            }
 +            const auto now = std::chrono::steady_clock::now();
 +            const double elapsed = std::chrono::duration<double>(now - windowStart).count();
 +            if (elapsed >= 0.5)
@@ -13537,6 +15187,7 @@ index 4eaf802..4d71e5a 100644
 +                }
 +                std::cout << std::endl;
 +            }
++            sfexa_hitch::lap("host.control-status");
 +            if (showFps)
 +            {
 +                // Active GS display rectangle, not the host window resolution.
@@ -13553,13 +15204,20 @@ index 4eaf802..4d71e5a 100644
 +                DrawRectangle(4, 4, MeasureText(text, 20) + 12, 28, Fade(BLACK, 0.6f));
 +                DrawText(text, 10, 8, 20, LIME);
 +            }
++            if (const std::string notice = stateNotice(); !notice.empty())
++            {
++                DrawRectangle(4, 36, MeasureText(notice.c_str(), 20) + 12, 28, Fade(BLACK, 0.6f));
++                DrawText(notice.c_str(), 10, 40, 20, YELLOW);
++            }
 +        }
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
          }
 +        const auto hitchDrawn = std::chrono::steady_clock::now();
++        sfexa_hitch::lap("host.overlays");
          EndDrawing();
++        sfexa_hitch::lap("host.swap");
 +        // sfexa: a host frame that takes more than 50 ms (a hitch on screen) is logged by step.
 +        {
 +            const auto hitchEnd = std::chrono::steady_clock::now();
@@ -13639,7 +15297,7 @@ index 4eaf802..4d71e5a 100644
 +                const double held = ms(hitchEnd - paceShown);
 +                paceShown = hitchEnd;
 +                static uint32_t longDumps = 0;
-+                if (held >= 40.0 && held < 390.0 && longDumps < 60u)
++                if (held >= 40.0 && held < 390.0 && gameState != 4u && longDumps < 300u)
 +                {
 +                    ++longDumps;
 +                    std::fprintf(stderr, "[run:long] %.1f ms scene %x state %u%c", held, gameScene, gameState, 10);
@@ -13665,6 +15323,7 @@ index 4eaf802..4d71e5a 100644
 +                    }
 +                    if (repeats)
 +                        std::fprintf(stderr, "[run:long]   same x%u%c", repeats, 10);
++                    sfexa_hitch::dump(held);
 +                }
 +                constexpr double kLimits[7] = {6.0, 10.0, 14.0, 18.5, 22.5, 27.0, 35.0};
 +                int bucket = 0;
@@ -13689,7 +15348,15 @@ index 4eaf802..4d71e5a 100644
  
          if (WindowShouldClose())
          {
-@@ -2666,7 +3816,10 @@ void PS2Runtime::run()
+@@ -2656,6 +3908,7 @@ void PS2Runtime::run()
+     }
+ 
+     requestStop();
++    hitchSampler.stop();
+     if (gameThread.joinable())
+     {
+         gameThread.join();
+@@ -2666,7 +3919,10 @@ void PS2Runtime::run()
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }
@@ -13701,13 +15368,301 @@ index 4eaf802..4d71e5a 100644
      CloseWindow();
  
      RUNTIME_LOG("[run] exiting loop");
+diff --git a/ps2xRuntime/src/lib/ps2_savestate.cpp b/ps2xRuntime/src/lib/ps2_savestate.cpp
+new file mode 100644
+index 0000000..c31c867
+--- /dev/null
++++ b/ps2xRuntime/src/lib/ps2_savestate.cpp
+@@ -0,0 +1,281 @@
++// Savestates. The EE thread takes them at the top of the scheduler's dispatch loop: guest threads resume
++// from context.pc there, so the host stack holds no guest code and everything is data. Only the VIF1 and
++// GS threads run beside it; both are drained first, and the IOP runs on the EE thread itself.
++//
++// File: magic, version, then named sections, so that a section this build does not know (or an override's
++// section that changed size) costs a warning instead of the whole file. Addresses in a state are guest
++// addresses, so a state survives a rebuild as long as the layout of the sections does.
++
++#include "ps2_runtime.h"
++#include "ps2x/iop/iop_subsystem.h"
++#include "runtime/ee_scheduler.h"
++
++#include <cstdio>
++#include <filesystem>
++#include <map>
++
++namespace ps2_stubs
++{
++    void sfexaSifStateIo(ps2x::StateIo &s);
++    void sfexaPadStateIo(ps2x::StateIo &s);
++    void sfexaDmaStateIo(ps2x::StateIo &s);
++    void sfexaCdStateIo(ps2x::StateIo &s);
++    void sfexaMcStateIo(ps2x::StateIo &s);
++}
++
++namespace ps2_syscalls
++{
++    void sfexaSyscallStateIo(ps2x::StateIo &s);
++}
++
++namespace
++{
++    constexpr char kStateMagic[8] = {'G', 'E', 'O', 'F', 'S', 'T', 'A', 'T'};
++    constexpr uint32_t kStateVersion = 1u;
++    constexpr auto kStateRetryLimit = std::chrono::seconds(5);
++
++    std::string statePath(int slot)
++    {
++        const char *dir = std::getenv("PS2X_STATE_DIR");
++        std::filesystem::path path = dir && *dir ? dir : "states";
++        std::error_code error;
++        std::filesystem::create_directories(path, error);
++        return (path / ("slot" + std::to_string(slot) + ".state")).string();
++    }
++
++    void appendBytes(std::vector<uint8_t> &out, const void *data, size_t size)
++    {
++        const auto *begin = static_cast<const uint8_t *>(data);
++        out.insert(out.end(), begin, begin + size);
++    }
++}
++
++void PS2Runtime::addStateSection(const char *name, StateSection section)
++{
++    m_stateSections.emplace_back(name, section);
++}
++
++void PS2Runtime::requestStateSave(int slot)
++{
++    m_stateSlot.store(slot, std::memory_order_relaxed);
++    m_stateRequestTime = std::chrono::steady_clock::now();
++    m_stateRequest.store(1, std::memory_order_release);
++}
++
++void PS2Runtime::requestStateLoad(int slot)
++{
++    m_stateSlot.store(slot, std::memory_order_relaxed);
++    m_stateRequestTime = std::chrono::steady_clock::now();
++    m_stateRequest.store(2, std::memory_order_release);
++}
++
++void PS2Runtime::setStateNotice(std::string text)
++{
++    std::lock_guard<std::mutex> lock(m_stateNoticeMutex);
++    std::fprintf(stderr, "[state] %s\n", text.c_str());
++    m_stateNotice = std::move(text);
++    m_stateNoticeTime = std::chrono::steady_clock::now();
++}
++
++std::string PS2Runtime::stateNotice() const
++{
++    std::lock_guard<std::mutex> lock(m_stateNoticeMutex);
++    if (std::chrono::steady_clock::now() - m_stateNoticeTime > std::chrono::seconds(3))
++        return {};
++    return m_stateNotice;
++}
++
++void PS2Runtime::runtimeStateIo(ps2x::StateIo &s)
++{
++    s.io(m_cpuContext);
++    s.io(m_cop0CountBias);
++    s.io(m_vu0.state());
++    s.io(m_vu1.state());
++    s.io(m_eeExitHandlers);
++    s.io(m_eeSyscallOverrides);
++    s.io(m_eeSyscallMirrorAddresses);
++    s.io(m_guestHeapBlocks);
++    s.io(m_guestHeapBase);
++    s.io(m_guestHeapEnd);
++    s.io(m_guestHeapLimit);
++    s.io(m_guestHeapSuggestedBase);
++    s.io(m_guestHeapConfigured);
++    s.io(m_asyncCallbackStackFloor);
++    s.io(m_asyncCallbackStackTop);
++    s.io(m_asyncCallbackFallbackFloor);
++}
++
++bool PS2Runtime::saveStateFile(const std::string &path)
++{
++    std::vector<uint8_t> file;
++    file.reserve(64u * 1024u * 1024u);
++    appendBytes(file, kStateMagic, sizeof(kStateMagic));
++    appendBytes(file, &kStateVersion, sizeof(kStateVersion));
++
++    std::vector<std::pair<std::string, StateSection>> sections = m_stateSections;
++    const auto addSection = [&file](const std::string &name, const auto &write)
++    {
++        const uint32_t nameSize = static_cast<uint32_t>(name.size());
++        appendBytes(file, &nameSize, sizeof(nameSize));
++        appendBytes(file, name.data(), name.size());
++        std::vector<uint8_t> body;
++        ps2x::StateIo s(body);
++        write(s);
++        const uint64_t size = body.size();
++        appendBytes(file, &size, sizeof(size));
++        appendBytes(file, body.data(), body.size());
++    };
++    addSection("ee-memory", [this](ps2x::StateIo &s) { m_memory.stateIo(s); });
++    addSection("runtime", [this](ps2x::StateIo &s) { runtimeStateIo(s); });
++    addSection("scheduler", [this](ps2x::StateIo &s) { m_eeScheduler->stateIo(s); });
++    addSection("stubs", [](ps2x::StateIo &s)
++               {
++                   ps2_stubs::sfexaSifStateIo(s);
++                   ps2_stubs::sfexaPadStateIo(s);
++                   ps2_stubs::sfexaDmaStateIo(s);
++                   ps2_stubs::sfexaCdStateIo(s);
++                   ps2_stubs::sfexaMcStateIo(s);
++                   ps2_syscalls::sfexaSyscallStateIo(s);
++               });
++    addSection("iop", [this](ps2x::StateIo &s) { m_iopSubsystem->stateIo(s); });
++    addSection("gs", [this](ps2x::StateIo &s) { m_gs.stateIo(s); });
++    for (const auto &[name, section] : sections)
++        addSection(name, section);
++
++    // Through a temporary file: a failed write keeps the slot's previous state.
++    const std::string temp = path + ".tmp";
++    FILE *out = std::fopen(temp.c_str(), "wb");
++    if (!out)
++        return false;
++    const bool written = std::fwrite(file.data(), 1, file.size(), out) == file.size();
++    const bool closed = std::fclose(out) == 0;
++    if (!written || !closed)
++    {
++        std::remove(temp.c_str());
++        return false;
++    }
++    std::error_code error;
++    std::filesystem::rename(temp, path, error);
++    return !error;
++}
++
++bool PS2Runtime::loadStateFile(const std::string &path)
++{
++    FILE *in = std::fopen(path.c_str(), "rb");
++    if (!in)
++        return false;
++    std::vector<uint8_t> file(static_cast<size_t>(std::filesystem::file_size(path)));
++    const bool read = std::fread(file.data(), 1, file.size(), in) == file.size();
++    std::fclose(in);
++    uint32_t version = 0u;
++    if (!read || file.size() < sizeof(kStateMagic) + sizeof(version) ||
++        std::memcmp(file.data(), kStateMagic, sizeof(kStateMagic)) != 0)
++    {
++        return false;
++    }
++    size_t pos = sizeof(kStateMagic);
++    std::memcpy(&version, file.data() + pos, sizeof(version));
++    pos += sizeof(version);
++    if (version != kStateVersion)
++        return false;
++
++    struct Span
++    {
++        const uint8_t *data;
++        size_t size;
++    };
++    std::map<std::string, Span> found;
++    while (pos < file.size())
++    {
++        uint32_t nameSize = 0u;
++        if (file.size() - pos < sizeof(nameSize))
++            return false;
++        std::memcpy(&nameSize, file.data() + pos, sizeof(nameSize));
++        pos += sizeof(nameSize);
++        uint64_t size = 0u;
++        if (file.size() - pos < nameSize + sizeof(size))
++            return false;
++        std::string name(reinterpret_cast<const char *>(file.data() + pos), nameSize);
++        pos += nameSize;
++        std::memcpy(&size, file.data() + pos, sizeof(size));
++        pos += sizeof(size);
++        if (file.size() - pos < size)
++            return false;
++        found[name] = {file.data() + pos, static_cast<size_t>(size)};
++        pos += static_cast<size_t>(size);
++    }
++    for (const char *name : {"ee-memory", "runtime", "scheduler", "stubs", "iop", "gs"})
++    {
++        if (!found.contains(name))
++            return false;
++    }
++
++    const auto loadSection = [&found](const std::string &name, const auto &read)
++    {
++        const auto it = found.find(name);
++        if (it == found.end())
++        {
++            std::fprintf(stderr, "[state] section %s is not in the file\n", name.c_str());
++            return;
++        }
++        ps2x::StateIo s(it->second.data, it->second.size);
++        read(s);
++        if (s.failed() || !s.atEnd())
++            std::fprintf(stderr, "[state] section %s does not match this build\n", name.c_str());
++    };
++    loadSection("ee-memory", [this](ps2x::StateIo &s) { m_memory.stateIo(s); });
++    loadSection("runtime", [this](ps2x::StateIo &s) { runtimeStateIo(s); });
++    loadSection("scheduler", [this](ps2x::StateIo &s) { m_eeScheduler->stateIo(s); });
++    loadSection("stubs", [](ps2x::StateIo &s)
++                {
++                    ps2_stubs::sfexaSifStateIo(s);
++                    ps2_stubs::sfexaPadStateIo(s);
++                    ps2_stubs::sfexaDmaStateIo(s);
++                    ps2_stubs::sfexaCdStateIo(s);
++                    ps2_stubs::sfexaMcStateIo(s);
++                    ps2_syscalls::sfexaSyscallStateIo(s);
++                });
++    loadSection("iop", [this](ps2x::StateIo &s) { m_iopSubsystem->stateIo(s); });
++    loadSection("gs", [this](ps2x::StateIo &s) { m_gs.stateIo(s); });
++    for (const auto &[name, section] : m_stateSections)
++        loadSection(name, section);
++    return true;
++}
++
++void PS2Runtime::serviceStateRequest()
++{
++    const int kind = m_stateRequest.load(std::memory_order_acquire);
++    const int slot = m_stateSlot.load(std::memory_order_relaxed);
++    const std::string path = statePath(slot);
++    const auto start = std::chrono::steady_clock::now();
++    if (kind == 1)
++    {
++        // A handler or a closure on the way: the next dispatches get there. A load needs none of this,
++        // what is running goes away with it.
++        if (const char *blocker = m_eeScheduler->stateBlocker())
++        {
++            if (start - m_stateRequestTime > kStateRetryLimit)
++            {
++                m_stateRequest.store(0, std::memory_order_release);
++                setStateNotice(std::string("state not saved: ") + blocker);
++            }
++            return;
++        }
++    }
++    m_stateRequest.store(0, std::memory_order_release);
++
++    if (kind == 2 && !std::filesystem::exists(path))
++    {
++        setStateNotice("no state in slot " + std::to_string(slot));
++        return;
++    }
++    m_memory.waitVif1Idle();
++    m_gs.waitGsIdle();
++    const bool done = kind == 1 ? saveStateFile(path) : loadStateFile(path);
++    m_eeScheduler->resyncHostClock();
++    if (m_iopSubsystem)
++        m_iopSubsystem->resyncClock();
++    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
++    setStateNotice(std::string(kind == 1 ? "state saved" : "state loaded") + (done ? "" : " FAILED") + ", slot " +
++                   std::to_string(slot) + ", " + std::to_string(ms) + " ms");
++}
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-index 732774a..94cd25f 100644
+index 732774a..8042c9b 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 +++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-@@ -1,6 +1,15 @@
+@@ -1,6 +1,16 @@
  // Based on Blackline Interactive implementation
  #include "runtime/ps2_memory.h"
++#include "runtime/sfexa_hitch.h"
 +#include <atomic>
 +#include <chrono>
  #include <cstring>
@@ -13721,7 +15676,7 @@ index 732774a..94cd25f 100644
  
  enum VIFCmd : uint8_t
  {
-@@ -30,17 +39,27 @@ namespace
+@@ -30,17 +40,27 @@ namespace
  {
      constexpr uint8_t kGifFmtImage = 2u;
  
@@ -13754,7 +15709,7 @@ index 732774a..94cd25f 100644
  
              const uint32_t nloop = static_cast<uint32_t>(tagLo & 0x7FFFu);
              const uint8_t flg = static_cast<uint8_t>((tagLo >> 58) & 0x3u);
-@@ -50,31 +69,130 @@ namespace
+@@ -50,31 +70,130 @@ namespace
  
              uint64_t payloadBytes = 0u;
              if (flg == 0u) // PACKED
@@ -13812,7 +15767,8 @@ index 732774a..94cd25f 100644
 +        return false;
 +    }
 +}
-+
+ 
+-        return 0u;
 +// Sends the next part of a GIF packet that an earlier DIRECT cut off. The GIF simply goes on with the old tag;
 +// packets reach the GS whole here, so the part goes out under new tags: an IMAGE as a shorter IMAGE, PACKED and
 +// REGLIST data with the register list rotated to start at the register the cut stopped at (full loops, then the
@@ -13832,8 +15788,7 @@ index 732774a..94cd25f 100644
 +    }
 +    const uint64_t eop = completes ? (m_path2CutTagLo & (1ull << 15)) : 0ull;
 +    const uint8_t flg = static_cast<uint8_t>((m_path2CutTagLo >> 58) & 0x3u);
- 
--        return 0u;
++
 +    auto send = [&](uint64_t tagLo, uint64_t tagHi, const uint8_t *src, uint32_t bytes)
 +    {
 +        std::vector<uint8_t> packet(16u + ((bytes + 15u) & ~15u), 0u); // REGLIST data padded to a quadword
@@ -13902,7 +15857,7 @@ index 732774a..94cd25f 100644
  }
  
  void PS2Memory::processVIF0Data(uint32_t srcPhys, uint32_t sizeBytes)
-@@ -291,10 +409,248 @@ void PS2Memory::processVIF1Data(uint32_t srcPhys, uint32_t sizeBytes)
+@@ -291,10 +410,255 @@ void PS2Memory::processVIF1Data(uint32_t srcPhys, uint32_t sizeBytes)
      processVIF1Data(m_rdram + srcPhys, sizeBytes);
  }
  
@@ -14021,7 +15976,10 @@ index 732774a..94cd25f 100644
 +void PS2Memory::enqueueVif1(const uint8_t *data, uint32_t sizeBytes)
 +{
 +    std::unique_lock<std::mutex> lock(m_vif1QueueMutex);
-+    m_vif1IdleCv.wait(lock, [this] { return m_vif1QueuedBytes < kVif1QueueLimit || m_vif1StopThread; });
++    {
++        sfexa_hitch::Span span("vif.queue-full");
++        m_vif1IdleCv.wait(lock, [this] { return m_vif1QueuedBytes < kVif1QueueLimit || m_vif1StopThread; });
++    }
 +    if (m_vif1StopThread)
 +        return;
 +    std::vector<uint8_t> item;
@@ -14044,6 +16002,7 @@ index 732774a..94cd25f 100644
 +{
 +    if (!m_vif1Async || t_onVif1Thread || m_vif1Idle.load(std::memory_order_acquire))
 +        return;
++    sfexa_hitch::Span span("vif.idle-wait");
 +    const auto start = std::chrono::steady_clock::now();
 +    std::unique_lock<std::mutex> lock(m_vif1QueueMutex);
 +    m_vif1IdleCv.wait(lock, [this] { return (m_vif1Queue.empty() && !m_vif1Busy) || m_vif1StopThread; });
@@ -14069,16 +16028,19 @@ index 732774a..94cd25f 100644
 +        std::vector<uint8_t> item = std::move(m_vif1Queue.front());
 +        m_vif1Queue.pop_front();
 +        m_vif1Busy = true;
++        sfexa_hitch::g_vifBytes.store(static_cast<uint32_t>(m_vif1QueuedBytes), std::memory_order_relaxed);
 +        lock.unlock();
 +
 +        const uint8_t *payload = item.data() + kStreamHeaderBytes;
 +        const uint32_t payloadBytes = static_cast<uint32_t>(item.size() - kStreamHeaderBytes);
 +        if (item[0] == kStreamPath3)
 +        {
++            sfexa_hitch::Span span("vif.path3", payloadBytes);
 +            submitGifPacket(GifPathId::Path3, payload, payloadBytes);
 +        }
 +        else
 +        {
++            sfexa_hitch::Span span("vif.packet", payloadBytes);
 +            processVIF1Data(payload, payloadBytes);
 +            if (m_gifArbiter)
 +                m_gifArbiter->drain();
@@ -14151,7 +16113,7 @@ index 732774a..94cd25f 100644
  
      // A VIFcode with the interrupt bit stalls VIF1 after it completes until
      // the CPU writes FBRST.STC. Keep everything behind the stall (including
-@@ -307,9 +663,61 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -307,9 +671,61 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
  
      uint32_t pos = 0;
  
@@ -14214,7 +16176,7 @@ index 732774a..94cd25f 100644
          {
              m_vif1IrqStallPending = false;
              m_vif1Stalled = true;
-@@ -317,30 +725,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -317,30 +733,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
              return;
          }
  
@@ -14254,7 +16216,7 @@ index 732774a..94cd25f 100644
              continue;
          }
  
-@@ -352,6 +747,13 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -352,6 +755,13 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
          uint16_t imm = cmd & 0xFFFF;
          uint8_t num = (cmd >> 16) & 0xFF;
          const bool irq = (cmd & 0x80000000u) != 0u;
@@ -14268,7 +16230,7 @@ index 732774a..94cd25f 100644
  
          // Track most-recent command for VIFn_CODE emulation.
          vif1_regs.code = cmd;
-@@ -360,6 +762,38 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -360,6 +770,38 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
          {
              vif1_regs.stat |= (1u << 11) | (1u << 10); // INT, VIS
              m_vif1IrqStallPending = true;
@@ -14307,7 +16269,7 @@ index 732774a..94cd25f 100644
              queueIntcCause(5u); // INTC_VIF1
          }
  
-@@ -504,33 +938,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -504,33 +946,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
          }
          else if (opcode == VIF_DIRECT || opcode == VIF_DIRECTHL)
          {
@@ -14344,7 +16306,7 @@ index 732774a..94cd25f 100644
              continue;
          }
          else if ((opcode & 0x60) == 0x60)
-@@ -589,7 +999,100 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -589,7 +1007,100 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
  
              const bool zeroExtend = (imm & 0x4000u) != 0u;
  
@@ -14446,7 +16408,7 @@ index 732774a..94cd25f 100644
              {
                  const uint8_t *srcBase = data + pos;
                  uint32_t srcIndex = 0u;
-@@ -806,7 +1309,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -806,7 +1317,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
          }
      }
  
@@ -14455,7 +16417,7 @@ index 732774a..94cd25f 100644
      {
          m_vif1IrqStallPending = false;
          m_vif1Stalled = true;
-@@ -821,6 +1324,8 @@ void PS2Memory::resumeVIF1AfterStall()
+@@ -821,6 +1332,8 @@ void PS2Memory::resumeVIF1AfterStall()
      std::vector<uint8_t> rest;
      rest.swap(m_vif1StalledData);
      processVIF1Data(rest.data(), static_cast<uint32_t>(rest.size()));

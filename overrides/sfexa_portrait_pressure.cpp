@@ -16,7 +16,8 @@ constexpr uint32_t heapAddress = 0x493640u;
 constexpr uint32_t allocAddress = 0x1A15F0u;
 // Unreachable NOP after the JR at 1A95D0, before the next function at 1A95E0.
 constexpr uint32_t returnPad = 0x1A95D8u;
-PS2Runtime::RecompiledFunction allocateOriginal{}, destroyPortrait{};
+constexpr uint32_t freeAddress = 0x1A16C0u;
+PS2Runtime::RecompiledFunction allocateOriginal{}, freeOriginal{}, destroyPortrait{};
 struct Pending { R5900Context *owner; R5900Context saved; uint32_t portrait; };
 std::vector<Pending> pending;
 unsigned reports{};
@@ -78,6 +79,45 @@ bool drainDma(PS2Runtime *runtime) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return dmaIdle(runtime);
+}
+
+// Overflow pool for the 4096 byte portrait images. A dialog can hold three portraits of 47 images while the map, the
+// party and the menu fill the heap (gb77, map m35: 39 of 47 images of the third portrait fitted, both others in use).
+// The pool is the top of the second frame packet buffer (0x6BFE00..0x89BE00): both captures of gb77 show it untouched
+// above 0x815C1B. A slot is a 64 byte header as in the heap, its first word is the tag and 0 when free, so the
+// pool state lives in guest memory and follows savestates.
+constexpr uint32_t spillBase = 0x83BE00u;
+constexpr uint32_t spillEnd = 0x89BE00u;
+constexpr uint32_t spillImage = 4096u;
+constexpr uint32_t spillStride = spillImage + 64u;
+constexpr uint32_t spillSlots = (spillEnd - spillBase) / spillStride;
+unsigned spillReports{};
+
+bool packetsReachedSpill(uint8_t *rdram) {
+    for (uint32_t address = spillBase - 0x1000u; address < spillBase; address += 4u)
+        if (FAST_READ32(address)) return true;
+    return false;
+}
+
+uint32_t spillAllocate(uint8_t *rdram, uint32_t tag) {
+    if (packetsReachedSpill(rdram)) {
+        if (spillReports++ < 32)
+            std::fprintf(stderr, "[sfexa:resource-spill] packets reached the pool\n");
+        return 0;
+    }
+    uint32_t used = 0;
+    uint32_t found = 0;
+    for (uint32_t slot = 0; slot < spillSlots; ++slot) {
+        const uint32_t block = spillBase + slot * spillStride;
+        if (FAST_READ32(block)) ++used;
+        else if (!found) found = block;
+    }
+    if (!found) return 0;
+    FAST_WRITE32(found, tag);
+    FAST_WRITE32(found + 4u, spillImage);
+    if (spillReports++ < 32)
+        std::fprintf(stderr, "[sfexa:resource-spill] block=%08x used=%u of %u\n", found, used + 1u, spillSlots);
+    return found + 64u;
 }
 
 uint32_t retiredPortrait(uint8_t *rdram) {
@@ -154,6 +194,12 @@ void allocateWithPressure(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     capturePressure(rdram, ctx);
     const uint32_t portrait = drainDma(runtime) ? retiredPortrait(rdram) : 0;
     if (!portrait) {
+        const uint32_t spilled = GPR_U32(ctx, 5) == spillImage ? spillAllocate(rdram, GPR_U32(ctx, 6)) : 0;
+        if (spilled) {
+            SET_GPR_U32(ctx, 2, spilled);
+            ctx->pc = GPR_U32(ctx, 31);
+            return;
+        }
         reportExhausted(rdram, ctx, runtime);
         throw std::runtime_error("[sfexa:resource-pressure] exhausted; no safely retired portrait (null split prevented)");
     }
@@ -168,13 +214,25 @@ void allocateWithPressure(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     if (ctx->pc == returnPad) finishRetirement(rdram, ctx, runtime);
 }
 
+void freeWithSpill(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+    const uint32_t address = GPR_U32(ctx, 5);
+    if (address < spillBase || address >= spillEnd) {
+        freeOriginal(rdram, ctx, runtime);
+        return;
+    }
+    FAST_WRITE32(address - 64u, 0u);
+    ctx->pc = GPR_U32(ctx, 31);
+}
+
 void applyPortraitPressure(PS2Runtime &runtime) {
     allocateOriginal = runtime.lookupFunction(allocAddress);
+    freeOriginal = runtime.lookupFunction(freeAddress);
     destroyPortrait = runtime.lookupFunction(0x2011C0u);
-    if (!allocateOriginal || !destroyPortrait)
+    if (!allocateOriginal || !freeOriginal || !destroyPortrait)
         throw std::runtime_error("[sfexa:resource-pressure] missing original function");
-    pending.clear(); reports = 0; pressureCaptured = false;
+    pending.clear(); reports = 0; spillReports = 0; pressureCaptured = false;
     runtime.registerFunction(returnPad, &finishRetirement);
+    runtime.registerFunction(freeAddress, &freeWithSpill);
     runtime.registerFunction(allocAddress, &allocateWithPressure);
 }
 }

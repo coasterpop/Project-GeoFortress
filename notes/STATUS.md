@@ -1,5 +1,58 @@
 # Current state (resume point)
 
+## Current tasks (2026-11-01, build after gb79)
+Runtime: `tools\windows\run_current.bat` (native 60 fps, vsync pacing, starts muted, M toggles). Binary:
+`C:\sfexa\PS2Recomp\out\build-clang\ps2xRuntime\ps2EntryRunner.exe`. Set `PS2X_60FPS=0` first for the original rate. F5 save, F9 load,
+F6/F7 slot. Owner's saves are in slot 1. Build: `tools\windows\build_blockers_local.cmd`. See the trap cleanup entry in notes/log.md.
+
+Where the game is: chapters 1-3 passed by the owner at 60 fps, chapter 4 in progress. Interaction ring confirmed at 60 fps.
+
+Rules that bind this work: goal is N64Recomp-style native structure, no emulator pipelines. Native 60 fps without interpolation; halos
+are slowed, not removed. Owner's in-game observation decides. One chapter per counter run, fixes before the next chapter. Commit only
+when asked. Never commit `game/`, never edit `C:\sfexa\disc\`. The owner closes game windows. Nothing is deleted, it goes to
+`C:\sfexa\trash`. The original for comparison is this runner with PS2X_60FPS off. New findings are queued, the current problem first.
+
+1. Radar event timer, the attack on the fortress. Global, runs on every open location, stops in the fortress. Not found, rate not
+   verified. Run with `PS2X_RATE_TRAP=1`, stay 90 s or more on an open location without menus (leaving state 28 resets the trap), read
+   `[rate]` lines from the .err log, compare with two radar readings. Save block at 0xC51DE0 (pointer 0x4957F4) is inside the trap range.
+   Already ruled out: see "Event timer of the radar" in notes/log.md. If it is double speed, gate or halve its writer.
+2. Overflow pool of the resource heap: gb77 crash fixed in gb78 by 92 slots at 0x83BE00..0x89BE00, never seen in use. Look for
+   `[sfexa:resource-spill]` around map m35, state 36.
+3. Chapter 4 counters: counters_ch4_part_gb77.txt done, C:\sfexa\counters_ch4_gb78.txt and script_ch4_gb78.txt not analysed. Continue
+   chapter 4 with PS2X_60FPS_COUNTERS and PS2X_SCRIPT_TRACE. Open: class 0x43AAA0 (+0x114 steps 2 per tick).
+4. 2633.9 ms hold on return to the field after states 34 and 31 (also 2350, 1166 ms), then up to 29 frames of 33 ms. Cause unknown,
+   `[run:long]` now keeps its dumps for field stalls (state 4 skipped).
+5. Queue: chara+0x700, 0x493860, 0xC55E5C; 33 ms interval 1 stretches; curveSegment60 and ringUpdate60 post-call after an unwind; text
+   window clipping; position writers; banner; sprites tbp=15572; intro movie stretch; VU1 mismatches; menu-open hitch; water seam;
+   `[ee:dormant-at-0]` spam; chest flash.
+6. Later: sound instead of IOP then true vsync, native EE threads, VU1 interpreter out of release, own renderer.
+
+Patch base note: the working runtime tree is C:\sfexa\PS2Recomp. sfexa-runtime.patch is current, but its base tree for regeneration must
+be rebuilt from the pin plus ps2recomp-upstream-prs.patch.
+
+## Chapter 3 done, chapter 4 next (2026-11-01, build gb77)
+- Owner passed chapter 3 with no problems. Interaction ring confirmed 60 fps in gb77: `ringUpdate60` runs the game code on each
+  update with the ease cut to 0.548 of its step.
+- Chapter 3 counters: counters_ch3_gb76.txt and the first 384620 bytes of counters_ch3_gb77.txt (gb77 was not restarted, chapter
+  4 continues in the same file from that offset). Integer steppers new against chapter 2 sit in heap buffers 0x13F0000..0x1880000
+  and object dumps (0x43AF00, 0x43FC50); no symptom, none identified as a timing counter.
+- Next: chapter 4; queue unchanged from below.
+
+## Chapter 2 done, chapter 3 next (2026-11-01, build gb75)
+- Owner passed chapter 2 with no problems at native 60 fps and is going into chapter 3.
+- Savestates work: F5 save, F9 load, F6/F7 slot 1-9, `PS2X_STATE_LOAD=<slot>`, files in generated/states. Not saved: movies,
+  memory card file table, audio ring, mid-primitive state. A save or load stops VBlank for 60-100 ms.
+- Runtime Debugger no longer opens at start, F1 toggles it. gb72 crash fixed by `callToReturn` (guest calls in a sequence
+  after a timer unwind). Red crystal marker removed; the owner's check of crystals in gb74 was not reported separately.
+- Hitch trap `runtime/sfexa_hitch.h` is passive and stays on. Long field frames: the minimap build 0x2B8DB0 on field entry
+  (5 VBlanks, once) and our own savestates; render side clean. Whether the minimap frame is visible was not confirmed.
+- `[run:long]` counts distinct picture hashes, so a repeated picture also appears there.
+- Chapter 2 counters: no new timing counter in gb75. Open: chara+0x700, 0x493860, 0xC55E5C (no writer found).
+- Cleanup: 618 MB of old logs and captures moved to C:\sfexa\trash for the owner to delete.
+- Next: chapter 3 counter run, file `counters_ch3_<tag>.txt`. Queued: 33 ms interval 1 stretches, curveSegment60 / ringUpdate60
+  post-call after an unwind, text window clipping, chest flash, `[ee:dormant-at-0]` spam. Later: sound instead of IOP then
+  true vsync, native EE threads, VU1 interpreter out of release, own renderer.
+
 ## Render stream, timing, water seam (2026-11-01, build gb72)
 - Owner confirmed: VIF1 stream with one ordered queue and a frame fence (gb69), VBlank on the monitor swap grid (gb70),
   water loop seam at half steps (gb72). The emulated VBlank stays as an event because IOP still runs on EE cycles.

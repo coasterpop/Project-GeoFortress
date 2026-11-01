@@ -1998,3 +1998,78 @@ landing inside the jump: owner reports much better, seam still not perfect. Fram
 the seam pause. gb72 removes it on linear curves whose jump is a whole number: the jump is taken at once and the next
 segment starts a frame early. Other one frame keys still hold. RAM plus frame capture costs about 190 ms per sample.
 gb70 and gb72 confirmed by the owner: pacing, hill, menu and transitions smooth, river seam clean, no microstutter.
+
+## 2026-11-01: gb72 hang in chapter 2, stray jump to 0x1219770
+
+Thread 1 died at pc=ra=0x1219770 (data; `[guest-branch:missing-target]`), the rest of the game kept presenting.
+Cause: `modelHalfStep` called 0x196EE0, 0x190B00 and 0x190B90 from the host one after another. A timer checkpoint
+(cbTimerHandler 0x10D510) unwound 0x196EE0 inside 0x197720; the wrapper went on and ran 0x190B90 on the interrupted
+registers. Its frame (entry sp 0x1FFFB30, ra 0x1977A4) overwrote the saved ra of 0x197720 with the caller's s3.
+Fix: `callToReturn` resumes a wrapped guest call to its real return; used by `modelHalfStep` and `softBodyHalfStep`.
+Fix not yet verified in game. Crash dump: generated/ctl_blockers/ram_crash_gb72.bin.
+
+gb73: savestate works in game (F5/F9, saves 61-105 ms, loads 35-63 ms, 20 uses). Broken crystals turned red: leftover debug
+paint in `debrisDraw60` from gb44-gb46; removed for gb74, [break] and [debris] logs stay. Debris check on the [debris] log
+(10 pools, 800 updates, first live element only): ticks alternate with no gaps, 728 steps are half velocity, 26 are a
+change of the logged element, 36 hold still for one update after a tick at the end of an element's life.
+
+gb73 frame times (287 windows of 5 s, 84521 frames): 18.5 ms or less in 99.5%. 226 frames of 33 ms, mostly in stretches of
+interval 1 (0x1B8BC4 sets it, 0x1B7C70 / 0x1B81D4 put 2 back). No gameplay frame above 180 ms. Open, cause unknown: 170.7 ms host draw
+(run:long line 217761, guest in 0x27D414 under 0x27EF50), two 50 ms frames with 33 ms clock jumps at the first crystal
+hit only (guest at frame end 0x1A2360), 66-100 ms frames in field without a save or load near them. Pipeline cache size did
+not change in runs gb69-gb73 (no "[pgs:cache] saved"), so these are not Vulkan pipeline builds on that evidence.
+
+## 2026-11-01 gb74: hitch trap
+- New `runtime/sfexa_hitch.h`: spans in Present, GS thread, VIF1, EE waits and the host loop, 1 kHz EE sampler, dump after `[run:long]`.
+- `[run:long]` counts distinct picture hashes, so a repeated picture is not a stall: 38 of 48 dumps show the EE asleep at its VBlank wait (pc 0x102348, ra 0x13B7F0) with no long span. 50 ms state 4 dumps are mostly these.
+- Render side is clear in the field: no Present, GPU fence, GS or VIF span over 13 ms, sampler gap never over 3.7 ms, so no whole-process stall.
+- Real field stall: state 28, 83-97 ms, one or two times per 600 frames (`[60fps:frames]` 3+:1). The update counter barely moves across it. EE work from 0x2B93C8 > 0x2B9018 > 0x2966xx / 0x27B7A0 for ~25 ms, then mostly asleep; which thread holds the frame is not known yet.
+- One host swap of 96 ms (state 4, line 1793): EndDrawing itself, cause unknown.
+- gb75 adds to the dump: running thread, gp-0x6DF8 VBlank counter, 0x3B061C, 0x3B0630 and frame count per change.
+
+## 2026-11-01 gb75: hitch timeline
+- Three of the four field stalls are our own savestates: F5/F9 stops VBlank for 62-101 ms (`[state]` 2-20 lines before each dump, passes counter unchanged). Not a game hitch.
+- The real one: one guest update on thread 1 spanning 5 VBlanks (frame 5199, `[60fps:frames]` 101.5 ms max), pure CPU, no EE wait, no render span. Same pc chain as the gb74 83-97 ms stalls.
+- Call chain: 0x2786D0 field frame > 0x2BBBF0 > 0x2B93B0 > 0x2B8DB0. 0x2B8DB0 allocates through 0x1AC9B0, has a loop of 16 (`slti t1, t0, 0x10`) and calls a function pointer from gp-0x6C14 (0x2965E0 / 0x2966B4 > 0x27C2A0 > 0x27B7A0). The result goes to +0x3C of the object. Trigger not known yet.
+- gb74's 83-97 ms stalls in state 28 had no `[state]` line nearby, so they are this class.
+
+## 2026-11-01 Heavy update found: field minimap build
+- 0x2B8DB0 builds the minimap: 256x256 4-bit texture (0x8000 bytes) and a 16-colour palette (0x40 bytes), two ground lookups per byte through gp-0x6C14, height band from 0x278260. 65536 lookups, one per pixel.
+- Runs once per field entry: 0x288AB0 > 0x2786D0 (field setup) > 0x2BBBF0 > 0x2B93B0 > 0x2B8DB0. Not a periodic stall.
+- In gb74 and gb75 the 83-112 ms state 28 dumps either follow a `[sfexa:aspect]` change to state 28 within 4-11 log lines or a `[state]` line. The picture hash also stays the same for the frames after, so the screen is static there; black screen not verified.
+- No fix made. The game itself does this work in one frame at this point.
+
+## 2026-11-01 gb75 counters
+- 163 bursts, all state 28, 18 update keys. One key not seen before: 0x451398 (gp-0x6BD8), with 0x45139C (gp-0x6BD4). Both only count collision tests: 0x28D530 / 0x28E360 add 1 per test before the handler call, 0x28C7A0 resets them. Not a timing counter.
+- All other update keys were in earlier runs. Still open, net +5 over 5 updates, no writer found: chara+0x700 (0xC66B40), 0x493860, 0xC55E5C.
+- 16 "new" classes have hits equal to offsets, so each was seen in one burst (0x43000C and similar are not aligned class pointers). Attribution noise, not counters.
+
+## 60 fps: interaction ring on every update (gb77)
+
+- Owner: the ring looks like 30 fps. ringUpdate60 ran the game code on every second update, so position and fade of 0x294AA0 moved at 30 Hz and only the pulse angle ran at 60. The target 0x4C79A0/A4 has one writer, 0x294410 (through gated 0x2788F0), so it holds between ticks and the old alternation no longer applies. ringUpdate60 now runs the game code on each update and scales the change of the eight eased values by 0.548059 (0.1754 per update, same 0.32 over two updates), restores the fade copy +4C, takes half of the pulse back.
+- gb77, owner: ring runs at 60 fps, chapter 3 passed. Chapter 4 continues in counters_ch3_gb77.txt from byte 384620. Script for filtering integer steppers was ad hoc; 532 new against chapter 2, mostly heap buffers 0x13F0000..0x1880000 with values 0x1000x, no symptom reported.
+
+## Resource heap exhausted in chapter 4, overflow pool (gb77 crash, gb78)
+
+- gb77 stopped with `[sfexa:resource-pressure] exhausted` in scene state 36, map m35. The dump heap_first_gb77.bin.exhausted.bin is the first of the failing moment: 2944 bytes free in two pieces, request 4096, DMA idle. Portraits fPC01_10 and fPC03_06 live (refs 1, 47 images each), fPC00_08 loading, 39 of 47 images in. No portrait to retire. No leak: no duplicate image names, FILD 1.66 MB equal in both dumps, all of pc00..pc09, npc, menu_image present. Whether the original survives this moment is unknown; 0x1A1480 splits without a null check.
+- The two frame packet buffers end at 0x6BFE00 and 0x89BE00, stride 0x1DC000. Both dumps, 80 minutes apart, are zero above 0x63928B and 0x815C1B.
+- gb78: 92 slots of 4096+64 at 0x83BE00..0x89BE00. Used only when the block does not fit and no portrait can be retired. 0x1A16C0 override frees slots. Slot state is the tag word in guest memory, so it follows savestates. The page below the pool must be zero or the pool refuses (`[sfexa:resource-spill]`). Not verified in play yet.
+
+- gb77 log, chapters 3 end and 4 start. Field (state 28, interval 2): 243451 frames in 818 windows, 147 at <=22.5 ms, 2 at <=27, 271 at <=35, 136 longer; late 27 of 191036 tick frames. State 4 (movies and title) took all 300 `[run:long]` dumps by line 7818, so field stalls of gb77 have no dump. ps2_runtime.cpp now skips state 4; effective from the next build after gb78. 2633.9 ms holds repeat with the same length on return to state 28 after states 34, 31 (also 2350, 1166 ms), followed by up to 29 frames of 33 ms: fixed length, cause not established. Chapter 4 counters: split at byte 384620 into counters_ch4_part_gb77.txt. Low-address keys new against chapters 2, 3: 0x468xxx matrix floats and single hits at 0x451170, 0x4512AC, 0x4513B4, none a counter. Heap keys (class 0x43AAA0 at 0x195FA94: +0x114 steps 2 per tick, array stride 0x30 of 0x1000x stepping -2) not identified.
+
+## Event timer of the radar (gb79 trap)
+
+- Not found by reading code. Ruled out: 0x1A2650 users are covered by getFrameStep60; 0x1BCCB0 (0x495B60) is a fade; 0x2E8390 `%03d:%02d` formats 220 records of save +0x13398; 0x257AE0 +0x6DBC/+0x6DC0 is a menu cursor; 0x1B2960 play time counts VBlanks.
+- overrides/sfexa_rate_trap.h: once per second copies 0x3B0000..0x4F0000 and 0xC1BE80..0xD41000 in state 28, a thread tracks int, half and float values moving one way for 30 s or more, `[rate]` lines every 60 field seconds, countdowns first. No result yet.
+- Owner: the timer is global, runs on every open location, stops in the fortress. Save block pointer is at 0x4957F4 (accessor 0x1B2D40), value 0xC51DE0 in the gb77 dump, inside the trap range. 0x26A380 +0x7330 is a menu cursor. It may also be a difference against the VBlank play time, which would make its rate correct by itself. Leaving state 28 resets the trap, so a reading needs 90 s or more without a menu.
+- gb79 ran about a minute in the intro: no `[rate]` report, no result. Rate of the timer not verified.
+
+## Trap cleanup, build after gb79 (2026-11-01)
+
+- Removed from overrides/sfexa_60fps.cpp (closed bugs, always on): stackTrap, pickupLog, zoom trap and its six wrappers, block list check and 0x19C520 wrapper, 0x283B00 and 0x2C3300 wrappers, codeTrap, code/low/table page guards, pool guard, shard capture, ogreLog. Removed overrides/sfexa_adx_trap.cpp.
+- Kept: `[host:fault]` and `[trap:hang]` reports, `[pool:live]` correction in particleDraw60, passive `[run:long]`, `[run:pace]`, hitch trap, heap pressure dumps. On demand by env: PS2X_60FPS_COUNTERS, PS2X_SCRIPT_TRACE, PS2X_60FPS_UILOG, PS2X_60FPS_OBJECTS, PS2X_60FPS_CALLERS, PS2X_60FPS_TRACE, PS2X_RATE_TRAP (new, the `[rate]` trap is now off by default), fdump.req.
+- g_sfexaShotBurst stays as a definition: the runtime reads it, nothing raises it now.
+- tools/windows/run_current.bat now sets 60 fps, vsync pacing and PS2X_EE_CYCLE_SCALE=0 unless already set.
+- Build checked: boots to the title at 60 fps mode through run_current.bat, no faults in the first 20 s. Field not played on this build.
+- The scratchpad patch base was lost, so sfexa-runtime.patch got the `gameState != 4u` change as a direct edit of its one added line. The base must be rebuilt (upstream pin plus ps2recomp-upstream-prs.patch) before the next full regeneration.
+- Old logs, counters of chapters 2 and 3, gb77 heap dumps and fdumps moved to C:\sfexa\trash\cleanup_20261101.

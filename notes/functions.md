@@ -472,3 +472,7 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 - 0x286C30: model clip control of 0x27EBA0 objects, state at control +8 (2 loop, 3 one-shot).
 
 | 0x192FA0 | CurveSegment(a0 curve, f12 time; a1, a2 receive key indices; returns the fraction): truncates time, key table at curve +0xC, bit 15 = step. One-frame keys mark jumps (water UV 0, 75, 76, 150) |
+| 0x002B8DB0 | field minimap build | 256x256 4-bit texture + palette, one ground lookup per pixel via gp-0x6C14; takes about 5 VBlanks on the host, once per field entry | game code |
+| 0x002B93B0 | — | calls 0x2B8DB0, stores the texture at +0x3C | game code |
+| 0x002BBBF0 | — | minimap setup, called from 0x2786D0 | game code |
+| 0x002786D0 | field setup | called from 0x288AB0, includes the minimap build | game code |

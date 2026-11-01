@@ -13,6 +13,8 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "runtime/sfexa_hitch.h"
+#include "sfexa_rate_trap.h"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -28,10 +30,8 @@
 #include <utility>
 #include <vector>
 
-// Debug (code guard below): import slots, not declarations, so a unity batch with windows.h does not clash.
-extern "C" void *__imp_VirtualProtect;
+// Debug (fault report below): an import slot, not a declaration, so a unity batch with windows.h does not clash.
 extern "C" void *__imp_AddVectoredExceptionHandler;
-extern "C" void *__imp_GetCurrentThreadId;
 extern "C" char __ImageBase;
 extern "C" volatile int g_sfexaShotBurst = 0;
 
@@ -136,6 +136,7 @@ namespace
         const int32_t vblanks = static_cast<int32_t>(FAST_READ32(ADD32(gp, 0xFFFF9208u)));
         if (frameWait)
         {
+            sfexa_hitch::g_frames.fetch_add(1u, std::memory_order_relaxed);
             // "[60fps:frames]" every 600 frames: VBlanks already counted when the frame reached its wait
             // (0 = on time) and the time between frame ends.
             static auto last = std::chrono::steady_clock::now();
@@ -366,6 +367,25 @@ namespace
             finishFrame(rdram, ctx);
     }
 
+    // Runs a guest function from a wrapper that goes on after it. A due checkpoint unwinds orig with the guest still
+    // inside it, and the wrapper's next step would then run on the interrupted registers and stack (0x190B90 over the
+    // frame of 0x197720: a jump to a data address). The function is resumed here to its real return, the checkpoint
+    // stays pending for the scheduler. Only for leaf work that never blocks.
+    void callToReturn(PS2Runtime::RecompiledFunction orig, uint32_t entry, uint8_t *rdram, R5900Context *ctx,
+                      PS2Runtime *runtime)
+    {
+        const uint32_t ra = GPR_U32(ctx, 31);
+        const uint32_t pc = ctx->pc;
+        const size_t depth = s_frames.size();
+        SET_GPR_U32(ctx, 31, kReturnPad);
+        ctx->pc = entry;
+        orig(rdram, ctx, runtime);
+        while (ctx->pc != kReturnPad || s_frames.size() != depth)
+            runtime->lookupFunction(ctx->pc)(rdram, ctx, runtime);
+        SET_GPR_U32(ctx, 31, ra);
+        ctx->pc = pc;
+    }
+
     // Calls orig with the float at field scaled by step / requested until it returns.
     void callScaled(PS2Runtime::RecompiledFunction orig, uint32_t field, uint8_t *rdram, R5900Context *ctx,
                     PS2Runtime *runtime)
@@ -549,6 +569,15 @@ namespace
         uint32_t size = 0u;
         bool hasPrevious = false;
         std::vector<uint32_t> before, previous;
+        void stateIo(ps2x::StateIo &s)
+        {
+            s.io(tickUpdate);
+            s.io(size);
+            s.io(hasPrevious);
+            s.io(before);
+            s.io(previous);
+            s.io(written);
+        }
         std::vector<uint32_t> written; // (address, exact value, half stepped value)
     };
     std::unordered_map<uint64_t, ObjectHalf> s_objectHalf;
@@ -696,22 +725,6 @@ namespace
         }
     }
 
-    // Debug: the saved ra of 0x1A4090 at 0x1FFFFC0 was overwritten with 0x64 (gb28). Reports the first code that leaves a
-    // new value in the two words at the top of the main stack.
-    void stackTrap(uint8_t *rdram, R5900Context *ctx, const char *where, uint32_t address, uint32_t arg)
-    {
-        static uint32_t last[2] = {};
-        static int lines = 0;
-        const uint32_t now[2] = {FAST_READ32(0x1FFFFB8u), FAST_READ32(0x1FFFFC0u)};
-        if (now[0] == last[0] && now[1] == last[1])
-            return;
-        if (++lines <= 2000)
-            std::fprintf(stderr, "[stack:trap] update %u tick %d %s 0x%x arg 0x%x ra 0x%x: b8 %x -> %x, c0 %x -> %x\n", s_update,
-                         s_tick ? 1 : 0, where, address, arg, GPR_U32(ctx, 31), last[0], now[0], last[1], now[1]);
-        last[0] = now[0];
-        last[1] = now[1];
-    }
-
     // 0x285C60 clears bit 0 of +0x18 before each update and the update of a world object sets it again (read by 0x27D460):
     // a skipped update keeps what the last tick left.
     std::unordered_map<uint64_t, bool> s_worldActive;
@@ -755,7 +768,7 @@ namespace
                 }
         SET_GPR_U32(ctx, 4, body);
         SET_GPR_U32(ctx, 5, object + 0xC0u);
-        s_softBodyMatrices(rdram, ctx, runtime);
+        callToReturn(s_softBodyMatrices, 0x289E20u, rdram, ctx, runtime);
         SET_GPR_U32(ctx, 4, object);
     }
 
@@ -793,13 +806,13 @@ namespace
         writeFloat(rdram, model + 0x18u, before + step * 0.5f);
         SET_GPR_U32(ctx, 4, model);
         SET_GPR_U32(ctx, 5, 1u);
-        s_modelPose(rdram, ctx, runtime);
+        callToReturn(s_modelPose, 0x196EE0u, rdram, ctx, runtime);
         FAST_WRITE32(model + 0x18u, exact);
         SET_GPR_U32(ctx, 4, model);
-        s_modelLocals(rdram, ctx, runtime);
+        callToReturn(s_modelLocals, 0x190B00u, rdram, ctx, runtime);
         SET_GPR_U32(ctx, 4, model);
         SET_GPR_U32(ctx, 5, object + 0xD0u);
-        s_modelWorld(rdram, ctx, runtime);
+        callToReturn(s_modelWorld, 0x190B90u, rdram, ctx, runtime);
         SET_GPR_U32(ctx, 4, object);
     }
 
@@ -808,24 +821,6 @@ namespace
         const uint32_t worldClass = FAST_READ32(object);
         return worldClass == 0x437220u || worldClass == 0x4372B0u || worldClass == 0x437520u || worldClass == 0x4371B0u ||
                worldClass == 0x4371E0u || worldClass == 0x437630u || worldClass == 0x4375D0u;
-    }
-
-    // Debug: a pickup away from rest, on every update.
-    void pickupLog(uint8_t *rdram, uint32_t object)
-    {
-        static int lines = 0;
-        if (FAST_READ32(object) != 0x437220u)
-            return;
-        const float fade = readFloat(rdram, object + 0xD8u);
-        if (FAST_READ16(object + 0x120u) == 0u && fade == 1.0f && FAST_READ32(object + 0xD4u) == 0u)
-            return;
-        if (++lines <= 6000)
-            std::fprintf(stderr, "[pickup] update %u tick %d object %x state %d timer %d pos %.2f %.2f %.2f matrix %.2f %.2f %.2f fade %.3f flags %x %x hit %x\n",
-                         s_update, s_tick ? 1 : 0, object, static_cast<int16_t>(FAST_READ16(object + 0x120u)),
-                         static_cast<int16_t>(FAST_READ16(object + 0x122u)), readFloat(rdram, object + 0x30u),
-                         readFloat(rdram, object + 0x34u), readFloat(rdram, object + 0x38u), readFloat(rdram, object + 0x90u),
-                         readFloat(rdram, object + 0x94u), readFloat(rdram, object + 0x98u), fade, FAST_READ16(object + 0x18u),
-                         FAST_READ32(object + 0x1Cu), FAST_READ32(object + 0xD4u));
     }
 
     template <int I>
@@ -857,8 +852,6 @@ namespace
             }
             if (worldObject(rdram, GPR_U32(ctx, 4)) && s_worldActive[key])
                 FAST_WRITE16(GPR_U32(ctx, 4) + 0x18u, static_cast<uint16_t>(FAST_READ16(GPR_U32(ctx, 4) + 0x18u) | 1u));
-            pickupLog(rdram, GPR_U32(ctx, 4));
-            stackTrap(rdram, ctx, "halfstep", s_gatedAddress[I], GPR_U32(ctx, 4));
             SET_GPR_U32(ctx, 2, 0u);
             ctx->pc = GPR_U32(ctx, 31);
             return;
@@ -885,12 +878,10 @@ namespace
                 FAST_WRITE32(pad + 8u, frame.extra[1]);
             }
         }
-        const uint32_t trapArg = GPR_U32(ctx, 4);
+        const uint32_t object = GPR_U32(ctx, 4);
         callFramed(s_gatedOrig[I], frame, rdram, ctx, runtime);
-        if (worldObject(rdram, trapArg))
-            s_worldActive[key] = (FAST_READ16(trapArg + 0x18u) & 1u) != 0u;
-        pickupLog(rdram, trapArg);
-        stackTrap(rdram, ctx, "gated", s_gatedAddress[I], trapArg);
+        if (worldObject(rdram, object))
+            s_worldActive[key] = (FAST_READ16(object + 0x18u) & 1u) != 0u;
     }
 
     template <int... I>
@@ -1347,52 +1338,6 @@ namespace
     float s_cameraTickHeight = 0.0f;
     bool s_cameraZoom = false;
 
-    // Debug: passive zoom trap. A change of fov, height, roll or distance opens a window of 16 updates; each update in it
-    // logs the camera as the view gets it, and the script functions that write the camera log their calls.
-    uint32_t s_zoomLogUntil = 0u;
-    uint32_t s_zoomLines = 0u;
-    float s_zoomLast[4] = {};
-    constexpr uint32_t kZoomCalls[] = {0x1DA2F0u, 0x1DAD50u, 0x1DA830u, 0x1DA9D0u, 0x296090u, 0x295AC0u};
-    PS2Runtime::RecompiledFunction s_zoomCalls[6] = {};
-
-    template <int I>
-    void zoomCall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-    {
-        if (s_update < s_zoomLogUntil && s_zoomLines < 60000u)
-        {
-            ++s_zoomLines;
-            std::fprintf(stderr, "[zoom:call] u %u tick %d 0x%x ra 0x%x a0 0x%x a1 0x%x f12 %g f13 %g\n", s_update, s_tick ? 1 : 0,
-                         kZoomCalls[I], GPR_U32(ctx, 31), GPR_U32(ctx, 4), GPR_U32(ctx, 5), ctx->f[12], ctx->f[13]);
-        }
-        s_zoomCalls[I](rdram, ctx, runtime);
-    }
-
-    void zoomLog(uint8_t *rdram, uint32_t camera, const float *raw, bool half)
-    {
-        const float dx = raw[0] - raw[3], dy = raw[1] - raw[4], dz = raw[2] - raw[5];
-        const float values[4] = {static_cast<float>(static_cast<int16_t>(FAST_READ16(camera + 0x18Eu))), readFloat(rdram, camera + 0x158u),
-                                 readFloat(rdram, camera + 0x184u), dx * dx + dy * dy + dz * dz};
-        for (int i = 0; i < 4; ++i)
-        {
-            const float change = values[i] - s_zoomLast[i];
-            if ((change > 0.001f || change < -0.001f) && (i != 3 || change > 1.0f || change < -1.0f))
-                s_zoomLogUntil = s_update + 16u;
-            s_zoomLast[i] = values[i];
-        }
-        if (s_update >= s_zoomLogUntil || s_zoomLines >= 60000u)
-            return;
-        ++s_zoomLines;
-        std::fprintf(stderr,
-                     "[zoom] u %u tick %d half %d mode %u fov %g a2 %d h %g roll %g yaw %d pitch %d dist2 %g pos %g %g %g tgt %g %g %g "
-                     "shown %g %g %g mat20 %g %g %g\n",
-                     s_update, s_tick ? 1 : 0, half ? 1 : 0, FAST_READ32(camera + 0x140u), values[0],
-                     static_cast<int16_t>(FAST_READ16(camera + 0xA2u)), values[1], values[2],
-                     static_cast<int16_t>(FAST_READ16(camera + 0x188u)), static_cast<int16_t>(FAST_READ16(camera + 0x18Au)),
-                     values[3], raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], readFloat(rdram, camera), readFloat(rdram, camera + 4u),
-                     readFloat(rdram, camera + 8u), readFloat(rdram, camera + 0x20u), readFloat(rdram, camera + 0x24u),
-                     readFloat(rdram, camera + 0x28u));
-    }
-
     void cameraView60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t camera = FAST_READ32(ADD32(GPR_U32(ctx, 28), 0xFFFF92D4u));
@@ -1457,7 +1402,6 @@ namespace
             std::memcpy(s_cameraTrue, now, sizeof(now));
             s_cameraMoved = moved;
             s_cameraValid = true;
-            zoomLog(rdram, camera, now, s_cameraHalf != 0u);
         }
         s_cameraView(rdram, ctx, runtime);
     }
@@ -1523,9 +1467,7 @@ namespace
                              FAST_READ32(classPtr + 0xCu), object, GPR_U32(ctx, 4));
             lastSeen[classPtr] = s_update;
         }
-        const uint32_t trapArg = GPR_U32(ctx, 4);
         s_groupUpdate(rdram, ctx, runtime);
-        stackTrap(rdram, ctx, "group", 0x285C60u, trapArg);
     }
 
     // 0x295CF0 CameraZonesApply(): moves the camera toward the average of the zones, block 0x4D2AC0. Byte +0x18 asks for the
@@ -1679,27 +1621,43 @@ namespace
             ctx->f[0] = (ctx->f[12] - static_cast<float>(from - 1)) / static_cast<float>(to - from + 1);
     }
 
-    // 0x294AA0 InteractionRingUpdate (state 0x4D2A70, drawn by 0x294D00): eases position and fade 0.32 towards the target and
-    // adds 0x71C to the pulse angle +0x30 on each update. The target (0x4C79A0, 0x4C79A4) is set after this update on
-    // ticks and held to the next tick. The update after a tick runs the game's code, and the pulse takes half a step on
-    // each update.
+    // 0x294AA0 InteractionRingUpdate (state 0x4D2A70, drawn by 0x294D00): eases eight values (+0 position, +C fade, +10..+1C
+    // second set) 0.32 towards the target and adds 0x71C to the pulse angle +0x30 on each update; +4C copies the fade. The
+    // target (0x4C79A0, 0x4C79A4) is written by 0x294410 on ticks only and holds between them, so the game's code runs on
+    // each update: the ease is cut to the rate that gives 0.32 over two updates (1 - sqrt(0.68)) and the pulse to half.
     PS2Runtime::RecompiledFunction s_ringUpdate = nullptr;
     void ringUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        constexpr uint32_t kRingAngle = 0x4D2AA0u;
+        constexpr uint32_t kRing = 0x4D2A70u;
+        constexpr uint32_t kRingFade = kRing + 0xCu;
+        constexpr uint32_t kRingFadeCopy = kRing + 0x4Cu;
+        constexpr uint32_t kRingAngle = kRing + 0x30u;
+        constexpr int kRingValues = 8;
+        constexpr float kHalfEase = 0.548059f;
         constexpr uint16_t kHalfPulse = 0x38Eu;
         if (s_requested != 2u)
         {
             s_ringUpdate(rdram, ctx, runtime);
             return;
         }
-        if (s_tick)
-        {
-            FAST_WRITE16(kRingAngle, static_cast<uint16_t>(FAST_READ16(kRingAngle) + kHalfPulse));
-            ctx->pc = GPR_U32(ctx, 31);
-            return;
-        }
+        uint32_t before[kRingValues];
+        for (int i = 0; i < kRingValues; ++i)
+            before[i] = FAST_READ32(kRing + static_cast<uint32_t>(i) * 4u);
         s_ringUpdate(rdram, ctx, runtime);
+        for (int i = 0; i < kRingValues; ++i)
+        {
+            const uint32_t address = kRing + static_cast<uint32_t>(i) * 4u;
+            const uint32_t afterBits = FAST_READ32(address);
+            float from;
+            float to;
+            std::memcpy(&from, &before[i], sizeof(from));
+            std::memcpy(&to, &afterBits, sizeof(to));
+            const float eased = from + (to - from) * kHalfEase;
+            uint32_t bits;
+            std::memcpy(&bits, &eased, sizeof(bits));
+            FAST_WRITE32(address, bits);
+        }
+        FAST_WRITE32(kRingFadeCopy, FAST_READ32(kRingFade));
         FAST_WRITE16(kRingAngle, static_cast<uint16_t>(FAST_READ16(kRingAngle) - kHalfPulse));
     }
 
@@ -1734,158 +1692,6 @@ namespace
         return {&pulseUpdate60<I>...};
     }
     constexpr auto kPulseTrampolines = pulseTable(std::make_integer_sequence<int, kPulseCount>{});
-
-    uint32_t s_fdumpAt = 0u;
-    bool s_fdumpBreakDone = false;
-
-    // Debug: texture block lists. Nodes 0x47C520, 0x400 of 0x14 bytes: +0 offset | 0x8000 used, +2 size (0 free slot),
-    // +4 callback, +8 owner, +C prev, +10 next. gb42 wrote a node over code with owner 0x10000 and a list pointer holding
-    // the text "1_00". The check runs at each allocation and frame end; the first damage prints the last allocations and
-    // starts one fdump.
-    constexpr uint32_t kBlockNodes = 0x47C520u;
-    constexpr uint32_t kBlockNodeCount = 0x400u;
-    struct BlockCall
-    {
-        uint32_t update, heap, size, callback, owner, ra;
-    };
-    std::array<BlockCall, 32> s_blockCalls = {};
-    uint32_t s_blockCallCount = 0u;
-    std::unordered_map<uint64_t, bool> s_blockSeen;
-    int s_blockLines = 0;
-
-    bool blockNodeBad(uint32_t node)
-    {
-        return node != 0u && (node < kBlockNodes || node >= kBlockNodes + kBlockNodeCount * 0x14u || (node - kBlockNodes) % 0x14u != 0u);
-    }
-
-    void blockReport(const char *where, uint32_t node, uint32_t first, uint32_t second, uint32_t owner, uint32_t prev, uint32_t next)
-    {
-        const uint64_t key = (static_cast<uint64_t>(node) << 32) ^ static_cast<uint64_t>(next) ^ (static_cast<uint64_t>(prev) << 7) ^ (static_cast<uint64_t>(owner) << 13);
-        if (s_blockSeen[key] || ++s_blockLines > 60)
-            return;
-        s_blockSeen[key] = true;
-        std::fprintf(stderr, "[block:bad] update %u tick %d at %s node %x words %x %x owner %x prev %x next %x\n", s_update, s_tick ? 1 : 0, where, node, first, second, owner, prev, next);
-        if (s_blockLines != 1)
-            return;
-        const uint32_t count = s_blockCallCount < s_blockCalls.size() ? s_blockCallCount : static_cast<uint32_t>(s_blockCalls.size());
-        for (uint32_t i = 0u; i < count; ++i)
-        {
-            const BlockCall &call = s_blockCalls[(s_blockCallCount - count + i) % s_blockCalls.size()];
-            std::fprintf(stderr, "[block:last] update %u heap %x size %x callback %x owner %x ra %x\n", call.update, call.heap, call.size, call.callback, call.owner, call.ra);
-        }
-        s_fdumpAt = s_update + 1u;
-        s_fdumpBreakDone = true;
-    }
-
-    void blockCheck(uint8_t *rdram, const char *where)
-    {
-        for (uint32_t i = 0u; i < kBlockNodeCount; ++i)
-        {
-            const uint32_t node = kBlockNodes + i * 0x14u;
-            const uint32_t first = FAST_READ32(node);
-            if ((first >> 16) == 0u)
-                continue;
-            const uint32_t owner = FAST_READ32(node + 8u);
-            const uint32_t prev = FAST_READ32(node + 0xCu);
-            const uint32_t next = FAST_READ32(node + 0x10u);
-            if (blockNodeBad(prev) || blockNodeBad(next) || (owner != 0u && owner < 0x100000u))
-                blockReport(where, node, first, FAST_READ32(node + 4u), owner, prev, next);
-        }
-    }
-
-    // Debug: 0x19C520 BlockAlloc(heap, size, callback, owner): logs any call with an owner or heap outside RAM objects or
-    // a list head (+4) or rover (+8) outside the nodes, with the guest stack.
-    PS2Runtime::RecompiledFunction s_blockAlloc = nullptr;
-    void blockAlloc60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-    {
-        const uint32_t heap = GPR_U32(ctx, 4);
-        const uint32_t owner = GPR_U32(ctx, 7);
-        s_blockCalls[s_blockCallCount++ % s_blockCalls.size()] = {s_update, heap, GPR_U32(ctx, 5), GPR_U32(ctx, 6), owner, GPR_U32(ctx, 31)};
-        blockCheck(rdram, "alloc");
-        const bool heapInRam = heap >= 0x100000u && heap < 0x2000000u;
-        if (owner < 0x100000u || owner >= 0x2000000u || !heapInRam ||
-            blockNodeBad(FAST_READ32(heap + 4u)) || blockNodeBad(FAST_READ32(heap + 8u)))
-        {
-            const uint32_t sp = GPR_U32(ctx, 29);
-            std::fprintf(stderr, "[block:alloc] update %u tick %d heap %x head %x rover %x size %x callback %x owner %x ra %x sp %x s0 %x s1 %x s2 %x s3 %x\n", s_update, s_tick ? 1 : 0,
-                         heap, FAST_READ32(heap + 4u), FAST_READ32(heap + 8u), GPR_U32(ctx, 5), GPR_U32(ctx, 6), owner, GPR_U32(ctx, 31), sp,
-                         GPR_U32(ctx, 16), GPR_U32(ctx, 17), GPR_U32(ctx, 18), GPR_U32(ctx, 19));
-            for (uint32_t offset = 0u; offset < 0x400u; offset += 4u)
-            {
-                const uint32_t word = FAST_READ32(sp + offset);
-                if (word >= 0x100000u && word < 0x3A0000u && (word & 3u) == 0u)
-                    std::fprintf(stderr, "[block:alloc] stack +%x %x\n", offset, word);
-            }
-            blockReport("alloc call", heap, FAST_READ32(heap + 4u), FAST_READ32(heap + 8u), owner, 0u, 0u);
-        }
-        s_blockAlloc(rdram, ctx, runtime);
-    }
-
-    // Debug: 0x283B00 BreakableHit(object): every hit is logged, the first one starts one fdump a few updates later, and
-    // the next draws of the debris 0x2C3300 log the first live element.
-    uint32_t s_debrisLog = 0u;
-    PS2Runtime::RecompiledFunction s_breakableHit = nullptr;
-    void breakableHit60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-    {
-        const uint32_t object = GPR_U32(ctx, 4);
-        const uint32_t before = FAST_READ32(object + 0x12Cu);
-        s_breakableHit(rdram, ctx, runtime);
-        std::fprintf(stderr, "[break] update %u object %x class %x hp %u to %u\n", s_update, object, FAST_READ32(object), before, FAST_READ32(object + 0x12Cu));
-        s_debrisLog = 200u;
-        if (!s_fdumpBreakDone)
-        {
-            s_fdumpAt = s_update + 6u;
-            s_fdumpBreakDone = true;
-        }
-    }
-
-    PS2Runtime::RecompiledFunction s_debrisDraw = nullptr;
-    void debrisDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-    {
-        // Debug: every element of this pool is painted red, to tell on screen whether the flying pieces are this pool.
-        {
-            const uint32_t redPool = GPR_U32(ctx, 4);
-            const uint32_t redStride = FAST_READ32(redPool + 0x8Cu);
-            const int32_t redCount = static_cast<int32_t>(FAST_READ32(redPool + 0x90u));
-            uint32_t redElement = FAST_READ32(redPool + 0x88u);
-            for (int32_t i = 0; i < redCount; ++i, redElement += redStride)
-            {
-                if (redElement < 0x100000u || redElement >= 0x2000000u)
-                    break;
-                const float green = readFloat(rdram, redElement + 0x24u);
-                const float blue = readFloat(rdram, redElement + 0x28u);
-                const float red = readFloat(rdram, redElement + 0x20u);
-                writeFloat(rdram, redElement + 0x20u, red > green ? (red > blue ? red : blue) : (green > blue ? green : blue));
-                writeFloat(rdram, redElement + 0x24u, 0.0f);
-                writeFloat(rdram, redElement + 0x28u, 0.0f);
-            }
-        }
-        if (s_debrisLog != 0u)
-        {
-            --s_debrisLog;
-            const uint32_t pool = GPR_U32(ctx, 4);
-            const uint32_t stride = FAST_READ32(pool + 0x8Cu);
-            const int32_t count = static_cast<int32_t>(FAST_READ32(pool + 0x90u));
-            uint32_t element = FAST_READ32(pool + 0x88u);
-            int32_t live = 0;
-            uint32_t first = 0u;
-            for (int32_t i = 0; i < count; ++i, element += stride)
-                if ((FAST_READ16(element + 0xEu) & 1u) != 0u)
-                {
-                    ++live;
-                    if (first == 0u)
-                        first = element;
-                }
-            if (first != 0u)
-                std::fprintf(stderr, "[debris] update %u tick %d pool %x live %d half %d spin %d pos %.3f %.3f %.3f vel %.3f %.3f %.3f angle %d %d rate %d %d\n",
-                             s_update, s_tick ? 1 : 0, pool, live, s_particleHalf.count(pool) ? 1 : 0, s_particleSpin.count(pool) ? 1 : 0,
-                             readFloat(rdram, first + 0x10u), readFloat(rdram, first + 0x14u), readFloat(rdram, first + 0x18u),
-                             readFloat(rdram, first), readFloat(rdram, first + 4u), readFloat(rdram, first + 8u),
-                             static_cast<int16_t>(FAST_READ16(first + 0x30u)), static_cast<int16_t>(FAST_READ16(first + 0x32u)),
-                             static_cast<int16_t>(FAST_READ16(first + 0x34u)), static_cast<int16_t>(FAST_READ16(first + 0x36u)));
-        }
-        s_debrisDraw(rdram, ctx, runtime);
-    }
 
     // 0x1A5560 MaterialAnimationSet(a0, a1 = animation, f12 = time): samples the curves of a PXMB block at a float time
     // (+0x10 length, +0x18 last time). Callers pass a time counted on ticks, so the sampled colours, fades and UV
@@ -2010,11 +1816,6 @@ namespace
             if (FILE *f = std::fopen(req.c_str(), "rb"))
             {
                 std::fclose(f);
-                s_fdumpLeft = 8;
-            }
-            else if (s_fdumpAt != 0u && s_update >= s_fdumpAt)
-            {
-                s_fdumpAt = 0u;
                 s_fdumpLeft = 8;
             }
             else
@@ -2260,7 +2061,6 @@ namespace
         const uint32_t sp = FAST_READ32(vm + 0x14u);
         const uint32_t top[2] = {FAST_READ32(sp - 4u), FAST_READ32(sp - 8u)};
         s_nativeOrig[I](rdram, ctx, runtime);
-        stackTrap(rdram, ctx, "native", s_nativeAddress[I], pc);
         static const auto start = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         const uint32_t chara = FAST_READ32(0x457F70u - 0x6D30u);
@@ -2302,60 +2102,10 @@ namespace
         }
     }
 
-    // Debug: gb34 lost its textures with material records ({0x60, TEX0}) written over the code image and TEX0 = 0x10 in the
-    // draw lists. Nothing writes the code image: reports the first update that changes it.
-    void codeTrap(uint8_t *rdram, R5900Context *ctx)
-    {
-        constexpr uint32_t kCodeStart = 0x100000u;
-        constexpr uint32_t kCodeSize = 0x2A0000u;
-        static std::vector<uint8_t> image;
-        static int lines = 0;
-        if (image.empty())
-        {
-            image.assign(rdram + kCodeStart, rdram + kCodeStart + kCodeSize);
-            return;
-        }
-        if (std::memcmp(image.data(), rdram + kCodeStart, kCodeSize) == 0)
-            return;
-        for (uint32_t offset = 0u; offset < kCodeSize; offset += 4u)
-        {
-            uint32_t was, now;
-            std::memcpy(&was, image.data() + offset, 4u);
-            std::memcpy(&now, rdram + kCodeStart + offset, 4u);
-            if (was != now && ++lines <= 200)
-                std::fprintf(stderr, "[code:trap] update %u tick %d requested %u scene %x gate %llx ra 0x%x: %x %x -> %x\n", s_update,
-                             s_tick ? 1 : 0, s_requested, FAST_READ32(0x451234u), static_cast<unsigned long long>(s_gateKey),
-                             GPR_U32(ctx, 31), kCodeStart + offset, was, now);
-        }
-        std::memcpy(image.data(), rdram + kCodeStart, kCodeSize);
-    }
-
-    // Debug: the guest code pages are read only, so the first wild write stops on the writing instruction. The page opens
-    // for that write and closes again at the end of the frame.
     constexpr uint32_t kGuardStart = 0x100000u;
     constexpr uint32_t kGuardSize = 0x2A0000u;
-    // The page of the stray text 0x10014: nothing should write there.
-    constexpr uint32_t kLowGuardStart = 0x10000u;
-    constexpr uint32_t kLowGuardSize = 0x1000u;
-    int s_lowGuardLines = 0;
-    // The page of the material table (0x493654): gb43 froze with RAM 0x700000..0x940000 rewritten, table included. Each
-    // host instruction is reported once, with the host registers of the copy.
-    volatile uint32_t s_tablePage = 0u;
-    std::array<uint64_t, 64> s_tableWriters = {};
     uint8_t *s_guardRdram = nullptr;
     R5900Context *volatile s_guardCtx = nullptr;
-    volatile bool s_guardOpen = false;
-    int s_guardLines = 0;
-    // Debug: the page of each drawn particle pool's live count (+0x60) is read only. A write to the count is reported once
-    // per host instruction and, stepped with the trap flag, reported again if the count did not move by one.
-    constexpr int kPoolGuards = 16;
-    std::array<volatile uint32_t, kPoolGuards> s_poolGuards = {};
-    int s_poolGuardNext = 0;
-    std::array<uint64_t, 64> s_poolWriters = {};
-    thread_local uintptr_t s_poolStepPage = 0u;
-    thread_local uint32_t s_poolStepCount = 0u;
-    thread_local uint32_t s_poolStepBefore = 0u;
-    thread_local uint64_t s_poolStepRip = 0u;
 
     // Debug: what a fatal fault or a hang leaves behind: game state in the log and all of RAM in the control directory.
     void trapReport(const char *kind, uint8_t *rdram)
@@ -2390,194 +2140,22 @@ namespace
         }
     }
 
-    long __stdcall codeGuardHandler(void *pointers)
+    // Debug: reports a fatal host fault, then lets it end the process.
+    long __stdcall faultHandler(void *pointers)
     {
-        using VirtualProtectFn = int(__stdcall *)(void *, size_t, unsigned long, unsigned long *);
-        constexpr uint32_t kAccessViolation = 0xC0000005u;
         uint8_t *record = static_cast<uint8_t *>(static_cast<void **>(pointers)[0]);
         uint8_t *context = static_cast<uint8_t *>(static_cast<void **>(pointers)[1]);
-        const uint64_t kind = *reinterpret_cast<uint64_t *>(record + 0x20u);
-        uint8_t *target = *reinterpret_cast<uint8_t **>(record + 0x28u);
-        uint8_t *const base = s_guardRdram;
-        if (*reinterpret_cast<uint32_t *>(record) == 0x80000004u && s_poolStepPage != 0u)
-        {
-            unsigned long previous = 0u;
-            reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(reinterpret_cast<void *>(s_poolStepPage), 0x1000u, 2u, &previous);
-            s_poolStepPage = 0u;
-            if (s_poolStepCount != 0u)
-            {
-                uint32_t after;
-                std::memcpy(&after, base + s_poolStepCount, 4u);
-                const uint32_t delta = after - s_poolStepBefore;
-                // Freed pools stay guarded and their memory is reused: only a value that looks like a count is reported.
-                if (delta != 0u && delta != 1u && delta != 0xFFFFFFFFu && s_poolStepBefore < 0x1000u && after < 0x10000u)
-                    std::fprintf(stderr, "[pool:jump] update %u tick %d count %x %x to %x host +0x%llx pc %x ra %x\n", s_update, s_tick ? 1 : 0, s_poolStepCount, s_poolStepBefore, after,
-                                 static_cast<unsigned long long>(s_poolStepRip - reinterpret_cast<uint64_t>(&__ImageBase)), s_guardCtx ? s_guardCtx->pc : 0u, s_guardCtx ? GPR_U32(s_guardCtx, 31) : 0u);
-            }
-            return -1;
-        }
         const uint32_t code = *reinterpret_cast<uint32_t *>(record);
-        if (code != kAccessViolation)
+        // Illegal instruction, division, access, stack overflow, heap corruption. C++ exceptions are 0xE0000000 and up.
+        static int faults = 0;
+        if (code >= 0xC0000000u && code < 0xE0000000u && ++faults <= 8)
         {
-            // Illegal instruction, division, stack overflow, heap corruption. C++ exceptions are 0xE0000000 and up.
-            static int others = 0;
-            if (code >= 0xC0000000u && code < 0xE0000000u && ++others <= 8)
-            {
-                std::fprintf(stderr, "[host:fault] code %x rip +0x%llx frame %u\n", code,
-                             static_cast<unsigned long long>(*reinterpret_cast<uint64_t *>(context + 0xF8u) - reinterpret_cast<uint64_t>(&__ImageBase)), s_update);
-                if (code != 0xC00000FDu)
-                    trapReport("fault", base);
-            }
-            return 0;
+            std::fprintf(stderr, "[host:fault] code %x target %p rip +0x%llx frame %u\n", code, *reinterpret_cast<void **>(record + 0x28u),
+                         static_cast<unsigned long long>(*reinterpret_cast<uint64_t *>(context + 0xF8u) - reinterpret_cast<uint64_t>(&__ImageBase)), s_update);
+            if (code != 0xC00000FDu)
+                trapReport("fault", s_guardRdram);
         }
-        // Pages are host pages: RDRAM need not be page aligned, so a guarded guest page can cover two of them.
-        const uintptr_t targetPage = reinterpret_cast<uintptr_t>(target) & ~uintptr_t(0xFFFu);
-        const auto inGuestPages = [&](uint32_t guestStart, uint32_t size)
-        {
-            const uintptr_t first = reinterpret_cast<uintptr_t>(base + guestStart) & ~uintptr_t(0xFFFu);
-            const uintptr_t last = reinterpret_cast<uintptr_t>(base + guestStart + size - 1u) & ~uintptr_t(0xFFFu);
-            return targetPage >= first && targetPage <= last;
-        };
-        if (base != nullptr && kind == 1u)
-        {
-            const uint32_t written = static_cast<uint32_t>(target - base);
-            bool poolPage = false;
-            uint32_t count = 0u;
-            for (int i = 0; i < kPoolGuards; ++i)
-            {
-                const uint32_t pool = s_poolGuards[i];
-                if (pool == 0u || !inGuestPages(pool + 0x60u, 4u))
-                    continue;
-                poolPage = true;
-                if (written + 16u > pool + 0x60u && written < pool + 0x64u)
-                    count = pool + 0x60u;
-            }
-            if (poolPage)
-            {
-                const uint64_t writerRip = *reinterpret_cast<uint64_t *>(context + 0xF8u);
-                s_poolStepCount = count;
-                s_poolStepRip = writerRip;
-                if (count != 0u)
-                {
-                    std::memcpy(&s_poolStepBefore, base + count, 4u);
-                    for (uint64_t &writer : s_poolWriters)
-                    {
-                        if (writer == writerRip)
-                            break;
-                        if (writer == 0u)
-                        {
-                            writer = writerRip;
-                            const uint64_t *host = reinterpret_cast<const uint64_t *>(context + 0x78u);
-                            std::fprintf(stderr, "[pool:writer] update %u tick %d write %x count %x value %x host +0x%llx rax %llx rcx %llx rdx %llx\n", s_update, s_tick ? 1 : 0, written, count,
-                                         s_poolStepBefore, static_cast<unsigned long long>(writerRip - reinterpret_cast<uint64_t>(&__ImageBase)), static_cast<unsigned long long>(host[0]),
-                                         static_cast<unsigned long long>(host[1]), static_cast<unsigned long long>(host[2]));
-                            if (R5900Context *const ctx = s_guardCtx)
-                            {
-                                std::fprintf(stderr, "[pool:writer] pc %x ra %x sp %x\n", ctx->pc, GPR_U32(ctx, 31), GPR_U32(ctx, 29));
-                                const uint32_t sp = GPR_U32(ctx, 29);
-                                if (sp >= 0x100000u && sp < 0x1FFF000u)
-                                    for (uint32_t offset = 0u; offset < 0x400u; offset += 4u)
-                                    {
-                                        uint32_t word;
-                                        std::memcpy(&word, base + sp + offset, 4u);
-                                        if (word >= kGuardStart && word < kGuardStart + kGuardSize && (word & 3u) == 0u)
-                                            std::fprintf(stderr, "[pool:writer] stack +%x %x\n", offset, word);
-                                    }
-                            }
-                            break;
-                        }
-                    }
-                }
-                unsigned long previous = 0u;
-                reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(reinterpret_cast<void *>(targetPage), 0x1000u, 4u, &previous);
-                s_poolStepPage = targetPage;
-                *reinterpret_cast<uint32_t *>(context + 0x44u) |= 0x100u;
-                return -1;
-            }
-        }
-        const uint32_t tablePage = s_tablePage;
-        const bool low = base != nullptr && kind == 1u && inGuestPages(kLowGuardStart, kLowGuardSize);
-        const bool table = base != nullptr && kind == 1u && tablePage != 0u && inGuestPages(tablePage, 0x1000u);
-        if (!low && !table && (kind != 1u || !base || target < base + kGuardStart || target >= base + kGuardStart + kGuardSize))
-        {
-            static int crashes = 0;
-            if (++crashes <= 8)
-                std::fprintf(stderr, "[host:fault] kind %llu target %p rip +0x%llx base %p frame %u\n", static_cast<unsigned long long>(kind), static_cast<void *>(target),
-                             static_cast<unsigned long long>(*reinterpret_cast<uint64_t *>(context + 0xF8u) - reinterpret_cast<uint64_t>(&__ImageBase)), static_cast<void *>(base), s_update);
-            if (crashes <= 8)
-                trapReport("fault", base);
-            return 0;
-        }
-        const uint32_t guest = static_cast<uint32_t>(target - base);
-        const uint64_t rip = *reinterpret_cast<uint64_t *>(context + 0xF8u);
-        const uint64_t image = reinterpret_cast<uint64_t>(&__ImageBase);
-        bool report = false;
-        if (table)
-        {
-            for (uint64_t &writer : s_tableWriters)
-            {
-                if (writer == rip)
-                    break;
-                if (writer == 0u)
-                {
-                    writer = rip;
-                    report = true;
-                    break;
-                }
-            }
-        }
-        else
-            report = ++(low ? s_lowGuardLines : s_guardLines) <= 200;
-        if (report)
-        {
-            const uint64_t *host = reinterpret_cast<const uint64_t *>(context + 0x78u);
-            std::fprintf(stderr, "[code:guard] thread %lu rax %llx rcx %llx rdx %llx rbx %llx rsi %llx rdi %llx base %llx frame %u\n",
-                         reinterpret_cast<unsigned long(__stdcall *)()>(__imp_GetCurrentThreadId)(), static_cast<unsigned long long>(host[0]),
-                         static_cast<unsigned long long>(host[1]), static_cast<unsigned long long>(host[2]), static_cast<unsigned long long>(host[3]),
-                         static_cast<unsigned long long>(host[6]), static_cast<unsigned long long>(host[7]),
-                         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(base)), s_update);
-            std::fprintf(stderr, "[code:guard] update %u tick %d gate %llx write %x host +0x%llx\n", s_update, s_tick ? 1 : 0,
-                         static_cast<unsigned long long>(s_gateKey), guest, static_cast<unsigned long long>(rip - image));
-            if (R5900Context *const ctx = s_guardCtx)
-            {
-                std::fprintf(stderr, "[code:guard] pc %x ra %x sp %x v0 %x v1 %x a0 %x a1 %x a2 %x a3 %x s0 %x s1 %x s2 %x s3 %x\n", ctx->pc,
-                             GPR_U32(ctx, 31), GPR_U32(ctx, 29), GPR_U32(ctx, 2), GPR_U32(ctx, 3), GPR_U32(ctx, 4), GPR_U32(ctx, 5),
-                             GPR_U32(ctx, 6), GPR_U32(ctx, 7), GPR_U32(ctx, 16), GPR_U32(ctx, 17), GPR_U32(ctx, 18), GPR_U32(ctx, 19));
-                const uint32_t sp = GPR_U32(ctx, 29);
-                if (sp >= 0x100000u && sp < 0x1FFF000u)
-                    for (uint32_t offset = 0u; offset < 0x400u; offset += 4u)
-                    {
-                        uint32_t word;
-                        std::memcpy(&word, base + sp + offset, 4u);
-                        if (word >= kGuardStart && word < kGuardStart + kGuardSize && (word & 3u) == 0u)
-                            std::fprintf(stderr, "[code:guard] stack +%x %x\n", offset, word);
-                    }
-            }
-        }
-        unsigned long old = 0u;
-        reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(target) & ~uintptr_t(0xFFFu)), 0x1000u, 4u, &old);
-        s_guardOpen = true;
-        return -1;
-    }
-
-    void poolGuardArm(uint8_t *rdram, uint32_t pool)
-    {
-        using VirtualProtectFn = int(__stdcall *)(void *, size_t, unsigned long, unsigned long *);
-        if (s_guardRdram == nullptr)
-            return;
-        for (int i = 0; i < kPoolGuards; ++i)
-            if (s_poolGuards[i] == pool)
-                return;
-        unsigned long previous = 0u;
-        const uint32_t old = s_poolGuards[s_poolGuardNext];
-        if (old != 0u)
-            reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(rdram + old + 0x60u, 4u, 4u, &previous);
-        s_poolGuards[s_poolGuardNext] = pool;
-        s_poolGuardNext = (s_poolGuardNext + 1) % kPoolGuards;
-        // The page given back may be shared with another pool.
-        for (int i = 0; i < kPoolGuards; ++i)
-            if (s_poolGuards[i] != 0u)
-                reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(rdram + s_poolGuards[i] + 0x60u, 4u, 2u, &previous);
+        return 0;
     }
 
     // 0x274D90 ParticlePoolDraw(pool): walks the elements until it has found live count (+0x60) live ones, with no limit.
@@ -2606,33 +2184,6 @@ namespace
                                  stride, static_cast<int32_t>(FAST_READ32(pool + 0x64u)), s_particleHalf.count(pool) ? 1 : 0, s_particleSpin.count(pool) ? 1 : 0, GPR_U32(ctx, 31));
                 FAST_WRITE32(pool + 0x60u, static_cast<uint32_t>(actual));
             }
-            // Debug: a new debris pool starts a burst of 24 presented frames, and for 30 updates each pool's first live
-            // element is logged as drawn, to compare what is on screen with what is in memory.
-            static uint32_t shardUntil = 0u;
-            static uint32_t shardNext = 0u;
-            static int shardLines = 0;
-            const uint32_t spawn = FAST_READ32(pool + 0x9Cu);
-            static const bool shardCapture = std::getenv("PS2X_SHARD_CAPTURE") != nullptr;
-            if (shardCapture && (spawn == 0x2D6F50u || spawn == 0x2D1890u || spawn == 0x2C4270u) && FAST_READ32(pool + 0x64u) <= 1u && s_update >= shardNext)
-            {
-                shardNext = s_update + 300u;
-                shardUntil = s_update + 30u;
-                g_sfexaShotBurst = 24;
-                std::fprintf(stderr, "[shard:burst] update %u pool %x\n", s_update, pool);
-            }
-            if (s_update < shardUntil && ++shardLines <= 4000)
-            {
-                uint32_t first = base;
-                for (int32_t i = 0; i < count && (FAST_READ16(first + 0xEu) & 1u) == 0u; ++i)
-                    first += stride;
-                std::fprintf(stderr, "[shard] update %u tick %d spawn %x pool %x mode %d live %d age %d pos %.2f %.2f %.2f colour %.1f\n", s_update, s_tick ? 1 : 0, spawn, pool,
-                             static_cast<int8_t>(FAST_READ8(pool + 0x82u)), static_cast<int32_t>(FAST_READ32(pool + 0x60u)), static_cast<int32_t>(FAST_READ32(pool + 0x64u)),
-                             readFloat(rdram, first + 0x10u), readFloat(rdram, first + 0x14u), readFloat(rdram, first + 0x18u), readFloat(rdram, first + 0x20u));
-            }
-            // Every element write on the guarded page faults twice: late frames at each hit. On demand only.
-            static const bool guard = std::getenv("PS2X_POOL_GUARD") != nullptr;
-            if (guard)
-                poolGuardArm(rdram, pool);
         }
         s_particleDraw(rdram, ctx, runtime);
     }
@@ -2658,71 +2209,20 @@ namespace
         }
     }
 
-    void codeGuard(uint8_t *rdram, R5900Context *ctx)
+    void faultWatch(uint8_t *rdram, R5900Context *ctx)
     {
-        using VirtualProtectFn = int(__stdcall *)(void *, size_t, unsigned long, unsigned long *);
         using AddHandlerFn = void *(__stdcall *)(unsigned long, long(__stdcall *)(void *));
         s_guardCtx = ctx;
-        const uint32_t table = FAST_READ32(0x493654u) & ~0xFFFu;
-        if (s_guardRdram && s_requested == 2u && table >= 0x100000u && table < 0x2000000u && table != s_tablePage)
-        {
-            unsigned long previous = 0u;
-            if (s_tablePage != 0u)
-                reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(rdram + s_tablePage, 0x1000u, 4u, &previous);
-            s_tablePage = table;
-            s_guardOpen = true;
-        }
-        if (s_guardRdram && !s_guardOpen)
+        if (s_guardRdram)
             return;
-        const uintptr_t start = (reinterpret_cast<uintptr_t>(rdram) + kGuardStart + 0xFFFu) & ~uintptr_t(0xFFFu);
-        const uintptr_t end = (reinterpret_cast<uintptr_t>(rdram) + kGuardStart + kGuardSize) & ~uintptr_t(0xFFFu);
-        if (!s_guardRdram)
-        {
-            reinterpret_cast<AddHandlerFn>(__imp_AddVectoredExceptionHandler)(1u, &codeGuardHandler);
-            s_guardRdram = rdram;
-            std::thread(hangWatch, rdram).detach();
-        }
-        s_guardOpen = false;
-        unsigned long old = 0u;
-        reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(reinterpret_cast<void *>(start), end - start, 2u, &old);
-        reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(rdram + kLowGuardStart, kLowGuardSize, 2u, &old);
-        if (s_tablePage != 0u)
-            reinterpret_cast<VirtualProtectFn>(__imp_VirtualProtect)(rdram + s_tablePage, 0x1000u, 2u, &old);
+        s_guardRdram = rdram;
+        reinterpret_cast<AddHandlerFn>(__imp_AddVectoredExceptionHandler)(1u, &faultHandler);
+        std::thread(hangWatch, rdram).detach();
     }
-
-    // Debug: script variables (+0x300..+0x43C) and action of the ogres (character data +0x50C word 0x3EA5E354), on change.
-    // +0x354 is a counter and is skipped.
-    void ogreLog(uint8_t *rdram)
-    {
-        static std::unordered_map<uint32_t, std::array<uint32_t, 0x51u>> seen;
-        const uint32_t table = FAST_READ32(0x451240u);
-        if (table == 0u)
-            return;
-        for (uint32_t i = 0u; i < 0x148u; ++i)
-        {
-            const uint32_t chara = table + i * 0xAC0u;
-            const uint32_t data = FAST_READ32(chara + 0x50Cu);
-            if (FAST_READ32(chara + 0xAB0u) == 0u || data < 0x100000u || data >= 0x1FF0000u || FAST_READ32(data) != 0x3EA5E354u)
-                continue;
-            std::array<uint32_t, 0x51u> &last = seen[chara];
-            for (uint32_t word = 0u; word < 0x51u; ++word)
-            {
-                const uint32_t offset = 0x300u + word * 4u;
-                const uint32_t now = FAST_READ32(chara + offset);
-                if (now != last[word] && offset != 0x354u)
-                    std::fprintf(stderr, "[ogre] update %u slot %u +%x %x -> %x\n", s_frameCount, i, offset, last[word], now);
-                last[word] = now;
-            }
-        }
-    }
-
     void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        codeTrap(rdram, ctx);
-        codeGuard(rdram, ctx);
-        blockCheck(rdram, "frame");
+        faultWatch(rdram, ctx);
         ++s_frameCount;
-        ogreLog(rdram);
         uiLog(rdram);
         speedLog(rdram);
         nativeTraceInstall(rdram, runtime);
@@ -2732,6 +2232,10 @@ namespace
         cameraRestore(rdram);
         cameraZonesRestore(rdram);
         counterSample(rdram);
+        {
+            const uint32_t scene = FAST_READ32(0x451234u);
+            sfexa_rate::sample(rdram, scene != 0u && FAST_READ32(scene + 0x14u) == 28u);
+        }
         // Advances before the original: a thread switch in the frame wait unwinds through this function, and code
         // after the call is then skipped (ticks stuck for dozens of frames, dialogs drawn in bursts).
         const bool tick = s_tick;
@@ -2840,8 +2344,54 @@ namespace
         s_dialogOriginal[Slot](rdram, ctx, runtime);
     }
 
+    // Savestate: the tick and half-step state between frames. Function pointers, settings and debug
+    // counters stay out.
+    void stateIo60(ps2x::StateIo &s)
+    {
+        s.io(s_requested);
+        s.io(s_update);
+        s.io(s_tick);
+        s.io(s_gatedDepth);
+        s.io(s_vsyncWaiters);
+        s.io(s_frames);
+        s.io(s_padEdges);
+        s.io(s_padRepeats);
+        s.io(s_motionEnds);
+        s.io(s_outerGate);
+        s.io(s_replayGate);
+        s.io(s_gatePools);
+        s.io(s_gateKey);
+        s.io(s_objectHalf);
+        s.io(s_worldActive);
+        s.io(s_softBodyHalf);
+        s.io(s_modelFrame);
+        s.io(s_particleHalf);
+        s.io(s_particleSpin);
+        s.io(s_listMenuRequested);
+        s.io(s_windowKeep);
+        s.io(s_windowHalf);
+        s.io(s_windowTarget);
+        s.io(s_cameraTrue);
+        s.io(s_cameraShown);
+        s.io(s_cameraValid);
+        s.io(s_cameraMoved);
+        s.io(s_cameraFovTrue);
+        s.io(s_cameraFovShown);
+        s.io(s_cameraHalf);
+        s.io(s_cameraTick);
+        s.io(s_cameraTickFov);
+        s.io(s_cameraTickHeight);
+        s.io(s_cameraZoom);
+        s.io(s_zonesSet);
+        s.io(s_zonesBase);
+        s.io(s_zonesSetUpdate);
+        s.io(s_zonesHeld);
+        s.io(s_materialTimes);
+    }
+
     void apply(PS2Runtime &runtime)
     {
+        runtime.addStateSection("60fps", &stateIo60);
         if (const char *trace = std::getenv("PS2X_DIALOG_TRACE"); trace && trace[0] == '1')
         {
             constexpr uint32_t addresses[] = {0x220290u, 0x1B6D20u, 0x21F370u};
@@ -2902,30 +2452,12 @@ namespace
             s_pulseUpdate[i] = runtime.lookupFunction(kPulseUpdates[i].update);
             runtime.registerFunction(kPulseUpdates[i].update, kPulseTrampolines[i]);
         }
-        s_blockAlloc = runtime.lookupFunction(0x19C520u);
-        runtime.registerFunction(0x19C520u, &blockAlloc60);
-        s_breakableHit = runtime.lookupFunction(0x283B00u);
-        runtime.registerFunction(0x283B00u, &breakableHit60);
-        s_debrisDraw = runtime.lookupFunction(0x2C3300u);
-        runtime.registerFunction(0x2C3300u, &debrisDraw60);
         s_materialAnim = runtime.lookupFunction(0x1A5560u);
         runtime.registerFunction(0x1A5560u, &materialAnim60);
         s_cameraZones = runtime.lookupFunction(0x295CF0u);
         runtime.registerFunction(0x295CF0u, &cameraZones60);
         s_cameraZonesSet = runtime.lookupFunction(0x295AC0u);
         runtime.registerFunction(0x295AC0u, &cameraZonesSet60);
-        s_zoomCalls[0] = runtime.lookupFunction(kZoomCalls[0]);
-        runtime.registerFunction(kZoomCalls[0], &zoomCall<0>);
-        s_zoomCalls[1] = runtime.lookupFunction(kZoomCalls[1]);
-        runtime.registerFunction(kZoomCalls[1], &zoomCall<1>);
-        s_zoomCalls[2] = runtime.lookupFunction(kZoomCalls[2]);
-        runtime.registerFunction(kZoomCalls[2], &zoomCall<2>);
-        s_zoomCalls[3] = runtime.lookupFunction(kZoomCalls[3]);
-        runtime.registerFunction(kZoomCalls[3], &zoomCall<3>);
-        s_zoomCalls[4] = runtime.lookupFunction(kZoomCalls[4]);
-        runtime.registerFunction(kZoomCalls[4], &zoomCall<4>);
-        s_zoomCalls[5] = runtime.lookupFunction(kZoomCalls[5]);
-        runtime.registerFunction(kZoomCalls[5], &zoomCall<5>);
         s_tickOnly[0] = runtime.lookupFunction(kTickOnly[0]);
         runtime.registerFunction(kTickOnly[0], &tickOnly<0>);
         s_tickOnly[1] = runtime.lookupFunction(kTickOnly[1]);
