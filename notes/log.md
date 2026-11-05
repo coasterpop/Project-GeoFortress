@@ -2256,3 +2256,21 @@ generated code). Cold start via run_current.bat with no IOP env, run_manual_2026
 "runs recompiled", no native errors.
 Owner confirmed chapter 1 sound (music, voices, SFX) and a savestate load with the native IOP modules (2026-11-05).
 tools/build_runner.sh now applies sfexa-iop-native.patch and recompiles the IRX (bash -n only; not built on Linux).
+Run run_manual_20261105_103854 (native sound default) hung at field frame 50091 ([trap:hang], RAM in
+generated/ctl_blockers/hang_15944.bin). Not sound: IOP/SIF counters and audio kept running (48000/s). The EE main
+thread spins (~30M dispatches per 5 s) under the 60 fps override effectModelUpdate60 (0x2C3610 -> 0x196EE0) for SPN0
+object 0x1916840 (model 0x191ce00, time 7.0, clip 0xfa35d0 length 31); the object list (+0x1c/+0x20) has no
+cycle. The nested guest loop under callToReturn is not located yet. Not seen in runs 022603 (5 h) and 101322.
+Root cause of the frame-50091 hang (2026-11-05): no guest loop. effectModelUpdate60 ran 0x2C3610 through
+callToReturn, which resumes the call after a scheduler checkpoint unwind and then puts back the entry pc
+(0x2C3610). The caller's dispatchGuestBranch (ps2_runtime.cpp) reads a moved unitUnwindCount as a yielded callee
+and unwinds; the scheduler resumed at ctx->pc = 0x2C3610 with ra 0x2C4A88 and ran the finished update again from
+its start. The SPN0 update for model 0x191CE00 is heavier than the checkpoint budget, so every re-run hit a
+checkpoint again: ~300 unwinds/s with ~20k dispatches each, matching [run:fps] (unwinds ~1480 per 5 s, dispatches
+~30M), and the trap pc/ra are exactly the JAL target/return. Lighter updates only ran 0x2C3610 twice now and then
+(model time advanced twice). Fix: effectModelUpdate60 returns to ra (ctx->pc = $ra) after the call, as the
+other callToReturn-final overrides (gated 0x295AC0, cameraZones60) already do; the remaining callToReturn users
+call the original afterwards. Debug [trap:rerun] logs the same model/ra entered twice in one update. Rebuilt (build_blockers_local.cmd, 11:01).
+Cold start run_manual_20261105_110144 (run_current.bat, native IOP sound default), owner played through the area
+of the hang: ~26 min, 314 [run:fps] samples all at game5 ~60, no game5=0 stretch, no [trap:hang] and no
+[trap:rerun]; dispatches per 5 s back to ~60k-130k (hung run: ~30M). Fixed.

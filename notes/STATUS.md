@@ -8,6 +8,9 @@ cold run_current.bat start: no crackle; a previous cold run lasted 5 h 19 min wi
 Packaged: patches/sfexa-iop-native.patch (export_iop_native_patch.py), IRX recompile step in build.bat,
 tools/build_runner.sh and build_blockers_local.cmd. Owner confirmed chapter 1 sound and a savestate load with the
 native modules (2026-11-05). Task done.
+Field hang at frame 50091 (run 20261105_103854) was not sound: the 60 fps override effectModelUpdate60 returned
+the entry pc 0x2C3610 after a checkpoint inside callToReturn, and the scheduler re-ran the call forever. It now
+returns to $ra; cold run 20261105_110144 passed the area at 60 fps with no hang (notes/log.md).
 
 # Current state (resume point)
 

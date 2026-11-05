@@ -498,7 +498,7 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | Address | Finding (SLUS_215.67 USA) |
 | --- | --- |
 | 0x2C3540 | Initializes effect model block: resource ID +0, instance pointer +4. |
-| 0x2C3610 | Tail calls 0x196EE0(instance, 3): samples effect pose then advances model time. Common path now records tick sample time for native half-step pose evaluation. |
+| 0x2C3610 | Tail calls 0x196EE0(instance, 3): samples effect pose then advances model time. Common path now records tick sample time for native half-step pose evaluation. Called from 0x2C4A80 (FUN_002C4A70). The override must end at $ra: returning the entry pc after a checkpoint inside the call made the scheduler re-run it (field hang, frame 50091). |
 | 0x2C3660 | Common effect model draw: material animation at instance+0x18, then 0x1914B0. Evaluates native halfway pose and matrices between ticks for tracked gated effect models. |
 | 0x2C4830 | SPN0 root transform builder: chara position and constant dimensions +0x89C/+0x8A0, effect angle +0x9C; writes object+0x30 and applies it to model+0x98 via 0x190C70. |
 | 0x190C70 | Applies supplied root transform to a model hierarchy. Tracked effect models retain the root for the between-tick native pose rebuild. |

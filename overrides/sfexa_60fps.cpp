@@ -833,6 +833,20 @@ namespace
             return;
         }
         const uint32_t model = FAST_READ32(GPR_U32(ctx, 4) + 4u);
+        // Debug: the same call entered again in one update means the caller unwound past a finished call.
+        static uint32_t lastUpdate = 0xFFFFFFFFu, lastModel = 0u, lastRa = 0u, repeats = 0u;
+        if (lastUpdate == s_update && lastModel == model && lastRa == GPR_U32(ctx, 31))
+        {
+            static int reports = 0;
+            if (++repeats == 2u && ++reports <= 16)
+                std::fprintf(stderr, "[trap:rerun] update %u model %x ra %x time %f\n", s_update, model, GPR_U32(ctx, 31),
+                             readFloat(rdram, model + 0x18u));
+        }
+        else
+            repeats = 0u;
+        lastUpdate = s_update;
+        lastModel = model;
+        lastRa = GPR_U32(ctx, 31);
         const float before = readFloat(rdram, model + 0x18u);
         callToReturn(s_effectModelUpdate, 0x2C3610u, rdram, ctx, runtime);
         EffectModelPose &pose = s_effectModelPoses[model];
@@ -840,6 +854,11 @@ namespace
         pose.time = before;
         const float step = readFloat(rdram, model + 0x18u) - before;
         pose.step = step > 0.0f && step <= 4.0f ? step : 0.0f;
+        // The call is finished: return to the caller. callToReturn puts back the entry pc, which the caller's
+        // dispatch reads as a yield whenever a checkpoint fell inside the call (the unwind count moved). The
+        // scheduler then re-entered 0x2C3610 from its start, and an update heavier than the checkpoint budget
+        // (SPN0 model 0x191CE00) unwound and re-ran forever: field hang at frame 50091.
+        ctx->pc = GPR_U32(ctx, 31);
     }
 
     void effectModelMatrix60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
