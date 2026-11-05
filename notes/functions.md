@@ -512,3 +512,103 @@ Enemywarp60 validation: owner confirmed golden enemy appearance smooth at 60 fps
 | 0x295CF0 | Common camera zone solver: native gain 0.2 and rate clamps. Between ticks it is evaluated with manager state restored; yaw/pitch use half its native clamped step. Existing zoom fields remain held. Owner confirmed camera smooth. |
 | 0x295AC0 | Zone result setter; cached angle conversion now exactly native float 0x43360B61. Half-step evaluation preserves its temporary input and does not replace the tick cache. |
 | 0x83BE00..0x89BE00 | Not free: frame packets reach 0x853A5C. The overflow pool moved to 0x20000..0x70000 in the EE kernel area. |
+
+## IOP sound drivers — RPC interface (static RE of the IRX files, 2026-11-04)
+
+Offsets are relative to each module's image (text at 0; add the load base from the table above for IOP RAM).
+Import ordinals in these SCE IRX files: libsd 4 Init, 5 SetParam, 6 GetParam, 7 SetSwitch, 8 GetSwitch,
+9 SetAddr, 10 GetAddr, 11 SetCoreAttr, 12 GetCoreAttr, 17 VoiceTrans, 18 BlockTrans, 19 VoiceTransStatus,
+20 BlockTransStatus, 22 SetIRQCallback, 23 SetEffectAttr, 26 SetTransIntrHandler (one lower than ps2sdk's list).
+
+SNDF_Driver ("SNDF Driver Ver 2.27k", Jan 31 2006, 0x11E90 bytes of code, ~18.3k instructions):
+- Uses the SPU2 only through libsd: Init, SetParam (54 call sites), GetParam, SetSwitch, GetSwitch, GetAddr,
+  ProcBatchEx, BlockTrans, SetIRQCallback, SetEffectAttr. No direct SPU2 register access (no 0xBF90xxxx).
+- Global state pointer at 0x12E40 (struct of >= 0x4FA0 bytes); RPC return word at 0x12E44.
+- Sound thread: entry 0xA650 (prio 0x1A, stack 0x800), main tick body 0xA680..0xB8E4 (one function), ends each
+  tick with SleepThread. Woken by hard-timer handler 0xA5CC/0xA5F0 (iWakeupThread, counter 0x1741C).
+  Timer: AllocHardTimer(source 1 = sysclock, 32 bit, prescale 256), compare 0x2D0 (data 0x12CC0) = 200 Hz tick.
+  Setup 0xBB40..0xBC60.
+- RPC server "SNDF" 0x534E4446: thread 0xBC78, queue 0x12EF4, receive buffer 0x175E0, handler 0xBD70.
+  Command = fno & 0xFF00, low 6 bits = channel/slot (a2). Reply = word at 0x12E44 unless noted.
+  | fno | IOP handler | args (EE send buffer) | behaviour / reply |
+  |---|---|---|---|
+  | 0x0100 | 0xBA48(a0,a1,&out) | 2 words | setup (game sends 48 kHz, EE 0x18D110); reply 2 words at 0x175E0 |
+  | 0x0200 | 0xD870() | — | (bank/driver reset step) |
+  | 0x0300 | 0xE8C8(desc,&out) | 0x180 bytes copied to stack | register a bank / sound table (descriptor) |
+  | 0x0700\|ch | 0xE2E8(ch) | — | per-channel command |
+  | 0x0800\|ch | 0xE564(ch,w0) | 1 word | per-channel command with value |
+  | 0x0A00\|ch | 0xE698(ch) | — | per-channel command |
+  | 0x0E00 | — | — | returns and clears state+0x174F (event flag) |
+  | 0x1300 | 0xB908(w0..w5) | 6 words | (allocation; EE wrapper at 0x18D0A8 area) |
+  | 0x1600 | — | 1 word | state+0x1C = w0; reply = IOP address 0x15F8C (SFSV request block) |
+  | 0x1700 | — | — | state+0x1751 = 1 (enable SFSV status copy) |
+  | 0x1B00 | — | — | state+0x1752 = 1 (enable SFSV 0x1B0-byte extended status) |
+  | 0x1E00 | 0xEC44(w0..w4) | 5 words | |
+  | 0xF900 | inline | — | clears per-voice tables (0x100/8 entries at +0x72C/+0xF2C) and counters +0x172C.. |
+  | 0xFB00 | — | — | reply state+0x173C |
+  | 0xFC00 | — | — | reply 2 words: bytes +0x1780, +0x1781 |
+  | 0xFD00 | — | — | reply 4 words: bytes +0x4F88/+0x4F8C/+0x4F94/+0x4F98 |
+  | 0xFE00 | — | — | reply 0x30 + 0x30 words from +0x4A8 / +0x628 (48-voice status) |
+- RPC server "SFSV" 0x53465356: thread 0xBCF4, queue 0x12E98, receive buffer 0x169CC, handler 0xC558.
+  The EE sends a 0xA40-byte request block, copied to 0x15F8C unless the busy flag 0x1698C is set (then the
+  reply's first word 0x17420 = 1, request dropped). Reply block 0x17420: [0] dropped flag, [1] +0x1750,
+  [2] +0x174F (both cleared after copy when +0x1751 is set), then 0x1B0 bytes from +0x8824 when +0x1752 is
+  set (cleared after copy). EE side: 0x1B06F0 -> 0x18E660 -> 0x18E3B8.
+- EE wrapper 0x18E2F8 = sceSifCallRpc(client 0x477340, fno, 0, 0x4765C0, n*4, 0x4765C0, rsize); returns the first
+  reply word. Call sites by command: 0x100 0x18D21C, 0x1600 0x18D27C, 0x200 0x18D410, 0x300 0x18D4F4,
+  0x1E00 0x18D628, 0x800 0x18DB48, 0xA00 0x18DBA8, 0x700 0x18DC08, 0xFE00 0x18E08C, 0xFC00 0x18E0FC,
+  0xFD00 0x18E164.
+
+CRI_ADX_Driver (IOP, ~12.7k instructions, 269 functions): RPC thread 0x7D4, queue 0x1ED80, server struct
+0x1ED30 (SID read from data 0x1D8F4), buffer 0x1E7C0, handler 0x720. fno 2 -> 0x9D0(w0..w3) (reply word 0),
+fno 3 -> 0xAE8(w0), fno 0x400..0x43F -> function table 0x1E6C0[fno-0x400](arg 0x1E5C0[..], buffer, size/4):
+a remote-call table for the EE CRI library. Uses libsd Init/SetParam/GetParam/SetCoreAttr/GetCoreAttr/
+VoiceTrans/BlockTrans/(Block)TransStatus/SetTransIntrHandler and sceSifCallRpc back to the EE. ADX itself is
+decoded on the EE (0x1356B0); the IOP side only copies PCM, mixes and resamples (see the table above).
+
+### IRX text checksums used by the native binding (SLUS_215.67 disc IRX, crc32 of unrelocated .text)
+
+| Module | .text size | crc32 | Instructions compiled |
+|---|---|---|---|
+| SNDF_Driver | 0x11e90 | 0x694cc1c4 | 18159 |
+| CRI_ADX_Driver | 0xc670 | 0x032b7622 | 12504 (197 by linear sweep: unreferenced code at 0x850.., 0x24ec.., 0x2c98.., 0x3230..) |
+| sdr_driver | 0x1330 | 0x8ff0a621 | 1052 |
+| Sound_Device_Library | 0x4bb0 | 0x5c352ca0 | 4711 |
+
+Load bases in a cold boot (run 20261104_215726): sdr_driver 0x17d00, CRI_ADX_Driver 0x78800, SNDF_Driver 0xa8300.
+Native-registered RPC servers there: SNDF fn 0xb4070 buf 0xbf8e0, SFSV fn 0xb4858 buf 0xbeccc, CRI 0x90000200 fn 0x78f20
+buf 0x86fc0, sdrdrv 0x80000701 fn 0x18288 buf 0x19930 (= module base + the offsets in the RPC section above).
+
+### CRI ADX PCM path EE -> IOP (SLUS_215.67, traced in the native IRX build, 2026-11-05)
+
+EE side (CRI SJ stream-joint library; get (sj, id, nbyte, ck*), unget/put (sj, id, ck*); chunk {ptr, len};
+id 0 = free side, id 1 = data side):
+| SJ class | vtable (object +0) | get | unget | put |
+|---|---|---|---|---|
+| SJMEM | 0x3c5de8 | 0x1524a0 | 0x1526d0 | 0x1525e0 |
+| SJRBF (ring buffer) | 0x3c62c8 | 0x152f70 (core 0x152fd0) | 0x153340 (core 0x153390) | 0x153170 (core 0x1531c0) |
+| SJUNI (chunk list) | 0x3ca300 | 0x153dc0 | 0x1540e8 | 0x153f70 |
+- SJRBF object: +0xc data bytes, +0x10 free bytes, +0x14 free offset, +0x18 data offset, +0x1c base, +0x20 size,
+  +0x24 extra area size (0xC0 for the PCM rings). A data put crossing the end copies the extra area (base+size)
+  to the head; a put landing in the head area mirrors head -> extra. Data writer 0x1532c4.
+- PCM rings: L SJ 0x3c63c0 (base 0x18dd440), R SJ 0x3c6400 (base 0x18e1500), 0x4000 bytes each.
+- ADX decode step 0x145438 (handles at 0x3b9b00, 16 x 0x3c: +0xc state 1/2/3, +0x14 channels, +0x18 source,
+  +0x1c blocks, +0x20/+0x24 L/R output, +0x10 decoded). Feeder 0x13cc20 gets one free chunk per channel but
+  uses only channel 0's offset and length for both (R written at L + 0x40c0): the game relies on L and R
+  ring offsets staying in lockstep.
+- SIF sender step 0x148ea0, handles at 0x3b9f98 (32 x 0x40): +1 state, +2 DMA in flight, +4 source SJ (EE ring),
+  +8 destination SJ (SJUNI describing IOP ring space), +0xc/+0x14 chunks in flight, +0x2c DMA id, +0x38 unit.
+  Sends min(source data, destination free) rounded to the unit; on sceSifSetDma failure (0x105348) it ungets
+  both. DMA status loop 0x149210 (syscall 0x76). Handles: L 0x3b9f98 (dst SJ 0x3ca338), R 0x3b9fd8 (0x3ca368).
+- IOP status list: EE 0x154cf0 gets every data chunk of each destination SJ into a list (<= 0x80 entries) and
+  sends it (ee2iop 0x3cb3c0 -> IOP 0x26600, 0x3c5500 -> 0x27740, 0x880 each); the IOP answers into 0x3cb3c0
+  (iop2ee from CRI+0xc70, SetDma inside CpuSuspendIntr, function around CRI+0xb2c); EE 0x154c50 puts back as
+  free each entry whose consumed flag is set.
+IOP side (CRI_ADX_Driver, offsets from the module base 0x78800):
+- Threads: main +0x88 (prio 0x27, vblank driven loop +0xdc..+0x184 calling +0x6f4), RPC +0x7d4 (prio 0x30),
+  DTX +0x5890 (prio 0x27; WaitSema +0x58c8, signalled by the SPU transfer interrupt, iSignalSema +0x5d60).
+- PCM copier +0xa8bc, once per channel (channel objects 0x8e000 L, 0x8e044 R), called from +0xa540.
+- Equal priority of main and DTX matters: the status report must never be built between the copier's L and R
+  copies. The HLE kernel used to rotate equal-priority threads at every slice end (lowest id first), which
+  split L/R consumption (L 0x800, R 0x400), desynced the EE rings and made the SJRBF extra copy replay stale
+  samples at the R ring head (periodic click). IOP threads are FIFO within a priority; fixed in iop_kernel.

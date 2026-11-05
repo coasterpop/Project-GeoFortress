@@ -184,6 +184,21 @@ Env-gated diagnostics in the same patch (off by default):
 - `PS2X_SIO2_LOG=1` — every SIO2 transfer (port, command word, TX/RX bytes, PIO/DMA state), dmacman calls,
   and `[pad:input]` lines (gamepad 0 name, every host button change).
 
+## Recompiled IOP sound drivers: `sfexa-iop-native.patch` (2026-11-05)
+Applied after `sfexa-runtime.patch` (and independent of `sfexa-gs-workload.patch`). Written by
+`tools/windows/export_iop_native_patch.py`, which rebuilds the base (pinned commit + the PR set + sfexa-runtime) in a
+temporary worktree and diffs the listed files against it.
+- `ps2xIOP/src/native`: host side for the IRX modules recompiled by `tools/iop_recomp` (fibers per activation,
+  imports through the HLE dispatcher, slice preemption at labels, savestate load drops parked fibers). The module
+  sources are generated at build time into `ps2xIOP/src/native/generated` (disc-derived, never committed); without
+  them `iop_native_none.cpp` builds the interpreter-only runtime. Native is the default; `PS2X_IOP_NATIVE=0` runs
+  the disc IRX in the interpreter.
+- IOP HLE kernel: threads are FIFO within a priority (a running thread is never preempted by an equal-priority
+  one; RotateThreadReadyQueue requeues at the back). Fixes the CRI right-channel click (notes/log.md, 2026-11-05).
+  `PS2X_IOP_FIFO=0` restores the old lowest-id order for A/B.
+- `ps2x/iop/iop_trace.h` and SIF/RPC trace lines: the ordered `PS2X_CRI_TRACE=<file>` trace (off by default).
+- Debug probes: `IOP_RECOMP_PROBES="cri:a8bc,..."` at recompile time; normal builds have none.
+
 ## Why these PRs
 Most of them are small, test-backed correctness fixes by other people porting their own games:
 - **Directly fixing our blockers**: #354 sceCdCallback (blocker 7, CRI ADXF read never completes),

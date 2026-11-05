@@ -2215,3 +2215,44 @@ not change in runs gb69-gb73 (no "[pgs:cache] saved"), so these are not Vulkan p
 - run_manual_20261101_215338: the pool at 0x83BE00 refused itself, packets reach 0x853A5C. The packet buffers have no free tail to take.
 - Pool now at 0x20000..0x70000, 76 slots of 4096+64, any request up to 4096. The game has no allocator there, five dumps show 0x13000..0x73000 zero, the runtime callback stacks start at 0x90000. A free slot must be all zero, a freed slot is cleared, other data gives `[sfexa:resource-spill] foreign data`. Log line now shows the request and the slots in use.
 - Build boots, no faults at start. The dialog in state 36 has not been replayed on it. Whether the original fits the same three portraits is still unknown.
+
+IOP sound drivers recompiled (tools/iop_recomp, opt-in PS2X_IOP_NATIVE=1). SNDF_Driver, CRI_ADX_Driver and sdr_driver translated to C++ with no unknown instructions or warnings (18159/12504/1052 instructions, CRI includes 197 swept words). Runtime: ps2xIOP src/native (fibers per activation, imports through dispatchImport, slice preemption at labels). Standalone ps2xIOP build passes import/compat/version/SPU2 tests; emulator_tests stops at "Non-resident IRX did not run", in a path not reached with native off. Runner built incrementally (build_blockers_local.cmd, 1:14).
+
+Cold start via run_current.bat with PS2X_IOP_NATIVE=1, no savestate, run_manual_20261104_215726. All three modules bound ("runs recompiled"), started resident, registered SNDF 0x534e4446, SFSV 0x53465356, CRI 0x90000200 and sdrdrv 0x80000701 from native code. Over 10 minutes: no native errors, rpc-stuck, abandoned calls or unhandled imports. Run muted by default; audio by ear and chapter 1 not yet checked. libsd remains the interpreted disc IRX in this run; Sound_Device_Library also recompiles cleanly (4711 instructions) and is added to the build for the next run.
+
+Rebuilt with Sound_Device_Library recompiled too (libsd exports are called directly from the other native modules on the same fiber). Cold start via run_current.bat with PS2X_IOP_NATIVE=1, no savestate, run_manual_20261104_220735: all four sound modules bound, all sound RPC servers registered, no native errors at boot. The interpreter no longer runs any sound driver code. Previous run 215726 was closed through the window at 22:03 with no errors. By-ear check and chapter 1 pending with the owner.
+
+Native IOP sound, crackle hunt (2026-11-04). Owner on run 220735 (all four sound IRX native): music fine at
+first, then crackles; after a savestate load only a hum (fibers were not reset on load). New
+tools/iop_recomp/native_difftest: every block of SNDF/CRI/sdrdrv/libsd native vs interpreter from random
+state, 0 mismatches in registers/RAM - the translation is exact. Unattended -AudioTrace cold boots, same
+216 s: audio_native1 (PS2X_IOP_NATIVE=1) vs audio_interp2 (interpreter). Left channel bit-exact (60-sample
+shift); right channel from 34.4 s: 96 wrong samples every 8192 (periodic click), and the native run never
+issued the title screen's SNDF bank commands (interpreted: 115 s). Cause: native cycle accounting charged
+blocks to the next label in address order and preempted blocks twice, so the IOP ran on another schedule
+and lost the EE/IOP PCM ring race. Fixed: labels at every fall-through (blocks straight-line, charged
+exactly; difftest also checks the charged count = interpreter steps), clock sync on hardware access, slices
+end at the next pending DMA interrupt/callback, savestate load drops parked fibers. Rebuilt; A/B pending.
+
+Native IOP sound, right-channel click root cause (2026-11-05). PS2X_CRI_TRACE now also logs every SJ get/unget/put
+(3 classes), the SIF sender 0x148ea0 and the ADX decode step (overrides/sfexa_cri_trace.cpp). Run native9 (cold,
+PS2X_IOP_NATIVE=1): the R ring started replaying stale samples at 187.7 s and never recovered. Chain: the CRI
+main thread (IOP thread 10, prio 0x27) built its consumed-chunk status report between the DTX thread's (14, prio
+0x27) L and R copier calls; L reported 0x800 consumed, R 0x400; the EE sender then sent R less than L, the EE L/R
+rings left lockstep (the ADX feeder 0x13cc20 writes R at L's offset) and SJRBF's extra-area copy replayed stale
+data at the R ring head. The HLE kernel broke equal-priority ties by lowest thread id at every 256-cycle slice
+end, so a woken thread 10 preempted thread 14. Real IOP threads are FIFO within a priority. Fix in
+ps2xIOP iop_kernel: per-thread ready order, a running thread keeps its place at slice end, RotateThreadReadyQueue
+requeues at the back; PS2X_IOP_FIFO=0 restores the old order for A/B. CreateThread and thread switches are traced.
+Run native10 (cold, 115 s, window closed): 0 status replies inside an L/R copier pair (native9: 13 over 6 min,
+first at 187 s); the only switches inside a pair are to SNDF (thread 15, prio 0x1a, higher). Long run native11
+pending.
+Owner by-ear check on cold start run_manual_20261105_101322 (run_current.bat, PS2X_IOP_NATIVE=1, FIFO kernel): no
+crackle. Previous cold run 20261105_022603 ran 5 h 19 min with no native IOP errors, rpc-stuck or abandoned calls.
+Native IOP sound made the default (PS2X_IOP_NATIVE=0 = interpreter). patches/sfexa-iop-native.patch exported
+(13 files; verified: applies on pinned + PR set + sfexa-runtime and reproduces the live files). build.bat applies
+it and recompiles the IRX into ps2xIOP/src/native/generated. Rebuilt without IOP_RECOMP_PROBES (no probes in the
+generated code). Cold start via run_current.bat with no IOP env, run_manual_20261105_103854: all four modules
+"runs recompiled", no native errors.
+Owner confirmed chapter 1 sound (music, voices, SFX) and a savestate load with the native IOP modules (2026-11-05).
+tools/build_runner.sh now applies sfexa-iop-native.patch and recompiles the IRX (bash -n only; not built on Linux).

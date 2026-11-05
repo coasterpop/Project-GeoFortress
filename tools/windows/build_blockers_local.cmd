@@ -21,7 +21,12 @@ rem vcvars64 calls vswhere by name; without the Installer folder on PATH it prin
 set "PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer"
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
-robocopy C:\sfexa\Project-GeoFortress\generated C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp /XF main.cpp /NFL /NDL /NJH /NJS /NP > C:\sfexa\build_blockers_sync.log
+rem Sound driver IRX modules recompiled to C++ (tools\iop_recomp); used unless PS2X_IOP_NATIVE=0.
+"%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" C:\sfexa\Project-GeoFortress\tools\iop_recomp\iop_recomp.py C:\sfexa\Project-GeoFortress\generated\iop C:\sfexa\Project-GeoFortress\game\irx\10_SNDF_Driver.irx:sndf C:\sfexa\Project-GeoFortress\game\irx\09_CRI_ADX_Driver.irx:cri C:\sfexa\Project-GeoFortress\game\irx\07_sdr_driver.irx:sdrdrv C:\sfexa\Project-GeoFortress\game\irx\06_Sound_Device_Library.irx:libsd >C:\sfexa\build_iop_recomp.log
+if errorlevel 1 exit /b 1
+robocopy C:\sfexa\Project-GeoFortress\generated\iop C:\sfexa\PS2Recomp\ps2xIOP\src\native\generated *.cpp /PURGE /NFL /NDL /NJH /NJS /NP > C:\sfexa\build_blockers_sync.log
+if errorlevel 8 exit /b 1
+robocopy C:\sfexa\Project-GeoFortress\generated C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp /XF main.cpp /NFL /NDL /NJH /NJS /NP >> C:\sfexa\build_blockers_sync.log
 if errorlevel 8 exit /b 1
 robocopy C:\sfexa\Project-GeoFortress\overrides C:\sfexa\PS2Recomp\ps2xRuntime\src\runner *.cpp *.h /NFL /NDL /NJH /NJS /NP >> C:\sfexa\build_blockers_sync.log
 if errorlevel 8 exit /b 1

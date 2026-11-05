@@ -1,3 +1,14 @@
+# Native IOP sound (2026-11-05)
+
+The four sound IRX (SNDF_Driver, CRI_ADX_Driver, sdr_driver, Sound_Device_Library) are recompiled to C++
+(tools/iop_recomp) and run natively by default (PS2X_IOP_NATIVE=0 = interpreter). The right-channel crackle is
+fixed: the HLE IOP kernel keeps equal-priority threads FIFO (the CRI main thread had preempted the DTX copier
+between its L and R copies, desyncing the EE PCM rings; notes/functions.md "CRI ADX PCM path"). Owner by ear on a
+cold run_current.bat start: no crackle; a previous cold run lasted 5 h 19 min with no native IOP errors.
+Packaged: patches/sfexa-iop-native.patch (export_iop_native_patch.py), IRX recompile step in build.bat,
+tools/build_runner.sh and build_blockers_local.cmd. Owner confirmed chapter 1 sound and a savestate load with the
+native modules (2026-11-05). Task done.
+
 # Current state (resume point)
 
 ## Latest session (2026-11-01, camera60; runner exited on resource pressure)

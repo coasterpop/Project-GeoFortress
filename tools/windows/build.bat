@@ -55,15 +55,17 @@ rem Preserve local source work; never reset the project during a build.
 git -C "%PROJ%" pull --ff-only >>"%LOG%" 2>&1 || echo     [warn] git pull failed, building local version
 
 rem PS2Recomp = pinned commit + patches\ps2recomp-upstream-prs.patch (open upstream PRs we depend on)
-rem + patches\sfexa-runtime.patch (our own runtime fixes and env-gated diagnostics).
+rem + patches\sfexa-runtime.patch (our own runtime fixes and env-gated diagnostics)
+rem + patches\sfexa-iop-native.patch (recompiled IOP sound drivers, FIFO IOP thread order).
 rem Re-applied only when either patch changes, so unchanged builds stay incremental.
 set "PS2RECOMP_COMMIT=eb8688b2fd191129f103a39543002c005b33409c"
 set "PATCH=%PROJ%\patches\ps2recomp-upstream-prs.patch"
 set "PATCH2=%PROJ%\patches\sfexa-runtime.patch"
+set "PATCH4=%PROJ%\patches\sfexa-iop-native.patch"
 set "MARK=%RECOMP%\.sfexa-applied.patch"
 set "COMBINED=%WS%\.sfexa-patches.tmp"
 set "REBUILD_TOOLS="
-copy /y /b "%PATCH%"+"%PATCH2%" "%COMBINED%" >nul
+copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH4%" "%COMBINED%" >nul
 fc /b "%COMBINED%" "%MARK%" >nul 2>&1
 if errorlevel 1 (
   echo [2/5] Applying upstream PR patch set to PS2Recomp...
@@ -74,6 +76,7 @@ if errorlevel 1 (
   git -C "%RECOMP%" clean -fdq -e ps2xRuntime/src/runner >>"%LOG%" 2>&1
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH2%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH4%" >>"%LOG%" 2>&1 || goto :fail
   copy /y "%COMBINED%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"
 ) else (
@@ -112,6 +115,11 @@ if exist "%PROJ%\overrides\*.cpp" (
   if errorlevel 8 goto :fail
 )
 robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+if errorlevel 8 goto :fail
+rem Sound driver IRX modules recompiled to C++ (tools\iop_recomp); used unless PS2X_IOP_NATIVE=0.
+echo     Recompiling IOP sound drivers...
+python "%PROJ%\tools\iop_recomp\iop_recomp.py" "%PROJ%\generated\iop" "%PROJ%\game\irx\10_SNDF_Driver.irx:sndf" "%PROJ%\game\irx\09_CRI_ADX_Driver.irx:cri" "%PROJ%\game\irx\07_sdr_driver.irx:sdrdrv" "%PROJ%\game\irx\06_Sound_Device_Library.irx:libsd" >>"%LOG%" 2>&1 || goto :fail
+robocopy "%PROJ%\generated\iop" "%RECOMP%\ps2xIOP\src\native\generated" *.cpp /PURGE /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
 
 if not "%GEN%"=="msbuild" goto :ninja_build

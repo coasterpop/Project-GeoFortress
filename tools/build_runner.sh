@@ -13,14 +13,15 @@ if [ -z "${SFEXA_PULLED:-}" ]; then
   git -C "$PROJ" pull --ff-only -q || echo "[warn] git pull failed"
   SFEXA_PULLED=1 exec "$PROJ/tools/build_runner.sh" "$@"
 fi
-# PS2Recomp = pinned commit + patches/ps2recomp-upstream-prs.patch + patches/sfexa-runtime.patch;
-# re-applied only when either changes.
+# PS2Recomp = pinned commit + patches/ps2recomp-upstream-prs.patch + patches/sfexa-runtime.patch
+# + patches/sfexa-iop-native.patch (recompiled IOP sound drivers); re-applied only when any of them changes.
 PIN=eb8688b2fd191129f103a39543002c005b33409c
 PATCH="$PROJ/patches/ps2recomp-upstream-prs.patch"
 PATCH2="$PROJ/patches/sfexa-runtime.patch"
+PATCH4="$PROJ/patches/sfexa-iop-native.patch"
 MARK="$RECOMP/.sfexa-applied.patch"
 COMBINED="$(mktemp)"
-cat "$PATCH" "$PATCH2" > "$COMBINED"
+cat "$PATCH" "$PATCH2" "$PATCH4" > "$COMBINED"
 if ! cmp -s "$COMBINED" "$MARK"; then
   echo "applying PS2Recomp patch set"
   git -C "$RECOMP" checkout -q --detach "$PIN"
@@ -29,6 +30,7 @@ if ! cmp -s "$COMBINED" "$MARK"; then
   git -C "$RECOMP" clean -fdq -e ps2xRuntime/src/runner
   git -C "$RECOMP" apply --whitespace=nowarn "$PATCH"
   git -C "$RECOMP" apply --whitespace=nowarn "$PATCH2"
+  git -C "$RECOMP" apply --whitespace=nowarn "$PATCH4"
   cp "$COMBINED" "$MARK"
   cmake --build "$RECOMP/out/build" --target ps2_recomp ps2_analyzer -j"$(nproc)" > /dev/null
 fi
@@ -44,6 +46,10 @@ if compgen -G "overrides/*.cpp" > /dev/null; then cp overrides/*.cpp "$STAGE/"; 
 if compgen -G "overrides/*.h" > /dev/null; then cp overrides/*.h "$STAGE/"; fi
 rsync -a --checksum --delete --exclude main.cpp "$STAGE/" "$RT/src/runner/"
 rsync -a --checksum generated/*.h "$RT/include/"
+# Sound driver IRX modules recompiled to C++ (tools/iop_recomp); used unless PS2X_IOP_NATIVE=0.
+python3 -I tools/iop_recomp/iop_recomp.py generated/iop game/irx/10_SNDF_Driver.irx:sndf game/irx/09_CRI_ADX_Driver.irx:cri game/irx/07_sdr_driver.irx:sdrdrv game/irx/06_Sound_Device_Library.irx:libsd > /dev/null
+mkdir -p "$RECOMP/ps2xIOP/src/native/generated"
+rsync -a --checksum --delete --include "*.cpp" --exclude "*" generated/iop/ "$RECOMP/ps2xIOP/src/native/generated/"
 rm -rf "$STAGE"
 EXTRA=""
 case "$(uname -s)" in Linux*|Darwin*) EXTRA="-DCMAKE_CXX_FLAGS=-msse4.2 -DCMAKE_C_FLAGS=-msse4.2";; esac
