@@ -1,5 +1,139 @@
 # Journal
 
+## 2026-11-04 — native renderer phase 2: own Vulkan GS renderer (code), replay comparison mode
+- Owner approved phase 2. Design deviation recorded in notes/native_hw_renderer.md (Phase 2): GS local memory
+  is one storage buffer, draws without attachments, the fragment shader does the whole GS pixel pipeline on it
+  (ROV/fragment interlock orders it), transfers/CLUT/clears/scanout are compute. Host targets + texture cache
+  move to phase 3.
+- New in PS2Recomp/ps2xRuntime: cmake/NativeGs.cmake, src/lib/gs/native/{rhi.h, rhi_vulkan.cpp,
+  gs_native_backend.h, gs_native_backend.cpp, shaders/*.hlsl(i)}; gs_workload_replay --native compares the
+  native backend with paraLLEl-GS per latch (displayed rects + whole VRAM, PNG dumps of failing latches).
+- C++ checked with clang-cl (-fsyntax-only, stub shader headers): backend and replay tool compile clean.
+- Blocker: Windows SDK dxc (10.0.26100) has no SPIR-V code generation ("SPIR-V CodeGen not available");
+  downloading the official DXC release was refused by the session's permission check. The configure probe
+  leaves gs_native out when no SPIR-V-capable dxc is found, so the runner and replay builds are unaffected.
+  Shaders not compiled, renderer not run, no comparison numbers yet.
+- Recording of the phase 2 reference corpus (record_gs.bat, PID 18212) still running; owner playing.
+
+- Full corpus replay (paraLLEl, `--continue-state`): 678.9 M records, 127,845 latches, 125,187 match,
+  2,658 miss (all after StateIo records; first 6765), 0 local->host / 0 clear mismatches, 605 s.
+  The recorder now writes StateIo arg 1 for a save so later streams can tell save from load.
+  The native files are in `patches/sfexa-gs-workload.patch` (16 sections, reverse check OK).
+
+## 2026-11-04 — native renderer phase 1: GS workload recorder and offline replay
+- Design: notes/native_hw_renderer.md (phase 1 section). Recording boundary = GSRasterBackend calls in
+  consumption order (GS thread); producers and the GS command ring unchanged. Off unless PS2X_GS_RECORD is set.
+- New: runtime/gs/gs_workload.h (format), gs_workload_recorder.cpp (decorator + writer thread), one hook line in
+  GS::setRasterBackend, tool gs_workload_replay (target outside the runner build), tools/windows/record_gs.bat.
+- Incremental clang build of runner + replay OK. Cold boot through record_gs.bat -> run_current.bat (PID 17988,
+  logs run_manual_20261104_150852); owner playing. Raw stream (first build, no compression):
+  ~1.1 MB per latch, 60-140 MB/s; first 3M records: PATH1 2.46M packets 606 MiB, PATH2 530k packets 613 MiB,
+  PATH3 2.8k packets 7 MiB per 1177 latches. Too large for whole chapters -> zstd added (below).
+- Replay of the first 1200 latches through the same paraLLEl-GS backend: 1200/1200 pixel hashes equal to the
+  live run, 0 local->host and 0 clear mismatches, 243 latches/s (~4x real time). Frame 1100 = field hub, correct.
+  The record is complete for this span.
+- zstd 1.5.6 (FetchContent, cmake/Zstd.cmake) streaming compression with LDM, window 2^27, level 1, flushed per
+  latch, on the writer thread; replay reads .gwl and .gwl.zst; --pack recompresses a plain stream offline.
+  Packing the raw stream: 51.8 GB -> 7.64 GB (ratio 6.78), 336 MiB/s single-threaded.
+- Owner closed the game; raw stream ended cleanly (26576 latches, 155.6M records). Runner relinked with the zstd
+  recorder (build OK; the zstd recorder itself not yet exercised in a live run).
+- Full replay of the compressed stream (packed while recording, so 26342 latches, no End record): 26342/26342
+  pixel hashes match, 0 local->host / 0 clear mismatches, 135 s, 195 latches/s. Phase 1 record is complete.
+- Test captures deleted afterwards (raw 52 GB, .zst 7.6 GB, .idx, PNG dumps).
+- Patch: patches/sfexa-gs-workload.patch (export_gs_workload_patch.py, reverse check OK), build.bat and tools/build_runner.sh apply it
+  after sfexa-runtime.patch.
+
+## 2026-11-03 — owner-requested intermediate cold launch
+- Owner asked to launch intermediate build. Authoritative process inventory showed no prior runner, so no owner-window close needed. Added optional explicit runner argument to run_current.bat; default stays accepted exe, STATE_LOAD still cleared,60fps/vsync/EE0 preserved.
+- First candidatePID26488 exited before writing logs. Candidate directory lacks DLLs shipped beside accepted runner. Added that directory to child-process PATH only when explicit candidate supplied; no DLL moves/copies or accepted exe replacement.
+- Second launchPID26056 verified live from generated/native_hw_candidate/ps2EntryRunner.exe via bat,PS2X_HOST_HW=1, normal disc boot, no state operations. Logs run_manual_20261103_102444. Frames/vsync advance, startup unsupported framebuffer format falls back to compute and complete clears recover host rendering. No visible image/menu/field/transition validation claimed. Game left running; owner closes it.
+
+## 2026-11-03 — AF menu and staged input/frontend/backend consistency
+- Prior goal turn made verified progress on runtime bridge/candidate. Continued real AF input/wiring rather than only offline sampler APIs.
+- Project graphics menu header now has third AF row Off/4/8/16 and hardwareActive status. Input cycles3 rows, steps only on press, preserves R1+Select and swallowing. Expanded existing input test covers AF endpoints, held key at4x, row wrap and preservation of resolution/aspect. Test exe passes; no owner input sent.
+- Staging copies one header overlay for all menu users and recompiles ps2_pad, ps2_runtime and GS backend. Frontend draws third row, larger257px panel and hardware status. Backend consumes requestedAnisotropy even when scale unchanged and initializes it on attach. Label explicitly hardware-only; accurate backend AF is not implemented.
+- Added presentedScale to separate actual scanout from requested/applied rendering scale. Native compatibility fallback records1, so frontend minimum does not divide fallback pixels by requested8. Compiled path only; full boot behavior still unverified.
+- Shared graphics_menu_rows.py prevents normal resolution installer from copying3-row input while leaving2-row drawing. Verified old->new and second-run idempotence with only extracted edit/menu calls against workspace fake runtime; no owner runtime changes. First runpy test lacked tool import path; corrected harness, source transformation matches compiled candidate exactly.
+- Separate runner rebuilt successfully, SHA25641C78DC7C0F879CEAB6BE1B2E813187BD10348F4BFC9BD3598BB6B88B0D9E812. af_menu_verification.json. New frontend/pad objects replace previous staged runtime archive members. No full patch regeneration, installation, window operations, save-state access or cold boot. Actual UI appearance/game AF and mode selector/migration remain open.
+
+## 2026-11-03 — staged runtime bridge and standalone runner candidate
+- Previous turn made verified progress on target dimensions/lifetime. Continued actual runtime integration rather than only exercising the old replay adapter.
+- Added device-keyed RuntimeBridge registry (weak entries) and RAII backend Connection owning Renderer. Callback lookup retains a strong lease; all renderer calls still require backend's existing serialized GS mutex. Staged GSRenderer callback hooks after texture binding, restores original bindings, forwards copy/host-write damage. Scoped connection unregisters on constructor failure/teardown before device lifetime ends.
+- Staged ParallelBackend hardware branch selected only byPS2X_HOST_HW=1. Initializes requested scale explicitly (including backend recreation), consumes menu scale updates, keeps accurate compatibility GS1x, replaces scanout if coherent, forces staged Vulkan/GL GPU transport. AF remains0 and production menu/mode migration not wired. Normal launcher/exe/source unchanged.
+- First vendor compile failed because original GSRenderer usesC++14 while host core needsC++20 span/bit_cast. Candidate builder now preserves original flags except that TU standard override. Both objects/context compile; lld links runner with staged interop/runtime objects. Existing raylib/Windows/SDL duplicate-symbol warnings only. Preserved original preimages and object freshness checked before linking. No source install or full sfexa-runtime.patch generation.
+- Separate candidate generated/native_hw_candidate/ps2EntryRunner.exe SHA25663A808E1FA4DD4F9995DE89B6BB822C6C3E4B5450CB31829ACC42E8EA2931C62. Not cold-booted or installed.
+- New --hw-runtime-bridge replay links the same staged GS renderer object, uses device Connection callbacks (not DirectReplay), normal feature context, real GPU textures and native1x compatibility. Captured output1x/8x byte-exact to frozen core. hw_runtime_replay/equivalence.json; GS renderer staged source SHA256787a7abd1bf45a91253d36ebaa29fbeeb864a43b3c6a37e9bc50980ba25f9e09. Full backend constructor/frontend/game behavior remains unverified. Diagnostic export timing is not game GPU budget.
+- Remaining full objective: menuAF/renderer selection, Software migration,4:3 policy, VRAM partial seeding/feedback, broader precision, real cold boot/location transitions and total-frame GPU evidence. Owner closes game; no save-state or game-window operations this batch.
+
+## 2026-11-03 — target dimensions and resize lifetime
+- Previous goal turn was verified progress extracting Renderer API. Continued an actual integration gap: hardcoded684x416 storage and FBW11 would reject narrower4:3 targets.
+- Added configureTargets(width,height), validates nonzero/scissor/device dimensions before mutation. Dimension changes invalidate/retire old target cache and bindings while keeping the same device/program/sampler state. New State receives requested width/height. Scanout validates original FBW against stored actual target stride, not hardcoded11.
+- Extended owned-core GPU fixture:512->684->512, height416, same Renderer/device at1x and8x, verify allRGBA/depth-probe results and both output layouts. Prior output handles retained across changes. After reset GPU copies one control pixel from each retained output, all exact red. This upgrades earlier metadata-only lifetime check; not a full old-image comparison. Logs hw_dimensions_final_{1x,8x}.
+- Existing captured684x416 scene remains byte-exact1/4/8x through direct/present paths, dimensions_equivalence.json. These synthetic512px tests prove resource dimensions/stride/lifetime, not real4:3 game camera geometry or menu behavior. No production installation, cold boot or state operations.
+
+## 2026-11-03 — explicit renderer ownership/settings/output API
+- Prior goal turn made verified progress adding PABE and combined alpha tests. Continued production boundary rather than only extending the same scene's metrics.
+- Extracted State and command/target/cache handling into Renderer in native_hw/renderer.hpp. Owns state per instance, configure(scale,AF), write damage methods, render, present(resolvedFramebuffer,OutputLayout), reset. Calls belong to GS owner thread. No diagnostic getenv, file export, host mapping/readback or wait_idle in core. Replay adapter retains test injections, environment sequencing and export. No Granite migration.
+- Added dualSrcBlend feature check on state creation and presentation-device/layout validation. Caller can request sampled or transfer-source layout for GPU frontend transport. Existing logical host FBP512 mapping is now outside packed console registers.
+- Direct owned-instance GPU test initially failed: attempted mapping of512 into9-bit DISPFB truncated to0. Corrected API to take resolved ID separately. Tests now pass without SFEXA_HW_DIRECT_OUTPUT at1x/8x, both interleaved/grouped witness inputs, sampled/transfer layouts and reset retaining output image handle. Retained-handle metadata verified, not new GPU sampling after reset. Logs hw_renderer_owned_{1x,8x}.{out,err}.
+- Rebuilt/replayed: captured outputs exact1/4/8x; scale1->8->4->1,AF Off->4->8->16->Off, real-write recovery and unsupported dithering fallback/recovery all byte-exact. renderer_core_equivalence.json. Core source scan has no diagnostic getenv or readback functions. No active runtime source/exe replacement or cold game start.
+- Remaining production work includes controller lifecycle/menu/Software mode, native-memory seeding/feedback,4:3 dimensions, broader scene precision, real GPU transport/game boot/location transitions and complete frame timing. Do not equate extraction with installed renderer.
+
+## 2026-11-03 — per-pixel blend enable and alpha-fail composition
+- Previous goal turn made verified progress implementing alpha-fail policies. Continued combined state correctness.
+- Implemented PABE with disjoint low/high alpha draws per primitive: alpha<128 bypasses blend, >=128 retains GS blend. Low subset disables both host blending and shader source-product preprocessing; alpha-fail pass/fail masks are nested inside each subset. Preserves primitive order and native host rasterization. Existing destination-alpha snapshots are reused only where already needed; no universal copies added.
+- Expanded actual GPU test matrix: opaque, source-alpha additive, source-alpha additive+PABE, destination-alpha additive;8 alpha compare modes x4 write policies, alpha64/128/192 atAREF128. Verify every color/alpha pixel before/after lower-depth probe. All128 configurations pass1x and8x (256 scale/config cases). Logs hw_pabe_alpha_{1x,8x}.{out,err}.
+- Existing captured frame remains byte-exact1/4/8x; no metric improvement claimed for it. Changed unsupported injection from PABE (now supported) to dithering (still unsupported). Injected frame matches independent compute reference; next frame recovers byte-exact hardware1/8x. Report pabe_equivalence.json.
+- Broader textured/PABE/DATE combinations and real game validation remain open. No cold start, production source/exe replacement, or state operations.
+
+## 2026-11-03 — alpha-test failure write semantics on host GPU
+- Previous goal turn was verified progress (mixed-target scheduling). Continued a real unsupported-state gap rather than repeating existing precision checks.
+- Added per-primitive passed/failed alpha subsets for GS FB_ONLY,ZB_ONLY,RGB_ONLY; KEEP retains single draw. Failed subset has inverted alpha predicate plus correct color/depth masks. Both subsets complete before any next primitive; no cross-primitive regrouping. ATE-disabled policies are ignored by the renderer as before. No framebuffer snapshots added by this feature; existing DATE path remains unchanged.
+- New test_alpha_fail.hpp uses real geometry compiler, fragment shader and recorder. For all8 compare modes x4 policies, render alpha64/128/192 stripes against AREF128, verify allRGBA pixels, then draw a lower-depth blue probe with alpha masked to verify actual stored depth separately from stored color/alpha. Passes1x and8x,64 scale/config combinations; hw_alpha_fail_{1x,8x}.{out,err}.
+- Rebuilt real replay. Existing captured output still exact to frozen1/4/8x; unsupported scanout matches normal compute. alpha_fail_equivalence.json. No precision metric improvement claimed for the existing capture; this adds universal state coverage. Textured/blended alpha-fail combinations need broader corpus validation.
+- No production source/exe replacement, cold game launch or state manipulation. Production integration remains open.
+
+## 2026-11-03 — mixed color targets retain shared-depth ordering
+- Prior turn was verified progress (device features). Continued the real renderer scheduling gap; no architecture rewrite or owner runtime changes.
+- Replaced whole mixed-buffer fallback with ordered primitive accumulation per complete instance. Runs remap instance bits and carry matching vertex/attribute arrays. Independent original native GS draws can be interleaved with host copies without splitting the host run. Skipped writes to a pending/cached shared ZBP flush and invalidate depth coherence.
+- Initial contiguous-run implementation was rejected after actual replay exploded from5 to9524 Vulkan passes due original/host mirror alternation. Final capture stays5 passes/10415 primitives and exact previous output. Do not use intermediate timing logs as performance results.
+- New GPU fixture uses two color targets sharing Z24: clear512,clear655,red100->512,green50->655,blue75->512. Correct order yields512red/655black. Explicitly regrouped witness yields512red/655green. All pixels checked1x/8x, both input orders. Logs hw_ordered_batched_{1,8}x.out.
+- Real replay presented output matches frozen1/4/8x. External-write fallback then complete-clear recovery matches1/8x; unsupported PABE frame matches independent compute reference byte-for-byte and later hardware recovery matches1/8x. ordered_equivalence.json. First comparison script referenced a nonexistent benchmark-export file; corrected to preserved independent reference_draw_0 file and all comparisons passed.
+- No cold game boot, production source/exe replacement, savestate manipulation, or whole-frame performance claim. Broader real multi-buffer scenes and production integration remain required.
+
+## 2026-11-03 — supported device features and Granite bookkeeping
+- Previous turn answered owner's architectural question; this continuation revalidated actual files/results and completed staged device negotiation work. Granite removal is not yet an instruction to rewrite the backend.
+- Removed DualSourceFactory that silently altered VkDeviceCreateInfo but left Granite's enabled_features false. Explored external-instance API with required dualSrcBlend; actual test failed modern paraLLEl-GS feature requirements because this legacy API leaves the instance core version at1.1. Rejected it and stopped the isolated diagnostic, not owner's game.
+- Added build_hw_context.py: preserve exact vendor context.cpp preimage, stage two-line normal feature selection for supported dualSrcBlend, compile with original flags and link replacement object before Granite archive. Vendor source/exe unchanged. Export patches/sfexa-host-device-features.patch relative to parallel_gs-src. git apply --check passes. Open-PR web search found no confirmed matching fix; not an exhaustive169-PR review.
+- Modern Context now tracks the feature enabled in VkDevice. Trial asserts Context and Device visibility; all14 source-alpha/FIX additive/subtractive GPU configurations pass exhaustive65536-pair tests. Direct replay compiles/runs and matches prior frozen1x image byte-for-byte. Evidence hw_features_corrected{,_blend}.{out,err}. No full-game accuracy/performance or cold-boot claim.
+- Z32 full-range precision remains unresolved: D32 cannot represent all32-bit integer depths. Ordered scheduling of mixed framebuffer batches is also still pending; source inspection identified current explicit fallback. No production installation or state operations this session.
+
+## 2026-11-03 — STQ input precision
+- Prior turn is verified progress: format-specific depth attachments and direct replay comparisons. Continued geometry/alpha investigation; found omitted input precision policy in STQ, independently useful across material classes.
+- Quantized perspective interpolator inputs before host vertex interpolation: Q mantissa low8bits cleared; ST low-bit count follows exponent range relative to Q as in reference. Normalize uniform negative-Q signs, preserve constant sprite Q, guard invalid nonfinite/mixed-sign input. This matches a reference approximation, not a physical GS accuracy claim. No GS compute supersampling added.
+- Frozen-frame RGB MAE0.145411606->0.128317589,RMSE0.490994684->0.463626755,exact78.4030%->81.0511%; >4 errors41->12,>16 errors9->8,max59 unchanged. stq_precision_final.json. Still one scene.
+- Rebuilt direct texture path byte-exact at1x; presented4x/8x match frozen. Scale1->8->4->1 and AF Off->4->8->16->Off match independent frozen references byte-for-byte. stq_equivalence.json. Last boolean guard refinement only affects invalid-sign inputs absent from capture. No production game launch/source/exe change or cold-boot claim.
+
+## 2026-11-03 — match host depth precision to GS storage
+- Previous goal turn made verified progress (integer blending and GPU comparisons); continued actual outlier diagnosis.
+- Added trace_hw_capture_pixel.py to inspect corpus bounding geometry, interpolated Z and state near a pixel. At299,223 two overlapping triangles have Z5513.2349 and5512.7395. Reference integer Z makes them equal; fractional D32 rejected the later triangle. Trace provides candidates, not definitive execution history.
+- First experiment rounding gl_FragDepth reduced large errors but forced late depth behavior. Preserved shader_integer_depth_{1x,8x}.rgba as diagnostic evidence, then removed shader depth writes. Native D24 attachment gives equivalent/better precision with normal hardware depth testing. Z16/16S use D16, Z32 retains D32 with known integer precision limit. Capability checked explicitly. Cache tests verify format selection and storage identity, invalidation/recovery still pass.
+- Current frozen-scene RGB MAE0.145411606,RMSE0.490994684,exact78.4030%,max59. >16 pixel errors46->9; >64:2->0. Report unorm_depth_precision.json. D24 and shader-rounded experiments differ by one RGB channel value on this scene. Timing logs are replay raster scopes only, not full game budgets.
+- Real GPU-texture replay matches frozen corpus1/4/8x; write/fallback/next-full-clear recovery matches1/8x. Report generated/hw_direct_replay/unorm_depth_equivalence.json. Nine remaining outliers are recorded there; candidate trace at399,304 includes late alpha-mask geometry for follow-up. No cold game boot, runtime replacement or savestate operations this batch.
+
+## 2026-11-03 — integer additive/subtractive hardware blending
+- Identified GS signed floor before destination addition versus normalized hardware attachment rounding. Implemented shader-side floor for positive source products and ceil for reverse subtraction, using unit host source factor. Destination blending remains ordinary GPU hardware; no extra image snapshots. Source-alpha and FIX coefficients0..255 supported for these two equation families. Other blend equations unchanged.
+- Added test_integer_blend.hpp exercising actual trial.frag and recorder: all65536 source/alpha pairs, both signs, source alpha and FIX0/1/127/128/129/255. All RGB values match independent CPU signed integer arithmetic. Build/test log generated/hw_integer_blend_exhaustive.out. Wrapper happened to repeat the same check for each trial scale; these are14 unique configurations, not42 distinct tests.
+- Frozen scene MAE0.318873941 ->0.149542191,RMSE1.019526864 ->0.602883155, exact69.4697% ->78.3643%; errors>4:5103 ->122. Rare maximum78 ->81 and245 pixels worsen while34614 improve; retain this limitation rather than claiming every pixel improves. Outlier coordinates recorded in integer_blend_analysis.json for next diagnosis.
+- Rebuilt real command replay:1x direct GPU textures exactly match frozen output;4x and8x presented output also exact to standalone. Unsupported scanout remains exact ordinary compute. No game start, state manipulation, production source/exe replacement or total-game performance claim.
+
+## 2026-11-03 — staged GPU presentation candidate
+- Continued N64Recomp architecture work without replacing the owner's runtime or loading states.
+- Compiled staged gs_gl_interop.cpp and ps2_runtime.cpp using original compile_commands flags. Linked a separate runner with replacement objects preceding library extraction; no WHOLEARCHIVE flags. Candidate SHA256 8BAF745C2451E048BE34A46092DD0660FE4920AE399CABD61BB9E28338F6A215. Only existing duplicate-symbol warnings (ShowCursor, MatrixIdentity, MatrixMultiply).
+- Shared producer context, retained-frame-safe pool and shutdown lifetime changes staged in patches/sfexa-gs-interop.patch. Automatic producer context and six changing8x frames passed, retained first frame preserved.
+- Extended hidden interop diagnostic to accept a full captured RGBA image with strict dimensions. Game capture1x684x416 and8x5472x3328 both pass all-pixel RGBA equality through Vulkan external memory and GL import on the producer/main context boundary; exit0. Logs generated/gs_interop_capture_1x and _8x. Test performs uploads/downloads for verification; production display is not benchmarked by this test.
+- No cold start performed: active executable unchanged, candidate not installed. Hardware rasterizer remains offline; full production controller/menu/coherence and total-frame timing remain open.
+
 ## 2026-10-21
 - Project created. PS2Recomp built on Linux. Ghidra is unavailable in the cloud environment —
   first pass done with ps2_analyzer.
@@ -2216,11 +2350,348 @@ not change in runs gb69-gb73 (no "[pgs:cache] saved"), so these are not Vulkan p
 - Pool now at 0x20000..0x70000, 76 slots of 4096+64, any request up to 4096. The game has no allocator there, five dumps show 0x13000..0x73000 zero, the runtime callback stacks start at 0x90000. A free slot must be all zero, a freed slot is cleared, other data gives `[sfexa:resource-spill] foreign data`. Log line now shows the request and the slots in use.
 - Build boots, no faults at start. The dialog in state 36 has not been replayed on it. Whether the original fits the same three portraits is still unknown.
 
-IOP sound drivers recompiled (tools/iop_recomp, opt-in PS2X_IOP_NATIVE=1). SNDF_Driver, CRI_ADX_Driver and sdr_driver translated to C++ with no unknown instructions or warnings (18159/12504/1052 instructions, CRI includes 197 swept words). Runtime: ps2xIOP src/native (fibers per activation, imports through dispatchImport, slice preemption at labels). Standalone ps2xIOP build passes import/compat/version/SPU2 tests; emulator_tests stops at "Non-resident IRX did not run", in a path not reached with native off. Runner built incrementally (build_blockers_local.cmd, 1:14).
+## 2026-11-02 — live internal resolution / graphics menu (in progress)
+- Owner cancelled allocator investigation: fixed separately, commit 1cd8abc. New request: internal 3D resolution up to8x,
+  live gamepad menu, native UI/portraits/text, 4:3 or16:9. Final chord R1+SELECT (keyboard E+Tab), not Start.
+- Sources/installers: tools/windows/{install_resolution.py,optimize_resolution_sampling.py,sfexa_graphics_menu.h}.
+  Installer preserves preimages in generated/resolution_preimages; full runtime patch base remains unavailable.
+- GS storage grids2/4/8 per axis; output integer1..8. 684x416 at6x=4104x2496, at8x=5472x3328.
+  Non-PATH1 primitives keep native raster+attribute grid; game-owned RAM, texture assets and savestate schema unchanged.
+  Presentation supports all multipliers, native movie/art crop, 4:3 center crop of existing expanded camera surface.
+  Window minimum uses native dimensions, not the high-resolution framebuffer dimensions.
+- Added real Vulkan GPU test test_resolution_gpu.cpp (build_gs_detail_replay.py --resolution-test), texture checkerboard UI
+  compared pixel-for-pixel against1x; genuine mixed subpixel coverage on a depth-varying3D triangle. All1..8 and8->1->8 pass.
+  Flat constant-Z triangle was correctly demoted by upstream UI heuristic; it was an inadequate3D fixture, corrected to varying Z.
+  Menu input edge/hold/release/clamp and scaled aspect/movie tests pass.
+- Cold run run_manual_20261102_200323.{log,err}, slot1 loaded130ms. Owner exercised resolution and aspect live.
+  Owner reported excessive GPU load; NOT accepted yet. First implementation shaded full64-sample grid also at5..7,
+  and each lane reduced64 colors. Fixed active NxN shading and phase-LUT exclusion of unused IDs;
+  Wave32/Wave64 subgroup partial reductions combine once at converged workgroup end.
+- RTX4070Ti SUPER synthetic GPU shading before/after8x:0.1156ms ->0.0578ms (about2x); UI pixel errors remain0.
+  Logs generated/resolution_sampling_before.out, resolution_sampling_after_v3.out. Real-game performance still to verify.
+  Optional PS2X_RESOLUTION_PROFILE emits per-stage GPU timing t0..t8 (Shading=t6, VSync=t8).
+- Previous accepted runner backed up as previous.20261102_194046_008.exe; first resolution version backed up as
+  previous.20261102_201629_148.exe. Owner closed first run. Current build/profile test ongoing; do not declare completion.
+  Need package generated shader changes/build workflow, resolve installer coexistence with sfexa-side-gs.patch,
+  cold-test optimized build and obtain owner's GPU/visual result. Nothing committed.
 
+- Owner explicitly forbids agent-initiated savestate loads: launch original runtime from the beginning through bat. run_current.bat clears PS2X_STATE_LOAD. Restored pre-feature exe hash verified; the diagnostic rollback launch was still wrong because it auto-loaded slot1. Must restart normally after owner closes that window; no further state manipulation.
+
+- Continued goal: owner still sees high load and slowdowns above3x after storage fix. Captured a live frame without input/state and replayed6982 packets: shading1x2.3265ms,3x10.6035ms,4x14.0657ms,8x45.8097ms. PCSX2 source investigation confirms enlarged hardware color/depth targets plus ordinary draw calls, unlike our compute SSAA path. Details/sources/verification limits: notes/resolution_rendering.md. Owner additionally requested AF Off/4/8/16; implementation pending. Current run run_manual_20261102_205102 boots normally, menu retained, no automatic savestate load. Goal remains incomplete.
+
+- Owner reiterated binding architecture: N64Recomp-style native port; everything that can move to host must move. Recorded in AGENTS.md. Compute-GS SSAA is rejected as the architecture for high resolution. Offline corpus now contains actual positions, vertex attributes, textures metadata and83 state combinations over19946 primitives; 7663 host main opaque triangles share one state. Files generated/hw_trial_capture/frame.{bin,json}. Preparing native hardware rasterization prototype; current game binary is not changed by these offline tools.
+# 2026-11-02 — renderer selection requirement and offline hardware diagnostics
+
+GPU display transport investigation resolved two isolated defects. Original hidden interop source failed GL1285 for1x1..684x684 imports. Controlled image-usage/dedication variants did not fix it. Minimal raw Vulkan buffer and128x128 image exports, including matched dedicated allocation, imported successfully (gs_interop_raw*.out); the failure was not a general GPU capability or minimum image-size limit. Comparing call order found original GL::import closed the NT handle before checking GL import. Moving GetError before CloseHandle made actual GSGLInterop image/semaphore import work. A/B gs_interop_handle_order.out then proved imported RGBA exact but final alpha blending was black foralpha0 and half intensity foralpha128. Texture-local GL_TEXTURE_SWIZZLE_A=GL_ONE restores exact RGB, preserving internal GS alpha and avoiding global GL blend-state changes.
+
+Staged narrow source fix in gs_interop_fix.py and patches/sfexa-gs-interop.patch, with preserved generated/gs_interop_fix/gs_gl_interop.original.cpp and idempotent source transform. Default command stages patch only; --install remains unused. git apply --check against actual external runtime tree succeeds. Open upstream PR search attempted for interop/Win32/OpenGL; no existing matching fix was confirmed, filtered GitHub pages unavailable. Nothing published or committed.
+
+Verified exact full RGBA transfer at684x416 and5472x3328 with opaque final RGB foralpha0/128 (gs_interop_native.out,gs_interop_8x.out). Extended harness to6 changing-color frames,alpha0/128/255,2-slot reuse and repeated host-frame Acquire/Release. Separate producer-thread test uses its own shared hidden GL context and registers Granite thread index0, matching serialized runtime device entry. Clean8x run passes without GL/Granite errors (gs_interop_registered_8x.out); earlier thread-registration warnings were fixed. Machine-readable assertions in generated/gs_interop_fix/equivalence.json. Diagnostic GetTexImage/readPixels downloads are verification only, not proposed presentation operations.
+
+Important integration boundary: actual gs_frontend.cpp invokes backend Present on GS latch thread; ps2_runtime.cpp acquires/releases GPU texture in main GL loop. Existing interop assumes a current GL context during creation/resize/copy. Hidden cross-thread test provides one explicitly, so production must integrate shared context ownership and retirement before enabling it. Fix not installed; no runtime exe, source, launch env, owner window or state operation changed. This GPU-resident path still copies one image locally on GPU; it removes CPU readback/alpha loop/GL upload, not all GPU copies. Full GPU-frame profiling remains pending and4.29ms raster timing is not a whole-game result.
+
+Owner requested comparison to N64Recomp. Inspected primary N64Recomp/N64ModernRuntime, Zelda64Recomp and RT64 sources (links and full mapping in notes/n64recomp_architecture_audit.md). RT64 retains GBI/RDP interpretation, RSP matrix/vertex HLE, host hardware draws, target/VI-address tracking and swapchain presentation. Thus retaining GS command semantics is compatible with the model; direct game-material submission is not a mandatory prerequisite. Our late screen-space GS input is less high-level than RT64 RSP HLE and retains coordinate quantization. Existing static EE basis is directionally analogous; EE/IOP runtime-service parity is incomplete and not fully audited in this pass. No code copied from reference projects.
+
+Display-path audit found actual default runtime readback/map/CPU alpha loop/GL reupload;8x5472x3328 RGBA is72,843,264bytes. This must be included in performance work, so the4.29ms frozen-scene raster measurement cannot establish frame-budget success. Added build_gs_interop_test.py and test_gs_interop.cpp to test existing GSGLInterop in a self-owned hidden GLFW window, never the game. First run fails external import GL1285; instrumentation in a generated source copy identifies1x1 Vulkan external memory import(size512,offset0,global allocation), before semaphore import or sampling. Therefore alpha-swizzle explanation remains an unverified hypothesis. Probe outputs gs_interop_test.err/gs_interop_probe.err. No external runtime sources, owner process, launch settings or savestates modified. Original full-frame GPU profiling task remains pending; audit redirected the next step to GPU-resident display transport.
+
+Recovery and frame lifecycle follow-up: recovery.hpp detects actual first complete overwrite from compiled DrawList, requiring full sprite geometry/scissor, unconditional tests, no texture/blending/discard and full relevant write masks. Dirty resources stay retained but blocked until this operation. New color/depth targets now start needing initialization too, preventing undefined content after scale changes. Negative tests against actual corpus clear reject partial scissor/geometry, DATE/textures, conditional depth and incomplete write policies. Real page512 write on first repeated frame falls back, next complete clear recovers exact hardware1x/8x (recovery_equivalence.json); initial-seed guard runs pass. Arbitrary partial memory seeding remains open.
+
+Both-buffer/controller work: sidecar now compiles batches for host512 or655 and chooses the requested cached DISPFB with shared Z storage, not merely the most recently drawn image. Mixed-buffer single batches decline until correct primitive scheduling exists. Synthetic remapping of repeated captured frame512->655->512 and matching DISPFB passes1x/8x with all bytes identical to expected hardware outputs (alternate_equivalence.json). This is a resource/lifecycle test, not evidence from a real alternating animation.
+
+State::configure changes scale/AF without device recreation and caches AF samplers. Corrected AF region clamp while retaining unsnapped gradients for host textureGrad. Offline same-device scale1->8->4->1 and AF Off->4->8->16->Off pass against independent frozen references; opaque portrait ROI unchanged for AF. Evidence live_settings_equivalence.json; these settings are not yet connected to game menu. Reference scope is still frozen scene/metadata replay.
+
+Unsupported-state contract/fallback: explicitly flagged unimplemented framebuffer formats, scanmask, GS triangle-AA, AA-line depth writes, fixed non-sprite attributes,PABE,dithering,color-wrap plus existing unsupported states. Sidecar now declines those batches before recording, marks color/shared depth stale and keeps ordinary compute, rather than throwing from recorder or presenting partial hardware output. Recognized runtime_error from pass adaptation is treated similarly. Contract is not exhaustive. The stronger check exposed45 actual AA lines previously rendered through a plain-line approximation.
+
+Implemented AA lines as dominant-axis two-native-pixel quads with triangular coverage, coverage alpha and forced GS blend policy; AA depth-write cases still decline. Current1x RGB MAE0.318873941,RMSE1.019526864,exact69.4697%,max78; >16 count73,>32 count25,>64 count2. Prior MAE0.333067/>16 count209 was before this fix. Warmed frozen8x GPU draw~4.29ms, not full-game cost. aa_line_precision.json and native_hw_aa_reference8.out retained.
+
+Injected unsupported PABE only into sidecar metadata for diagnostic frame1 (ordinary GS unaffected), replaying3 frames at1x/8x. Frames0/2 match updated AA hardware reference byte-for-byte; frame1 matches ordinary compute reference byte-for-byte. Recovery occurs after actual complete clear. Assertions unsupported_equivalence.json; logs native_hw_unsupported_test.{out,err}. Known host-format pass before main clear still declines and then main5 passes recover/render. No owner game executable/process/state operations; no deployment or cold-start claim. STATUS active section rewritten to remove superseded contradictory resume claims.
+
+VRAM write tracking: generated offline renderer now notifies copy_vram PageRect damage and flush_host_vram_copy's256-byte blocks. TargetCache computes CT32/24/Z32/24 page footprints(64x32) and16-bit footprints(64x64), including page stride/wrap. Unknown formats are conservative. Invalidated color/depth resources retain initialization/content but require seeding; presentation and further hardware draws decline stale resources until recovery. invalidateAll also marks outstanding shared entries dirty before dropping map ownership. Reseeding/recovery is still unimplemented; this fallback protects correctness and is not a completed performance solution.
+
+Canonical alias review found actual existing sideContext remaps FBP0/104 to512/655 and ZBP208 to798 (generated gs_interface_transfer_tails.cpp around3133..3144). External writes to canonical color pages0..103/104..207 and depth208..311 now invalidate corresponding expanded targets. Initial independent-page test used300; that is canonical depth, so it was superseded by400 after this review. Generic physical-page cache tests still legitimately use300 outside physical expanded buffers; those do not claim alias behavior.
+
+Real write tests use gs.map_vram_write/end_vram_write and a known CT32 pixel in offline replay VRAM only. Writing physical page512 invalidates hardware and fallback RGBA is byte-identical to ordinary-GS control with the same write; changed pixel17,13 is RGB171,52,18. Canonical page0 and208 writes also choose ordinary GS and match its full frame. Page400 texture-only write preserves exact hardware output. Checks in generated/hw_direct_replay/vram_alias_equivalence.json; logs native_hw_vram_alias_test.out. Normal captured frame still selects hardware. GPU cache page-damage/wrap/shared-depth tests pass at1x/4x/8x(native_hw_cache_damage_test.out). Owner game/executable/state remain untouched.
+
+Scanout integration gate: added direct_replay::present to the generated offline player after ordinary gs.vsync. It resolves active DISPFB through the existing host-page mapping and accepts only the captured matching framebuffer, one enabled circuit, zero DBX/DBY, RGB-compatible PSM/stride and progressive matching internal dimensions. It preserves original CRTC mode metadata for aspect correction, transitions host color attachment to shader-read layout and substitutes the image. Multi-circuit/unsupported/missing-buffer cases preserve ordinary GS output. Added explicit restoration after offline readback and attachment transition before subsequent rendering; finish uses tracked layout.
+
+Built and ran guarded1x/4x/8x scanout plus alternate front-buffer fallback (native_hw_present_guarded.out / native_hw_present_guarded_scales.out). Every presented RGBA byte matches corresponding hardware renderer output. For original frame.gs, DISPFB front104 maps655 while sidecar has only selected512; presentation correctly declines replacement. The fallback's entire ordinary GS output is byte-identical to a paired run with override disabled. Assertions recorded in generated/hw_direct_replay/scanout_equivalence.json. No claim of supporting both rendered buffers yet: current direct sidecar still builds selected captured512 target only. Actual frame sequencing, external VRAM writes/invalidation, resize seeding, both-buffer drawing, feedback and production runtime/menu integration remain open. Game untouched, no cold-start/state operation.
+
+Target lifecycle preparation: added native_hw/target_cache.hpp. Color target identity includes framebuffer base/stride/format/native dimensions. Depth identity includes depth base/format AND framebuffer stride/native dimensions; shared depth is reused across different color buffers with matching storage. Current scale replaces prior entries rather than accumulating all past scales. Readiness gates presentation; explicit framebuffer/all invalidation prevents returning stale entries. Actual VRAM-write hooks and complete-frame seeding after resize remain pending. No claim those are solved by an API alone.
+
+Command recorder now supports independent depth load/clear, allowing a newly allocated color target to load an existing shared depth buffer. Direct offline sidecar uses actual batch framebuffer/depth metadata to acquire cached resources and tracks initialization per resource. Native1x output remains byte-identical. Added offline test_target_cache.hpp verifying actual GPU resource identities, same-target reuse, color separation/shared depth, invalidation,1x->8x resource dimensions/readiness, scale sharing and stride isolation. All checks passed in1x/4x/8x runs (native_hw_cache_invariants.out);8x draw sample4.2476ms, not full-game timing.
+
+Repeated cached direct GS replay1x/4x/8x (native_hw_cached_direct_scales.out): every hardware output byte matches corpus renderer and normal GS output remains byte-identical to original reference. Sidecar still draws selected captured buffer alongside compatibility compute. Proper scanout buffer selection, VRAM-write invalidation, resize seeding, frame lifecycle and actual presentation replacement are open. No changes to owner runtime/process/state.
+
+Direct actual-texture gate: added native_hw/direct_replay.hpp, shared prototype device_features.hpp, and --hw-direct mode in build_gs_detail_replay.py. The mode compiles a generated copy of GSRenderer with a sidecar call after bind_textures, then binds GS textures again before normal compute work. Player requests dual-source blending through the existing prototype factory. Original vendor tree and game executable are untouched. Sidecar consumes actual RenderPass arrays/GPU image views and records ordinary host draws in the existing direct command buffer; only final offline image is downloaded for comparison. No game code, inputs or savestates execute.
+
+Built custom offline replay successfully and ran drawn-buffer capture through direct1x,4x,8x. Every RGBA byte matches corresponding frozen-texture host renderer output. Separately enabled normal GS output and verified all RGBA bytes match original reference_draw_0_684x416.rgba. Assertions recorded in generated/hw_direct_replay/equivalence.json; logs native_hw_direct.out and native_hw_direct_scales.out.1x RGB metrics remain0.333067411,max78. This verifies actual texture ordering/binding coexistence on the captured frame, not live-game replacement or total GPU reduction. Sidecar still runs alongside native compute reference; no misleading whole-frame timing claim.
+
+Located actual Software backend for requested selection: GSCpuBackend in ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp with Submit/Present, transfers, VRAM snapshots and rasterization; gs_frontend.cpp includes it. Startup PS2X_GS_BACKEND=cpu handling in ps2_runtime.cpp around1002. Future in-menu Software mode can reuse this actual CPU renderer; live migration of frontend/register/VRAM/transfer state still requires implementation/verification. No runtime startup or owner process changes.
+
+Extracted GPU command recording into tools/windows/native_hw/command_recorder.hpp. API takes caller-owned command buffer, DrawList, vertex buffer, target color/depth/snapshot images and program/samplers. Supports explicit clear vs load and one-time snapshot initialization. Validates dimensions/formats/scale and refuses DrawLists reporting unsupported states before recording. It neither submits nor waits nor maps/reads back resources. Device/context lifetime and queue synchronization remain caller responsibilities.
+
+Trial now calls shared recorder. Rebuilt1x/4x/8x successfully in native_hw_trial_recorder.out. Added SFEXA_HW_TRIAL_SPLIT_PASSES diagnostic: each original captured GS pass gets its own DrawList/vertex buffer; all are recorded sequentially in a single frame command buffer, clearing only first active pass and loading color/depth thereafter. No per-pass CPU fence. All1x/4x/8x repeats succeeded in native_hw_trial_split_passes.out;1x byte-identical to pre-extraction native_coverage_precision.png.8x warm sample4.2476ms. This verifies preservation across corpus batch boundaries, not actual live GS queue/texture synchronization.
+
+Inspected next hook point: GSRenderer::flush_rendering binds textures at gs_renderer.cpp:3261 before bind_frame_resources/allocate_scratch_buffers, original compute rendering follows. A hardware sidecar there must restore original compute descriptor/state after graphics recording and enable dual-source feature properly. Existing offline custom-renderer-object workflow in build_gs_detail_replay.py can test direct actual-texture replay without modifying vendor source/runtime executable. Actual hook/target cache/VRAM coherence/presentation/menu integration remain pending. No owner process or state changes.
+
+Integration preparation: extracted the reusable state/geometry compiler into tools/windows/native_hw/draw_list.hpp. PassView borrows command arrays via spans; BuildSettings takes dimensions,1x..8x scale, AF and framebuffer base explicitly (the captured scene's684x416/FBP512 remain only trial arguments). Added input count/state bounds checks. Corpus IO and guest controls are absent from the module.
+
+Added tools/windows/native_hw/live_pass.hpp to consume actual RenderPass metadata, original vertex/primitive arrays and existing host texture image/views. Image/view references are retained explicitly through Granite reference counting; original view is preserved rather than substituting the default image view. No texture pixels are downloaded or reuploaded by this adapter. Callers must retain adapter/source command arrays through command recording. Initial compile caught protected reference_from_this; fixed using public add_reference plus adopted intrusive handles before any execution.
+
+Offline trial now reconstructs RenderPass metadata from the corpus and passes it through LivePassInput to the shared compiler, keeping adapters alive until recording completes. Rebuilt/replayed1x/4x/8x (native_hw_trial_live_adapter_verified.out);1x RGBA output is byte-identical to the pre-extraction native_coverage_precision.png. MAE remains0.333067411,max78;8x warmed sample4.2516ms. This proves adapter/refactor equivalence for the captured corpus only. Actual command recorder extraction, live hook/target cache, VRAM coherence, presentation and renderer/scale/aspect/AF switching remain. No game executable/process/state changed; no cold-start claim.
+
+Native UI coverage at high scale: ordinary non-sprite triangles/parallelograms with native UI policy are now dispatched as host bounding-rectangle triangles. Flat original vertex positions feed exact integer edge tests at native-grid samples in the fragment shader, with top-left inclusion. Original STQ/color/fog planes remain intact; color input changed to float4 to avoid clipping extrapolated rectangle-corner colors. Sprite path retains prior native-grid coverage/STQ correction. No image-coordinate special cases or guest-memory changes.
+
+Rebuilt and replayed1x/4x/8x successfully (native_hw_trial_native_coverage.out).1x output/metrics match prior coverage result exactly: MAE0.333067411,RMSE1.296029392,max78,exact69.4680%,2 pixels>64.8x warmed~4.25ms. Selected diagnostic native-grid comparisons: portrait ROI(290,24)-(329,60) all samples exactly match1x; arcB(367,15)-(368,19) exact; arcA(311,12)-(312,19) max1,92.19% exact samples; native text ROI max5 remains. These ROIs validate the specific corrected masks, not all UI or all game scenes. Native depth-plane sampling for sloped UI, other captures, alpha/blend precision and live backend integration remain open. Current runtime untouched; no cold boot or state operation.
+
+Coverage precision follow-up: enumerated all15 pixels with max-channel error>64. Eleven were portrait-arc mask errors at x311/367,y12..18; per-primitive corpus inspection identified non-axis-aligned untextured UI triangles, whose geometry was incorrectly rounded. Restricted native coverage rounding and STQ-plane adjustment to sprites. Full-frame1x MAE0.333067411, RMSE1.296029392, exact69.4680%, maximum78; >16 count209, >32 count87, >64 count2, >128 count0. Remaining large errors at effect/edge pixels; no coordinate-specific runtime special cases introduced. Non-sprite UI triangles at high scales still need a native-grid coverage policy, so scope remains incomplete.
+
+Ordinary float blending differs from GS integer arithmetic. Tested a source-color bias before fixed-function blending, compensating the blend coefficient. The experiment worsened MAE to0.856624 and exact fraction to9.18%, despite reducing some smaller high-error counts; rejected it rather than accepting a metric trade. Retained rejected shader under generated/native_hw_trial/rejected_blend_rounding.frag, restored the measured coverage implementation and launched its1x/4x/8x verification (native_hw_trial_coverage_verified.out). No game executable, process or state operation.
+
+Further precision work: retained single-context initialization, added prototype DeviceFactory to enable dualSrcBlend on actual device creation without replacing queues. All1x/4x/8x repeats completed (native_hw_trial_alpha_factory.out). Fragment output0 now stores GS alpha byte/255 with FBA bit OR128; output1 supplies source alpha/128 independently. Destination-alpha blend draws use exact snapshot-based equation, preserving destination-alpha normalization. This reduced MAE1.094415->0.840972 and >64-error pixels1233->566. Integration must add proper Granite feature bookkeeping; prototype factory currently changes actual device features only.
+
+Found native UI snapping displaced the texture-coordinate plane when rounding coverage vertices. Preserve the original affine STQ gradient and evaluate it at rounded coverage positions instead of stretching the atlas onto the new rectangle. Rebuilt1x/4x/8x successfully (native_hw_trial_ui_plane.out). Full RGB comparison: MAE0.340126659, RMSE1.579894741, exact69.4567%;90/95/99th pixel max-error percentiles1/2/7; >16 count274, >32 count105, >64 count15, >128 count11; maximum232. Complete error map retained; no masks/registration excluded any pixel. 8x warmed draw sample4.2445ms including DATE snapshots, frozen-texture scope only.
+
+Native-grid diagnostic compares1x pixels to all64 corresponding8x samples: opaque portrait rectangle(290,24)-(329,60) matches exactly. Selected HP/MP rectangle has98.87% exact host pixels but maximum255; text rectangle has68.78% exact, maximum5 (background/transparency and edge work remain; no broad equivalence claim). The renderer remains offline and current game was not restarted/modified. Next: remaining blending/raster/edge precision and integration/resource lifetime, feature negotiation, live renderer/scale/aspect/AF switching, real cold boot/performance checks.
+
+Owner precision requirement: reduce reference RGB error as far as possible. Added a reproducible comparison script (tools/windows/compare_native_hw_frame.py) reporting MAE, RMSE, exact pixels, maximum error, percentiles and threshold counts plus amplified error map; compares all pixels without masking or registration.
+
+The dual-source blend experiment attempted exact GS alpha byte storage separate from source blend coefficient and FBA. DeviceFactory initialization first failed queue selection; separate-instance-owner initialization then stalled in submission (all diagnostic threads waiting; no new frame). Stopped only those explicitly identified offline native_hw_trial.exe processes and their launcher; no game operation. Experimental sources preserved under generated/native_hw_trial/experimental_alpha.*. Restored single-context renderer and verified1x/4x/8x in native_hw_trial_precision_baseline.out. Alpha fidelity remains open; no successful dual-source claim.
+
+Implemented native coordinate quantization (four fractional bits), per-mip region clamp including texel centers, and explicit quantized trilinear interpolation in host fragment shader. Rebuilt/replayed1x/4x/8x successfully: native_hw_trial_texture_precision.out. RGB MAE1.094415, RMSE7.765622, exact68.1424%; pixel max-error percentiles90%=2,95%=5,99%=22;1233 pixels above64 and277 above128, maximum255. Prior DATE snapshot MAE2.684159, exact46.837%. Error map shows remaining strong effect/edge and shield-detail errors; do not declare visual equivalence. Warmed8x GPU draw ~4.38..4.41ms including snapshot passes, frozen textures only. No runtime installation or cold boot performed.
+
+Follow-up experiment: corrected corpus flat-color selection (attribute0), sprite fog, texture-combiner clamps, and Vulkan unconditional depth writes. Flat-color correction alone did not resolve the frame's dark models (MAE remained9.964). Diagnostic omission of DATE primitives restored model brightness but broke radar/UI masks (MAE5.009), proving DATE semantics matter rather than permitting those passes to be dropped.
+
+Implemented real destination-alpha test using a read-only host image snapshot. Each DATE primitive ends the render pass, copies only its clipped bounding region from the color target with explicit layout/access barriers, resumes loading color/depth, and samples destination alpha in its fragment test. DATE primitives cannot batch across overlapping alpha updates. Vertex data now lives in an explicit host-GPU vertex buffer so render-pass restarts restore bindings. No software raster loop was introduced.
+
+Rebuilt and replayed1x/4x/8x successfully (generated/native_hw_trial_date_snapshot.out). Compared all684x416 RGB pixels to reference_draw_0_684x416.rgba: MAE2.684159/255, exact46.837%, any-channel error>64 at1.720% of pixels. Models are no longer dark; remaining visible shield/UI/edge differences prevent acceptance. Hardware8x GPU timings with DATE snapshots ~3.70..3.97ms (one4.19ms sample). This remains frozen-texture offline evidence; no claim about whole-game frame budget. FBA/alpha storage precision and framebuffer feedback still need explicit coverage before integration. No live game change, no savestate operation, no cold-start claim.
+
+Owner requires retaining Software / Hardware selection in the graphics menu, alongside 1x..8x internal resolution, 4:3/16:9 and AF Off/4x/8x/16x. This is a pending requirement, not a working selector. Existing compute-GS must not be mislabeled as CPU software rendering.
+
+Original offline Vulkan hardware trial uses ordinary triangle draws and color/depth targets. Warming and waiting for timestamp availability gives approximately 0.05ms at1x,0.61ms at4x,2.35ms at8x for the captured scene draw workload. Full-game costs are not included. Image correctness is not accepted: models are too dark and destination-alpha test is unimplemented. Five diagnostic outputs (texture identity, fog, texture color, vertex color, source alpha) completed; composite generated/native_hw_trial/diagnostics.png confirms textures contain model detail while model vertex-color output is dark. Further diagnosis is needed before assigning causality or integration. Current game executable was not changed by this offline experiment, and no savestate was loaded.
+
+
+
+## 2026-11-03 � hardware front-buffer copy; live candidate REJECTED
+Owner confirmed previous filterfix candidate still did not change resolution. Its run105411 rendered source512 but never presented host655. Native game copy is a textured sprite from canonical0 to104, host512 to655, before the new scene is drawn. One-frame frame_draw.gs tests selected512 and missed this actual presentation path.
+
+Added source provenance at GSRenderer::create_cached_texture: view pointer+cookie, TBP0+host_base_offset, TBW, PSM, crop, levels and TEXA. Renderer resolves valid distinct cached CT32/24 targets and samples their actual GPU color image; unsupported/dirty/alpha-unknown sources retain compatibility. CT24 TEXA TA0 supported; AEM remains fallback. Full unconditional overwrites can recover validity after preceding partial draws; source-alpha128 copies recognized only with proven vertex/TCC/TEXA conditions. Added regression checks.
+
+Crucial Vulkan bug: ImageCreateInfo::render_target does NOT include SAMPLED usage. Added VK_IMAGE_USAGE_SAMPLED_BIT for cached colors and recorder guard. Without this flag sampled descriptors were invalid (shader textureSize reported512x512 instead of2736x1664; legacy descriptor path returned0). Descriptor-set relocation, explicit views and prefix-draw omission did not fix it and were removed. No Granite change.
+
+Offline sequence repeats validated dump event body four times without reloading state: sequence1/4/8 outputs host655 at684x416,2736x1664,5472x3328 from second frame. RGB frames2/3 stable;4x/8x contain275374/277478 native blocks with subpixel detail. Frozen point core images1x/8x byte-exact; cache/recovery tests pass. These are limited offline checks, NOT game acceptance or full accuracy proof. Diagnostic RGBA preview appeared black due CT24 alpha; RGB intact, frontend already disables blend for scanout.
+
+Separate candidate native_hw_candidate_frontcopy SHA256192177A463745153B648B8D80EB3A252FD7D0D70465B5CDB6550C9BD5A34E974 launched through run_current.bat, no savestate, PID15208 logs run_manual_20261103_144627. Actual scales1..8 reached host scanout. Owner REJECTED visuals: seams everywhere, native texture filtering missing, window/game area grows instead of expected scale behavior. Do not mark this candidate accepted or promote it.
+
+Live log confirms window grew to5177x2912. Frontend used global presentedScale while holding a previous GPU frame: during scale transition native fallback sets global1 while old high-res frame remains retained, inflating window minimum. Staged follow-up derives raster scale from retained frame dimensions, independent of requested/applied/current scale; invariant minimum test across1..8. Also removed menu Off -> forcePoint override of GS samplers. Game filtering must remain game-controlled; menu Output bilinear controls final GL output only (default Off). Seams not yet independently diagnosed on owner's live frame; computer-use snapshot attempt found no runtime window. Follow-up candidate being built, not launched/accepted. No owner window closure/input/savestate action performed by agent.
+
+Upstream PR search attempted for framebuffer texture/descriptor fix; web tool returned403, no matching upstream fix verified. Full runtime patch not regenerated; active external source/exe untouched.
+
+
+## 2026-11-03 � live seam diagnosis and hardware-frame counter
+Presentationfix candidate5CBC01AD... launched PID20788 run_manual_20261103_145449. Owner still reports black seams and nonworking game FPS. Computer-use read-only screenshot confirmed numerous vertical/horizontal cracks in hub geometry at3x, game counter0. No game input sent. Captured actual GIF+initial/final GS state through generated/ctl_blockers/gif.req; copied to generated/seam_scene_capture. This is diagnostic GS capture, not loading/changing an EE savestate.
+
+Confirmed second graphics defect: PrimitiveAttribute.bb is a native-sample tight bounding box intersected with SCISSOR, not the true SCISSOR. GSInterface ceil/floor native bounds clip subpixel host triangle coverage, opening seams at>1x. Staged GSRenderer header adds only a method (no fields/layout change); staged generated gs_interface_transfer_tails.cpp records actual per-primitive GS scissor into device-owned Renderer. Ordered host batches carry that metadata, consumed/erased after use. Host world geometry at>1x uses real scissor with conservative geometric ROI for DATE/mask snapshots; native1x and native-grid UI keep prior bounds. No blanket scissor expansion or guessed border padding.
+
+Same captured sequence replayed with original GSInterface (no scissor metadata, native-bounds probe) vs staged interface. At3x94461pixels change,500 formerly near-black pixels become colored; before/after previews show wall/pillar cracks removed. Captured1x before/after RGBA byte-exact. Selected opaque portrait ROI at3x byte-exact. Tests also check true5..6 scissor remains restrictive and native/UI coverage unchanged. First-frame compatibility fallback remains expected until source buffer has real host content.
+
+FPS root: GS::latchHostPresentationFrame increments distinctFrames only by hashing frame.pixels; GPU interop has empty CPU pixels. Added Renderer render-work epoch and notePresentation monotonic frame count; repeated host presents without new GS draws do not increment. Backend publishes this counter; hardware HUD/log/pacing use it, compatibility CPU path keeps old hash counter. This counts GS-drawn frame updates, not a GPU pixel-identity hash. Copy-only/movie frames not independently validated. Four-frame capture reports1,2,3,4; duplicate notePresentation assertion passes. No GPU->CPU readback added.
+
+Upstream PR search through GitHub connector succeeded: open scissor results#185 and#152 concern privileged-register programming, not host fractional bounds; GPU fps query returns none. No matching fix identified.
+
+Candidate generated/native_hw_candidate_scissorfix/ps2EntryRunner.exe SHA25616A816134F69D09F7B20BB7B7E77AE52822A012A6436859A04100A47472F65F9 built and linked separately, cache/recovery/scissor and retained-frame presentation minimum tests pass. Owner explicitly closed game; CIM empty; cold launched through run_current.bat with PS2X_HOST_HW1, no savestate, PID24676. Await live validation of seams, texture filtering, scale framing and counter. Do NOT mark accepted yet. Software/Hardware selector, full4:3 integration, accuracy/performance breadth remain open.
+
+
+## 2026-11-03 � R2 map performance, high-resolution PSMT8H outlines, AF investigation
+Owner confirms black seams gone on scissorfix16A81613..., but reports very low FPS, blocky outlines, R2 map slideshow, and no visible AF sharpening despite menu values changing. This supersedes earlier limited offline success: scissorfix is not an accepted renderer. Read-only computer-use capture of R2 showed ~6 host FPS/373ms and GPU100%; no input sent. Captured actual R2 native GIF/GS into generated/map_scene_capture; hub/character stream retained in seam_scene_capture. Captures contain multiple logical game updates (e.g.23 front-copy passes across3 repeats): do NOT divide counters by3 and call that per-game-frame cost.
+
+Performance root: recorder copied destination and ended/restarted render pass before each DATE primitive, even when following primitives only wrote RGB and read unchanged alpha. Three repeats of captured R2 stream:253001 draw records,252103 snapshots,114948135 snapshot pixels, profiled CPU1374.284ms. Added conservative native8x8 tile per-channel snapshot validity: copy whole dirty tiles, invalidate only written channels. DATE reads A; destination-alpha arithmetic/partial masks conservatively read all channels. No frame reordering or disabled mask tests. Deferred GPU draw batching flushes before any snapshot refresh; compiler may merge adjacent equal states only if their writes cannot alter snapshot-read channels, updating union ROI. Final:3267 GPU draws,46 snapshots; tile-copy area21130560 pixels at3x. Output of snapshot/batch optimization BEFORE palette change is RGBA byte-exact for all3 captured repeats. GPU host-raster tag drops from~35.554ms/recorded iteration to~0.285ms; this is instrumented raster-region timing, NOT full-game FPS. Measured final map replay CPU52.956ms for the3-repeat stream after metadata batching, not per game frame.
+
+CPU overhead: per-primitive map-node scissor storage replaced with per-reserved-buffer contiguous clip batches, indexed by primitive number. New callback signature adds a nonvirtual method only, no vendor class fields/ABI size changes. Batch removed after GS flush. Renderer serialized by backend. Output matches scalar scissor callback byte-for-byte on all3 established hub frames. Native1x coverage and UI remain unchanged.
+
+Outline root: PSMT8H(27) texture at host framebuffer512 (TBP16384,TBW11) was still decoded from native compute-GS alpha; models/colors were high-resolution but their palettized alpha-mask effect was native-sized. Added generic host framebuffer PSMT8H+CPSMCT32 palette lookup. Snapshot1024-byte CLUT bank on GPU during native upload_texture at the actual palette generation; no CPU readback and no later reuse of mutable bank. CLUT is51216-bit entries: low256 then high256, CSA bank clamp mirrors native decoder. Fragment shader expands palette BEFORE bilinear filtering. A source feedback pass can use a full GPU color snapshot only when every primitive preserves alpha; otherwise retain compatibility. PSMT8H host effects use high-resolution alpha and stop native-grid snapping for that framebuffer postprocess; asset UI remains native-grid. Other palette formats stay compatibility.
+
+GPU test: all256 indices exact RGBA for CSA0,1,15,31. Cache/recovery/true-scissor/channel-tile tests pass.256 alpha-test/AFAIL/PABE/destination-alpha/partial-mask/CT24/depth cases exact at1x and8x. Frozen ordinary corpus RGB remains MAE0.128317589 vs native reference, max59 as before. New palettized outline vs previous native-alpha path at1x has RGB MAE0.000319810, max2; opaque portrait ROI at3x byte-exact. Captured high-resolution contours visibly finer in diagnostic crops; owner acceptance pending.
+
+AF: owner confirms menu values change but slanted texture sharpness does not improve. Backend replay atAF0/4/8/16 produces different images (1x143792/145540/145771 RGB pixels change fromOff) and selected opaque portrait stays exact; this alone does NOT resolve user's visible-quality complaint. Close-floor ROI at3x differs little and4/8/16 almost match there. Analytical triangle footprint diagnostic finds minification eligible triangles at1x/3x/6x; no conclusion that AF is unnecessary. Sampler setup verified anisotropy_enable true, supported feature enabled, max capped to device limit, actual replay logs requested16/effective16. Native stdout setting logs buffered and unsuitable for live proof. New unbuffered stderr host-sampler logging reports requested/effective AF. Host-output logging now also notices hardware-vs-compatibility changes at1x (previously both actual scales1 hid the change). Need owner AF16 and live applied-mode validation plus appropriate texture ROI comparison. Do not claim AF fixed.
+
+Separate candidate native_hw_candidate_map_contour/ps2EntryRunner.exe SHA25635516626B2369BF834494F29D1B80C5473E773B6D547A46D1C7561D37BC8933C built with all above changes; active accepted exe/external source untouched. No launch yet as of this entry: asked owner to close current game. Next cold boot throughrun_current.bat only, then real FPS/R2/contour/AF checks with offline GPU tests stopped. Fullsfexa-runtime.patch not regenerated. No savestate loaded or owner window closed by agent.
+
+Upstream follow-up: open search GS performance returns#285 (GS performance patch1); its paraLLEl-GS backend was already ported here (patches/README.md, older log entry). No matching fix for this custom host snapshot/palette path. Anisotropic search returns none. Owner explicitly confirms AF values change but slanted texture clarity does not improve; AF issue remains open beyond the instrumented backend checks.
+
+2026-11-03 17:02 MSK: owner replied closed. CIM confirmed no runner; candidate35516626... hash verified. Cold launched native_hw_candidate_map_contour through run_current.bat, PS2X_HOST_HW1, no savestate, PID29204, logs C:/sfexa/run_manual_20261103_170203.{log,err}. Startup reports host hardware attached; native640x448 compatibility then actual684x416 hardware1. Await real R2 FPS/outline check and owner AF16 selection. No acceptance claim.
+
+## 2026-11-03: character artifacts, depth experiment and presentation cadence
+Owner reports artifacts on ALL characters (face/hair/clothes), AF still visibly ineffective, and GPU2700MHz even native; MSAA2/4/8 requested (pending, defaultOff). Live applied AF4/8/16 was logged, which does not prove visible-quality correctness.
+Captured generated/toma_z_capture at17:24 via diagnostic GIF request. Inspection shows crouched player with face occluded, not the requested face-front pose; cannot use this capture to accept a face fix. Native1x hardware vs reference RGB MAE0.550781836,max50. Experimental integer-relative fragment Z rounding changed just one low-error pixel1x and no RGB pixels3x. Hypothesis not supported by this frame; reverted experiment from core (backup generated/depth_rounding_experiment; separate candidate_depth_probe never launched). Restored3x SHA25698AF9A6A... exact to pre-experiment capture.
+Map replay profiling1x: host-hardware-raster0.038ms/iteration, compute shading0.113, binning0.018, triangle setup0.002; per-iteration scopes differ, not actual game-frame totals. Both native compute rendering and host raster remain active; naive compute removal would break texture/VRAM dependencies. No claim of native GPU-load fix.
+Prior live logs confirm host~240 vs game~60. Candidate presentation cadence uses GLFW swap interval4 at240Hz (2 at120Hz,6 at360Hz), keeps interval1 on nonmatching monitor frequencies; adjusts measured swap duration back to physical refresh duration for existing guest-grid synchronizer. No timer-spin loop or driver power changes. Existing presentation/aspect/nativeUI checks + cadence cases60/120/144/165/240/360 pass. Full candidate links GLFW symbol. No matching upstream PR found for custom presentation cadence (open vsync search returned scheduler/movie/interlace unrelated PRs).
+Candidate generated/native_hw_candidate_present60/ps2EntryRunner.exe SHA256C65865EA1ACF1AD60F8A2F33A3FC937DBEBD83D17C46E19D2F94F89C2C539D12 built separately. CIM confirmed previous runner absent; cold launched via run_current.bat, PS2X_HOST_HW1, PID11836, no savestate. Await cadence/GPU and visual validation. Owner closes window; external accepted exe untouched.
+
+Owner rejects presentation candidate: smoothness WORSE. Live log confirms interval4 but host76-90 rather than60, guest pacing drifts61-64; most time moves into host.draw, indicating interop/presentation synchronization interaction. Candidate rejected. Removed interval changes/helper from production staging source. Do not reuse present60 candidate. Owner window remains untouched. Previous map_contour candidate is available to restore after owner closes.
+
+Owner confirms game already closed; CIM shows no runner. Restored prior map_contour35516626... via run_current.bat, PS2X_HOST_HW1, from beginning, no savestate. Rejected present60 is not installed. Continue GPU-work/accuracy investigation, not interval changes.
+
+Restore launch PID22416, logs C:/sfexa/run_manual_20261103_193223.{log,err}. New --omit-expanded-shadow-probe in build_gs_detail_replay.py compiles separate generated/hw_shadow_probe renderer; omits native compute shading only for expanded FBP512/655. Offline dependency experiment only, never linked into runner. Build passes; replay NOT run while owner game active (avoid GPU contention). User asked to leave actual face defect visible for a fresh diagnostic capture.
+
+## 2026-11-03 19:36 capture and offline dependency/accuracy checks
+Owner positioned scene; diagnostic GIF capture saved in generated/character_face_ready, captured19:36. Read-only sky screenshot shows player face-front live, NPC face and stippled silhouette visible, current8x; overlay host120, GPU73%,2685MHz,156.5W. This is8x evidence, not native-load evidence. No gameplay inputs. Owner then closed game, CIM confirmed no runner. Game remains closed.
+GS capture spans multiple queued game steps: replay end pose is player bending; NPC face remains usable. Repeating event body three times corrupts textures on third replay even in unmodified native reference (VRAM transfer dependencies are not cyclic). Frame2 cannot prove accuracy of ordinary live scene. Frame1 reference and HW1 comparison RGB MAE0.651847635,max39, exact37.29%, only33 pixels error>16. This is image accuracy, not proof of highres character acceptance. Avoid repeat-body frame2 in future acceptance metrics; use single-pass captures/validated frame1.
+Omitting expanded native shadow shading diagnostic changes2166557 RGB pixels on repeatedframe2, MAE23.66; textures/VRAM still depend on native writes. Not a production optimization. New --native-alpha-mask-probe holds native PSMT8H mask instead of hosthighres. NPC face unchanged; contour becomes coarser. This does not identify the face defect. Separate diagnostic include copy/renderer objects only; never linked to game.
+Safe snapshot bounds optimization copies rectangle of dirty tiles within requested draw rather than entire draw. Channel read-mask now distinguishes partial-byte channels and actual destination blend operands. Character3x all3 replay outputs byte-exact to prior;1539 copies unchanged,20533824->20502720 pixels (~0.15% reduction). Not sufficient for reported load. Cache/channel tests rebuilt; GPU256 alpha/AFAIL/partialmask/DATE/CT24/depth combinations pass1x.8x pending. Sources not installed/cold tested; no new game candidate launch. All-character artifacts, native GPUload, AF quality and MSAA remain open.
+Offline texture/primitive corpus generated/character_face_ready/passes.bin plus107 textures (~32MB). CPU trace near NPCface285,263: actual character triangles inpass2, FBP512, ZBP798,Z24, blend0x1a221a, flags0x200c3006, rawZ~17500-18100. These depths are far below24bit saturation; no basis to replace Z24 with Z32 as face fix.
+
+Follow-up: map3x snapshot optimization outputs exact all3 vs final3 baseline; character outputs exact all3 vs pre-optimization (third repeated stream is known invalid for accuracy but equivalence still useful). GPU256 alpha/AFAIL/partialmask/DATE/CT24/depth combinations also PASS8x. Native-mask diagnostic does not remove NPC face features. trace_hw_capture_pixel.py now includes texture descriptor/info to identify actual source. Face candidate pass2 primitive24802 uses128x128 texture41; actual face artwork exported face_texture41.png. No source texture corruption identified. No production fix claimed.
+
+## 2026-11-03: DATE constant-alpha mask batching
+Owner supplied PCSX2 screenshot194956.png as desired appearance and reports12x with low GPUload. Full-STQ diagnostic changes pixels but does not remove captured NPC face defect; not integrated. Upscaled compute reference diagnostic also has artifacts/contour issues; it is not sufficient as acceptance against owner's emulator screenshot. No character fix claimed.
+Found480 alpha-only DATE triangles in character corpus: blend0xa2380, FBMSK0x00ffffff, no depth writes, no texture; constant alpha mostly112(392triangles),0(44),35(24),17(20). Original snapshot cache conservatively copied before each overlapping alpha write. Repeating identical constant alpha is idempotent even if DATE would reject subsequent fragments: same final alpha, no RGB/depth side effects.
+Implemented Draw.constantAlpha annotation only for untextured, fullalpha-only writes, uniform vertexalpha, no depth writes, no alpha-test/PABE/AAline. same() may batch identical-state/identical-output-alpha DATE draws. Different alpha, RGBwrites, depthwrites remain barriers; CPU invariants added. General alpha-mask batching, no character IDs or per-model hacks.
+Character capture3-repeat: draws2011->697,snapshots1539->225; all outputs byte-exact1x/3x/8x (8x compare SHA hashes stored date_before8_hashes.json). R2 map3x all outputs byte-exact vsfinal3. Third repeated GS stream known not valid for accuracy acceptance, equivalence only. 8x host-raster GPUtag1.520->1.159ms/iteration (~24%); identical amount of work, not whole game-frame/FPS claim. CIM confirmed no runner/PCSX2 processes at measurement check. Full snapshot region/channel changes retained. GPU256 alpha/AFAIL/PABE/partial-mask/CT24/DATE/depth cases pass1x/8x; cache and presentation tests pass. No production face/AF/MSAA acceptance.
+Separate candidate generated/native_hw_candidate_date_batch/ps2EntryRunner.exe SHA256F46833BD8BE404FA0D5FE99559FBD808AEDDA05E07034FC119681A7C222723F2 built, not installed over accepted exe. Previous swap-interval experiment stays reverted. Next cold start via run_current.bat, initial1x measurement and owner scene validation required.
+
+Cold launched DATE batch candidateF46833BD... via run_current.bat after CIM no runner, PID27412, PS2X_HOST_HW1, no savestate. Requested owner ordinary game load and stationary1x field for actual GPU measurement. No offline GPU workloads left running. Character artifacts explicitly remain open.
+
+Correction: nvidia-smi20:02:24..29 samples71-72%,2685MHz,150-153W were at8x per owner clarification, NOT1x. Earlier log1x read preceded setting changes. Do not cite these samples as native GPU-load evidence. Need contemporaneous applied-scale + GPU sample for native measurement.
+
+CPU GIF transfer audit now maintains streaming tag bodies perpath across packet boundaries; native IMAGE uploads are not misread as tags. Synthetic split IMAGE with fake A+D/TRXDIR inside data and interleaved path1 real localcopy passes. Actual character capture11153packets has no incomplete tails:49TRXDIR host-to-local, zero local-to-local. Thus framebuffer copies in this capture are drawing commands, not native local-copy transfers. Earlier speculative canonical-framebuffer->snapshot VRAM-copy dependency unproven/not present here. Texture bindings include nativeCT24 block0/stride8, PSMT8H block0, reduced composite source6656/stride4; actual draw consumers still require profiled route/GS pass correlation. Owner runnerPID27412 remains open at last CIM; no offlineGPU replay run against live game.
+
+Sampler audit: current captured textured primitives use maxMip0 (25773 maglinear and1910 nearest/untextured entries). Reference selects MIN filter only when mip LOD is active; missing MIN selection in trial.frag is a general future gap but does not explain this capture, so no unverified sampler change applied. Dependency_trace candidate and replay compile complete; livePID27412 still open at last CIM, offline replay deferred. Next action is actual source-route report after owner close, then replacing specific framebuffer consumers, not removing compute blindly.
+
+Owner runner absent. Offline source-route trace character sequence3x found FBP512 direct CT24 and PSMT8H host substitutions; unresolved reduced-glow PSMCT24 source TBP30592 (FBP956), 3 draw groups, plus canonical CT24 TBP0 in 2 groups. FBP956 downsample reads expanded512 in compute-GS. Selective omission probe shows valid hardware frame1 byte-exact when omitting only FBP655 compute, and substantial error omitting FBP512. This isolates a redundant final-buffer compute write for this scene, not a production-safe global skip (native fallback still needs correct data).
+
+Reduced-glow offline probe routes FBP956 through a native-sized 342x256 Vulkan target, with depth-independent overwrite and constant-alpha GT seed proof. Consumer CT24 TBP30592 now reports route2 (3 draw groups). Valid character frame1 at3x is byte-exact with and without expanded compute writes to both FBP512/655 when using host glow, SHA256 92879D72009821622732B6A1E0188CB77E53D072FD7AA422C66E2CD137D6B588. Against the old glow route it differs (RGB MAE1.74173, max168), so visual equivalence to desired appearance is unverified. Probe is offline opt-in. Canonical VRAM dependencies, fallback, GPU load and character artifacts remain open.
+
+Reduced glow now preserves native-grid composite coverage, GS UV quantization and region clamps in offline mode. Character frame1 legacy-glow delta RGB MAE 0.278->0.195 at1x (max15->8), 1.742->1.190 at3x (max168->140). Selected face ROI3x MAE4.64->3.30, max120->79 vs legacy. Both character and R2 map frame1 at3x SHA exact with/without expanded512/655 compute writes under revised glow. Build/replay succeeded. Neither full visual acceptance nor end-to-end GPU load verified.
+
+Retained snapshot state per color target across render passes. Clear/new snapshot invalidates all tiles; existing full feedback copy refreshes all. Character replay exact at1x/8x without host glow and character/map exact3x with host glow. Character8x incremental snapshot volume131690496->22425600 pixels, copies225->219 (full feedback copy outside counters). Warm host raster tags1.033->0.989 and0.988->0.949ms, first cold pair slower, no whole-game GPU claim. Map8x alpha-only snapshot reads account for all103817216 copied pixels, retained cache leaves map copy count unchanged. Offline expanded-write omission reduced map compute shading0.224->0.132ms/frame-context at1x and0.232->0.140 at8x while host raster essentially unchanged. No live candidate launched in this batch.
+
+Reference distinction: owner's PCSX2 12x screenshot is a visual example for the reported defect. PCSX2 hardware output is a comparison implementation. Upstream GameIndex for SLUS-21567 enables halfPixelOffset=5 specifically for bloom alignment. For controlled GS checks use the same capture and native1x replay. Assess upscaled appearance separately.
+
+Framebuffer coordinate audit (own GS captures only): matching native-grid samples at1x and3x on draw target512 differed RGB MAE0.123 whole image/0.291 face ROI, alpha exact. Final output increased to5.104/15.733. Tested general texel-center conversion using source target scale (native raster anchor at host texel x*scale, GS sample center x+0.5). 1x exact. Draw target improved to0.090/0.109; final face ROI5.778 max68 vs15.733 max138, but final whole frame5.362 vs5.104. HUD bands worse, apparent face artifact still visible. Source experiment remains uninstalled; no cold launch. Investigate compositing native-grid overlays separately before accepting.
+
+Texture-source isolation uses a separate offline replay build. In first, unrepeated draw-target512 frame at3x, omitting reduced glow TBP30592 changes selected face ROI RGB MAE19.84 (max214); omitting source16384 removes much of the mask silhouette (ROI MAE1.74, max112). Dark eye/mouth detail remains visible in both. Baseline probe frame matches ordinary replay hash on repeated frame, but draw-target second repeat shows unrelated texture corruption in background, so visual comparisons use first frame. No glow/mask removal in runtime. Next verify exact rasterized contributor and sampled texels before attributing the face issue to Z or texture coordinates.
+
+## Fractional triangle coverage
+
+The native sample-grid bounding-box rejection in GSInterface dropped fractional world triangles before host rasterization. The staged bridge retains conservatively clipped coverage above 1x. Captured draw replay closes dark facial gaps at 8x and matches the baseline byte for byte at 1x. Candidate built separately. Cold start, live 8x GPU load, and scene-wide acceptance remain pending.
+
+Cold start via run_current.bat using the separate fractional coverage candidate, PID 12032. Startup log run_manual_20261104_002828.log shows game and vsync near 60 Hz. Target scene at 8x and GPU load are pending.
+
+At the 5472x3328 replay extent, the unconditional framebuffer-feedback snapshot in native_hw/renderer.hpp transfers about 69.5 MiB of RGBA8 data per invocation (about 139 MiB combined source and destination traffic before cache/compression). This is separate from the bounded destination snapshots in command_recorder.hpp. Live invocation frequency at 8x remains to be measured.
+
+8x character sequence replay selected hardware FBP655 at 5472x3328 and counted 6 full feedback copies (109264896 pixels, 416.8 MiB RGBA8 payload) and 219 partial destination snapshots (22425600 pixels, 85.5 MiB). Counts are cumulative for the replay. Full feedback accounts for about 83% of the two paths' copied pixels. GPU timings are excluded from this comparison.
+
+Feedback snapshot reuse compiled. At 8x the character sequence reduced feedback copies 6 to 3 and pixels 109264896 to 54632448. Partial copy volume stayed at 22425600. The earlier counter-only baseline suppressed raw frame output, so the new frame hash requires a matched fractional-coverage baseline before acceptance.
+
+Matched 8x hardware scanout A/B on character sequence frame 1: full feedback (6 copies) and reuse (3 copies) match full RGBA SHA256 401B555A7DB9941ACE75869F92959F9B7175EA99BBCC9F91B4B6DA46CBACCF92. Temporary replay comparison switch removed from source. Live GPU and broader scene checks pending.
+
+Matched 8x feedback reuse A/B on hardware FBP655 frame 1: R2 map RGBA identical, zero feedback copies in both modes. Seam-scene RGBA identical, full copies 8 to 4 and pixels 145686528 to 72843264. Map cost remains in other paths.
+
+Owner confirmed seams and R2 map fixed in live fractional candidate. Runtime log run_manual_20261104_002828 shows sustained 12.6–13.8 game FPS with ~60 Hz vsync and 4.28–4.35 s VIF1 wall time per five-second interval. processVIF1Data measures outer elapsed time and can include downstream waits. Feedback reuse candidate built separately; live A/B pending.
+
+Feedback-reuse candidate cold-started via run_current.bat, PID 11652, log run_manual_20261104_003639.log. Same-scene FPS comparison pending.
+
+Feedback-reuse live run PID 11652: recent five-second gameplay windows 22.4 and 23.8 FPS, with a latest short sample near 14 FPS. Single process GPU engine reading 25% 3D, 2% Copy. Scale and exact scene need confirmation before comparison.
+
+FPS triage: VU1 XGKICK submits PATH1 synchronously through submitGifPacket(drainImmediately=true), so processVIF1Data wall time includes the GS backend. Existing PS2X_GS_STATS instruments backend entry points and per-register VIF1 waits; use it on the next cold run to split the bottleneck.
+
+Diagnostic run 003914 confirmed hardware 8x. Recent gameplay intervals showed 57–59 game5 FPS alongside 3.6–4.5 s VIF1 elapsed per five seconds. GS stats report roughly 0.8–1.15 s waiting at 0x12000090 per stats interval and one interval with 740654 PATH1 packets (196754128 bytes). These intervals do not reproduce the earlier 11–13 FPS.
+
+GS register 0x12000090 is DISPFB2 (scanout buffer selection). Existing privileged-register access drains the VIF1 queue via timedVif1Wait before the access. The live log includes individual waits of 23.6 and 25.6 ms, above the 16.7 ms frame budget. Preserve register ordering and profile work ahead of the drain.
+
+Live profile 004330 at hardware 8x reproduced about 14 FPS. VIF1 used 64.8% of one CPU core; 37.6% of samples were in ZwWaitForAlertByThreadId and 49.2% unresolved despite a candidate PDB on disk. Added an opt-in GPU timestamp interval for feedback copies, outside the existing raster interval. Pending rebuild and verification.
+
+Offline character replay GPU timestamps at 1x vs 8x: host raster 0.084 vs 1.812 ms/iteration; feedback copy 0.005 vs 0.154. Other tags fluctuate between runs; these are single-capture per-pass timings, not live frame time.
+
+Hitch trace 004330 during 8x slowdown shows GS queue up to 16711744 bytes against 16 MiB cap. GS worker processes individual GIF parts in gs.batch (6.4–9.3 ms observed for 64 KiB batches); latch reached 8.3 ms. This puts downstream GS worker throughput on the critical path. Split packet processing from render-pass flush before changing queue limits or synchronization.
+
+GS sampler run 004923 reproduced 13.6–13.8 FPS at hardware 8x. GS worker CPU 68% of a core, kernel 16.1%; 21.2% sampled in condition-variable wait, 34.7% unresolved. Symbol sampling alone cannot attribute GS work. Existing gs.batch and gs.latch spans show where explicit timing should be split.
+
+Owner A/B reports gameplay FPS unchanged when changing resolution scale. Prioritize shared GIF/GS worker CPU and synchronization costs over pixel throughput. Existing 8x GPU replay timing cannot explain the scale-independent live slowdown.
+
+Single-target no-copy path and host pass result compiled. Three hardware 8x frame-1 RGBA outputs exactly match bind_reuse8 (character, R2 map, seam scene). Pass result counts source primitives in recorded groups; it does not establish VRAM ownership or prove that later consumers can skip compute.
+
+Current 8x replay with reduced-glow opt-in unset: skipping compute shading for 512 alone, 655 alone, or both produces exact hardware scanout frame 1 RGBA on character, R2 map, and seam captures. Offline unconditional omission only; startup, fallback and other consumers remain unverified.
+
+Verified hw_shadow_probe executable: 8x character frame 1 FBP=512 omitted=15 exact=False. Prior exclusive_both/512/655 runs invoked the wrong executable and are invalid.
+
+Verified hw_shadow_probe executable: 8x character frame 1 FBP=655 omitted=3 exact=True. Prior exclusive_both/512/655 runs invoked the wrong executable and are invalid.
+
+map_scene_capture hardware 8x FBP655 omitted=24 exact=True
+
+seam_scene_capture hardware 8x FBP655 omitted=4 exact=True
+
+Native glow 8x vs current hybrid baseline: mean absolute RGB channel error 1.468/255, 71.66% pixels changed, maximum channel delta 197. Exclusive vs mirrored with native glow matched exactly. Glow output precision still needs work.
+
+8x native-grid source sampling for experimental glow compiled and replayed. Versus hybrid baseline, RGB MAE 1.468 to 1.249, max delta 197 to 139, fraction exceeding 32 levels in any channel 0.952% to 0.501%. Remaining differences and ownership unverified in game.
+
+Fix host framebuffer source scale in shader constants. Character 8x final RGB MAE vs hybrid 1.249 to 0.237, max 139 to 30, no pixels over 32. FBP956 8x vs 1x now MAE 0.131 across RGB. Offline only; retest exclusive shading and game transitions.
+
+Verified shadow-probe executable with corrected native glow source scale at hardware 8x: omitting compute FBP512 and FBP655 skipped 18, 73, and 24 passes on character, R2 map, and seam replays respectively. Frame-1 RGBA identical to each run with native glow and compute enabled. Runtime ownership and transitions remain pending.
+
+8x native glow + compute omission versus hybrid baseline: character RGB MAE/max 0.237/30, R2 map 0.400/11, seam scene 0.283/41. Seam scene 0.00334% pixels exceeded a 32-level channel difference. All are offline frame-1 measurements.
+
+8x replay character_face_ready coverage: full=2 partial=18 zero=4, counts across repeated capture. Full coverage is not proof of resource ownership.
+
+8x replay map_scene_capture coverage: full=23 partial=95 zero=25, counts across repeated capture. Full coverage is not proof of resource ownership.
+
+8x replay seam_scene_capture coverage: full=3 partial=24 zero=5, counts across repeated capture. Full coverage is not proof of resource ownership.
+
+Original target indices retained in mixed hardware groups; three native-glow 8x frame-1 RGBA comparisons match indexed_target8 exactly. Geometry copying and full runtime ownership remain pending.
+
+Contiguous mixed hardware groups now use source array ranges. Build passed and 8x native-glow frame-1 RGBA matched on character, R2 map, and seam replays. Discontiguous groups retain ordered gathers. Live speed and exclusive ownership remain open.
+
+Verified full compute shading bypass on completely recorded host packets at 8x with native glow: character 2, R2 map 23, seam 3 skips, frame-1 RGBA exact against mixed_spans8. Full setup bypass still zero due to pending sampler analysis. Offline only.
+
+Verified per-instance covered shading bypass with native glow at hardware 8x: 20 character, 118 R2 map, 27 seam dispatch calls omitted across replay. Frame-1 RGBA exactly matches mixed_spans8 in all three. Omitted targets 512, 655, 956. Offline only; live ownership not validated.
+
+Paired R2 8x covered-instance benchmark: shading 0.232–0.233 to 0.137–0.138 ms/frame context; host raster stable 1.823–1.824. At 1x character/map/seam output exact with 20/118/27 covered skips. No live FPS result.
+
+Offline hardware 8x with sampler feedback disabled: full compute setup bypass exercised 2/23/3 times on character/R2/seam, all frame-1 RGBA exact against mixed_spans8. Texture upload cost and live transitions still unmeasured.
+
+Glow candidate cold boot via run_current.bat PID 21996, run_manual_20261104_012456.log, native glow opt-in enabled. Live transitions and FPS pending; compute mirror retained.
+
+Exclusive hardware candidate built separately. With native glow and covered-instance compute omission enabled, character, R2 map and seam replay outputs match the native glow run with compute shading at 1x, 3x and 8x. At 8x the R2 replay saves 0.072 to 0.113 ms of compute shading per frame context. The bridge still runs texture analysis and compute setup. Automatic approval review rejected the cold-start process check and launch due to a usage limit. No live result for this candidate.
+
+Exclusive Vulkan candidate cold-started through run_current.bat without a savestate. PID 14352 confirmed live with window PS2-Recomp | SLUS_215.67. run_manual_20261104_111836.log reports about 59.95 game FPS during startup. In-location GPU load and artifact validation pending.
+Live exclusive candidate: after VU1 activity begins, two windows at 59.19/59.79 game FPS (VIF1 2048/2135 ms) are followed by 14.40/16.00 game FPS (VIF1 4298/4063 ms per 5 s). Vsync stays ~60 and reported host draw is 172/187 ms per window in the slow samples. Scale and scene not confirmed. VIF1 elapsed time can include downstream waits; profile before assigning CPU or GPU cause.
+Cold-started the same exclusive candidate with PS2X_HOST_PROF_VIF1=lines after owner closed the game. PID 11220, run_manual_20261104_112100.log. Per-op instrumentation confirmed by vifops(ms/count) in startup. Awaiting in-location and R2 samples at 8x.
+VIF1 opcode profiler truncated each command to whole microseconds before aggregation. Millions of sub-microsecond commands therefore appeared nearly free in the live profile. Patched the source patch to aggregate nanoseconds and convert to milliseconds when reporting. Existing profiled runner still has the old counter.
+Profile run reproduced 13.0–13.6 game FPS. VIF1 opcode 0x17 (MSCNT) accounted for 1288–1505 ms per 5 s even with per-op truncation. Runtime callback invokes VU1 resume and increments vu1cnt; reported vu1ms times MSCAL only. Owner closed the game and confirms R2 map was already fixed. Focus live validation on FPS in world scenes.
+All nine profiled VU1 images are present in the exclusive candidate link response. No missing-program report in the profile log. Dominant resume sites 77c803ef4dc70726:0x328 and 4bf109bea9158600:0x4b8 receive millions of calls per interval. The launcher forces PS2X_VU1_DUMP, enabling hash-map and steady-clock bookkeeping on every resume. Added SFEXA_SKIP_VU1_DUMP=1 as an opt-in control for paired cold runs. PowerShell syntax checked; gameplay A/B pending.
+Control cold start via run_current.bat, exclusive candidate PID 5316, VU1 dump and opcode profiler disabled. Log: run_manual_20261104_112510.log. World-scene validation pending.
+Control without VU1 dump/profile still shows 12.60 game FPS at 59.78 vsync with VU1 active (2.80 million MSCNT and 4.30 s VIF1 in a five-second window). Removing dump bookkeeping alone does not remove the slowdown. Host draw accumulates 4.52 s in that window; CPU-side wall time is not GPU timestamp time. Scale not confirmed.
+Read stderr separately: no-dump run reached real hardware 8x at 5472x3328, and present.vsync spans reached 40.9 ms. These spans combine compute scanout and hardware presentation. Staged a lap between the two for attribution. Python check could not run: Windows Store aliases inaccessible in sandbox. Rebuild pending. The 12.60 FPS sample is not timestamp-aligned to a confirmed scale.
+Python syntax check passed with bundled interpreter. Separate scanout trace candidate compiled and linked (generated/native_hw_candidate_scanout_trace/ps2EntryRunner.exe), active exe untouched. Existing control process 5316 confirmed live; waiting for owner close before cold test.
+Scanout trace candidate cold-started via run_current.bat with no savestate and VU1 dump off. PID 25088, run_manual_20261104_112851.log.
+Trace run 112851 reached actual 8x. The 60.9 ms compute-scanout-labelled hitch was between requested 8x fallback and first real 8x output. Code inspection shows the lap starts before scale reconfiguration, including device.wait_idle. Added present.configure boundary before gs.vsync so a future trace can distinguish them. This does not establish steady-state scanout cost.
+Scanout trace 112851 later drops to 12.40–14.39 game FPS, VIF1 4301–4421 ms/5 s. Repeated GS privileged VIF1-drain waits at DISPFB2 (0x12000090), individual 8–15 ms, sampled total 209.1 ms/s. This identifies a guest-side blocking point. The trace tag does not distinguish read from write and no steady-state scanout hitch is shown in the same tail.
+DISPFB2 is latched into GSPresentationRequest alongside render context and preferred framebuffer state. Scalar GS MMIO writes drain VIF1 before updating the shared register. Staged separate g (read) and G (write) tags in runtime patch, preserving the shared GS wait aggregate and synchronization. Build and live trace pending.
+Native presentation now records and submits the image transition only if the image layout changes, avoiding an empty Vulkan command buffer when the image is already in the output layout. Separate candidate linked successfully. Cold start and performance validation pending.
+Scanout-submit candidate cold-started via run_current.bat, no savestate, PID 18116. run_manual_20261104_113240.log. Gameplay comparison pending.
+Scanout-submit cold test reached actual 8x. FPS still 13.20–13.97 in slow windows, VIF1 4231–4415 ms/5 s. Split trace places the 8x transition hitch (25.5 ms) in configure. Removing empty submits did not eliminate the slowdown.
+Owner reproduced slowdown at 1x in the same section. Run 113240 only confirms the separately captured 8x mode. Slow samples sustain ~4.4 s VIF1/5 s and ~3.1 million MSCNT. DISPFB2 waits accumulate 198–257 ms/s with sampled queue occupancy ~4.94 MB, below the 16 MiB producer throttle.
+Owner reported new flashes on scanout-submit build. Empty-submit change reverted in source. Previous scanout trace build cold-started via run_current.bat, no savestate, PID 10812. run_manual_20261104_113501.log. Flash comparison at fixed 1x pending.
+Owner reported a black menu on scanout-trace after rollback. The same log later records direct output on host FBP655 through 8x, so the startup 1x line alone cannot establish the scale at the symptom. PID 10812 confirmed still open. Control with both experimental flags off is pending owner close.
+Black-menu control cold-started via run_current.bat, no savestate, same trace candidate and hardware enabled, reduced glow/exclusive omission off. PID 24508. run_manual_20261104_113706.log. Visual confirmation pending.
+Built-in output capture in no-glow/no-exclusive control shows Engineering Block gameplay and HUD (generated/menu_control_113706_engineering.png). The capture was taken after the menu and cannot establish whether menu blackness remains.
+No-glow/no-exclusive control reached actual 8x and sampled 12.99 game FPS, 59.96 vsync. NVIDIA device-wide telemetry during the run commonly 91–99% utilization, ~115–119.5 W, 1410–1605 MHz. DISPFB2 waits 155–211 ms/s in slow samples. GPU utilization is device-wide and cannot attribute individual passes.
+Verified original pre-resolution backup SHA256 C1C0689A71C7FF7CD43C26968AB0CCB4B75F0E740112FD68D2950580A116920F. Expanded launcher duplicate-process guard to include named backup executables because they share live control files. PowerShell parser passed. Control PID 24508 still open; baseline launch pending.
+Historical pre-resolution run 20261101_220538 had 59.99 game FPS with VIF1 2491 ms / 3.52M MSCNT and 2300 ms / 3.31M MSCNT. Recent 113706 slow sample 12.99 FPS has 4322 ms / 2.96M MSCNT. Similar continuation volume with higher total VIF1 wall time argues for comparing cost per unit of work. Scene and renderer configuration are not paired. Current PID 24508 still open.
+Verified pre-resolution backup cold-started via run_current.bat after owner closed the prior process. PID 13184, no savestate, log run_manual_20261104_114655.log. Paired world-scene comparison pending.
+Owner confirms no FPS dips in the comparison section on the verified pre-resolution build. The slowdown is specific to the newer runtime in this comparison. Exact regressing change and visual status remain open.
+Interop comparison cold-started with PS2X_PGS_INTEROP=1 after owner close, PID 10988, no savestate. run_manual_20261104_115123.log.
+Same-scene interop-only comparison 115123: four stable 5 s windows at ~59.99 vsync, 1500 transfers, 3.661–3.662M MSCNT and VIF1 2329–2377 ms, comparable to pre-resolution baseline 2370–2470 ms with 3.656M MSCNT. game5 is zero in this candidate and cannot be used as a direct frame count. Sustained VIF1 overload is not reproduced with interop alone in these windows.
+Hardware paletted framebuffer feedback used to scan every primitive alpha mask for each qualifying texture. Cache that predicate per render batch and short-circuit at the first alpha write. Preserves existing route/overwrite predicate. Separate alpha_batch runtime linked successfully. No live or replay timing yet.
+Same scanout-trace executable with PS2X_HOST_HW=0 and PS2X_PGS_INTEROP=1: run 115407 last twelve windows VIF1 2433–2741 ms/5 s, ~3.66M MSCNT, 59.985–59.989 vsync. Sustained 4.3 s VIF1 seen with host rasterization enabled is absent here. game5 is unavailable on GL shared-image frames. This isolates the observed overload to activation of the hardware path or its interaction with presentation.
+IOP sound drivers recompiled (tools/iop_recomp, opt-in PS2X_IOP_NATIVE=1). SNDF_Driver, CRI_ADX_Driver and sdr_driver translated to C++ with no unknown instructions or warnings (18159/12504/1052 instructions, CRI includes 197 swept words). Runtime: ps2xIOP src/native (fibers per activation, imports through dispatchImport, slice preemption at labels). Standalone ps2xIOP build passes import/compat/version/SPU2 tests; emulator_tests stops at "Non-resident IRX did not run", in a path not reached with native off. Runner built incrementally (build_blockers_local.cmd, 1:14).
 Cold start via run_current.bat with PS2X_IOP_NATIVE=1, no savestate, run_manual_20261104_215726. All three modules bound ("runs recompiled"), started resident, registered SNDF 0x534e4446, SFSV 0x53465356, CRI 0x90000200 and sdrdrv 0x80000701 from native code. Over 10 minutes: no native errors, rpc-stuck, abandoned calls or unhandled imports. Run muted by default; audio by ear and chapter 1 not yet checked. libsd remains the interpreted disc IRX in this run; Sound_Device_Library also recompiles cleanly (4711 instructions) and is added to the build for the next run.
 
+Native renderer phase 2 replay finished (2026-11-04). AA1 implemented in the native renderer (crosshair now byte-exact), UV soft-floor margin 1/64 -> 1/256 (stripes every 32 columns gone), error budget tolerance 4 / 0.5% made the replay default. Full corpus: 1258/1279 within budget; the 21 misses are the battle screen-tilt afterimage (scene buffer drawn onto itself with rotated STQ, alpha 79). Pixel traces showed paraLLEl's result there depends on where its render passes end (snapshot flushes changed it); with the new `--ref-flush-latches` (reference flushed per GIF record in the 300 latches before each) 1277/1279 pass, 103500/103600 at 0.502/0.505% from interpolation precision (mostly 5-8 step deltas), accepted. Patch regenerated, reverse check OK. Not committed.
 Rebuilt with Sound_Device_Library recompiled too (libsd exports are called directly from the other native modules on the same fiber). Cold start via run_current.bat with PS2X_IOP_NATIVE=1, no savestate, run_manual_20261104_220735: all four sound modules bound, all sound RPC servers registered, no native errors at boot. The interpreter no longer runs any sound driver code. Previous run 215726 was closed through the window at 22:03 with no errors. By-ear check and chapter 1 pending with the owner.
+
+Native renderer phase 3 started (2026-11-04): PS2X_GS_BACKEND=native selects CreateNativeGSBackend in ps2_runtime.cpp (fallback paraLLEl-GS), gs_native linked into ps2_runtime, run_native.bat launcher (side expansion off via check_blockers_local.ps1). Runner built at 22:13; a running game (PID 18292) held the exe, so the old exe was renamed to ps2EntryRunner.running_18292.exe before linking. Cold-boot test pending.
 
 Native IOP sound, crackle hunt (2026-11-04). Owner on run 220735 (all four sound IRX native): music fine at
 first, then crackles; after a savestate load only a hum (fibers were not reset on load). New
@@ -2233,6 +2704,8 @@ blocks to the next label in address order and preempted blocks twice, so the IOP
 and lost the EE/IOP PCM ring race. Fixed: labels at every fall-through (blocks straight-line, charged
 exactly; difftest also checks the charged count = interpreter steps), clock sync on hardware access, slices
 end at the next pending DMA interrupt/callback, savestate load drops parked fibers. Rebuilt; A/B pending.
+
+Native renderer phase 3, 16:9 (2026-11-04): the owner rejected the native path without side expansion and with a softer picture. Ported paraLLEl's scanout policy (anti_blur, PS2X_PCSX2_SCANOUT plan) and its 16:9 side expansion command policy into gs_native_backend.cpp on the shared sfexa_side_*.h headers: 8 MiB device memory with private wide surfaces (pages 512/655 FBW 11, Z 798, snapshot 944, light 956), 10-bit FBP/ZBP, texBase for side-copy texture reads, Present maps DISPFB 0/104 to the wide surfaces (684x416, 16/9). check_blockers_local.ps1 no longer turns side expansion off for the native backend. Replay compares presented frames when the stream had side expansion on (READBACK_SYNC forced). gs_workload_replay and ps2EntryRunner built (22:34); stream comparison needs a fresh recording, cold boot pending.
 
 Native IOP sound, right-channel click root cause (2026-11-05). PS2X_CRI_TRACE now also logs every SJ get/unget/put
 (3 classes), the SIF sender 0x148ea0 and the ADX decode step (overrides/sfexa_cri_trace.cpp). Run native9 (cold,
@@ -2254,8 +2727,6 @@ Native IOP sound made the default (PS2X_IOP_NATIVE=0 = interpreter). patches/sfe
 it and recompiles the IRX into ps2xIOP/src/native/generated. Rebuilt without IOP_RECOMP_PROBES (no probes in the
 generated code). Cold start via run_current.bat with no IOP env, run_manual_20261105_103854: all four modules
 "runs recompiled", no native errors.
-Owner confirmed chapter 1 sound (music, voices, SFX) and a savestate load with the native IOP modules (2026-11-05).
-tools/build_runner.sh now applies sfexa-iop-native.patch and recompiles the IRX (bash -n only; not built on Linux).
 Run run_manual_20261105_103854 (native sound default) hung at field frame 50091 ([trap:hang], RAM in
 generated/ctl_blockers/hang_15944.bin). Not sound: IOP/SIF counters and audio kept running (48000/s). The EE main
 thread spins (~30M dispatches per 5 s) under the 60 fps override effectModelUpdate60 (0x2C3610 -> 0x196EE0) for SPN0
@@ -2274,3 +2745,200 @@ call the original afterwards. Debug [trap:rerun] logs the same model/ra entered 
 Cold start run_manual_20261105_110144 (run_current.bat, native IOP sound default), owner played through the area
 of the hang: ~26 min, 314 [run:fps] samples all at game5 ~60, no game5=0 stretch, no [trap:hang] and no
 [trap:rerun]; dispatches per 5 s back to ~60k-130k (hung run: ~30M). Fixed.
+Owner confirmed chapter 1 sound (music, voices, SFX) and a savestate load with the native IOP modules (2026-11-05).
+tools/build_runner.sh now applies sfexa-iop-native.patch and recompiles the IRX (bash -n only; not built on Linux).
+Native 16:9 verification (2026-11-05): fresh cold-boot stream gs_20261105_150328 (record_gs.bat, 9 min, 6.8 GB). First 3000 latches: hub world with side expansion matches in the side columns; the menu-to-loading fade blacked the sides in native (26.7% of the frame). Cause: the full-frame triangle restore rule compares paraLLEl's PRIM register (0x5c), which holds the PRMODE attributes when PRMODECONT.AC=0; the port compared the raw PRIM (4). Fixed by comparing (attr & ~7) | PRIM type; loading sides now byte-exact. Remaining center differences (menu text 1.4%, hub 0.7%, mostly 5-8 step deltas) are paraLLEl's own: its wide surface differs from its canonical guest frame by 3152 px at latch 1780, while the native wide surface is closer to paraLLEl's guest frame (1461 px) than paraLLEl's wide surface is; guest frame buffers differ by about 200 px. Added PS2X_GSN_SIDE_TRACE=<from>:<to> (prints side-expansion rules and draws per present) to the native backend.
+Native renderer performance work (2026-11-05, replay only, stream gs_20261105_150328): CLUT slot cache with
+page/block write stamps, upload barriers moved to the next pass, CPU-built CLUTs from kept palette uploads,
+deferred whole uploads read by draws straight from the staged payload (inverse CT32 table for T8 over CT32),
+submitWork barrier bug fixed (dirty set cleared without a barrier). Hub GPU util 63.7% -> ~32%, barriers 114k ->
+26.8k per 300 frames. Full stream: native 97-102 fps worst 60-latch window vs paraLLEl 107-114, mean 239-245 vs
+241-253 latches/s, GPU busy 27-29k vs 31.5-33.6k MHz·s; correctness unchanged (129/159, worst 1.76%). Hub is
+CPU-bound in native (35k primitives/frame); four per-primitive CPU caches gave nothing measurable. Owner chose
+the render-target model next (scaling, CPU gap, generic 16:9). Details: notes/native_hw_renderer.md.
+
+## 2026-11-05 — native GS render targets, milestone 1
+- `PS2X_GSN_TARGETS=1`: frame/Z buffers in an atlas, page ownership, resolve/load by compute. Offline only.
+- Correctness identical to the memory path (129/159, max_delta 98, worst 1.7639%).
+- Found the Z buffer drawn at two widths per frame (bw 8 / bw 3; side bw 11 / bw 6): page-level hand-over instead of
+  re-creating targets (25.8 -> 86.7 fps worst window). Still below the memory path (94.7) and paraLLEl (115.6) on CPU;
+  GPU busy 26611 vs 24825 (memory) vs 31157 (paraLLEl). Default stays off. Details: notes/native_hw_renderer.md.
+
+## 2026-11-05 — native GS render targets, round 2
+Atlas sampling of framebuffer textures, Z-unused under ALWAYS+ZMSK, precise reach, cover skip. Correctness unchanged
+(129/159, worst 1.7639%). Worst window: targets 88.3 / memory 89.8 / paraLLEl 95.9 fps; GPU busy 19989 / 27501 /
+31542 MHz*s. Speed gate vs paraLLEl not met yet (CPU-bound fps). Details: notes/native_hw_renderer.md.
+
+## 2026-11-05 — native GS render targets, round 3 (speed gate met offline)
+Target memo (4 entries), rectangle pages for target-only draws, direct vertex writes, inline state compare, and
+upload arenas in host-cached memory (the per-packet lock's xchg drained ReBAR write-combining buffers: 10% of the
+GS thread). Fixed a write-after-read GPU race (clear after sampling in the same barrier generation) that made the
+latch 6550 result nondeterministic. Correctness identical (129/159, worst 1.7639%). Worst window targets
+109.6-116.6 vs paraLLEl 108.9-111.0 fps; GPU busy 24.6-26.3k vs 31.5-31.7k MHz*s. Hub and battle windows both
+faster than paraLLEl. No live launch yet. Details: notes/native_hw_renderer.md.
+
+## 2026-11-06 — native GS: host scale S>1 on render targets (offline only)
+PS2X_GSN_SCALE=1/2/4/8 with targets on. Fixed the target-as-texture grid ((u - 0.5) S; the first cut shifted
+every copy pass by (S-1)/2 samples: 63 % of the hub off at S=2), sample 0 keeps the exact GS filter, HUD
+sprites with memory textures sample at the GS point with GS-snapped rectangles (dark seams gone), scanout reads
+display targets at scale. Correctness: S=1 129/159 unchanged, S=2/4/8 128/159, worst 1.7639 % everywhere.
+Speed (hub-bound worst window): S=2 107, S=4 66-67, S=8 18-21 fps; S=8 is per-sample shader ALU in sampleTexture
+(not memory). No live launch. Details: notes/native_hw_renderer.md.
+
+## 2026-11-06 — native GS: S=8 optimization round (offline only)
+Added shader variants by specialization constant, a single fetch site, and the source stage before the interlock.
+The main win is 16:9 guest elision: a mirrored primitive's 4:3 guest copy is no longer drawn. Its pixels are
+copied from the middle of the wide target at host scale when the guest pages are next touched; before, every
+primitive was drawn twice, ~45 % of fragments. The scanout now box-averages to PS2X_GSN_OUTPUT_SCALE (default
+4x), so an S=8 frame reads back 18 MB instead of 73 MB.
+- Correctness is unchanged at S=1/2/4/8 (129/128/128/128 of 159, worst 1.7639 %).
+- Speed, worst window with readback:
+  - S=1: 119-120 fps (was 114-118; paraLLEl 111-113);
+  - S=4: 74 fps (was 66);
+  - S=8: 42 fps (was 18-19).
+- S=8 hub still short of 60, bound by full-screen post passes.
+- No live launch. Details: notes/native_hw_renderer.md.
+
+## 2026-11-06 — native GS S=8: expanded CPU CLUT
+- Expanded CPU CLUT (texflags bit 11, `PS2X_GSN_XCLUT=0` off): hub GPU 15.8 -> 14.9 ms per present at S=8;
+  gates unchanged (129/159, 1.7639%); replay S=8 worst 56.4-56.9 -> 58.7-59.6 fps.
+- CPU-decoded T8 pending uploads (`PS2X_GSN_DECTEX=1`, opt-in): -0.6 ms GPU, but S=1 replay 120 -> 91 fps
+  even with a content cache (70% hits); left off. Details in notes/native_hw_renderer.md.
+- No live launch, no commit.
+
+## 2026-11-07 — native GS: scanout handed to OpenGL on the GPU (offline only)
+- The native renderer writes the scanout into Vulkan images shared with the frontend's GL (external memory +
+  two binary semaphores per frame; every GL call on the window thread, import on first AcquireTexture, so no
+  shared GL context). No CPU readback at S=8 (was ~18 MB / ~3.6 ms per present). `PS2X_GSN_GPU_PRESENT=0`
+  restores the readback, `=verify` runs both.
+- Distinct frames come from a GPU fingerprint of the scanout; the picture's output scale goes to ps2_runtime,
+  so the 684x416 side check, movie crop and window minimum work at S>1 (they failed there before).
+- Identity: GL texture == readback on all 7917 frames at S=1/S=8; same images as the old path, one present
+  earlier. Gates 129/159 at S=1 and S=8 (OUTPUT_SCALE=8), worst 1.7639%.
+- Speed A/B: S=8 worst 58.4 -> 62.0 fps, S=1 117-120 -> 119-122. No live launch, no commit.
+  Details: notes/native_hw_renderer.md.
+- Patches: sfexa-gs-workload.patch re-exported (gs_native_gl.* added to NEW_FILES; the exporter now also cuts the
+  blank line after the ParallelGS.cmake replay block, without which the patch did not apply after
+  sfexa-runtime.patch); the ps2_runtime/gs_frontend/gs_types edits went into sfexa-runtime.patch. The build.bat
+  chain (PR set, runtime, gs-workload, iop-native) applies on eb8688b and reproduces the tree except the pending
+  VIF1 timing edit (g_sfexaVif1OpNs, 'G' wait kind) that is in sfexa-runtime.patch but not in the tree.
+
+## 2026-11-07 — in-game settings menu (R1+Select), settings file
+- Host menu in the runner window (ps2xRuntime `src/lib/ps2_host_menu.cpp`, `include/runtime/ps2_host_menu.h`), not
+  guest code. Opens and closes on R1+Select (pad), E+Tab (the keyboard's R1+Select) or F1; Circle / C / Esc /
+  Backspace go back. Up/Down select, Left/Right or Cross change, text over a dark panel sized from the window height.
+- While it is open the game keeps running but `PSPadBackend::readState` hands it a released pad (also while
+  R1+Select is held, and after closing until every button is up, so the combination and the closing press never
+  reach the game). No EE/IOP pause: stopping the scheduler would leave IOP sound streaming on its own.
+- Entries: anti_blur (live, new `g_ps2xGsAntiBlur` in `runtime/gs/gs_scanout_options.h`, read per scanout by
+  paraLLEl-GS `info.anti_blur` and the native `antiBlur()`; also `PS2X_ANTI_BLUR=0`), renderer scale S 1/2/4/8,
+  output scale 1/2/4/8, XCLUT, GPU present (native renderer, after restart), 60 fps (after restart), audio mute
+  (live, same flag as the M key), Reset to defaults, Close, Quit (second Cross confirms; the runner stops like a
+  window close). Restart options show "after restart" while the chosen value differs from the running one.
+- Settings file `ps2EntryRunner.settings.ini` next to the runner exe (`out/build-clang/ps2xRuntime/`), KEY=VALUE
+  named after the env knobs, written on every change. A key in the file wins over the environment (the launchers
+  always set PS2X_AUDIO_MUTE and PS2X_60FPS, so env-wins would never persist); keys not in the file keep the env
+  value / built-in default. Read at the start of `PS2Runtime::initialize`, before the window, GS backend and the
+  60 fps override read their knobs; each override is logged as `[menu] settings ...: KEY=V (environment: W)`.
+- Closed-menu cost: one atomic load and one IsKeyPressed(F1) per host frame (the pad combination comes from the
+  game's own pad reads). Esc stays raylib's exit key outside the menu, as before; inside it Esc is Back only.
+- Packaged as `patches/sfexa-host-menu.patch` (export_host_menu_patch.py), applied last by build.bat and
+  build_runner.sh; export_gs_workload_patch.py undoes the menu's edit of gs_native_backend.cpp, so its patch is
+  byte-identical to before. The whole chain applies on eb8688b (checked in a temporary worktree).
+- Built incrementally (ps2_runtime + relink, minutes; ps2_pad.h left untouched so the runner's unity blocks did not
+  rebuild), runner 2026-11-07 15:09. Not yet launched: live check pending with the owner (open/close on R1+Select,
+  values apply, file survives a restart).
+
+## 2026-11-07 — host menu: aspect, native resolution, anisotropic filtering, post anti-aliasing (offline only)
+- Menu entries added: "Native resolution" (S; with S > 1 the menu also sets `PS2X_GSN_TARGETS=1`, S works only on
+  render targets), Anisotropic filtering off/4x/8x/16x (`PS2X_GSN_ANISO`, live, native renderer), Post
+  anti-aliasing off/FXAA/SMAA 1x (`PS2X_POST_AA`, live, any backend), Aspect 4:3 / 16:9 (`PS2X_ASPECT`, after
+  restart; expanded at start into the side-expansion knobs).
+- AF (notes/native_hw_renderer.md "Anisotropic filtering"): AF off = the GS sampler exactly (S=1 gate 129/159,
+  1.7639% @6550, unchanged; S=8 gate unchanged); AF 16x changes only 3D surfaces. Speed at S=8, worst per600
+  window @5159: AF off 58.2 / 56.2, AF 16x 51.9 / 53.0 (~5 fps); S=1 no cost.
+- MSAA: not added (no hardware attachments in the ROV renderer; native resolution S is SSAA already); reasoning
+  in notes/native_hw_renderer.md "MSAA — why there is none".
+- Post AA (src/lib/ps2_post_aa.cpp, SMAA from iryoku/smaa, MIT, vendored by tools/windows/gen_smaa_glsl.py):
+  offline test tools/windows/test_post_aa.cpp on latch 2800: shaders build on the GL 3.3 context, orientation kept,
+  alpha 1 everywhere; 684x416 FXAA 0.025 ms, SMAA 0.048 ms; 2736x1664 FXAA 0.06 ms, SMAA 0.16 ms per frame (far
+  under the 16.7 ms budget). Off costs one atomic load per frame.
+- Built incrementally (both.cmd, exit 0). Patches re-exported: sfexa-gs-workload.patch and sfexa-host-menu.patch,
+  reverse checks OK. Not launched: live check by the owner pending (menu entries, AF / Post AA switching live).
+
+## 2026-11-07 — native GS: hardware ROP on by default (offline only)
+
+- Fixed lazy depth sync: a hardware Z write now invalidates other (frame, Z) pairs on the same Z (latch 4550 was
+  10.4% wrong, characters over the bridge). Barrier tracking `hwWritten` survives scope ends.
+- Atlas computes invalidate only the pairs on the targets they write (was: all); stores only when they touch newer
+  depth. S=8 47 -> 55.4 fps.
+- DATE on the stencil (D32S8 depth atlas, RHI stencil state + dynamic reference, DateSetupPS): S=8 65.4 fps
+  (shader ROP 62.1); depth loads 2700 -> 600 per 600 latches.
+- Blend: exact GS source term for additive/subtractive forms (5250 fire particles were ~10 too bright: the -0.4/k
+  bias clamped at 0 for small k): gate 105 -> 127/159, worst 1.7839% @6550 (baseline 129/159, 1.7639%).
+  Remaining gap: low-alpha alpha blends (latch 1700 fading menu 1.21%, 5150 0.50%), a fixed-function limit.
+- AA1 on hardware tried (opt-in PS2X_GSN_HWAA=1): 70/159 and slower; left off.
+- run_current.bat no longer sets PS2X_GSN_HWROP=0. Runner built (both.cmd, exit 0); sfexa-gs-workload.patch
+  re-exported (now also hwdepth.hlsl and target.hlsl, which the exporter had missed), reverse check OK.
+  Not launched: live check by the owner pending.
+
+## 2026-11-07 — native GS: integer resolution x1..x8 (offline only)
+
+- Host scale S is now any integer 1..8 (was 1 << scaleLog2: 1/2/4/8). Menu "Resolution" offers x1..x8, live
+  (`g_ps2xGsScale`, S itself); replay `PS2X_GSN_SCALE_SCHEDULE=latch:S,...`.
+- Shaders: shifts/masks by the scale became `*`, `/`, `%`; texture sample indices use floor division (negative
+  indices left of / above a texture). AA1 coverage takes the sample at gFrag*16/S (rounded down to the GS 1/16 grid
+  when S does not divide 16; sample 0 stays exact). Atlas: min(4096, 16384 / S) GS pixels per axis.
+- Scanout box (down): the largest divisor of S within PS2X_GSN_OUTPUT_SCALE (default 4), none when that output is
+  under S/2: S=3/5/7 present every sample, S=6 and 8 average 2x2.
+- Gates (gs_20261105_150328): S=1 127/159, 1.7839% @6550 (unchanged). To latch 1600 shader ROP (HWROP=0): S=2 and
+  S=3 both 33/33, 0.3346% @1450. Live switches 3,5,7,1,6,8,2 with HWROP=0: 3x/5x/7x like 1x; 6x/8x 12-20% over
+  tolerance because the gate compares the averaged output (old switch gate ran with OUTPUT_SCALE=8); not re-checked.
+- Found: hardware ROP at S>1 does not keep sample 0 GS-exact (S=2 4/33, 11.9%; S=3 2/33, 12.9%) — pre-existing
+  (for powers of two the new code computes the same values); the HW ROP session is fixing it.
+- Speed with HW ROP (per600 worst window): 3x 106, 5x 108, 7x 79, 8x 58 @5159 (65 measured before the change; a
+  repeat was cut short, so noise vs the uint division in draw.hlsl is not settled).
+- Built (both.cmd, exit 0); sfexa-gs-workload.patch and sfexa-host-menu.patch re-exported, reverse checks OK.
+  Not launched.
+
+## 2026-11-07 — Hardware ROP sample 0 at S>1
+
+- Bug: with the hardware ROP at S>1 render target textures were sampled by the texture unit at sample 0 too, so
+  sample 0 (memory, texture read-backs) drifted from the GS: S=2 4/33 (11.9%), S=3 2/33 (12.9%) to latch 1650.
+- Fix in draw.hlsl: per-fragment gSub0 in the HW PS, `V_HWTEX && !gSub0`; shift paths for power-of-two S;
+  floorDiv off the quotient boundaries for non-power-of-two S.
+- Gates: S=1 and S=2 full 127/159, 1.7839% @6550; S=2/S=3 to 1650 34/34. S=8 63.0 fps worst window (shader ROP
+  60.7 in the same build). Runner built, sfexa-gs-workload.patch re-exported (reverse OK). Not launched.
+- Follow-up (after the HW ROP S>1 fix): live switches 3,5,7,1,6,8,2 with hardware ROP and PS2X_GSN_OUTPUT_SCALE=8
+  -> 127/159, worst 1.7850% @6550, failing latches the same as the S=1 gate. The 6x/8x failures above were the
+  averaged output (down=2), not the scale. Integer resolution x1..x8 closed offline.
+
+## 2026-11-07 — native renderer, audit plan in order: gaps 1-2
+
+- Live S=8 run (run_manual_20261107_221049): mostly 60, one stretch at game5 5-24 with vif1ms 2.3-2.7 s per 5 s;
+  owner: S=8 unplayable. Offline S=8 hub windows (latch 1800-3000) are GPU bound at ~16 ms per present.
+- Gap 1: render targets default on in the backend (PS2X_GSN_TARGETS=0 off). GPU timing now tags hardware draws
+  and depth/DATE passes (it charged them to the next compute before).
+- Fixed texHit (<< scale instead of * scale) and the hardware pipeline key dropping ROP bits 30-31.
+- DATE writing alpha on the hardware in two stencil passes (exact; gate 127/159, 1.7839% @6550 at S=1 and S=2).
+  Feedback with disjoint read/write bits on the hardware is slower, kept opt-in (PS2X_GSN_HWFB=1).
+- Replay machine noise (HWiNFO/Afterburner polling) makes worst-window fps swing +-5; GPU ms per present is stable
+  and used for A/B now. Details: notes/native_hw_renderer.md "Hardware ROP round 2".
+
+## 2026-11-08 — native renderer gap 3: texture cache (phase A)
+
+- T8 pending uploads with an expanded CLUT decoded on the GPU into an 8192^2 cache image (prologue command list,
+  new RHI Device::prologue / copyBufferToImage), sampled exactly at sample 0 and with one hardware bilinear tap at
+  the host samples. PS2X_GSN_TEXCACHE=0 off.
+- Gate 127/159, 1.7839% @6550 at S=1/2/4/8. S=8 heavy window 16.0 -> 15.0 ms GPU per present; S=8 full stream
+  worst 60.0 fps, 0 slow windows (was 55.5-59, 4-5); S=1 106 fps (baseline 106-107). Replay only, not launched.
+
+## 2026-11-08 — native renderer gaps 4-7 (prewarm, no GPU waits, depth move, native default)
+
+- Gap 4: pipeline cache file and key list next to the exe, parallel prewarm at start. The second replay run creates
+  no pipeline during the stream (137 prewarmed in 14 ms).
+- Gap 5: the shared present and FINISH no longer wait on the GPU (hash ring of 4; `PS2X_GSN_PRESENT_WAIT=1` old wait).
+- Gap 6: D32 -> D32 depth move between frame targets sharing a Z instead of store + load
+  (`PS2X_GSN_DEPTHMOVE=0` off). S=8 heavy window 15.04 -> 14.50 ms GPU; full stream worst 62.4 -> 63.9 fps.
+- Gap 7: native is the runtime default (`PS2X_GS_BACKEND=parallel` for paraLLEl-GS). D3D12/D3D11 RHI still open.
+- Gates 127/159 @1.7839% at all scales. S=1 A/B (features off vs on) equal. Replay only; runner rebuilt, not launched.

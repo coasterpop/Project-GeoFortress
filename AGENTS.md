@@ -13,6 +13,12 @@ PS2Recomp (https://github.com/ran-j/PS2Recomp). Current stage: exploring.
 - `generated/` — ps2_recomp output (not committed, regenerated).
 
 ## Rules
+- Architecture follows the N64Recomp model: move every subsystem that can be implemented natively to the host.
+  Use host GPU hardware rasterization and real color/depth targets for higher internal resolution.
+  Do not implement higher resolution by adding compute-GS supersampling/emulation work.
+- Preserve the in-game graphics menu (R1+SELECT). Keep UI, portraits and text on their native pixel grid.
+- Launch through `tools/windows/run_current.bat` from the beginning. Never auto-load or manipulate a savestate
+  unless the owner explicitly requests it separately. The owner closes the game window.
 - Addresses are valid only for SLUS_215.67 (USA). Other regions have different addresses.
 - Loop: minimal config → fix blockers (function not found, syscall TODO, IO stubs)
   → temporary ret0/ret1 only for triage → real implementations → per-game hacks in overrides.

@@ -1,0 +1,203 @@
+--- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -5,6 +5,7 @@
+ #include "runtime/ps2_memory.h"
+ #include "ps2_log.h"
+ #include "gs_gl_interop.h"
++#include "runtime/sfexa_graphics_menu.h"
+ #include "gs_interface.hpp"
+ #include "sfexa_side_raster.h"
+ #include "sfexa_gs_replay_export.h"
+@@ -287,10 +288,14 @@
+         explicit ParallelBackend(GSRegisters &registers) : priv(registers)
+         {
+             ParallelGS::GSOptions detailOptions{};
++            detailOptions.dynamic_super_sampling=false; // Allocate samples on demand; 1x has no SS reference path.
+             if(SfexaSideRaster::enabled())detailOptions.vram_size=8u*1024u*1024u;
+             if (!gs.init(&interop.device(), detailOptions))
+                 throw std::runtime_error("parallel-gs: GS initialization failed; check Vulkan feature diagnostics above");
+             gs.set_signal_interface(this);
++            if(std::getenv("PS2X_RESOLUTION_PROFILE")) {
++                ParallelGS::DebugMode profile{};profile.timestamps=true;gs.set_debug_mode(profile);
++            }
+         }
+ 
+         ~ParallelBackend() override
+@@ -555,7 +560,20 @@
+             p.qwords_lo[18] = request.dispfb2;
+             p.qwords_lo[20] = request.display2;
+             p.qwords_lo[28] = request.bgcolor;
++            const unsigned scale=SfexaGraphics::requestedScale.load();
++            if(scale!=SfexaGraphics::appliedScale.load()) {
++                interop.device().wait_idle();
++                for(auto &slot:readback)slot=Readback{};
++                readbackNext=0;
++                const auto samples=scale==1 ? ParallelGS::SuperSampling::X1 : scale==2 ? ParallelGS::SuperSampling::X4 : scale<=4 ? ParallelGS::SuperSampling::X16 : ParallelGS::SuperSampling::X64;
++                gs.set_native_resolution_scale(scale);
++                gs.set_super_sampling_rate(samples,true,true);
++                SfexaGraphics::appliedScale.store(scale);
++                std::fprintf(stderr,"[sfexa:resolution] 3D=%ux UI=native\n",scale);
++            }
+             ParallelGS::VSyncInfo info{};
++            info.high_resolution_scanout=scale>1;
++            info.sfexa_resolution_scale=scale;
+             info.phase = request.field;
+             info.dst_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+             info.dst_stage = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+@@ -604,6 +622,19 @@
+                 SfexaSideRaster::hostScanout()=true;
+             }
+             const ParallelGS::ScanoutResult scanout = gs.vsync(info);
++            if([] {static const bool value=std::getenv("PS2X_RESOLUTION_PROFILE")!=nullptr;return value;}()) {
++                static unsigned frames=0;
++                static double previous[unsigned(ParallelGS::TimestampType::Count)]{};
++                if(++frames==120) {
++                    std::fprintf(stderr,"[sfexa:gpu] scale=%u",scale);
++                    for(unsigned i=0;i<unsigned(ParallelGS::TimestampType::Count);++i) {
++                        double total=gs.get_accumulated_timestamps(ParallelGS::TimestampType(i));
++                        std::fprintf(stderr," t%u=%.3fms",i,(total-previous[i])*1000.0/frames);
++                        previous[i]=total;
++                    }
++                    std::fprintf(stderr,"\n");frames=0;
++                }
++            }
+             sfexa_hitch::lap("present.vsync");
+             SfexaSideRaster::hostScanout()=false;
+             if(sideOutput)p=sidePriv;
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -238,6 +238,8 @@
+     }
+ }
+ 
++#include "runtime/sfexa_graphics_menu.h"
++
+ bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
+ {
+     if (!data || size < 32)
+@@ -346,6 +348,7 @@
+ 
+     applyPadScript(btns);
+     applyPadControl(btns, data);
++    if(port==0)SfexaGraphics::input(btns,data+4);
+ 
+     data[2] = static_cast<uint8_t>(btns & 0xFF);
+     data[3] = static_cast<uint8_t>(btns >> 8);
+@@ -357,7 +360,7 @@
+     for (size_t i = 0; i < 12; ++i)
+     {
+         const uint8_t digital = (btns & pressureOrder[i]) == 0u ? 0xFFu : 0x00u;
+-        const uint8_t analog = useSdl ? sdlPad.pressure[i] : 0u;
++        const uint8_t analog = useSdl && btns!=0xffff ? sdlPad.pressure[i] : 0u;
+         data[8 + i] = digital > analog ? digital : analog;
+     }
+ 
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1,4 +1,5 @@
+ #include "ps2_runtime.h"
++#include "runtime/sfexa_graphics_menu.h"
+ extern "C" volatile int g_sfexaShotBurst;
+ #include "sfexa_side_presentation.h"
+ #include "sfexa_side_raster.h"
+@@ -3460,7 +3461,7 @@
+         const bool originalMovieAspect = (sideAspect) && (moviePlaying || bootArtwork);
+         // Side-movie crop excludes stale host side pixels; native artwork remains untouched.
+         if(sideAspect) {
+-            const auto sidePlan=sfexaSidePresentation(presentWidth,presentHeight,moviePlaying,bootArtwork);
++            const auto sidePlan=sfexaSidePresentation(presentWidth,presentHeight,moviePlaying,bootArtwork,SfexaGraphics::widescreen.load());
+             sourceX=sidePlan.x;srcWidth=sidePlan.width;aspectRatio=sidePlan.aspect;
+         }
+         const float outputAspect = aspectRatio;
+@@ -3473,7 +3474,7 @@
+ #if !defined(PLATFORM_VITA)
+         // 640x448 fitted to16:9 is640x360:56of416 source rows disappear.
+         // Restrict the output window, not the game's raster size or samplers.
+-        const auto minimum=sfexaPresentMinimum(srcWidth,srcHeight,outputAspect);
++        const auto minimum=sfexaPresentMinimum(srcWidth / SfexaGraphics::appliedScale.load(),srcHeight / SfexaGraphics::appliedScale.load(),outputAspect);
+         static int minimumWidth=0,minimumHeight=0;
+         if(minimum.width!=minimumWidth || minimum.height!=minimumHeight) {
+             SetWindowMinSize(minimum.width,minimum.height);
+@@ -3767,6 +3768,19 @@
+         {
+             m_debugUiDrawCallback(*this, m_debugUiUserData);
+         }
++        if(SfexaGraphics::menuOpen.load()) {
++            const int w=440,h=220,x=(GetScreenWidth()-w)/2,y=(GetScreenHeight()-h)/2;
++            DrawRectangle(x,y,w,h,Color{18,23,32,245});
++            DrawRectangleLines(x,y,w,h,Color{120,165,210,255});
++            DrawText("GRAPHICS",x+24,y+20,24,RAYWHITE);
++            char value[96];
++            std::snprintf(value,sizeof(value),"3D resolution     <  %ux  >",SfexaGraphics::requestedScale.load());
++            DrawText(value,x+24,y+65,22,SfexaGraphics::selectedRow.load()==0 ? SKYBLUE : LIGHTGRAY);
++            std::snprintf(value,sizeof(value),"Aspect ratio      <  %s  >",SfexaGraphics::widescreen.load() ? "16:9" : "4:3");
++            DrawText(value,x+24,y+102,22,SfexaGraphics::selectedRow.load()==1 ? SKYBLUE : LIGHTGRAY);
++            DrawText("UI / portraits / text: native",x+24,y+145,18,LIGHTGRAY);
++            DrawText("D-pad: select / change   Circle: close",x+24,y+182,18,LIGHTGRAY);
++        }
+         const auto hitchDrawn = std::chrono::steady_clock::now();
+         sfexa_hitch::lap("host.overlays");
+         EndDrawing();
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/sfexa_graphics_menu.h
+@@ -0,0 +1,42 @@
++// Host graphics settings. Guest RAM and save-state layouts are unchanged.
++#pragma once
++#include <atomic>
++#include <cstdint>
++
++namespace SfexaGraphics {
++inline std::atomic<unsigned> requestedScale{1}, appliedScale{1};
++inline std::atomic<bool> menuOpen{false};
++inline std::atomic<bool> widescreen{true};
++inline std::atomic<unsigned> selectedRow{0};
++// DualShock 2 active-low bits; called by the common input path for port zero.
++inline void input(uint16_t &buttons, uint8_t *sticks) {
++    constexpr uint16_t select=0x0001, r1=0x0800, left=0x0080, right=0x0020, circle=0x2000;
++    static uint16_t previous=0;
++    static bool swallow=false;
++    const uint16_t down=uint16_t(~buttons), pressed=down & uint16_t(~previous);
++    const bool chord=(down & (select|r1))==(select|r1);
++    const bool edge=chord && (pressed & (select|r1));
++    const bool wasOpen=menuOpen.load();
++    if(edge) { menuOpen.store(!wasOpen); swallow=true; }
++    else if(wasOpen) {
++        if(pressed & (0x0010|0x0040))selectedRow.store(1u-selectedRow.load());
++        if(selectedRow.load()==0) {
++            unsigned scale=requestedScale.load();
++            if((pressed&left) && scale>1)--scale;
++            if((pressed&right) && scale<8)++scale;
++            requestedScale.store(scale);
++        } else {
++            if(pressed&left)widescreen.store(false);
++            if(pressed&right)widescreen.store(true);
++        }
++        if(pressed&circle) {menuOpen.store(false);swallow=true;}
++    }
++    previous=down;
++    if(wasOpen || menuOpen.load() || swallow) {
++        buttons=0xffff;
++        for(unsigned i=0;i<4;++i)sticks[i]=128;
++    }
++    // Suppress closing buttons until all are released, avoiding a guest Select/Circle action.
++    if(swallow && down==0)swallow=false;
++}
++}
+--- a/ps2xRuntime/include/sfexa_side_presentation.h
++++ b/ps2xRuntime/include/sfexa_side_presentation.h
+@@ -3,10 +3,11 @@
+ struct SfexaSidePresentation {
+     float x,width,aspect;
+ };
+-inline SfexaSidePresentation sfexaSidePresentation(unsigned width,unsigned height,bool movie,bool boot) {
+-    if(width==684 && height==416) {
+-        if(movie || boot)return {86.f,512.f,4.f/3.f};
+-        return {0.f,684.f,16.f/9.f};
++inline SfexaSidePresentation sfexaSidePresentation(unsigned width,unsigned height,bool movie,bool boot,bool wide=true) {
++    const unsigned scale=width/684;
++    if(scale>=1 && scale<=8 && width==684*scale && height==416*scale) {
++        if(movie || boot || !wide)return {86.f*scale,512.f*scale,4.f/3.f};
++        return {0.f,float(width),16.f/9.f};
+     }
+     return {0.f,float(width),4.f/3.f};
+ }

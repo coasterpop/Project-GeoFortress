@@ -2,6 +2,9 @@
 setlocal
 rem Same current build/settings/cards as the accepted local diagnostic launcher, native 60 fps.
 rem Set PS2X_60FPS=0 before this file for the original 30 fps.
+rem Native hardware GS renderer by default (set PS2X_GS_BACKEND=parallel before this file for paraLLEl-GS).
+if not defined PS2X_GS_BACKEND set PS2X_GS_BACKEND=native
+rem Hardware ROP (fixed-function depth/blend, DATE on the stencil) is on by default; PS2X_GSN_HWROP=0 = shader ROP.
 if not defined PS2X_60FPS set PS2X_60FPS=1
 if not defined PS2X_PRESENT_PACING set PS2X_PRESENT_PACING=vsync
 if not defined PS2X_EE_CYCLE_SCALE set PS2X_EE_CYCLE_SCALE=0

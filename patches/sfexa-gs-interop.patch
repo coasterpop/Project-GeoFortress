@@ -1,0 +1,187 @@
+--- a/ps2xRuntime/src/lib/gs/gs_gl_interop.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_gl_interop.cpp
+@@ -8,6 +8,7 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <iterator>
++#include <mutex>
+ #include <stdexcept>
+ #include <string>
+ #include <vector>
+@@ -84,7 +85,12 @@
+                 ImportMemoryWin32HandleEXT(object, size, 0x9587, handle.handle);
+             else
+                 ImportSemaphoreWin32HandleEXT(object, 0x9587, handle.handle);
+-            CloseHandle(handle.handle); // Win32 imports retain their own reference.
++            // Process/check the import before releasing the application's NT handle.
++            // Closing first produced GL_OUT_OF_MEMORY on the tested NVIDIA driver.
++            const auto importError = GetError();
++            CloseHandle(handle.handle);
++            if (importError)
++                fail("Win32 external object import (GL error " + std::to_string(importError) + ")");
+ #else
+             if (size)
+                 ImportMemoryFdEXT(object, size, 0x9586, handle.handle);
+@@ -119,6 +125,22 @@
+         return error ? std::filesystem::path("pipeline_cache.bin") : exe.parent_path() / "pipeline_cache.bin";
+ #endif
+     }
++
++    struct ScopedInteropContext
++    {
++        bool changed = false;
++        explicit ScopedInteropContext(GLFWwindow *producer)
++        {
++            if (!glfwGetCurrentContext())
++            {
++                glfwMakeContextCurrent(producer);
++                if (glfwGetCurrentContext() != producer)
++                    fail("could not make the shared producer context current");
++                changed = true;
++            }
++        }
++        ~ScopedInteropContext() { if (changed) glfwMakeContextCurrent(nullptr); }
++    };
+ 
+     struct DeviceState
+     {
+@@ -224,6 +246,7 @@
+         Vulkan::ImageHandle image;
+         Vulkan::Semaphore ready, released;
+         unsigned texture = 0, memory = 0, glReady = 0, glReleased = 0;
++        std::recursive_mutex frameMutex;
+         bool produced = false, pendingReady = false, pendingRelease = false, acquired = false;
+ 
+         explicit Slot(std::shared_ptr<DeviceState> state) : owner(std::move(state))
+@@ -282,6 +305,8 @@
+             gl.GenTextures(1, &texture);
+             gl.BindTexture(Texture2D, texture);
+             gl.TexStorageMem2DEXT(Texture2D, 1, 0x8058, width, height, memory, image->get_allocation().get_offset());
++            // Presentation is opaque; preserve framebuffer alpha in GS/Vulkan memory.
++            gl.TexParameteri(Texture2D, 0x8E45, 1); // GL_TEXTURE_SWIZZLE_A = GL_ONE.
+             gl.TexParameteri(Texture2D, 0x2801, 0x2601);
+             gl.TexParameteri(Texture2D, 0x2800, 0x2601);
+             gl.TexParameteri(Texture2D, 0x2802, 0x812F);
+@@ -312,6 +337,7 @@
+ 
+         uint32_t AcquireTexture() override
+         {
++            std::lock_guard<std::recursive_mutex> frameLock(frameMutex);
+             auto &gl = owner->gl;
+             if (pendingReady)
+             {
+@@ -331,6 +357,7 @@
+ 
+         void ReleaseTexture() override
+         {
++            std::lock_guard<std::recursive_mutex> frameLock(frameMutex);
+             if (!acquired)
+                 fail("release without acquire");
+             owner->gl.SignalSemaphoreEXT(glReleased, 0, nullptr, 1, &texture, &General);
+@@ -342,6 +369,7 @@
+ 
+         void copy(const Vulkan::Image &source)
+         {
++            std::lock_guard<std::recursive_mutex> frameLock(frameMutex);
+             auto &d = owner->device;
+             if (acquired)
+                 fail("attempted to overwrite an acquired frame");
+@@ -387,7 +415,11 @@
+ {
+ public:
+     std::shared_ptr<DeviceState> state;
+-    std::array<std::shared_ptr<Slot>, 2> slots;
++    // sfexa: shared producer context and retained-frame-safe slot selection.
++    std::vector<std::shared_ptr<Slot>> slots = std::vector<std::shared_ptr<Slot>>(2);
++    std::weak_ptr<Slot> lastPresented;
++    GLFWwindow *producerWindow = nullptr;
++    std::mutex producerMutex;
+     unsigned next = 0;
+ 
+     Impl()
+@@ -411,12 +443,20 @@
+             slot = std::make_shared<Slot>(state);
+             slot->initialize(1, 1);
+         }
++        auto *ownerWindow = glfwGetCurrentContext();
++        const int visibleHint = glfwGetWindowAttrib(ownerWindow, GLFW_VISIBLE);
++        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
++        producerWindow = glfwCreateWindow(1, 1, "GS shared producer", nullptr, ownerWindow);
++        glfwWindowHint(GLFW_VISIBLE, visibleHint);
++        if (!producerWindow) fail("shared producer context creation failed");
+     }
+ 
+     ~Impl()
+     {
+         state->gl.Finish();
+         state->device.wait_idle();
++        slots.clear();
++        if (producerWindow) glfwDestroyWindow(producerWindow);
+     }
+ };
+ 
+@@ -459,15 +499,43 @@
+ 
+ PresentationFrame GSGLInterop::present(const ParallelGS::ScanoutResult &scanout)
+ {
++    std::lock_guard<std::mutex> producerLock(m_impl->producerMutex);
++    ScopedInteropContext producerContext(m_impl->producerWindow);
+     if (!scanout.image)
+         return {};
+ 
+     if (scanout.image->get_format() != VK_FORMAT_R8G8B8A8_UNORM)
+         fail("unexpected scanout format");
+ 
++    size_t selected = m_impl->slots.size();
++    for (size_t i = 0; i < m_impl->slots.size(); ++i)
++    {
++        const size_t index = (m_impl->next + i) % m_impl->slots.size();
++        if (m_impl->slots[index].use_count() == 1) { selected = index; break; }
++    }
++    if (selected == m_impl->slots.size())
++    {
++        if (m_impl->slots.size() < 4)
++            m_impl->slots.emplace_back(std::make_shared<Slot>(m_impl->state));
++        else
++        {
++            // Consumer still owns every slot: repeat its latest image instead of
++            // overwriting pixels/semaphores that may still be in use.
++            auto previous = m_impl->lastPresented.lock();
++            if (!previous) fail("no reusable interop frame");
++            PresentationFrame frame;frame.gpu = previous;
++            frame.width = previous->image->get_width();frame.height = previous->image->get_height();
++            frame.aspectRatio = 4.0f / 3.0f;
++            if (scanout.mode_width && scanout.mode_height && scanout.internal_height)
++                frame.aspectRatio *= (float(scanout.internal_width) / scanout.mode_width) /
++                                     (float(scanout.internal_height) / scanout.mode_height);
++            return frame;
++        }
++    }
++    m_impl->next = unsigned(selected + 1);
+     const auto width = scanout.image->get_width(), height = scanout.image->get_height();
+-    auto &slot = m_impl->slots[m_impl->next++ % 2];
+-    if (slot->image->get_width() != width || slot->image->get_height() != height)
++    auto &slot = m_impl->slots[selected];
++    if (!slot->image || slot->image->get_width() != width || slot->image->get_height() != height)
+     {
+         m_impl->state->gl.Finish();
+         device().wait_idle();
+@@ -475,6 +543,7 @@
+         slot->initialize(width, height);
+     }
+     slot->copy(*scanout.image);
++    m_impl->lastPresented = slot;
+     PresentationFrame frame;
+     frame.gpu = slot;
+     frame.width = width;
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -3936,6 +3936,8 @@
+     for (Texture2D &texture : frameTexRing)
+         UnloadTexture(texture);
+     m_memory.stopVif1Thread();
++    // Release the frontend's last shared GL frame while its context still exists.
++    gridGpuFrame.reset();
+     m_gs.shutdownBackend();
+     CloseWindow();
+ 

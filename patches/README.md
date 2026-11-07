@@ -199,6 +199,22 @@ temporary worktree and diffs the listed files against it.
 - `ps2x/iop/iop_trace.h` and SIF/RPC trace lines: the ordered `PS2X_CRI_TRACE=<file>` trace (off by default).
 - Debug probes: `IOP_RECOMP_PROBES="cri:a8bc,..."` at recompile time; normal builds have none.
 
+## In-game settings menu: `sfexa-host-menu.patch` (2026-11-07)
+Applied last (after sfexa-iop-native). Host menu of the runner window, R1+Select / F1 (`ps2_host_menu.cpp/.h`), the
+pad gate in `ps2_pad.cpp`, the live anti_blur flag (`runtime/gs/gs_scanout_options.h`, used by
+`gs_parallel_backend.cpp` and `gs_native_backend.cpp`) and the settings file read at the start of
+`PS2Runtime::initialize`. Regenerate with `tools/windows/export_host_menu_patch.py` (its EDITS list holds every
+edit of an existing file as exact before/after text; `export_gs_workload_patch.py` undoes them for the whole files it
+takes). Details: notes/log.md, 2026-11-07.
+Later the same day: Aspect 4:3 / 16:9 (`PS2X_ASPECT`, expanded at start into the side-expansion knobs), the
+"Native resolution" label for S, and anisotropic filtering off/4x/8x/16x (live; `g_ps2xGsAniso` in
+`gs_scanout_options.h`, pushed in draw push bits 8-12 by `gs_native_backend.cpp`; the shader side is in
+`sfexa-gs-workload.patch`, draw.hlsl `sampleTexture`).
+Post anti-aliasing off / FXAA / SMAA 1x (`PS2X_POST_AA`, live, any GS backend): `ps2_post_aa.cpp/.h` runs on the
+presented frame through rlgl on the window's GL 3.3, hooked in `ps2_runtime.cpp` right before `BeginDrawing`.
+SMAA is vendored under `src/lib/third_party/smaa/` (iryoku/smaa, MIT; AreaTex.h, SearchTex.h, LICENSE.txt and
+`smaa_glsl.inc` = SMAA.hlsl as a string, written by `tools/windows/gen_smaa_glsl.py`).
+
 ## Why these PRs
 Most of them are small, test-backed correctness fixes by other people porting their own games:
 - **Directly fixing our blockers**: #354 sceCdCallback (blocker 7, CRI ADXF read never completes),

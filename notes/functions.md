@@ -513,6 +513,43 @@ Enemywarp60 validation: owner confirmed golden enemy appearance smooth at 60 fps
 | 0x295AC0 | Zone result setter; cached angle conversion now exactly native float 0x43360B61. Half-step evaluation preserves its temporary input and does not replace the tick cache. |
 | 0x83BE00..0x89BE00 | Not free: frame packets reach 0x853A5C. The overflow pool moved to 0x20000..0x70000 in the EE kernel area. |
 
+## Host GS framebuffer provenance (2026-11-03)
+No new guest function address. GSRenderer::create_cached_texture has physical source metadata: TBP0 + host_base_offset in256-byte blocks (divide32 for8KiB framebuffer pages), TBW, PSM and TEXA. EXA's displayed canonical104 maps to host655; source canonical0 maps512; textured copy precedes rendering of next source frame. This ordering requires multi-frame tests, not display0 diagnostic dump alone.
+
+## Host GS bounding-box semantics (2026-11-03)
+GSInterface::drawing_kick_append tightens raw vertex bounds with native sampling/top-left rounding, then intersects actual context SCISSOR; PrimitiveAttribute.bb therefore cannot serve as true host scissor at>1x. Staged callback records render_pass.scissor_lo/hi per primitive; native1x and UI keep original coverage. No new guest address. GPU-path FPS previously stayed0 because frontend only hashed PresentationFrame.pixels; direct GPU frames contain no CPU pixel vector.
+
+## Host mask/snapshot findings (2026-11-03)
+- GS DATE reads destination alpha; RGB-only draws do not invalidate that channel. Snapshot validity tracked per-channel native8x8 tiles; adjacent draws can share snapshot if their channel writes cannot affect its reads. Captured R2 stream showed massive unnecessary render-pass breaks. No guest function address added.
+- Host TBP16384 (framebuffer512),TBW11,PSM27=PSMT8H used by object outline/postprocess reads framebuffer alpha as8-bit CLUT index. Native-sized decoded image causes blocky contours around otherwise high-res geometry. Native CLUT bank1024bytes:256 low16 then256 high16 entries; PSMT8H index+CSA*16 clamps bank to15 for32-bit palette. New host path freezes correct palette generation on GPU.
+
+### Host renderer diagnostic findings, 2026-11-03
+- `GSRenderer::flush_rendering(rp,instance,...)`: native expanded FBP512/655 shading still supplies texture/VRAM dependencies. Offline omission is NOT equivalent; do not remove blindly.
+- `SnapshotCache::refresh`: dirty native8x8 tile bounds can limit the copied rectangle; copied tiles refresh all channels, writes dirty only potential output channels. `snapshotReadMask` must include partial-byte preservation channels plus destination operands actually used by shader blending/DATE.
+- Character capture `character_face_ready`, pass2 NPC-face geometry uses hostFBP512/ZBP798/Z24, raw depth~17500–18100. No depth saturation. CPU primitive candidates are not a GPU pixel-history oracle.
+
+- General DATE mask optimization: alpha-only full-byte overwrite with constant output alpha and no depth write is idempotent under repeated same-state geometry. Do not apply to textured/varying alpha, alpha-test/PABE/AA subsets, differing alpha values, RGB or depth writes.
+
+## GSInterface primitive submission
+
+Native bounding-box snapping precedes host submission. At expanded hardware scale the bridge uses the pre-snap bounds for otherwise rejected world triangles, preserving the original scissor.
+GS privileged address 0x12000090 is DISPFB2. The PS2Memory GS privileged access paths drain VIF1 with timedVif1Wait before updating/observing the register. Live long-wait records tag this address with g, which covers both reads and writes.
+
+## GS workload stream (runtime, native renderer phase 1, 2026-11-04)
+- Not guest code: runtime-side boundary. `GSRasterBackend` (ps2xRuntime/include/runtime/gs/gs_backend.h) is the
+  single point every GS byte passes on its way to a renderer: GIF packets with path and VU1 viewport provenance
+  (`ProcessGIFWithViewport`), A+D/privileged-alias register writes (`WriteRegisterRaw`, 0x59..0x5f = DISPFB1,
+  DISPLAY1, DISPFB2, DISPLAY2, BGCOLOR aliases), `UploadImage`, `ConsumeLocalToHostBytes`, `WriteVram`,
+  `ClearFramebuffer`, and `Present` with the privileged display registers latched by `GS::latchHostPresentationFrame`.
+- Measured EXA GS traffic (boot + hub, 1177 latches): ~2090 PATH1 packets (~250 B) and ~450 PATH2 packets (~1.2 KB)
+  per latch, PATH3 rare (~2/latch); ~1.1 MB GIF data per latch.
+
+## 16:9 side expansion memory map (runtime, shared by paraLLEl-GS and the native renderer, 2026-11-04)
+- Not guest code. Guest frame buffers DISPFB pages 0 and 104 (512x416, FBW 8) get wide twins at host pages 512
+  and 655 (FBW 11, 704 px, game pixels at x+86, 86-px side columns); guest Z at block 208*32 gets a wide twin at
+  page 798. Snapshot target page 944 (171x128, pitch 192), light/glow target page 956 (342x256). Presented frame
+  684x416, aspect 16/9. These pages are above the guest's 4 MiB (page 511), so FBP/ZBP are read as 10-bit fields.
+
 ## IOP sound drivers — RPC interface (static RE of the IRX files, 2026-11-04)
 
 Offsets are relative to each module's image (text at 0; add the load base from the table above for IOP RAM).

@@ -56,16 +56,20 @@ git -C "%PROJ%" pull --ff-only >>"%LOG%" 2>&1 || echo     [warn] git pull failed
 
 rem PS2Recomp = pinned commit + patches\ps2recomp-upstream-prs.patch (open upstream PRs we depend on)
 rem + patches\sfexa-runtime.patch (our own runtime fixes and env-gated diagnostics)
-rem + patches\sfexa-iop-native.patch (recompiled IOP sound drivers, FIFO IOP thread order).
+rem + patches\sfexa-gs-workload.patch (native renderer: GS workload recorder/replay)
+rem + patches\sfexa-iop-native.patch (recompiled IOP sound drivers, FIFO IOP thread order)
+rem + patches\sfexa-host-menu.patch (in-game settings menu, R1+Select / F1).
 rem Re-applied only when either patch changes, so unchanged builds stay incremental.
 set "PS2RECOMP_COMMIT=eb8688b2fd191129f103a39543002c005b33409c"
 set "PATCH=%PROJ%\patches\ps2recomp-upstream-prs.patch"
 set "PATCH2=%PROJ%\patches\sfexa-runtime.patch"
+set "PATCH3=%PROJ%\patches\sfexa-gs-workload.patch"
 set "PATCH4=%PROJ%\patches\sfexa-iop-native.patch"
+set "PATCH5=%PROJ%\patches\sfexa-host-menu.patch"
 set "MARK=%RECOMP%\.sfexa-applied.patch"
 set "COMBINED=%WS%\.sfexa-patches.tmp"
 set "REBUILD_TOOLS="
-copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH4%" "%COMBINED%" >nul
+copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%" "%COMBINED%" >nul
 fc /b "%COMBINED%" "%MARK%" >nul 2>&1
 if errorlevel 1 (
   echo [2/5] Applying upstream PR patch set to PS2Recomp...
@@ -76,7 +80,9 @@ if errorlevel 1 (
   git -C "%RECOMP%" clean -fdq -e ps2xRuntime/src/runner >>"%LOG%" 2>&1
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH2%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH3%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH4%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH5%" >>"%LOG%" 2>&1 || goto :fail
   copy /y "%COMBINED%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"
 ) else (
