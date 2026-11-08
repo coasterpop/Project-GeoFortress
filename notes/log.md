@@ -2942,3 +2942,24 @@ primitive was drawn twice, ~45 % of fragments. The scanout now box-averages to P
   (`PS2X_GSN_DEPTHMOVE=0` off). S=8 heavy window 15.04 -> 14.50 ms GPU; full stream worst 62.4 -> 63.9 fps.
 - Gap 7: native is the runtime default (`PS2X_GS_BACKEND=parallel` for paraLLEl-GS). D3D12/D3D11 RHI still open.
 - Gates 127/159 @1.7839% at all scales. S=1 A/B (features off vs on) equal. Replay only; runner rebuilt, not launched.
+
+## 2026-11-08 — native renderer: partial depth stores, memory textures in the cache
+
+- Guest-copy depth stores now cover only the copied rectangles (`PS2X_GSN_PARTIAL_STORE=0` off).
+  S=8 heavy window: 15.98 -> 14.92 ms GPU; full stores 1200 -> 300 per 3000 presents.
+- T8 / T8H memory textures with the expanded CLUT (51b, 71b) use texture cache entries, validated by write clocks
+  (`PS2X_GSN_MEMTEX=0` off). Small gain at S=8: 51b + 71b 1.01 -> 0.92 ms; these draws are fill-bound.
+- Gates 127/159 @1.7839% at all scales. S=1 CPU A/B equal. Replay only; runner rebuilt, not launched.
+
+## 2026-11-08 — native renderer: shader ROP down to feedback
+
+- On the hardware by default:
+  - AA1 (`PS2X_GSN_HWAA=0` off);
+  - AA1 lines without the Z write (`PS2X_GSN_HWAALINE=0`);
+  - partial-byte frame mask, written when at most 4 bits are masked (`PS2X_GSN_HWPARTMASK=0`);
+  - C = Ad, which reads Ad from the atlas (`PS2X_GSN_HWAD=0`), with a barrier after alpha writes to the same target.
+- Shader primitives to latch 7900: 238k -> 23.9k (feedback only).
+- Gates 126/159 @1.7881% at S=1 and S=8 (was 127 @1.7839%). S=8 GPU 19.25 -> 18.57 ms per present.
+- Feedback on the hardware (`PS2X_GSN_HWFB=1`) is still slower: +1.5 ms, fill-bound. It stays opt-in.
+- Replay only; runner rebuilt, not launched.
+

@@ -3953,7 +3953,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
-@@ -0,0 +1,6509 @@
+@@ -0,0 +1,6791 @@
 +// sfexa: project-owned hardware GS renderer (notes/native_hw_renderer.md, phase 2).
 +//
 +// Input is the raw GS command stream (GIF packets, register writes, image data) exactly like the
@@ -4523,6 +4523,9 @@ new file mode 100644
 +        std::vector<uint8_t> stateZ = std::vector<uint8_t>(kStateArena / sizeof(DrawState)); // 1 reads Z, 2 writes Z
 +        std::vector<uint8_t> stateHwWhy = std::vector<uint8_t>(kStateArena / sizeof(DrawState)); // stats: hwWhy reason of a non-hw state
 +        mutable uint8_t stateHwWhyNext = 0;
++        // Hardware states blending with C = Ad on a 32-bit frame: the shader reads the frame's alpha from the atlas
++        // storage view, so alpha written through the attachment since the last barrier needs one first.
++        std::vector<uint8_t> stateAd = std::vector<uint8_t>(kStateArena / sizeof(DrawState));
 +        // (variant | hw << 16, ROP key): the ROP key is a whole 32-bit word (bit 31 CT24), so it is not packed in.
 +        std::map<std::pair<uint64_t, uint32_t>, std::array<std::unique_ptr<rhi::Pipeline>, 3>> hwPipes;
 +        // ROP key (draw.hlsl kRop): the state's pixel pipeline registers, normalized (fields that cannot matter are 0)
@@ -4606,13 +4609,15 @@ new file mode 100644
 +                                                 s.ropflags, s.test, s.alpha[0], s.fbmsk, s.fpsm, s.zpsm, s.fbp, s.zbp, s.texflags, s.tex0[1], s.tex0[0], 10);
 +                HWNO(0);
 +            }
-+            // AA1 (GS edge coverage) is the hardware's MSAA here, as RT64 does with the N64's coverage: inside a
-+            // primitive coverage is full and the GS result is the same; only with blending (AA1 blends always).
++            // AA1 (GS edge coverage) on the hardware: the coverage is the source alpha (draw.hlsl), inside a primitive
++            // it is full and the GS result is the same; only with blending (AA1 blends always). A feathered edge pixel
++            // of a Z-writing state is dropped (hardware depth writes every drawn pixel). Gate unchanged
++            // (127/159 @1.7839% at S=1 and S=8). PS2X_GSN_HWAA=0: AA1 on the shader ROP.
 +            static const bool hwAa = [] {
 +                const char *e = std::getenv("PS2X_GSN_HWAA");
-+                return e && *e == '1';
++                return !(e && *e == '0');
 +            }();
-+            if ((s.ropflags & 8u) || ((s.ropflags & 32u) && (!hwAa || !(s.ropflags & 1u)))) // dither, AA1 (opt-in, with ABE)
++            if ((s.ropflags & 8u) || ((s.ropflags & 32u) && (!hwAa || !(s.ropflags & 1u)))) // dither, AA1 (with ABE)
 +            {
 +                static std::unordered_map<uint64_t, int> seen;
 +                const uint64_t key = uint64_t(s.zflags) | (uint64_t(s.ropflags) << 8) | (uint64_t(s.test & 0xffffu) << 16) | (uint64_t(s.alpha[0] & 255u) << 32) | (uint64_t(s.fbp) << 40);
@@ -4628,10 +4633,28 @@ new file mode 100644
 +            for (uint32_t k = 0; k < 4; ++k)
 +            {
 +                const uint32_t byte = (s.fbmsk >> (8 * k)) & 255u;
-+                if (byte == 0)
++                // A partial-byte mask on the hardware (PS2X_GSN_HWPARTMASK=0: shader ROP): the colour write mask is per
++                // byte, so the byte is written when at most half its bits are masked (the game's fbmsk 0x80000000:
++                // alpha bits 0-6 drawn, bit 7 kept; the hardware writes bit 7 too), else kept.
++                static const bool hwPartMask = [] {
++                    const char *e = std::getenv("PS2X_GSN_HWPARTMASK");
++                    return !(e && *e == '0');
++                }();
++                uint32_t maskedBits = 0;
++                for (uint32_t b = byte; b; b &= b - 1u)
++                    ++maskedBits;
++                if (byte == 0 || (hwPartMask && byte != 255u && maskedBits <= 4u))
 +                    mask |= 1u << k;
-+                else if (byte != 255u)
++                else if (byte != 255u && !hwPartMask)
++                {
++                    static std::unordered_map<uint64_t, int> seen;
++                    const uint64_t key = uint64_t(s.fbmsk) | (uint64_t(s.fpsm) << 32) | (uint64_t(s.ropflags & 0xffu) << 40) | (uint64_t(s.alpha[0] & 255u) << 48);
++                    if (std::getenv("PS2X_GSN_HWTRAP") && seen.size() < 40 && !seen.count(key))
++                        seen[key] = 1, std::fprintf(stderr, "[gsn:hwtrap] partmask fbmsk=%08x fpsm=%x zpsm=%x zf=%x rop=%x test=%x alpha=%x/%x fbp=%x texflags=%x tex0=%08x%08x%c",
++                                                     s.fbmsk, s.fpsm, s.zpsm, s.zflags, s.ropflags, s.test, s.alpha[0], s.alpha[1], s.fbp, s.texflags,
++                                                     s.tex0[1], s.tex0[0], 10);
 +                    HWNO(4); // partial-byte frame mask
++                }
 +            }
 +            const bool dateWrite = date && (mask & 8u) && !(s.zflags & 8u) && ((mask & 7u) == 0u || !(s.ropflags & 1u)) &&
 +                                   !(dateWriteOff());
@@ -4681,7 +4704,14 @@ new file mode 100644
 +                if (!(s.ropflags & 4u) || (s.ropflags & 2u)) // no COLCLAMP (wrap), PABE
 +                    HWNO(6);
 +                const uint32_t am = s.alpha[0] & 3u, bm = (s.alpha[0] >> 2) & 3u, cm = (s.alpha[0] >> 4) & 3u, dm = (s.alpha[0] >> 6) & 3u;
-+                if (cm == 3u || (cm == 1u && s.fpsm != GS_PSM_CT24)) // C = Ad needs Ad / 128 > 1 as a factor
++                // C = Ad on a 32-bit frame: the shader reads the destination alpha from the atlas (draw.hlsl GSN_HW) and
++                // blends as with C = As, when the draw does not write alpha (no race with its own pixels); Ad / 128
++                // above 1 gets the same split as As. PS2X_GSN_HWAD=0: shader ROP.
++                static const bool hwAd = [] {
++                    const char *e = std::getenv("PS2X_GSN_HWAD");
++                    return !(e && *e == '0');
++                }();
++                if (cm == 3u || (cm == 1u && s.fpsm != GS_PSM_CT24 && (!hwAd || (mask & 8u))))
 +                {
 +                    static std::unordered_map<uint64_t, int> seen;
 +                    const uint64_t key = uint64_t(s.zflags) | (uint64_t(s.ropflags) << 8) | (uint64_t(s.test & 0xffffu) << 16) | (uint64_t(s.alpha[0] & 255u) << 32) | (uint64_t(s.fbp) << 40);
@@ -5179,25 +5209,9 @@ new file mode 100644
 +                ++texCacheFirst;
 +                return ~0u;
 +            }
-+            // Shelf allocation (rows of the tallest entry so far in the row).
-+            auto place = [&](uint32_t &pos) {
-+                if (texShelfX + rw > kTexCacheDim)
-+                    texShelfY += texShelfH, texShelfX = 0, texShelfH = 0;
-+                if (texShelfY + rh > kTexCacheDim)
-+                    return false;
-+                pos = texShelfX | (texShelfY << 16);
-+                texShelfX += rw, texShelfH = std::max(texShelfH, rh);
-+                return true;
-+            };
 +            uint32_t pos = 0;
-+            if (!place(pos))
-+            {
-+                if (texCacheUsed == submitSerial)
-+                    return ~0u;
-+                texCacheMap.clear(), texShelfX = texShelfY = texShelfH = 0, ++texCacheResets;
-+                if (!place(pos))
-+                    return ~0u;
-+            }
++            if (!texCachePlace(rw, rh, pos))
++                return ~0u;
 +            if (texDecodePipe && !(texCacheExp() & 64u)) // 64: CPU decode (triage)
 +            {
 +                // Decoded on the GPU in the prologue (texcache.hlsl), T8 or CT32 under the texture.
@@ -5224,6 +5238,157 @@ new file mode 100644
 +            texCacheUsed = submitSerial;
 +            ++texCacheMisses, texCacheTexels += size_t(rw) * rh;
 +            return pos;
++        }
++        // Shelf allocation (rows of the tallest entry so far in the row). Full: the whole cache (both kinds of
++        // entry) is dropped, unless this submit has used it already.
++        bool texCachePlace(uint32_t rw, uint32_t rh, uint32_t &pos)
++        {
++            auto place = [&] {
++                if (texShelfX + rw > kTexCacheDim)
++                    texShelfY += texShelfH, texShelfX = 0, texShelfH = 0;
++                if (texShelfY + rh > kTexCacheDim)
++                    return false;
++                pos = texShelfX | (texShelfY << 16);
++                texShelfX += rw, texShelfH = std::max(texShelfH, rh);
++                return true;
++            };
++            if (place())
++                return true;
++            if (texCacheUsed == submitSerial)
++                return false;
++            texCacheMap.clear(), memTexMap.clear(), texShelfX = texShelfY = texShelfH = 0, ++texCacheResets;
++            return place();
++        }
++
++        // Texture cache, memory textures (audit gap 3, second part): T8 / T8H textures read from GS memory through
++        // the expanded CLUT (variants 51b, 71b) are decoded into the same cache image. An entry is keyed by the
++        // texture's address and layout, its reach (16 x 16 blocks, inside the texture) and the table's content;
++        // it holds while no block of its rectangle was written after its decode clock (unchangedSince: draws by
++        // page, transfers by block). A miss or a stale entry is decoded in order in the command list (after a
++        // barrier, so earlier draws and resolves are in memory), in place for a stale one. Content enters on its
++        // second sight; an entry that goes stale three times with fewer than two uses in between stays on the
++        // memory path until the cache is dropped. PS2X_GSN_MEMTEX=0 turns this off.
++        struct MemTex
++        {
++            bool valid = false;
++            uint32_t r0 = 0, r1 = 0, stamp = 0; // the reach; the latest write clock of the texture's pages
++        } memTexCur;
++        struct MemTexEntry
++        {
++            uint32_t pos = ~0u, clock = 0, hits = 0, strikes = 0; // pos ~0: seen once
++        };
++        std::unordered_map<uint64_t, MemTexEntry> memTexMap;
++        uint32_t pageXfer[kPages] = {}; // the latest transfer clock per page (blockWrite by page)
++        uint64_t memTexCalls = 0, memTexHits = 0, memTexDecodes = 0, memTexRedecodes = 0, memTexFirst = 0, memTexDead = 0;
++        uint64_t memTexTexels = 0;
++        static bool memTexOn()
++        {
++            static const bool on = [] {
++                const char *e = std::getenv("PS2X_GSN_MEMTEX");
++                return !(e && *e == '0');
++            }();
++            return on;
++        }
++        // emitPrimitive, before the state: whether the primitive's texture can take a memory cache entry, its
++        // reach and the stamp its state memo is keyed on. A write to the texture's pages after a lookup stamps a
++        // clock above the stamp (memTexPos moves the clock past it), so a memoized state never outlives its entry.
++        void memTexFind(const Context &c, uint64_t attr, const GsVertex *v, uint32_t n, bool snap)
++        {
++            memTexCur = MemTex{};
++            if (!texCache || !texDecodePipe || !memTexOn() || !clutHost || hostTexCur.valid || snap || texTargetOrigin != ~0u ||
++                guestAlias >= 0 || SfexaSideCopy::baseOffset() != 0 || !xclutOn() || !((attr >> 4) & 1))
++                return;
++            const uint32_t psm = bits(c.tex0, 20, 6);
++            if ((psm != GS_PSM_T8 && psm != GS_PSM_T8H) || (bits(c.tex1, 6, 3) >= 2 && bits(c.tex1, 2, 3) > 0))
++                return;
++            const uint32_t cu = bits(c.clamp, 0, 2), cv = bits(c.clamp, 2, 2);
++            const uint32_t tw = std::min(bits(c.tex0, 26, 4), 10u), th = std::min(bits(c.tex0, 30, 4), 10u);
++            if (cu == 3 || cv == 3 || (cu == 2 && bits(c.clamp, 14, 10) >= (1u << tw)) || (cv == 2 && bits(c.clamp, 34, 10) >= (1u << th)))
++                return;
++            IRect r = textureRect(c, attr, v, n);
++            if (r.x0 < 0 || r.y0 < 0 || r.x1 < r.x0 || r.y1 < r.y0)
++                return;
++            if (!(texCacheExp() & 1u))
++            {
++                const int32_t xm = std::max(r.x1, int32_t(1u << tw) - 1), ym = std::max(r.y1, int32_t(1u << th) - 1);
++                r.x0 &= ~15, r.y0 &= ~15, r.x1 = std::min(r.x1 | 15, xm), r.y1 = std::min(r.y1 | 15, ym);
++            }
++            if (!rectInRange(r) || r.x1 - r.x0 >= 1024 || r.y1 - r.y0 >= 1024)
++                return;
++            uint32_t m = 0;
++            for (uint32_t pg : texList)
++                m = std::max(m, std::max(pageWrite[pg], pageXfer[pg]));
++            memTexCur.valid = true, memTexCur.stamp = m;
++            memTexCur.r0 = uint32_t(r.x0) | (uint32_t(r.y0) << 16), memTexCur.r1 = uint32_t(r.x1) | (uint32_t(r.y1) << 16);
++        }
++        // buildDrawState: the cache position of memTexCur under expanded table `table`, ~0 for the memory path.
++        uint32_t memTexPos(uint32_t tbp, uint32_t tbw, uint32_t psm, uint32_t table, uint64_t tableHash)
++        {
++            const uint32_t r0 = memTexCur.r0, r1 = memTexCur.r1;
++            const IRect r{int32_t(r0 & 0xffffu), int32_t(r0 >> 16), int32_t(r1 & 0xffffu), int32_t(r1 >> 16)};
++            const uint32_t rw = uint32_t(r.x1 - r.x0 + 1), rh = uint32_t(r.y1 - r.y0 + 1);
++            ++memTexCalls;
++            uint64_t key = 0x6d656d7465780000ull ^ (uint64_t(tbp) | (uint64_t(tbw) << 14) | (uint64_t(psm) << 20));
++            for (uint64_t v : {tableHash, uint64_t(r0) | (uint64_t(r1) << 32)})
++                key = (key ^ v) * 0x9e3779b97f4a7c15ull, key ^= key >> 29;
++            MemTexEntry &e = memTexMap[key];
++            if (memTexMap.size() > (1u << 20))
++            {
++                memTexMap.clear(); // only first sights pile up this far
++                return ~0u;
++            }
++            if (e.strikes >= 3)
++                return ~0u;
++            if (e.pos != ~0u && unchangedSince(e.clock, tbp, tbw, psm, r))
++            {
++                ++memTexHits, ++e.hits;
++                texCacheUsed = submitSerial;
++                if (memTexCur.stamp >= writeClock) // later writes to these pages stamp above the memo's stamp
++                    ++writeClock;
++                return e.pos;
++            }
++            if (e.pos == ~0u)
++            {
++                if (!(texCacheExp() & 16u) && !e.hits)
++                {
++                    e.hits = 1; // seen once
++                    ++memTexFirst;
++                    return ~0u;
++                }
++                uint32_t pos = 0;
++                if (!texCachePlace(rw, rh, pos))
++                    return ~0u;
++                MemTexEntry &f = memTexMap[key]; // texCachePlace may have dropped the map
++                f.pos = pos;
++                f.hits = 0, f.strikes = 0;
++                return memTexDecode(f, tbp, tbw, psm, table, r0, rw, rh);
++            }
++            ++memTexRedecodes;
++            e.strikes = e.hits < 2 ? e.strikes + 1 : 0;
++            e.hits = 0;
++            if (e.strikes >= 3)
++            {
++                ++memTexDead;
++                return ~0u;
++            }
++            return memTexDecode(e, tbp, tbw, psm, table, r0, rw, rh);
++        }
++        uint32_t memTexDecode(MemTexEntry &e, uint32_t tbp, uint32_t tbw, uint32_t psm, uint32_t table, uint32_t r0, uint32_t rw, uint32_t rh)
++        {
++            bindCompute(texDecodePipe.get(), 0ull, 0ull);
++            auto &c = cmd();
++            c.setBuffer(0, arena().payload.get());
++            c.setBuffer(1, swz.get());
++            c.setBuffer(2, vram.get());
++            c.setImage(texCache.get());
++            const uint32_t push[12] = {0u, 0x40000000u, table * 4u, e.pos, rw | (rh << 16), r0, psm, 0u, tbp | (tbw << 16), 0, 0, 0};
++            c.pushConstants(push, sizeof(push));
++            c.dispatch((rw + 7) / 8, (rh + 7) / 8);
++            pendingComputeWrite = true; // a barrier before the next scope
++            e.clock = ++writeClock;
++            texCacheUsed = submitSerial;
++            ++memTexDecodes, memTexTexels += size_t(rw) * rh;
++            return e.pos;
 +        }
 +        // PS2X_GSN_TEXCACHE_EXP bit 0: entries at the exact reach (no block rounding).
 +        static uint32_t texCacheExp()
@@ -5464,7 +5629,7 @@ new file mode 100644
 +            resolveWhy = 5;
 +            targetsForWrite(bp, bw, psm, r);
 +            const uint32_t now = writeClock;
-+            forEachBlock(bp, bw, psm, r, [&](uint32_t b) { blockWrite[b] = now; });
++            forEachBlock(bp, bw, psm, r, [&](uint32_t b) { blockWrite[b] = now, pageXfer[b >> 5] = now; });
 +        }
 +        // Nothing wrote the rectangle's blocks since clock t (and t is after the last wipe).
 +        bool unchangedSince(uint32_t t, uint32_t bp, uint32_t bw, uint32_t psm, IRect r) const
@@ -5646,6 +5811,10 @@ new file mode 100644
 +                         (unsigned long long)texCacheFirst, (unsigned long long)texCacheGpuDecodes, 10);
 +            std::fprintf(stderr, "[gsn:stats] texCache hits=%llu misses=%llu texels=%llu resets=%llu%c", (unsigned long long)texCacheHits,
 +                         (unsigned long long)texCacheMisses, (unsigned long long)texCacheTexels, (unsigned long long)texCacheResets, 10);
++            std::fprintf(stderr, "[gsn:stats] memTex calls=%llu hits=%llu decodes=%llu redecodes=%llu firstSight=%llu dead=%llu texels=%llu%c",
++                         (unsigned long long)memTexCalls, (unsigned long long)memTexHits, (unsigned long long)memTexDecodes,
++                         (unsigned long long)memTexRedecodes, (unsigned long long)memTexFirst, (unsigned long long)memTexDead,
++                         (unsigned long long)memTexTexels, 10);
 +            std::fprintf(stderr, "[gsn:stats] decodedTex=%llu decodedTexels=%llu decodedHits=%llu decodedCacheBytes=%zu%c",
 +                         (unsigned long long)decodedBuilds, (unsigned long long)decodedTexels, (unsigned long long)decodedHits,
 +                         decodedCacheBytes, 10);
@@ -5686,9 +5855,9 @@ new file mode 100644
 +                             (unsigned long long)hwShaderPrimWhy[6], (unsigned long long)hwShaderPrimWhy[7], (unsigned long long)hwShaderPrimWhy[8],
 +                             (unsigned long long)hwShaderPrimWhy[12], (unsigned long long)hwShaderPrimWhy[13], (unsigned long long)hwShaderPrimWhy[14], 10);
 +            if (hwRop)
-+                std::fprintf(stderr, "[gsn:stats] hwRop prims=%llu shaderPrims=%llu drawCalls=%llu scopes=%llu breaks=%llu depthLoads=%llu depthStores=%llu depthMoves=%llu dateSetups=%llu%c",
++                std::fprintf(stderr, "[gsn:stats] hwRop prims=%llu shaderPrims=%llu drawCalls=%llu scopes=%llu breaks=%llu depthLoads=%llu depthStores=%llu depthMoves=%llu partialStores=%llu dateSetups=%llu adBreaks=%llu%c",
 +                             (unsigned long long)hwStats.prims, (unsigned long long)hwStats.shaderPrims, (unsigned long long)hwStats.drawCalls,
-+                             (unsigned long long)hwStats.scopes, (unsigned long long)hwStats.breaks, (unsigned long long)hwStats.loads, (unsigned long long)hwStats.stores, (unsigned long long)hwStats.moves, (unsigned long long)dateSetups, 10),
++                             (unsigned long long)hwStats.scopes, (unsigned long long)hwStats.breaks, (unsigned long long)hwStats.loads, (unsigned long long)hwStats.stores, (unsigned long long)hwStats.moves, (unsigned long long)hwStats.partialStores, (unsigned long long)dateSetups, (unsigned long long)hwStats.adBreaks, 10),
 +                    hwStats = HwStats{};
 +            if (hwRop)
 +            {
@@ -5922,7 +6091,7 @@ new file mode 100644
 +        HwPair hwPair[64]; // kMaxTargets (declared below; static_assert there)
 +        struct HwStats
 +        {
-+            uint64_t drawCalls = 0, prims = 0, shaderPrims = 0, loads = 0, stores = 0, scopes = 0, breaks = 0, moves = 0;
++            uint64_t drawCalls = 0, prims = 0, shaderPrims = 0, loads = 0, stores = 0, scopes = 0, breaks = 0, moves = 0, partialStores = 0, adBreaks = 0;
 +        } hwStats;
 +        uint32_t hwPairSize(int fb, int z) const
 +        {
@@ -5966,6 +6135,51 @@ new file mode 100644
 +            hwNewerZ = 0;
 +            if (any)
 +                pendingComputeWrite = true;
++        }
++        // The newer pair on Z target z: its D32 -> the Z words over rects (Z target pixels) only. The pair stays
++        // newer (the words there are current now, later depth writes make them stale again and the next word reader
++        // stores again). False when no pair on z is newer.
++        bool hwStoreDepthRects(int z, const std::vector<IRect> &rects)
++        {
++            int pi = -1;
++            for (uint32_t i = 0; i < kMaxTargets && pi < 0; ++i)
++                if (hwPair[i].newer && hwPair[i].z == z && targets[i].live)
++                    pi = int(i);
++            if (pi < 0 || !targets[z].live)
++                return false;
++            endDraws();
++            const uint32_t size = hwPairSize(pi, z), zo = atlasOrigin(targets[z]), po = atlasOrigin(targets[pi]);
++            auto &c = cmd();
++            c.barrier();
++            c.bindPipeline(hwDepthStorePipe.get());
++            bound = hwDepthStorePipe.get();
++            c.setImage(atlas.get());
++            c.setTexture(0, depthAtlas.get(), rhi::SamplerDesc{});
++            if (gpuTimeOn())
++                c.timestamp(0x80000000u | 15u);
++            for (const IRect &q : rects)
++            {
++                const uint32_t x0 = uint32_t(std::max(q.x0, 0)) * scale, y0 = uint32_t(std::max(q.y0, 0)) * scale;
++                const uint32_t x1 = std::min(uint32_t(q.x1 + 1) * scale, size & 0xffffu), y1 = std::min(uint32_t(q.y1 + 1) * scale, size >> 16);
++                if (x1 <= x0 || y1 <= y0)
++                    continue;
++                const uint32_t off = x0 | (y0 << 16);
++                const uint32_t push[4] = {zo + off, po + off, (x1 - x0) | ((y1 - y0) << 16), atlasW * scale};
++                c.pushConstants(push, sizeof(push));
++                if (!(exp() & 2097152u))
++                    c.dispatch(((x1 - x0) + 7) / 8, ((y1 - y0) + 7) / 8);
++            }
++            pendingComputeWrite = true;
++            ++hwStats.partialStores;
++            return true;
++        }
++        static bool partialStoreOn()
++        {
++            static const bool on = [] {
++                const char *e = std::getenv("PS2X_GSN_PARTIAL_STORE");
++                return !(e && *e == '0');
++            }();
++            return on;
 +        }
 +        // Outside a rendering scope: pair (from, z) holds newer depth; it moves to pair (fb, z) by a D32 copy.
 +        void hwMoveDepth(int from, int fb, int z)
@@ -6254,6 +6468,7 @@ new file mode 100644
 +                            p.bindPipeline(texDecodePipe.get());
 +                            p.setBuffer(0, arena().payload.get());
 +                            p.setBuffer(1, swz.get());
++                            p.setBuffer(2, vram.get());
 +                            p.setImage(texCache.get());
 +                            decodeBound = true;
 +                        }
@@ -6407,12 +6622,15 @@ new file mode 100644
 +            in.test = c.test, in.fba = c.fba, in.attr = attr;
 +            in.texa = regs.texa, in.fogcol = regs.fogcol, in.dimx = regs.dimx, in.dthe = regs.dthe;
 +            in.colclamp = regs.colclamp, in.pabe = regs.pabe;
-+            in.flags = uint32_t(aa1) | (uint32_t(snap) << 1) | (uint32_t(clutHost) << 2) | (uint32_t(hostTexCur.valid) << 3);
++            in.flags = uint32_t(aa1) | (uint32_t(snap) << 1) | (uint32_t(clutHost) << 2) | (uint32_t(hostTexCur.valid) << 3) |
++                       (uint32_t(memTexCur.valid) << 4);
 +            in.clutSlot = clutSlot, in.hostClutWord = clutHost ? hostClutWord : 0;
 +            in.texBase = uint32_t(SfexaSideCopy::baseOffset());
 +            if (hostTexCur.valid)
 +                in.hostTex[0] = hostTexCur.word, in.hostTex[1] = hostTexCur.xy, in.hostTex[2] = hostTexCur.width,
 +                in.hostTex[3] = hostTexCur.loc, in.pad = hostTexCur.r0, in.pad2 = hostTexCur.r1;
++            else if (memTexCur.valid)
++                in.hostTex[0] = memTexCur.stamp, in.pad = memTexCur.r0, in.pad2 = memTexCur.r1;
 +            in.generation = stateGeneration;
 +            in.origin[0] = fbTargetOrigin, in.origin[1] = zTargetOrigin;
 +            in.texAtlas[0] = texTargetOrigin, in.texAtlas[1] = texTargetSize;
@@ -6468,7 +6686,7 @@ new file mode 100644
 +            s.fogcol = uint32_t(regs.fogcol) & 0xffffffu;
 +            split(s.dimx, regs.dimx);
 +            s.clutSlot = clutHost ? hostClutOffset() : clutSlot;
-+            uint32_t decodedWord = ~0u, cachePos = ~0u, cacheR0 = 0, cacheR1 = 0;
++            uint32_t decodedWord = ~0u, cachePos = ~0u, cacheR0 = 0, cacheR1 = 0, memPos = ~0u;
 +            if (clutHost && ((attr >> 4) & 1) && xclutOn())
 +            {
 +                const uint32_t psm = bits(c.tex0, 20, 6);
@@ -6481,6 +6699,8 @@ new file mode 100644
 +                        // A T8 pending upload in its own layout: decoded once, one load per texel.
 +                        if (hostTexCur.valid && psm == GS_PSM_T8 && texCacheOn())
 +                            cachePos = texCachePos(hostTexCur, bits(c.tex0, 0, 14), bits(c.tex0, 14, 6), w, expandedHash, cacheR0, cacheR1);
++                        else if (memTexCur.valid && !snap && texTargetOrigin == ~0u)
++                            memPos = memTexPos(bits(c.tex0, 0, 14), bits(c.tex0, 14, 6), psm, w, expandedHash);
 +                        else if (hostTexCur.valid && psm == GS_PSM_T8 && decTexOn())
 +                        {
 +                            const uint32_t d = decodedTexWord(hostTexCur, bits(c.tex0, 0, 14), bits(c.tex0, 14, 6), w, expandedHash);
@@ -6528,6 +6748,15 @@ new file mode 100644
 +                // bilinear level 0 (no region repeat) take the hardware filter.
 +                const uint32_t r0 = cacheR0, r1 = cacheR1;
 +                s.hostTex[0] = cachePos, s.hostTex[1] = r0, s.hostTex[2] = (r1 & 0xffffu) - (r0 & 0xffffu) + 1u;
++                s.hostTex[3] = (r1 >> 16) - (r0 >> 16) + 1u, s.texflags |= 8192u;
++                if (scale > 1u && (s.texFast & 3u) == 3u && bits(c.clamp, 0, 2) != 3 && bits(c.clamp, 2, 2) != 3)
++                    s.texflags |= 16384u;
++            }
++            if (memPos != ~0u && !(s.texflags & 256u) && s.maxMip == 0 && !(texCacheExp() & 32u))
++            {
++                // The same fields and filter choice as a pending-upload entry (draw.hlsl takes either source).
++                const uint32_t r0 = memTexCur.r0, r1 = memTexCur.r1;
++                s.hostTex[0] = memPos, s.hostTex[1] = r0, s.hostTex[2] = (r1 & 0xffffu) - (r0 & 0xffffu) + 1u;
 +                s.hostTex[3] = (r1 >> 16) - (r0 >> 16) + 1u, s.texflags |= 8192u;
 +                if (scale > 1u && (s.texFast & 3u) == 3u && bits(c.clamp, 0, 2) != 3 && bits(c.clamp, 2, 2) != 3)
 +                    s.texflags |= 16384u;
@@ -6589,6 +6818,7 @@ new file mode 100644
 +            stateRop[slot.index] = ropOf(s);
 +            stateHw[slot.index] = hwKeyOf(s);
 +            stateHwWhy[slot.index] = stateHwWhyNext;
++            stateAd[slot.index] = uint8_t(stateHw[slot.index] && (s.ropflags & 1u) && ((s.alpha[0] >> 4) & 3u) == 1u && s.fpsm != GS_PSM_CT24);
 +            stateZ[slot.index] = uint8_t(((s.zflags & 1u) && ((s.zflags >> 1) & 3u) >= 2u ? 1u : 0u) | ((s.zflags & 8u) ? 2u : 0u));
 +            if (classStatsOn())
 +                stateClass[slot.index] = classOf(s);
@@ -7596,7 +7826,7 @@ new file mode 100644
 +            if (ok)
 +            {
 +                const Target &wt = targets[ws], &gt = targets[gs];
-+                bool started = false;
++                bool started = false, wideStored = false;
 +                auto copy = [&](const IRect &q) {
 +                    TargetPush p{};
 +                    p.bp = (wt.ax + uint32_t(q.x0 + 86)) * scale, p.bw = (wt.ay + uint32_t(q.y0)) * scale;
@@ -7605,7 +7835,7 @@ new file mode 100644
 +                    p.mask = mask & gt.mask & wt.mask;
 +                    if (!started)
 +                    {
-+                        bindCompute(copyPipe.get(), 1ull << ws, 1ull << gs);
++                        bindCompute(copyPipe.get(), wideStored ? 0ull : 1ull << ws, 1ull << gs);
 +                        auto &cc = cmd();
 +                        cc.setBuffer(0, vram.get());
 +                        cc.setBuffer(1, swz.get());
@@ -7619,8 +7849,9 @@ new file mode 100644
 +                    stats.copySamples += uint64_t(p.w) * p.h;
 +                    markTargetRect(gs, q, p.mask, writeClock);
 +                };
++                std::vector<IRect> rects;
 +                if (all)
-+                    copy(r);
++                    rects.push_back(r);
 +                else
 +                    for (uint32_t row = 0; row < 13; ++row)
 +                        for (uint32_t col = 0; col < 8;)
@@ -7636,9 +7867,20 @@ new file mode 100644
 +                            const IRect q{std::max(r.x0, int32_t(col * 64)), std::max(r.y0, int32_t(row * 32)), std::min(r.x1, int32_t(end * 64 + 63)),
 +                                          std::min(r.y1, int32_t(row * 32 + 31))};
 +                            if (q.x0 <= q.x1 && q.y0 <= q.y1)
-+                                copy(q);
++                                rects.push_back(q);
 +                            col = end + 1;
 +                        }
++                // Newer hardware depth of the wide Z goes to its words only where the copy reads (item 2 of the
++                // 2026-11-08 list: a whole-pair store per guest copy was 1.1 ms at S=8); the pair stays newer.
++                if (b.depth && ((hwNewerZ >> ws) & 1u) && partialStoreOn())
++                {
++                    std::vector<IRect> wide(rects);
++                    for (IRect &q : wide)
++                        q.x0 += 86, q.x1 += 86;
++                    wideStored = hwStoreDepthRects(ws, wide);
++                }
++                for (const IRect &q : rects)
++                    copy(q);
 +                if (started)
 +                {
 +                    pendingComputeWrite = true;
@@ -8008,6 +8250,10 @@ new file mode 100644
 +            }
 +
 +            const bool aaTriangle = aa1 && topology == rhi::Topology::Triangles;
++            if (tme)
++                memTexFind(c, attr, gv, n, feedback);
++            else
++                memTexCur = MemTex{};
 +            const uint32_t state = drawStateIndex(c, attr, aa1, feedback);
 +            touch();
 +            if (arena().vertexUsed + count * sizeof(Vertex) > kVertexArena ||
@@ -8021,9 +8267,19 @@ new file mode 100644
 +            const bool anyTarget = (stateVariant[state] & kVariantAnyTarget) != 0u;
 +            uint32_t hw = fbTarget >= 0 && fbTarget != zTarget ? stateHw[state] : 0u;
 +            uint32_t hwOff = !stateHw[state] ? stateHwWhy[state] : hw ? 0u : 13u; // stats
-+            // An AA1 line never writes Z on the GS, a hardware depth write would: such lines stay on the shader ROP.
++            // An AA1 line never writes Z on the GS: on the hardware it takes the same key without the depth write.
++            // PS2X_GSN_HWAALINE=0: such lines on the shader ROP.
++            static const bool hwAaLine = [] {
++                const char *e = std::getenv("PS2X_GSN_HWAALINE");
++                return !(e && *e == '0');
++            }();
 +            if (aa1 && topology == rhi::Topology::Lines && (stateZ[state] & 2u))
-+                hw = 0, hwOff = 12;
++            {
++                if (hwAaLine && hw)
++                    hw &= ~kHwDepthWrite;
++                else
++                    hw = 0, hwOff = 12;
++            }
 +            // Targets this primitive samples (its texture on the atlas).
 +            uint64_t texHit = 0;
 +            if (texTargetOrigin != ~0u && liveTargets)
@@ -8052,6 +8308,30 @@ new file mode 100644
 +                }();
 +                if (fbTarget >= 0 && ((texHit >> fbTarget) & 1u) && hw && (!hwFb || !primTbits || (primTbits & fbTargetBits)))
 +                    hw = 0, hwOff = 14;
++            }
++            // PS2X_GSN_ADTRAP=N (triage): for the first N shader-ROP primitives blending with C = Ad, the frame's
++            // destination alpha under the primitive (all targets resolved and read back: disturbs the run).
++            static const long adTrap = [] { const char *e = std::getenv("PS2X_GSN_ADTRAP"); return e ? std::atol(e) : 0L; }();
++            static long adTrapped = 0, adSeen = 0;
++            if (adTrap > 0 && !hw && hwOff == 7u && adTrapped < adTrap && (adSeen++ % 400) == 0)
++            {
++                ++adTrapped;
++                hostVramValid = false;
++                syncHostVram();
++                uint32_t hist[9] = {}, lo = 255, hi = 0;
++                Reader read = pixelReader(GS_PSM_CT32);
++                const IRect r{std::max(rect.x0, 0), std::max(rect.y0, 0), std::min(rect.x1, 2047), std::min(rect.y1, 2047)};
++                for (int32_t y = r.y0; read && y <= r.y1; ++y)
++                    for (int32_t x = r.x0; x <= r.x1; ++x)
++                    {
++                        const uint32_t a = read(hostVram.data(), frameBp(c.frame), bits(c.frame, 16, 6), uint32_t(x), uint32_t(y)) >> 24;
++                        ++hist[a == 0 ? 0 : a < 0x40 ? 1 : a < 0x7f ? 2 : a == 0x7f ? 3 : a == 0x80 ? 4 : a < 0xc0 ? 5 : a < 0xff ? 6 : 7];
++                        lo = std::min(lo, a), hi = std::max(hi, a);
++                    }
++                std::fprintf(stderr, "[gsn:adtrap] latch=%llu rect=%d,%d-%d,%d alpha=%llx Ad min=%u max=%u | 0:%u <40:%u <7f:%u 7f:%u 80:%u <c0:%u <ff:%u ff:%u%c",
++                             (unsigned long long)stats.presents, r.x0, r.y0, r.x1, r.y1, (unsigned long long)c.alpha, lo, hi, hist[0], hist[1], hist[2], hist[3],
++                             hist[4], hist[5], hist[6], hist[7], 10);
++                hostVramValid = false;
 +            }
 +            const bool hwDepth = (hw & (kHwDepthTest | kHwDepthWrite)) != 0u;
 +            const bool needLoad = hwDepth && !(hwPair[fbTarget].valid && hwPair[fbTarget].z == zTarget);
@@ -8093,7 +8373,9 @@ new file mode 100644
 +            // (texture, depth load) needs a barrier.
 +            const uint32_t datm = (hw & kHwDatm) ? 1u : 0u;
 +            const bool needSetup = (hw & kHwDate) && !(dateFb == fbTarget && dateDatm == datm);
-+            const bool hwBreak = hw && (hwTexRisk(texHit, primTbits) | (hwWritten & ((needLoad ? 1ull << zTarget : 0u) | (needSetup ? 1ull << fbTarget : 0u)))) != 0u;
++            const bool adHazard = hw && stateAd[state] && fbTarget >= 0 && ((hwWritten >> fbTarget) & 1u) && (hwWrittenBits[fbTarget] & 0xff000000u);
++            const bool hwBreak = adHazard || (hw && (hwTexRisk(texHit, primTbits) | (hwWritten & ((needLoad ? 1ull << zTarget : 0u) | (needSetup ? 1ull << fbTarget : 0u)))) != 0u);
++            hwStats.adBreaks += adHazard;
 +            if (hwBreak && !rendering)
 +                hwScopeBarrier = true;
 +            if (batch.count && (batch.topology != topo || batch.variant != variant || batch.rop != rop || batch.hw != hw))
@@ -9674,7 +9956,7 @@ new file mode 100644
 +            loadPipe = compute(gsn_target_load_cs, sizeof(gsn_target_load_cs), 2, true, sizeof(TargetPush), "gsn.targetLoad");
 +            copyPipe = compute(gsn_target_copy_cs, sizeof(gsn_target_copy_cs), 2, true, sizeof(TargetPush), "gsn.targetCopy");
 +            if (texCacheOn())
-+                texDecodePipe = compute(gsn_texcache_decode_cs, sizeof(gsn_texcache_decode_cs), 2, true, 48, "gsn.texDecode");
++                texDecodePipe = compute(gsn_texcache_decode_cs, sizeof(gsn_texcache_decode_cs), 3, true, 48, "gsn.texDecode");
 +            if (gpuTimeOn())
 +                dev->setTimestampSink([this](uint32_t tag, double ms) { gpuTimeByTag[tag] += ms; });
 +            atlas = targetsOn ? dev->createImage(atlasW * scale, atlasH * scale, "gsn.atlas", rhi::ImageFormat::R32Uint)
@@ -11001,7 +11283,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/shaders/draw.hlsl b/ps2xRuntime/src/l
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/shaders/draw.hlsl
-@@ -0,0 +1,1228 @@
+@@ -0,0 +1,1231 @@
 +// Native GS renderer: primitive drawing. The hardware rasterizes; the fragment shader does the
 +// whole GS pixel pipeline (texture, TFX, fog, alpha/destination-alpha/depth tests, blending, dither,
 +// clamp, masks) on GS local memory directly. GSN_ROV=1 orders it per pixel (fragment shader
@@ -11457,7 +11739,7 @@ new file mode 100644
 +        const bool hostSrc = V_TEXSRC == 2u || (V_TEXSRC == 0u && (s.texflags & 256u) != 0u);
 +        // texflags bit 13: the same decode in the texture cache image; hostTex: cache position x | y << 16, rect
 +        // corner, rect width, rect height (clamped as below).
-+        if (hostSrc && (s.texflags & 8192u) != 0u)
++        if (V_TEXSRC != 3u && (s.texflags & 8192u) != 0u) // pending upload or memory
 +        {
 +            const uint dx = min(tx - (s.hostTex.y & 0xffffu), s.hostTex.z - 1u), dy = min(ty - (s.hostTex.y >> 16), s.hostTex.w - 1u);
 +            const int2 p = int2((s.hostTex.x & 0xffffu) + dx, (s.hostTex.x >> 16) + dy);
@@ -11715,7 +11997,7 @@ new file mode 100644
 +    if (V_HWTEX && (!gSub0 || (push.exp & 8388608u) != 0u)) // pass 2 never has sample 0; the hardware ROP path
 +        // draws every sample in one pass (8388608, timing: sample 0 filtered by the texture unit too)
 +        return sampleHw(s, uv, perspective);
-+    if ((V_TEXSRC == 2u || V_TEXSRC == 0u) && (s.texflags & 16384u) != 0u && !gSub0 && (push.exp & 128u) == 0u)
++    if (V_TEXSRC != 3u && (s.texflags & 16384u) != 0u && !gSub0 && (push.exp & 128u) == 0u)
 +        return sampleCache(s, uv, perspective);
 +    const bool fast = (V_TEXFAST || (s.texFast & 1u) != 0u) && (push.exp & 16384u) == 0u; // 16384: the general path (timing)
 +    const bool magLinear = bitsField(s.tex1, 5u, 1u) != 0u;
@@ -11875,7 +12157,10 @@ new file mode 100644
 +    if ((s.ropflags & 1u) != 0u)
 +    {
 +        const uint am = s.alpha.x & 3u, bm = (s.alpha.x >> 2) & 3u, cm = (s.alpha.x >> 4) & 3u, dm = (s.alpha.x >> 6) & 3u;
-+        const float C = cm == 0u ? color.a : (cm == 1u ? 128.0 : float(s.alpha.y & 0xffu)); // Ad only on 24-bit frames
++        // C = Ad: the destination alpha from the atlas (the draw does not write alpha: gs_native_backend.cpp hwKeyOf),
++        // 128 on a 24-bit frame.
++        const float C = cm == 0u ? color.a
++                                 : (cm == 1u ? (s.fpsm == 1u ? 128.0 : float(atlas[atlasPixel(s.origin.x)] >> 24)) : float(s.alpha.y & 0xffu));
 +        factor = C * (1.0 / 128.0);
 +        // Source coefficient: [D = Cs] + ([A = Cs] - [B = Cs]) C; negative means the CPU chose reverse subtract.
 +        const float ks = (dm == 0u ? 1.0 : 0.0) + ((am == 0u ? 1.0 : 0.0) - (bm == 0u ? 1.0 : 0.0)) * factor;
@@ -12027,7 +12312,7 @@ new file mode 100644
 +#if GSN_HW
 +    // Hardware depth writes every drawn pixel: a feathered AA1 pixel (which the GS draws without a Z write) is
 +    // dropped when the state writes Z; without a Z write it is drawn exactly as the GS does.
-+    if (aa1 && coverage < 128 && (s.zflags & 8u) != 0u)
++    if (aa1 && coverage < 128 && (s.zflags & 8u) != 0u && i.aa != 1u) // AA1 lines draw without the Z write
 +        return false;
 +#endif
 +
@@ -12676,8 +12961,8 @@ diff --git a/ps2xRuntime/src/lib/gs/native/shaders/texcache.hlsl b/ps2xRuntime/s
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/shaders/texcache.hlsl
-@@ -0,0 +1,54 @@
-+// Texture cache decode (gs_native_backend texCachePos): a T8 pending upload looked up in the expanded CLUT (one
+@@ -0,0 +1,63 @@
++// Texture cache decode (gs_native_backend texCachePos, memTexPos): a T8 pending upload or a T8 / T8H memory texture looked up in the expanded CLUT (one
 +// packed colour word per index, in the payload) and stored into the cache image. RGBA8 UNORM stores of v / 255 read
 +// back as exactly v. The upload is T8 itself (one index byte per texel, rows of `stride` bytes) or CT32 under the
 +// texture (draw.hlsl hostTexRead: the texel's bits, back to the CT32 pixel holding them, then its payload word).
@@ -12686,19 +12971,20 @@ new file mode 100644
 +
 +[[vk::binding(0, 0)]] ByteAddressBuffer payload;
 +[[vk::binding(1, 0)]] StructuredBuffer<uint> swz;
++[[vk::binding(2, 0)]] ByteAddressBuffer mem; // GS memory (memory textures)
 +[[vk::binding(8, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> cache;
 +
 +struct Push
 +{
 +    uint src;    // T8: byte address of the rectangle's first index; CT32: payload word of the upload
-+    uint stride; // T8: bytes per upload row; CT32: upload width in pixels | 0x80000000
++    uint stride; // T8: bytes per upload row; CT32: upload width in pixels | 0x80000000; memory: 0x40000000
 +    uint lut;    // byte address of the expanded CLUT
 +    uint dst;    // cache position x | y << 16
 +    uint size;   // width | height << 16
-+    uint corner; // CT32: the rectangle's first texel x | y << 16
-+    uint xy;     // CT32: upload position x | y << 16
++    uint corner; // CT32, memory: the rectangle's first texel x | y << 16
++    uint xy;     // CT32: upload position x | y << 16; memory: the texture's PSM (T8 or T8H)
 +    uint loc;    // CT32: upload base block | width << 16
-+    uint tex;    // CT32: texture base block | width << 16
++    uint tex;    // CT32, memory: texture base block | width << 16
 +    uint pad0, pad1, pad2;
 +};
 +[[vk::push_constant]] Push push;
@@ -12709,7 +12995,15 @@ new file mode 100644
 +    if (id.x >= w || id.y >= h)
 +        return;
 +    uint idx;
-+    if ((push.stride & 0x80000000u) == 0u)
++    if ((push.stride & 0x40000000u) != 0u)
++    {
++        // Memory texture (draw.hlsl texRead): the index bits of texel (x, y) in GS memory.
++        const uint x = ((push.corner & 0xffffu) + id.x) & 2047u, y = ((push.corner >> 16) + id.y) & 2047u;
++        uint bit, width;
++        pixelBits(swz, push.xy, push.tex & 0xffffu, push.tex >> 16, x, y, bit, width);
++        idx = (mem.Load((bit >> 3) & ~3u) >> (bit & 31u)) & 255u;
++    }
++    else if ((push.stride & 0x80000000u) == 0u)
 +    {
 +        const uint b = push.src + id.y * push.stride + id.x;
 +        idx = (payload.Load(b & ~3u) >> ((b & 3u) * 8u)) & 255u;

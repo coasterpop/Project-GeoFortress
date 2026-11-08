@@ -1047,3 +1047,61 @@ The 65.4 measured earlier was with the broken sample 0; today's shader ROP is 60
 - S=1 speed: an interleaved A/B with the new features off and on gives the same result (worst window 77-96, wall
   34.5-36 s both ways). The machine was slower at this point than at the 106 fps baseline (wall 31.9 s), so the
   absolute number is not comparable.
+
+### Partial depth stores and memory textures in the cache — 2026-11-08
+
+- Partial depth stores for guest copies (`PS2X_GSN_PARTIAL_STORE=0` off).
+  - The guest-copy compute of an elided 16:9 guest Z used to force a full store of every newer pair on that Z.
+  - Now `materializeGuest` stores only the rectangles it copies (shifted +86 in x, the wide atlas origin) with
+    `hwStoreDepthRects`. The pair stays newer, and `bindCompute` gets no read mask for that target.
+  - S=8 heavy window A/B (same build): 15.98 -> 14.92 ms GPU per present. depthStore 1.28 -> 0.33 ms; full stores
+    1200 -> 300 per 3000 presents (900 partial).
+- Memory textures in the cache (`PS2X_GSN_MEMTEX=0` off): T8 / T8H read from GS memory through the expanded
+  CLUT (variants 51b, 71b) now use texture cache entries as well.
+  - Key: the texture address and layout, its reach rounded to 16 x 16 inside the texture, and the table hash.
+  - Validity: no block of the rectangle written after the decode clock (`unchangedSince`). Draws are tracked by
+    page; transfers by block, plus a new per-page transfer clock `pageXfer`.
+  - Decode: `texcache.hlsl` memory mode (stride bit 30; GS memory at binding 2). It runs in order in the command
+    list after a barrier, not in the prologue, because earlier draws and resolves of the same submit must land
+    first. A stale entry is decoded again in place.
+  - Admission: content enters on its second sight. An entry that goes stale three times with fewer than two uses
+    in between stays on the memory path until the cache is dropped.
+  - State memo: keyed on the newest write clock of the texture's pages (`memTexFind`). A lookup that sees that
+    stamp at the current clock moves the clock forward, so a later write always changes the key.
+  - draw.hlsl: the cache paths (texflags 8192 / 16384) accept every source except a render target.
+  - Stream to latch 3100: 107k hits, 3951 decodes, 3187 re-decodes (about one per present), 162 dead entries,
+    42k decoded texels per present.
+  - S=8 A/B: 51b 0.567 -> 0.527 ms, 71b 0.442 -> 0.393 ms per present. Total 19.84 -> 19.12 ms; that run had
+    OUTPUT_SCALE=8, so scanout was 3 ms. A small gain: these draws are fill-bound at S=8, not fetch-bound.
+- Gates after each part: 127/159 @1.7839% at S=1/2/4/8. S=1 interleaved CPU A/B (MEMTEX 0/1, stop 7900): CPU
+  95.6/96.0 s and 104.3/102.1 s, worst window 32.2/32.4 and 22.8/23.9 fps. That is no worse; the machine state
+  is noisy.
+
+### Shader ROP path reduced to feedback only — 2026-11-08
+
+Goal: as few shader-ROP primitives as possible, accepting a small accuracy loss. Stream to latch 7900, shader
+primitives before: AA1/dither 160655, partial mask 30540, C = Ad 19475, AA1 lines 4118, feedback 23928. After:
+feedback 23928 only.
+- AA1 on the hardware by default (`PS2X_GSN_HWAA=0` off). The coverage is the source alpha; a feathered pixel of a
+  Z-writing state is dropped. Gate unchanged.
+- AA1 lines that write Z: same key without the depth write (`PS2X_GSN_HWAALINE=0` off).
+- Partial-byte frame mask (`PS2X_GSN_HWPARTMASK=0` off): a byte with at most 4 masked bits is written whole, else
+  kept. Trap: the game's only case is fbmsk 0x80000000 (alpha bits 0-6 drawn, bit 7 kept), rop c5, alpha 48/80.
+  Alone: gate unchanged at S=8 (127/159).
+- C = Ad on a 32-bit frame (`PS2X_GSN_HWAD=0` off): the hardware shader reads the destination alpha from the atlas
+  storage view and blends as with C = As. Only when the draw does not write alpha.
+  - Trap (every 400th primitive, `PS2X_GSN_ADTRAP=N`): the game's case is alpha 0x54, (Cs - Cd) Ad + Cd, Ad 0..255.
+    Most pixels are 0 or below 0x80; a menu window has 0x80 over 20k pixels.
+  - Hazard: alpha written through the attachment since the last barrier is not visible to the storage read. The
+    partial-mask draws write the alpha these draws read. Without a barrier the gate fell to 40/159 at S=8. Now a
+    C = Ad state whose frame target got alpha writes in this scope ends the scope (`stateAd`, `adBreaks`, 300 per
+    3000 presents).
+- Gates (all on): 126/159 @1.7881% at S=1 and S=8 (was 127 @1.7839%): one frame left the budget.
+- GPU A/B, S=8 (OUTPUT_SCALE 8), all four off vs on: 19.25 -> 18.57 ms per present.
+- Feedback (73b: a T8H texture over the frame's own alpha, RGB drawn) stays on the shader ROP by default.
+  - `PS2X_GSN_HWFB=1` puts it on the hardware: 0 shader primitives, but 18.57 -> 20.07 ms.
+  - 73b costs 3.17 ms on the hardware vs 0.13 + 1.75 ms in the two shader passes.
+  - Without atlas reads (EXP 4096) it still costs 2.85 ms, and 2.77 ms without the CLUT decode as well. The cost is
+    the hardware draw's fill at S=8 (dual-source blend on a storage-usable RGBA8 attachment), not the read of its own
+    pixel. Next: find why that fill is slower than the shader pass 2 for the same samples.
+

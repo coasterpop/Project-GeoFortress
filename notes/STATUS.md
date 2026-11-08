@@ -1,3 +1,18 @@
+# Shader ROP down to feedback (2026-11-08)
+
+AA1, AA1 lines, the partial alpha mask and C = Ad blending now draw on the hardware by default. Each has a
+PS2X_GSN_HW*=0 switch to turn it off. Shader-ROP primitives to latch 7900: 238k -> 23.9k, all feedback (73b).
+Gates are 126/159 @1.7881% at S=1/8 (was 127): one frame left the budget, an accepted small accuracy loss.
+S=8 GPU: 19.25 -> 18.57 ms per present. Feedback on the hardware (PS2X_GSN_HWFB=1) is still 1.5 ms slower
+(fill-bound) and stays opt-in. Runner built, not launched.
+
+# Partial depth stores, memory textures in the cache (2026-11-08)
+
+Guest copies of the elided 16:9 Z now store only the copied rectangles: S=8 heavy window 15.98 -> 14.92 ms GPU.
+T8 / T8H memory textures (51b / 71b) now use the texture cache, validated by write clocks: a small gain
+(1.01 -> 0.92 ms; these draws are fill-bound). Gates are 127/159 @1.7839% at S=1/2/4/8. Runner built, not
+launched. Open: the D3D12 / D3D11 RHI backends.
+
 # Native renderer audit gaps 3-7 (2026-11-08)
 
 The native renderer is now the runtime default (PS2X_GS_BACKEND=parallel for paraLLEl-GS). Changes:

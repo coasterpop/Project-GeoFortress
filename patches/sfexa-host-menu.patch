@@ -16859,7 +16859,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
  #include "runtime/gs/ps2_gs_memory.h"
  #include "runtime/gs/ps2_gs_psmct32.h"
  #include "runtime/gs/ps2_gs_psmt8.h"
-@@ -1798,7 +1799,11 @@
+@@ -1967,7 +1968,11 @@
          // One draw of the batch: pass 0 (S = 1), 1 (sample 0 on the GS pixel raster) or 2 (the other host samples).
          void drawPass(uint32_t pass)
          {
@@ -16872,7 +16872,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
              rhi::Pipeline *p = drawPipe(variant, batch.topology, batch.rop);
              auto &c = cmd();
              if (bound != p)
-@@ -1816,7 +1821,9 @@
+@@ -1985,7 +1990,9 @@
                  c.setBuffer(8, arena().payload.get());
                  c.setImage(atlas.get());
                  c.setTexture(0, texCacheImage(), texCacheSampler());
@@ -16883,7 +16883,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
                  c.pushConstants(push, sizeof(push));
              }
              if (exp() & 4)
-@@ -6122,7 +6129,7 @@
+@@ -6404,7 +6411,7 @@
                  display[0] = plan.display1;
                  display[1] = plan.display2;
              }
