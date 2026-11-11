@@ -68,7 +68,25 @@ recompiled game code, native renderer, native sound and native 60 fps — not an
 - Stalls of 1–2.6 s when returning to the field after some scenes, and a few long frames on scene entry.
 - Small visual issues: text window clipping, a water seam, intro movie stretch, a chest flash.
 - Renderer: D3D12 and D3D11 backends, memory textures in the texture cache, depth copies in 16:9.
-- Later: native EE threads, dropping the VU1 interpreter from release builds, a Linux build of the runner.
+- Later: dropping the VU1 interpreter from release builds, a Linux build of the runner.
+
+## Against the N64Recomp model
+
+Checked subsystem by subsystem in [notes/n64recomp_audit.md](notes/n64recomp_audit.md) (2026-11-12).
+
+| Subsystem | N64Recomp shape | Here |
+|---|---|---|
+| Game code (EE) | Recompiled, direct calls | ✅ Recompiled C++, JAL as direct calls; J / JR still dispatched, pc stores and resume entries left |
+| Guest threads | Host stack per thread | ✅ Host fiber per thread and handler (Windows) |
+| OS / kernel | HLE | ✅ HLE EE kernel |
+| Microcode (RSP ↔ VU1) | Recompiled | ✅ VU1 compiled ahead of time; interpreter still runs leftover slices |
+| VU0 micro programs | — | ✅ Not used by this game |
+| Renderer | Hardware renderer (RT64) | ✅ Own hardware GS renderer |
+| Sound drivers | Native | ✅ All IOP drivers recompiled, 0 interpreted instructions |
+| Sound output | PCM to the host | ⚠️ SPU2 register emulation and mixer |
+| Movies | — | ⚠️ IPU hardware emulation; target: HLE decode calls to a host decoder |
+| Pad / memory card | HLE | ✅ Card files HLE; ⚠️ pad still over SIO2 emulation |
+| Timing | Host time | ⚠️ Host-time EE clock, but VBlank, timers and IOP time still from EE cycles |
 
 ## Requirements
 
@@ -102,6 +120,7 @@ Useful switches (set before the launcher):
 | `PS2X_GS_BACKEND=parallel` | paraLLEl-GS instead of the native renderer |
 | `PS2X_GSN_HWROP=0` | Shader ROP instead of the hardware ROP in the native renderer |
 | `PS2X_IOP_NATIVE=0` | Interpreted sound IRX instead of the recompiled ones |
+| `PS2X_PAD_HLE=0` | Pad through the disc IRX (SIO2 emulation) instead of the host pad library |
 | `PS2X_AUDIO_MUTE=1` | Start muted (M toggles) |
 
 Menu choices are saved to `ps2EntryRunner.settings.ini` next to the exe and override the variables they hold.
