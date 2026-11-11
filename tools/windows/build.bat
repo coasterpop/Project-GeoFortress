@@ -58,7 +58,8 @@ rem PS2Recomp = pinned commit + patches\ps2recomp-upstream-prs.patch (open upstr
 rem + patches\sfexa-runtime.patch (our own runtime fixes and env-gated diagnostics)
 rem + patches\sfexa-gs-workload.patch (native renderer: GS workload recorder/replay)
 rem + patches\sfexa-iop-native.patch (recompiled IOP sound drivers, FIFO IOP thread order)
-rem + patches\sfexa-host-menu.patch (in-game settings menu, R1+Select / F1).
+rem + patches\sfexa-host-menu.patch (in-game settings menu, R1+Select / F1)
+rem + patches\sfexa-native-ee.patch (native EE threads: own host stack per guest thread, notes/native_ee.md).
 rem Re-applied only when either patch changes, so unchanged builds stay incremental.
 set "PS2RECOMP_COMMIT=eb8688b2fd191129f103a39543002c005b33409c"
 set "PATCH=%PROJ%\patches\ps2recomp-upstream-prs.patch"
@@ -66,10 +67,11 @@ set "PATCH2=%PROJ%\patches\sfexa-runtime.patch"
 set "PATCH3=%PROJ%\patches\sfexa-gs-workload.patch"
 set "PATCH4=%PROJ%\patches\sfexa-iop-native.patch"
 set "PATCH5=%PROJ%\patches\sfexa-host-menu.patch"
+set "PATCH6=%PROJ%\patches\sfexa-native-ee.patch"
 set "MARK=%RECOMP%\.sfexa-applied.patch"
 set "COMBINED=%WS%\.sfexa-patches.tmp"
 set "REBUILD_TOOLS="
-copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%" "%COMBINED%" >nul
+copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%"+"%PATCH6%" "%COMBINED%" >nul
 fc /b "%COMBINED%" "%MARK%" >nul 2>&1
 if errorlevel 1 (
   echo [2/5] Applying upstream PR patch set to PS2Recomp...
@@ -83,6 +85,7 @@ if errorlevel 1 (
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH3%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH4%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH5%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH6%" >>"%LOG%" 2>&1 || goto :fail
   copy /y "%COMBINED%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"
 ) else (
@@ -122,9 +125,9 @@ if exist "%PROJ%\overrides\*.cpp" (
 )
 robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
-rem Sound driver IRX modules recompiled to C++ (tools\iop_recomp); used unless PS2X_IOP_NATIVE=0.
+rem Disc IRX modules (sound, pad, memory card) recompiled to C++ (tools\iop_recomp); used unless PS2X_IOP_NATIVE=0.
 echo     Recompiling IOP sound drivers...
-python "%PROJ%\tools\iop_recomp\iop_recomp.py" "%PROJ%\generated\iop" "%PROJ%\game\irx\10_SNDF_Driver.irx:sndf" "%PROJ%\game\irx\09_CRI_ADX_Driver.irx:cri" "%PROJ%\game\irx\07_sdr_driver.irx:sdrdrv" "%PROJ%\game\irx\06_Sound_Device_Library.irx:libsd" >>"%LOG%" 2>&1 || goto :fail
+python "%PROJ%\tools\iop_recomp\iop_recomp.py" "%PROJ%\generated\iop" "%PROJ%\game\irx\10_SNDF_Driver.irx:sndf" "%PROJ%\game\irx\09_CRI_ADX_Driver.irx:cri" "%PROJ%\game\irx\07_sdr_driver.irx:sdrdrv" "%PROJ%\game\irx\06_Sound_Device_Library.irx:libsd" "%PROJ%\game\irx\00_sio2man.irx:sio2man" "%PROJ%\game\irx\01_sio2d.irx:sio2d" "%PROJ%\game\irx\02_Dbc_Manager.irx:dbcman" "%PROJ%\game\irx\03_ds1o_d.irx:ds1o" "%PROJ%\game\irx\04_mcman.irx:mcman" "%PROJ%\game\irx\05_mcserv.irx:mcserv" >>"%LOG%" 2>&1 || goto :fail
 robocopy "%PROJ%\generated\iop" "%RECOMP%\ps2xIOP\src\native\generated" *.cpp /PURGE /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
 

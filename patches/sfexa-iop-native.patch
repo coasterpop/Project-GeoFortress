@@ -23,6 +23,23 @@ diff --git a/ps2xIOP/CMakeLists.txt b/ps2xIOP/CMakeLists.txt
  
  target_compile_features(ps2_iop PUBLIC cxx_std_20)
  
+diff --git a/ps2xIOP/include/ps2x/iop/iop_host.h b/ps2xIOP/include/ps2x/iop/iop_host.h
+--- a/ps2xIOP/include/ps2x/iop/iop_host.h
++++ b/ps2xIOP/include/ps2x/iop/iop_host.h
+@@ -71,6 +71,13 @@
+             (void)port;
+             (void)data;
+             (void)size;
++            return false;
++        }
++
++        // True for an IRX (by .iopmod name) the host serves without the module: it is not loaded.
++        virtual bool hostServesModule(std::string_view name)
++        {
++            (void)name;
+             return false;
+         }
+ 
 diff --git a/ps2xIOP/include/ps2x/iop/iop_trace.h b/ps2xIOP/include/ps2x/iop/iop_trace.h
 new file mode 100644
 --- /dev/null
@@ -259,7 +276,24 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              if (const auto import = imports.decode(cpu.pc))
              {
                  const ImportDisposition disposition = dispatchImport(*import, cpu);
-@@ -549,6 +561,7 @@
+@@ -518,6 +530,16 @@
+                 return !cpu.stopped;
+             }
+ 
++            // With every disc IRX recompiled nothing should get here; report what still does
++            // (at 1, 4, 16, ... instructions, so a steady stream shows as a growing count).
++            if (++interpretedInstructions == interpretedReportAt)
++            {
++                interpretedReportAt *= 4u;
++                std::ostringstream out;
++                out << "[IOP:interp] " << std::dec << interpretedInstructions << " interpreted instructions, pc=0x"
++                    << std::hex << cpu.pc << " ra=0x" << cpu.gpr[31];
++                log(LogLevel::Info, out.str());
++            }
+             const bool running = cpuCore.executeInstruction(cpu);
+             schedulePendingDma();
+             ++totalInstructions;
+@@ -549,6 +571,7 @@
              const uint64_t start = totalInstructions;
              while (!cpu.stopped && !cpu.yielded && totalInstructions - start < instructionBudget)
              {
@@ -267,7 +301,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
                  if (!step(cpu))
                      break;
                  if (!servicingDmaInterrupts && !pendingDmaInterrupts.empty())
-@@ -979,6 +992,7 @@
+@@ -979,6 +1002,7 @@
              module.size = loaded.size;
              module.entry = loaded.entry;
              module.gp = loaded.gp;
@@ -275,7 +309,60 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
  
              uint32_t args = 0u;
              if (arguments && argumentSize)
-@@ -1046,6 +1060,8 @@
+@@ -1028,12 +1052,52 @@
+             return -1;
+         }
+ 
++        // Name from the .iopmod section (type 0x70000080: six words, a version half, then the string).
++        static std::string iopmodName(std::span<const uint8_t> image)
++        {
++            if (image.size() < 0x34u)
++                return {};
++            auto rd16 = [&](size_t o) { return static_cast<uint32_t>(image[o] | (image[o + 1] << 8u)); };
++            auto rd32 = [&](size_t o)
++            { return static_cast<uint32_t>(image[o] | (image[o + 1] << 8u) | (image[o + 2] << 16u) | (image[o + 3] << 24u)); };
++            const uint32_t shoff = rd32(0x20);
++            const uint32_t shnum = rd16(0x30);
++            if (shoff == 0u || shoff + shnum * 40ull > image.size())
++                return {};
++            for (uint32_t i = 0; i < shnum; ++i)
++            {
++                const size_t sh = shoff + i * 40u;
++                if (rd32(sh + 4u) != 0x70000080u)
++                    continue;
++                const uint32_t offset = rd32(sh + 16u);
++                const uint32_t size = rd32(sh + 20u);
++                if (size <= 26u || offset + static_cast<uint64_t>(size) > image.size())
++                    return {};
++                std::string name;
++                for (uint32_t k = 26u; k < size && image[offset + k] != 0u; ++k)
++                    name.push_back(static_cast<char>(image[offset + k]));
++                return name;
++            }
++            return {};
++        }
++
+         ModuleLoadResult loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+         {
+             std::vector<uint8_t> image;
+             if (!IopModuleLoader::readElfFromIop(memory, guestAddress, image) &&
+                 !IopModuleLoader::readElfFromGuest(host, guestAddress, image))
+                 return {true, -1, -1};
++            // A module the host serves itself (the title's pad / memory card drivers when the game calls are
++            // answered on the EE side) is not loaded: the load succeeds with an id of its own.
++            const std::string moduleName = iopmodName(image);
++            if (!moduleName.empty() && host.hostServesModule(moduleName))
++            {
++                const int32_t id = nextModuleId++;
++                std::ostringstream out;
++                out << "[IOP] " << moduleName << " not loaded: served by the host (module id " << id << ")";
++                log(LogLevel::Info, out.str());
++                return {true, id, 0};
++            }
+             std::ostringstream tag;
+             tag << "buffer@0x" << std::hex << guestAddress;
+             return loadImage(tag.str(), image, arguments, argumentSize);
+@@ -1046,6 +1110,8 @@
                  return false;
              // A removable IRX normally exposes a stop entry through module metadata. We do not guess it; terminate owned execution and release the image cleanly.
              kernel.terminateThreadsInRange(it->second.base, it->second.size);
@@ -284,7 +371,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              rpc.removeServersInRange(it->second.base, it->second.size);
              imports.eraseRange(it->second.base, it->second.size);
              (void)memory.freeAllocation(it->second.base);
-@@ -1103,6 +1119,13 @@
+@@ -1103,6 +1169,15 @@
          GuestCallback secrMcCommandHandler;
          GuestCallback secrMcDevIdHandler;
          GuestCallback checkKelfPathCallback;
@@ -294,11 +381,13 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 +        int32_t nativeSlice = 256;
 +        uint64_t nativeActivations = 0;
 +        uint64_t nativeResumes = 0;
++        uint64_t interpretedInstructions = 0;
++        uint64_t interpretedReportAt = 1;
 +#include "native/iop_native_bridge.inl"
      };
  
      IopEmulator::IopEmulator(IopHost &host)
-@@ -1155,8 +1178,31 @@
+@@ -1155,8 +1230,31 @@
          const uint64_t repaid = std::min(iopCycles, m_impl->leadCycles);
          m_impl->leadCycles -= repaid;
          iopCycles -= repaid;
@@ -390,7 +479,7 @@ diff --git a/ps2xIOP/src/native/iop_native_bridge.inl b/ps2xIOP/src/native/iop_n
 new file mode 100644
 --- /dev/null
 +++ b/ps2xIOP/src/native/iop_native_bridge.inl
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,381 @@
 +// IopEmulator::Impl members that run recompiled IRX code (src/native). Included inside the class
 +// body of IopEmulator::Impl (iop_emulator.cpp); not a standalone header.
 +
@@ -495,6 +584,34 @@ new file mode 100644
 +                                      return false;
 +                              return true;
 +                          });
++            // A state loaded before this process loaded the IRX (PS2X_STATE_LOAD at start) has
++            // modules this process never bound: their relocated image came with the state's RAM.
++            // The crc of the unrelocated .text cannot be checked here; a state belongs to the same
++            // disc as the recompiled modules, so the .iopmod name and the size decide.
++            if (nativeEnabled())
++            {
++                uint32_t count = 0;
++                const native::NativeModuleInfo *const *list = native::nativeModules(count);
++                for (const auto &[id, module] : modules)
++                {
++                    if (findNative(module.base))
++                        continue;
++                    for (uint32_t i = 0; i < count; ++i)
++                    {
++                        if (module.name != list[i]->name || module.size < list[i]->textSize)
++                            continue;
++                        auto bound = std::make_unique<native::NativeModule>();
++                        bound->info = list[i];
++                        bound->base = module.base;
++                        nativeModules.push_back(std::move(bound));
++                        std::ostringstream out;
++                        out << "[IOP:native] " << list[i]->name << " runs recompiled at base=0x" << std::hex << module.base
++                            << " (bound from the savestate)";
++                        log(LogLevel::Info, out.str());
++                        break;
++                    }
++                }
++            }
 +            if (parked || !nativeModules.empty())
 +            {
 +                std::ostringstream out;
@@ -1362,3 +1479,34 @@ diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp b/ps2xRuntime/src/lib/Kern
                  if (runtime)
                  {
                      PS2IopTransport::notifyTransfer(runtime, rdram, {
+diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+--- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
++++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+@@ -421,6 +421,16 @@
+     }
+ }
+ 
++bool PS2IopHostAdapter::hostServesModule(std::string_view name)
++{
++    for (const std::string &served : m_runtime.hostServedIopModules())
++    {
++        if (served == name)
++            return true;
++    }
++    return false;
++}
++
+ bool PS2IopHostAdapter::readPadInput(int port, uint8_t *data, size_t size)
+ {
+     return m_runtime.padBackend().readState(port, 0, data, size);
+diff --git a/ps2xRuntime/src/lib/ps2_iop_host.h b/ps2xRuntime/src/lib/ps2_iop_host.h
+--- a/ps2xRuntime/src/lib/ps2_iop_host.h
++++ b/ps2xRuntime/src/lib/ps2_iop_host.h
+@@ -75,6 +75,7 @@
+ 
+     int32_t memoryCard(const ps2x::iop::MemoryCardRequest &request) override;
+     bool readPadInput(int port, uint8_t *data, size_t size) override;
++    bool hostServesModule(std::string_view name) override;
+     void setPadRumble(int port, bool small, uint8_t large) override;
+ 
+     bool hasGuestFunction(uint32_t address) const override;

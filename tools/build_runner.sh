@@ -22,9 +22,10 @@ PATCH2="$PROJ/patches/sfexa-runtime.patch"
 PATCH3="$PROJ/patches/sfexa-gs-workload.patch"
 PATCH4="$PROJ/patches/sfexa-iop-native.patch"
 PATCH5="$PROJ/patches/sfexa-host-menu.patch"
+PATCH6="$PROJ/patches/sfexa-native-ee.patch" # native EE threads (Windows fibers; other hosts keep the unwinding dispatcher)
 MARK="$RECOMP/.sfexa-applied.patch"
 COMBINED="$(mktemp)"
-cat "$PATCH" "$PATCH2" "$PATCH3" "$PATCH4" "$PATCH5" > "$COMBINED"
+cat "$PATCH" "$PATCH2" "$PATCH3" "$PATCH4" "$PATCH5" "$PATCH6" > "$COMBINED"
 if ! cmp -s "$COMBINED" "$MARK"; then
   echo "applying PS2Recomp patch set"
   git -C "$RECOMP" checkout -q --detach "$PIN"
@@ -36,6 +37,7 @@ if ! cmp -s "$COMBINED" "$MARK"; then
   git -C "$RECOMP" apply --whitespace=nowarn "$PATCH3"
   git -C "$RECOMP" apply --whitespace=nowarn "$PATCH4"
   git -C "$RECOMP" apply --whitespace=nowarn "$PATCH5"
+  git -C "$RECOMP" apply --whitespace=nowarn "$PATCH6"
   cp "$COMBINED" "$MARK"
   cmake --build "$RECOMP/out/build" --target ps2_recomp ps2_analyzer -j"$(nproc)" > /dev/null
 fi
@@ -51,8 +53,8 @@ if compgen -G "overrides/*.cpp" > /dev/null; then cp overrides/*.cpp "$STAGE/"; 
 if compgen -G "overrides/*.h" > /dev/null; then cp overrides/*.h "$STAGE/"; fi
 rsync -a --checksum --delete --exclude main.cpp "$STAGE/" "$RT/src/runner/"
 rsync -a --checksum generated/*.h "$RT/include/"
-# Sound driver IRX modules recompiled to C++ (tools/iop_recomp); used unless PS2X_IOP_NATIVE=0.
-python3 -I tools/iop_recomp/iop_recomp.py generated/iop game/irx/10_SNDF_Driver.irx:sndf game/irx/09_CRI_ADX_Driver.irx:cri game/irx/07_sdr_driver.irx:sdrdrv game/irx/06_Sound_Device_Library.irx:libsd > /dev/null
+# Disc IRX modules (sound, pad, memory card) recompiled to C++ (tools/iop_recomp); used unless PS2X_IOP_NATIVE=0.
+python3 -I tools/iop_recomp/iop_recomp.py generated/iop game/irx/10_SNDF_Driver.irx:sndf game/irx/09_CRI_ADX_Driver.irx:cri game/irx/07_sdr_driver.irx:sdrdrv game/irx/06_Sound_Device_Library.irx:libsd game/irx/00_sio2man.irx:sio2man game/irx/01_sio2d.irx:sio2d game/irx/02_Dbc_Manager.irx:dbcman game/irx/03_ds1o_d.irx:ds1o game/irx/04_mcman.irx:mcman game/irx/05_mcserv.irx:mcserv > /dev/null
 mkdir -p "$RECOMP/ps2xIOP/src/native/generated"
 rsync -a --checksum --delete --include "*.cpp" --exclude "*" generated/iop/ "$RECOMP/ps2xIOP/src/native/generated/"
 rm -rf "$STAGE"

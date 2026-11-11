@@ -113,3 +113,11 @@ Runtime (ps2xIOP `src/native`):
 4. CRI ADX IOP side native; streams into the mixer.
 5. Disable the interpreter for the sound modules (IRX 6, 7, 9, 10 not loaded); cold start through chapter 1:
    music, voices, SFX; compare against an SPU2 capture of the current build at the same points.
+
+## 2026-11-11: all ten IRX recompiled
+
+sio2man, sio2d, Dbc_Manager, ds1o_d, mcman, mcserv go through the same tool (difftest: 152063 blocks, 0
+mismatches). `iop_recomp.py`: an export table may start with a zero word that carries an R_MIPS_32 relocation
+(export of text offset 0); the table ends at a zero word without one. `nativeStateLoaded` binds restored modules
+by .iopmod name and size, so a state loaded at start no longer runs the IOP interpreted. `[IOP:interp]` lines
+(1, 4, 16, ... instructions) show anything the interpreter still executes.

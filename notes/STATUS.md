@@ -1,3 +1,45 @@
+# Host pad library, jumps inline (2026-11-12)
+
+The game's five pad calls are answered on the EE side from the host pad (overrides/sfexa_pad_hle.cpp); the pad
+and memory card IRX (sio2man, sio2d, Dbc_Manager, ds1o_d, mcman, mcserv) are not loaded any more, so the SIO2
+register emulation is out of a run. `PS2X_PAD_HLE=0` = the recompiled IRX path (same pad bytes, checked).
+J, JALR and JR through a register are inline in generated code like JAL (`jumpGuest`, `callGuestIndirect`,
+`jumpGuestIndirect`). `ctx->pc` stores and resume entries stay by decision (savestates resume from them).
+Runner 02:11: cold start, menu, card read, field, save / load checked unattended at 59.99 fps; the owner live
+run is pending. Left: IOP slices under the four sound modules. Details: notes/log.md (same date).
+
+# Direct calls in generated EE code (2026-11-12)
+
+A JAL in generated code is an inline direct call (`PS2Runtime::callGuest`: rewritten-word compare, safe point,
+call through the function table slot so overrides hold). 39868 sites regenerated, nothing else changed.
+Runner 01:38: cold start, pad, field, save / load checked unattended; about 6 % less EE thread time in the field
+A/B. The owner live run is pending. `[ee:dormant-at-0]` log spam for thread -1 removed.
+Details: notes/native_ee.md ("Direct calls"), notes/log.md. Left: pc stores / resume entries, tail jumps.
+
+# IOP interpreter out of the steady state (2026-11-11)
+
+All ten disc IRX (sound, pad, memory card) run recompiled; the R3000A interpreter executes 0 instructions on a
+cold start and after a state load (`[IOP:interp]` lines report any that still run). Pad input, options data on
+a fresh card, savestates and field fps checked in unattended runs; the owner live run is pending.
+Left: SIO2 register emulation and IOP slices under the recompiled modules (HLE dbcman / mcserv next), then
+direct calls in generated EE code. Details: notes/log.md (same date), notes/n64recomp_audit.md.
+
+# Native EE threads (2026-11-11)
+
+Every EE guest thread and handler invocation now keeps its own host stack (N64Recomp model, on Win32 fibers) in
+the normal build: blocking kernel calls, thread switches and RPC invocations park in place instead of unwinding.
+- Field after the owner's slot 1 (copy): 60 fps, 0 unwinds, 0 transfers, 190 scheduler dispatches per second
+  (handlers only). Old dispatcher in the same exe: 115 unwinds, 300 transfers, 1660 dispatches per second.
+- Savestates work in this mode (save, load, old states, states made here loaded by the old dispatcher).
+- Cold start passes the intro. Not checked: a long play session, movies, battle; the owner's run decides.
+- `PS2X_EE_FIBERS=0` = old dispatcher; rollback exe `ps2EntryRunner.pre-native-ee.exe`.
+- Packaged: patches/sfexa-native-ee.patch (export_native_ee_patch.py), applied last by build.bat / build_runner.sh.
+
+Runner built 21:13 (includes the GS session's async pipeline change), not launched by the owner yet.
+Details: notes/native_ee.md, notes/log.md. What is still software against the N64Recomp model, with an order
+of work (IOP interpreter for pad / card modules first): notes/n64recomp_audit.md. Left for the EE: direct calls in generated code (recompiler emitter,
+full regenerate), completion waits (CD / MPEG) in place, a fiber backend for Linux.
+
 # Shader ROP down to feedback (2026-11-08)
 
 AA1, AA1 lines, the partial alpha mask and C = Ad blending now draw on the hardware by default. Each has a
@@ -328,7 +370,7 @@ when asked. Never commit `game/`, never edit `C:\sfexa\disc\`. The owner closes 
 5. Queue: chara+0x700, 0x493860, 0xC55E5C; 33 ms interval 1 stretches; curveSegment60 and ringUpdate60 post-call after an unwind; text
    window clipping; position writers; banner; sprites tbp=15572; intro movie stretch; VU1 mismatches; menu-open hitch; water seam;
    `[ee:dormant-at-0]` spam; chest flash.
-6. Later: sound instead of IOP then true vsync, native EE threads, VU1 interpreter out of release, own renderer.
+6. Later: sound instead of IOP then true vsync, VU1 interpreter out of release, own renderer. (Native EE threads: done 2026-11-11, top of this file.)
 
 Patch base note: the working runtime tree is C:\sfexa\PS2Recomp. sfexa-runtime.patch is current, but its base tree for regeneration must
 be rebuilt from the pin plus ps2recomp-upstream-prs.patch.

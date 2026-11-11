@@ -204,7 +204,8 @@ class Recompiler:
                 continue
             if w == 0x41c00000 and self.x.word(a + 4) == 0:
                 j = a + 20
-                while j < self.x.text_size and self.x.word(j) != 0:
+                # An export of text offset 0 is a zero word with a relocation, not the terminator.
+                while j < self.x.text_size and (self.x.word(j) != 0 or self.has(j, R_MIPS_32)):
                     exports.add(self.x.word(j))
                     j += 4
                 out.append((a, j + 4))

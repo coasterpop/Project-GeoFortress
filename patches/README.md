@@ -197,6 +197,9 @@ temporary worktree and diffs the listed files against it.
   one; RotateThreadReadyQueue requeues at the back). Fixes the CRI right-channel click (notes/log.md, 2026-11-05).
   `PS2X_IOP_FIFO=0` restores the old lowest-id order for A/B.
 - `ps2x/iop/iop_trace.h` and SIF/RPC trace lines: the ordered `PS2X_CRI_TRACE=<file>` trace (off by default).
+- 2026-11-11: the pad and memory card IRX are recompiled too (all ten disc modules). `[IOP:interp]` log lines count
+  instructions the interpreter still runs (none in normal play). A savestate load binds the restored modules to
+  their recompiled code by name and size (before, a state loaded at start ran the whole IOP interpreted).
 - Debug probes: `IOP_RECOMP_PROBES="cri:a8bc,..."` at recompile time; normal builds have none.
 
 ## In-game settings menu: `sfexa-host-menu.patch` (2026-11-07)
@@ -340,3 +343,27 @@ transfer-tail translation unit. No sequence of historical installers is needed.
 
 Since 2026-10-31 it also holds the VU1 and recompiler changes of the former
 sfexa-vu1.patch; there is no separate VU1 install step.
+
+## Native EE threads: `sfexa-native-ee.patch` (2026-11-11)
+Applied last (after `sfexa-host-menu.patch`). Written by `tools/windows/export_native_ee_patch.py`: base = pinned
+commit + the five patches above in a temporary worktree, the listed files diffed against it, `git apply --check`
+on the result. Hunks with the VIF1 per-op profiler counter rename are left out (tree-only drift, not this work).
+- `EeScheduler.cpp`, `ee_scheduler.h`: every guest thread and handler invocation on its own host stack (Win32
+  fibers) by default; blocking kernel calls, thread switches and `invokeCurrent` park in place; a thread that ends
+  or a savestate request unwinds parked stacks on their own fiber. `PS2X_EE_FIBERS=0` (environment) = the old
+  unwinding dispatcher; CMake `PS2X_EE_UNWIND_RUNTIME=ON` builds without native threads.
+- `ps2_runtime.cpp` (`dispatchGuestBranch`): a callee that left through another function continues in place.
+- `ps2_savestate.cpp`: `unwindHostStacksForState` before a save or a load.
+- `Syscalls/Thread.cpp`, `Interrupt.cpp`, `RPC.cpp`, `System.cpp`: call sites end right after the parking call.
+- 2026-11-12, direct calls: `ps2xRecomp/src/lib/control_flow_emitter.cpp` emits `runtime->callGuest(...)` for a JAL
+  (inline `PS2Runtime::callGuest` in `ps2_runtime.h`, `finishGuestCall` / `guestCallCheckpoint` in
+  `ps2_runtime.cpp`); `ps2xRecomp/CMakeLists.txt` adds the ps2xIOP include path the tool needs to build. The
+  generated code must be regenerated with this recompiler (old generated code still builds and runs).
+- `[ee:dormant-at-0]` is printed for real threads only (thread -1 logged ~60 lines a second).
+Model, rules and what is left: notes/native_ee.md.
+
+### 2026-11-12: host pad library
+- sfexa-iop-native.patch also carries `IopHost::hostServesModule` (iop_host.h), its adapter
+  (ps2_iop_host.cpp/.h) and the skip in `IopEmulator::loadModuleBuffer`; sfexa-native-ee.patch carries
+  `PS2Runtime::setHostServedIopModules` (ps2_runtime.h) and the inline `jumpGuest` / `callGuestIndirect` /
+  `jumpGuestIndirect`. The game side is overrides/sfexa_pad_hle.cpp (`PS2X_PAD_HLE=0` = IRX path).

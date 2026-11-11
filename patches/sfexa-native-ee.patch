@@ -1,0 +1,995 @@
+diff --git a/ps2xRecomp/CMakeLists.txt b/ps2xRecomp/CMakeLists.txt
+--- a/ps2xRecomp/CMakeLists.txt
++++ b/ps2xRecomp/CMakeLists.txt
+@@ -99,6 +99,8 @@
+ 
+ PRIVATE
+     ${CMAKE_CURRENT_SOURCE_DIR}/../ps2xRuntime/include
++    # runtime/ps2_memory.h includes the IOP state header (savestates)
++    ${CMAKE_CURRENT_SOURCE_DIR}/../ps2xIOP/include
+ )
+ 
+ target_link_libraries(ps2_recomp_lib
+diff --git a/ps2xRecomp/src/lib/control_flow_emitter.cpp b/ps2xRecomp/src/lib/control_flow_emitter.cpp
+--- a/ps2xRecomp/src/lib/control_flow_emitter.cpp
++++ b/ps2xRecomp/src/lib/control_flow_emitter.cpp
+@@ -218,24 +218,26 @@
+     void ControlFlowEmitter::emitExternalJumpDispatch(uint32_t target, StaticBranchKind kind, std::string_view indent)
+     {
+         const bool isCall = kind == StaticBranchKind::Call;
+-        emitRuntimeBranchDispatch(fmt::format("0x{:X}u", target),
+-                                  branchPc(),
+-                                  isCall ? fallthroughPc() : 0u,
+-                                  isCall ? "DirectCall" : "DirectJump",
+-                                  isCall ? "JAL" : "J",
+-                                  indent,
+-                                  true);
++        // sfexa: direct transfers (PS2Runtime::callGuest / jumpGuest, inline): the word in guest RAM is
++        // compared at the site, the target runs through its function table slot.
++        if (isCall)
++        {
++            m_ss << fmt::format("{}if (!runtime->callGuest(rdram, ctx, 0x{:X}u, 0x{:X}u, 0x{:X}u)) {{\n", indent, target,
++                                branchPc(), fallthroughPc());
++            m_ss << fmt::format("{}    return;\n", indent);
++            m_ss << fmt::format("{}}}\n", indent);
++            return;
++        }
++        m_ss << fmt::format("{}runtime->jumpGuest(rdram, ctx, 0x{:X}u, 0x{:X}u);\n", indent, target, branchPc());
++        m_ss << fmt::format("{}return;\n", indent);
+     }
+ 
+     void ControlFlowEmitter::emitExternalRegisterCallDispatch(std::string_view jumpTargetExpression, std::string_view indent)
+     {
+-        emitRuntimeBranchDispatch(jumpTargetExpression,
+-                                  branchPc(),
+-                                  fallthroughPc(),
+-                                  "IndirectCall",
+-                                  "JALR",
+-                                  indent,
+-                                  true);
++        m_ss << fmt::format("{}if (!runtime->callGuestIndirect(rdram, ctx, {}, 0x{:X}u, 0x{:X}u)) {{\n", indent,
++                            jumpTargetExpression, branchPc(), fallthroughPc());
++        m_ss << fmt::format("{}    return;\n", indent);
++        m_ss << fmt::format("{}}}\n", indent);
+     }
+ 
+     void ControlFlowEmitter::emitExternalRegisterJumpDispatch(std::string_view jumpTargetExpression,
+@@ -259,13 +261,9 @@
+             return;
+         }
+ 
+-        emitRuntimeBranchDispatch(jumpTargetExpression,
+-                                  branchPc(),
+-                                  0u,
+-                                  "IndirectJump",
+-                                  "JR",
+-                                  indent,
+-                                  true);
++        m_ss << fmt::format("{}runtime->jumpGuestIndirect(rdram, ctx, {}, 0x{:X}u);\n", indent, jumpTargetExpression,
++                            branchPc());
++        m_ss << fmt::format("{}return;\n", indent);
+     }
+ 
+     bool ControlFlowEmitter::emitRelocationCallIfAvailable(StaticBranchKind kind, std::string_view indent)
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -353,6 +353,30 @@
+                              uint32_t fallthroughPc,
+                              GuestBranchKind kind,
+                              const char *debugName);
++    // sfexa: a JAL to a function the recompiler knows, emitted at the call site (N64Recomp style direct
++    // call). Inline: the compare with the word now in guest RAM (a rewritten JAL takes dispatchGuestBranch),
++    // the safe point, the call through the function's table slot (so game overrides are honoured) and the
++    // normal return. Anything else (callee unwound, left through another function, implicit return) is
++    // finishGuestCall. Returns false when the caller has to return to the scheduler.
++    inline bool callGuest(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc);
++    // JALR: the same call with a target from a register (no word to compare).
++    inline bool callGuestIndirect(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc);
++    // J / JR to another function (tail jump): the target runs in place and the caller returns right after, as
++    // dispatchGuestBranch did. A chain deeper than 64 or an unknown target takes dispatchGuestBranch.
++    inline void jumpGuest(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc);
++    inline void jumpGuestIndirect(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc);
++    inline bool callGuestSlot(uint8_t *rdram, R5900Context *ctx, uint32_t slot, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc);
++    inline void jumpGuestSlot(uint8_t *rdram, R5900Context *ctx, uint32_t slot, uint32_t targetPc, uint32_t sourcePc);
++    bool guestCallCheckpoint(uint32_t sourcePc) noexcept;
++    bool finishGuestCall(uint8_t *rdram,
++                         R5900Context *ctx,
++                         uint32_t entryPc,
++                         uint32_t sourcePc,
++                         uint32_t fallthroughPc,
++                         uint64_t unwindCountBefore,
++                         uint32_t spAtCall);
++    const uint64_t *m_unitUnwinds = nullptr; // EeScheduler's unit unwind counter
++    bool m_slowGuestCalls = false;           // debug statistics on: every call through dispatchGuestBranch
+     void reportMissingFunction(uint8_t *rdram,
+                                R5900Context *ctx,
+                                uint32_t targetPc,
+@@ -491,6 +515,10 @@
+     inline PS2AudioBackend &audioBackend() { return m_audioBackend; }
+     inline const PS2AudioBackend &audioBackend() const { return m_audioBackend; }
+     inline PSPadBackend &padBackend() { return m_padBackend; }
++    // sfexa: IRX modules (.iopmod names) a game override serves on the EE side; the IOP does not load them.
++    inline void setHostServedIopModules(std::vector<std::string> names) { m_hostServedIopModules = std::move(names); }
++    inline const std::vector<std::string> &hostServedIopModules() const { return m_hostServedIopModules; }
++    std::vector<std::string> m_hostServedIopModules;
+     inline const PSPadBackend &padBackend() const { return m_padBackend; }
+     inline PS2RomDevice &romDevice() { return m_romDevice; }
+     inline const PS2RomDevice &romDevice() const { return m_romDevice; }
+@@ -648,4 +676,92 @@
+ extern const uint32_t g_ps2RecompiledFunctionTableSlotCount;
+ extern PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[];
+ 
++// Nested in-place tail jumps on this host stack (ps2_runtime.cpp; one per fiber).
++extern thread_local uint32_t g_sfexaTailDepth;
++
++inline bool PS2Runtime::callGuestSlot(uint8_t *rdram, R5900Context *ctx, uint32_t slot, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc)
++{
++    const uint32_t spAtCall = getRegU32(ctx, 29);
++    recordDebugTransfer('C', sourcePc, targetPc, getRegU32(ctx, 31), spAtCall, -1);
++    ctx->pc = targetPc;
++    if (guestCallCheckpoint(sourcePc)) [[unlikely]]
++    {
++        return false;
++    }
++    const uint64_t unwindsBefore = *m_unitUnwinds;
++    g_ps2RecompiledFunctionTable[slot](rdram, ctx, this);
++    if (ctx->pc == fallthroughPc && *m_unitUnwinds == unwindsBefore) [[likely]]
++    {
++        return true;
++    }
++    return finishGuestCall(rdram, ctx, targetPc, sourcePc, fallthroughPc, unwindsBefore, spAtCall);
++}
++
++inline bool PS2Runtime::callGuest(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc)
++{
++    uint32_t word = 0u;
++    std::memcpy(&word, rdram + (sourcePc & PS2_RAM_MASK), sizeof(word));
++    const uint32_t slot = (targetPc - g_ps2RecompiledFunctionTableBase) >> 2;
++    if (word != (0x0C000000u | ((targetPc >> 2) & 0x03FFFFFFu)) || m_slowGuestCalls ||
++        slot >= g_ps2RecompiledFunctionTableSlotCount || g_ps2RecompiledFunctionTable[slot] == nullptr) [[unlikely]]
++    {
++        return dispatchGuestBranch(rdram, ctx, targetPc, sourcePc, fallthroughPc, GuestBranchKind::DirectCall, "JAL");
++    }
++    return callGuestSlot(rdram, ctx, slot, targetPc, sourcePc, fallthroughPc);
++}
++
++inline bool PS2Runtime::callGuestIndirect(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc)
++{
++    const uint32_t slot = (targetPc - g_ps2RecompiledFunctionTableBase) >> 2;
++    if ((targetPc & 3u) != 0u || m_slowGuestCalls || slot >= g_ps2RecompiledFunctionTableSlotCount ||
++        g_ps2RecompiledFunctionTable[slot] == nullptr) [[unlikely]]
++    {
++        return dispatchGuestBranch(rdram, ctx, targetPc, sourcePc, fallthroughPc, GuestBranchKind::IndirectCall, "JALR");
++    }
++    return callGuestSlot(rdram, ctx, slot, targetPc, sourcePc, fallthroughPc);
++}
++
++inline void PS2Runtime::jumpGuestSlot(uint8_t *rdram, R5900Context *ctx, uint32_t slot, uint32_t targetPc, uint32_t sourcePc)
++{
++    recordDebugTransfer('C', sourcePc, targetPc, getRegU32(ctx, 31), getRegU32(ctx, 29), -1);
++    ctx->pc = targetPc;
++    if (guestCallCheckpoint(sourcePc)) [[unlikely]]
++    {
++        return;
++    }
++    // A blocking kernel call in the target can leave by exception (unwinding waits): count down on every exit.
++    struct DepthGuard
++    {
++        DepthGuard() { ++g_sfexaTailDepth; }
++        ~DepthGuard() { --g_sfexaTailDepth; }
++    } guard;
++    g_ps2RecompiledFunctionTable[slot](rdram, ctx, this);
++}
++
++inline void PS2Runtime::jumpGuest(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc)
++{
++    uint32_t word = 0u;
++    std::memcpy(&word, rdram + (sourcePc & PS2_RAM_MASK), sizeof(word));
++    const uint32_t slot = (targetPc - g_ps2RecompiledFunctionTableBase) >> 2;
++    if (word != (0x08000000u | ((targetPc >> 2) & 0x03FFFFFFu)) || m_slowGuestCalls || g_sfexaTailDepth >= 64u ||
++        slot >= g_ps2RecompiledFunctionTableSlotCount || g_ps2RecompiledFunctionTable[slot] == nullptr) [[unlikely]]
++    {
++        (void)dispatchGuestBranch(rdram, ctx, targetPc, sourcePc, 0u, GuestBranchKind::DirectJump, "J");
++        return;
++    }
++    jumpGuestSlot(rdram, ctx, slot, targetPc, sourcePc);
++}
++
++inline void PS2Runtime::jumpGuestIndirect(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc)
++{
++    const uint32_t slot = (targetPc - g_ps2RecompiledFunctionTableBase) >> 2;
++    if ((targetPc & 3u) != 0u || m_slowGuestCalls || g_sfexaTailDepth >= 64u ||
++        slot >= g_ps2RecompiledFunctionTableSlotCount || g_ps2RecompiledFunctionTable[slot] == nullptr) [[unlikely]]
++    {
++        (void)dispatchGuestBranch(rdram, ctx, targetPc, sourcePc, 0u, GuestBranchKind::IndirectJump, "JR");
++        return;
++    }
++    jumpGuestSlot(rdram, ctx, slot, targetPc, sourcePc);
++}
++
+ #endif // PS2_RUNTIME_H
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -27,7 +27,8 @@
+ option(PS2X_ENABLE_AGRESSIVE_LOGS "Enable very verbose/agressive PS2 runtime logs" ON)
+ option(PS2X_ENABLE_IOP_RPC_TRACE "Log unhandled IOP/SIF RPC trace suggestions" ON)
+ option(PS2X_STRICT_RETURN_DIAGNOSTICS "Route generated JR $ra returns through runtime branch diagnostics" OFF)
+-option(PS2X_EE_FIBERS "sfexa: run each EE thread on its own host fiber (separate runtime, out/build-clang-fibers)" OFF)
++option(PS2X_EE_FIBERS "sfexa: force native EE threads (own host stack per guest thread); the default on Windows" OFF)
++option(PS2X_EE_UNWIND_RUNTIME "sfexa: build the old unwinding EE dispatcher only (no native EE threads)" OFF)
+ option(PS2X_SHOW_WINDOWS_CONSOLE "Show a console window for ps2EntryRunner on Windows release builds" ON)
+ option(PS2X_ENABLE_DEBUG_UI "Build the desktop runtime debug UI" ON)
+ 
+@@ -471,7 +472,9 @@
+     )
+ endif()
+ 
+-if(PS2X_EE_FIBERS)
++if(PS2X_EE_UNWIND_RUNTIME)
++    target_compile_definitions(ps2_runtime PUBLIC PS2X_EE_FIBERS=0)
++elseif(PS2X_EE_FIBERS)
+     target_compile_definitions(ps2_runtime PUBLIC PS2X_EE_FIBERS=1)
+ endif()
+ 
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -16,6 +16,18 @@
+ #include <unordered_map>
+ #include <variant>
+ #include <vector>
++
++// sfexa: native EE threads. Every guest thread (and every handler invocation on it) keeps its own host stack,
++// as in N64Recomp's runtime: a blocking kernel call or a thread switch parks the host stack in place and
++// later returns to its caller. On by default where host fibers exist; PS2X_EE_FIBERS=0 at build time (CMake
++// PS2X_EE_UNWIND_RUNTIME) or in the environment selects the old unwinding dispatcher.
++#if !defined(PS2X_EE_FIBERS)
++#if defined(_WIN32)
++#define PS2X_EE_FIBERS 1
++#else
++#define PS2X_EE_FIBERS 0
++#endif
++#endif
+ 
+ // This exception is the EE equivalent of a longjmp to the dispatcher.  It is
+ // not an error and must only be caught at EeScheduler::run().
+@@ -321,6 +333,8 @@
+     }
+     [[nodiscard]] uint64_t guestUnwindCount() const noexcept { return m_guestUnwindCount.load(std::memory_order_relaxed); }
+     [[nodiscard]] uint64_t unitUnwindCount() const noexcept { return m_unitUnwindCount; }
++    // For PS2Runtime::callGuest (inline in generated code): the counter is read around every direct call.
++    [[nodiscard]] const uint64_t *unitUnwindCountAddress() const noexcept { return &m_unitUnwindCount; }
+ 
+     // Kernel object API. All calls except postEvent/requestStop execute on the
+     // EE executor and therefore need no host synchronization.
+@@ -356,7 +370,10 @@
+     int setAlarm(uint16_t ticks, uint32_t handler, uint32_t argument, uint32_t gp, uint32_t sp);
+     int cancelAlarm(int id);
+     void queueInvocation(GuestInvocation invocation);
+-    [[noreturn]] void invokeCurrent(GuestInvocation invocation);
++    // Runs the invocation on the current thread before it goes on. A native thread parks here and the call
++    // returns once the invocation and its onComplete are done: the caller must end right after it. Otherwise
++    // (and with the unwinding dispatcher) it does not return.
++    void invokeCurrent(GuestInvocation invocation);
+     [[noreturn]] void invokeCurrentSequence(std::vector<GuestInvocation> invocations);
+     [[nodiscard]] bool hasInvocation(GuestInvocationKind kind, uint64_t tag) const;
+     [[nodiscard]] uint32_t invocationStackTop();
+@@ -377,6 +394,9 @@
+     uint32_t setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_t sp);
+ 
+     [[noreturn]] void waitVSync(uint64_t afterTick, int fixedResult = -1, std::function<void(R5900Context &)> completion = {});
++    // The same wait with no completion, for callers that end right after it: with native threads it returns
++    // to the caller once the tick has come, otherwise it unwinds like waitVSync.
++    void waitVSyncTick(uint64_t afterTick, int fixedResult);
+     void completeVSync(uint64_t tick);
+     void completeExternalWait(uint32_t type, uint64_t token, int result);
+     [[noreturn]] void waitExternal(EeWaitReason reason, uint32_t type, uint64_t token, std::function<void(R5900Context &)> completion = {});
+@@ -401,6 +421,9 @@
+     // stateBlocker: why this instant cannot go to a file (a closure or a running handler), or nullptr.
+     [[nodiscard]] const char *stateBlocker() const;
+     void stateIo(ps2x::StateIo &s);
++    // Native threads keep guest frames on host stacks, which no file holds: before a save or a load every
++    // parked stack unwinds to its top (each thread then continues from its context pc, as after a load).
++    void unwindHostStacksForState();
+     // After a stall on the host: the EE clock continues from now instead of accounting the stall.
+     void resyncHostClock() noexcept;
+ 
+@@ -425,7 +448,13 @@
+     void makeRunning(GuestThread &thread);
+     void makeDormant(GuestThread &thread);
+     void removeFromWaitObject(GuestThread &thread);
+-    [[noreturn]] void blockCurrent(EeWaitState wait);
++    // Returns once the wait is over when the thread could stay on its host stack; unwinds otherwise.
++    void blockCurrent(EeWaitState wait);
++    [[noreturn]] void blockCurrentUnwinding(EeWaitState wait);
++    void enterWait(EeWaitState wait);
++    // Parks the running unit's host stack and runs the scheduler. True: resumed in place, the caller goes
++    // on. False: no host stack of its own, or the unit has to unwind (its context moved, or it is ending).
++    bool suspendCurrentUnit() noexcept;
+     void makeReady(GuestThread &thread, int result, bool interruptSafe);
+     void requestPreemptionIfHigher(const GuestThread &readyThread, bool interruptSafe);
+     static bool inHandlerContext(const GuestThread &item);
+@@ -516,7 +545,7 @@
+     struct FiberState;
+     std::unique_ptr<FiberState> m_fibers;
+     void runOnFiber(GuestThread &running);
+-    bool yieldFromCheckpoint() noexcept;
++    void unwindFiber(struct EeFiber &fiber);
+     void releaseThreadFibers(int threadId);
+     [[noreturn]] void fiberLoop(struct EeFiber &fiber);
+     static void __stdcall fiberEntry(void *parameter);
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -55,6 +55,9 @@
+     uint32_t savedPc = 0;
+     uint64_t unitUnwinds = 0; // m_unitUnwindCount while switched out
+     uint32_t tailDepth = 0; // g_sfexaTailDepth of this stack while switched out
++    R5900Context *context = nullptr; // the unit's context while its frames are on this stack
++    void *returnTo = nullptr;        // the fiber that resumed this one (the scheduler, or an unwinding caller)
++    bool unwindRequested = false;    // resumed only to leave its stack (thread end, savestate)
+ };
+ 
+ extern thread_local uint32_t g_sfexaTailDepth; // ps2_runtime.cpp
+@@ -88,6 +91,12 @@
+ 
+ namespace
+ {
++    // sfexa debug: why a unit left its host stack through EeDispatcherTransfer ("[ee:state] ... transfers").
++    enum TransferWhy : uint32_t { kWhyExit, kWhySwitch, kWhyInvoke, kWhyWaitMoved, kWhyWaitCompletion, kWhyCount };
++    uint32_t g_transferWhy[kWhyCount] = {};
++    // ... and why a unit could not park in place: 0 no host stack of its own, 1 leaving, 2 context moved.
++    uint32_t g_parkRefused[3] = {};
++
+     void pushInvocation(GuestThread &owner, GuestInvocation invocation)
+     {
+ #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+@@ -447,9 +456,6 @@
+ 
+ const char *EeScheduler::stateBlocker() const
+ {
+-#if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+-    return "the fiber runtime keeps guest stacks on the host";
+-#else
+     if (!m_pendingInvocations.empty())
+         return "pending invocation";
+     for (const auto &[id, item] : m_threads)
+@@ -460,7 +466,6 @@
+             return "wait with a host completion";
+     }
+     return nullptr;
+-#endif
+ }
+ 
+ void EeScheduler::stateIo(ps2x::StateIo &s)
+@@ -550,16 +555,24 @@
+     m_running.store(true, std::memory_order_release);
+     sfexaStartHostProfiler();
+ #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+-    if (!m_fibers)
+-    {
+-        m_fibers = std::make_unique<FiberState>();
+-    }
+-    m_fibers->schedulerFiber = ConvertThreadToFiberEx(nullptr, kFiberFlagFloatSwitch);
+-    if (!m_fibers->schedulerFiber)
+-    {
+-        throw std::runtime_error("EE fiber runtime: ConvertThreadToFiberEx failed");
+-    }
+-    std::fprintf(stderr, "[sfexa] EE fiber runtime: each guest thread runs on its own host stack\n");
++    {
++        const char *choice = std::getenv("PS2X_EE_FIBERS");
++        const bool native = !(choice && choice[0] == '0');
++        if (native && !m_fibers)
++        {
++            m_fibers = std::make_unique<FiberState>();
++        }
++        if (m_fibers)
++        {
++            m_fibers->schedulerFiber = ConvertThreadToFiberEx(nullptr, kFiberFlagFloatSwitch);
++            if (!m_fibers->schedulerFiber)
++            {
++                throw std::runtime_error("EE native threads: ConvertThreadToFiberEx failed");
++            }
++        }
++        std::fprintf(stderr, native ? "[sfexa] EE native threads: each guest thread keeps its own host stack\n"
++                                    : "[sfexa] EE unwinding dispatcher (PS2X_EE_FIBERS=0)\n");
++    }
+ #endif
+ 
+     while (!m_stopRequested.load(std::memory_order_acquire))
+@@ -603,7 +616,7 @@
+                     {
+                         lastStateReport = now;
+                         std::string line = "[ee:state] threads:";
+-                        char item[128];
++                        char item[256];
+                         for (const auto &[id, t] : m_threads)
+                         {
+                             if (t.status == EeThreadStatus::Dormant && t.invocations.empty())
+@@ -635,17 +648,27 @@
+                                 line += item;
+                             }
+ #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+-                        line += "; suspended fibers:";
+-                        for (const auto &[unit, fiber] : m_fibers->suspended)
++                        if (m_fibers)
+                         {
+-                            std::snprintf(item, sizeof(item), " %d/%u=%x", static_cast<int>(static_cast<uint32_t>(unit >> 32u)),
+-                                          static_cast<uint32_t>(unit), fiber->savedPc);
++                            line += "; suspended fibers:";
++                            for (const auto &[unit, fiber] : m_fibers->suspended)
++                            {
++                                std::snprintf(item, sizeof(item), " %d/%u=%x", static_cast<int>(static_cast<uint32_t>(unit >> 32u)),
++                                              static_cast<uint32_t>(unit), fiber->savedPc);
++                                line += item;
++                            }
++                            std::snprintf(item, sizeof(item), "; parked %zu of %zu", m_fibers->parked.size(), m_fibers->all.size());
+                             line += item;
+                         }
+-                        std::snprintf(item, sizeof(item), "; parked %zu of %zu", m_fibers->parked.size(), m_fibers->all.size());
+-                        line += item;
+ #endif
+                         std::snprintf(item, sizeof(item), "; pending inv %zu", m_pendingInvocations.size());
++                        line += item;
++                        std::snprintf(item, sizeof(item), "; transfers exit %u switch %u invoke %u wait-moved %u wait-completion %u"
++                                                          "; park refused no-stack %u leaving %u moved %u",
++                                      std::exchange(g_transferWhy[kWhyExit], 0u), std::exchange(g_transferWhy[kWhySwitch], 0u),
++                                      std::exchange(g_transferWhy[kWhyInvoke], 0u), std::exchange(g_transferWhy[kWhyWaitMoved], 0u),
++                                      std::exchange(g_transferWhy[kWhyWaitCompletion], 0u), std::exchange(g_parkRefused[0], 0u),
++                                      std::exchange(g_parkRefused[1], 0u), std::exchange(g_parkRefused[2], 0u));
+                         line += item;
+                         std::fprintf(stderr, "%s\n", line.c_str());
+                     }
+@@ -728,6 +751,9 @@
+                 }
+                 continue;
+             }
++            // Thread -1 is the carrier of interrupt handlers when no guest thread runs: it is at pc 0 with no
++            // invocation left after every handler (about 60 lines a second before); only a real thread is news.
++            if (running->id > 0)
+             {
+                 // sfexa debug: a thread that branches to 0 outside an interrupt invocation
+                 // (null function pointer, clobbered $ra) ends silently; say where it came from.
+@@ -815,20 +841,25 @@
+             continue;
+         }
+ #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+-        if (checkpointDue(kGuestDispatchCycles))
+-        {
+-            continue;
+-        }
+-
+-        runOnFiber(*running);
+-        if (m_fibers->error)
+-        {
+-            m_guestExecuting.store(false, std::memory_order_release);
+-            m_running.store(false, std::memory_order_release);
+-            publishSnapshot();
+-            std::rethrow_exception(std::exchange(m_fibers->error, nullptr));
+-        }
+-#else
++        if (m_fibers)
++        {
++            if (checkpointDue(kGuestDispatchCycles))
++            {
++                continue;
++            }
++
++            runOnFiber(*running);
++            if (m_fibers->error)
++            {
++                m_guestExecuting.store(false, std::memory_order_release);
++                m_running.store(false, std::memory_order_release);
++                publishSnapshot();
++                std::rethrow_exception(std::exchange(m_fibers->error, nullptr));
++            }
++        }
++        else
++#endif
++        {
+         PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
+ 
+         if (checkpointDue(kGuestDispatchCycles))
+@@ -862,8 +893,7 @@
+             publishSnapshot();
+             throw;
+         }
+-
+-#endif
++        }
+ 
+         processPendingEvents();
+         if (m_rescheduleRequested && m_currentThreadId != 0 && !inHandlerContext(*currentThread()))
+@@ -884,7 +914,10 @@
+     copyMainContextToRuntime();
+     publishSnapshot();
+ #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+-    ConvertFiberToThread();
++    if (m_fibers)
++    {
++        ConvertFiberToThread();
++    }
+ #endif
+ }
+ 
+@@ -913,10 +946,8 @@
+ 
+ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+ {
+-#if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+     const auto due = [this, cycles]() noexcept -> bool
+     {
+-#endif
+     accountCycles(cycles);
+ 
+     if (m_checkpointPending.load(std::memory_order_acquire) ||
+@@ -949,11 +980,10 @@
+ 
+     renewTimeSlice();
+     return false;
+-#if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+     }();
+-    // Continue in place unless the scheduler moved this unit's context meanwhile; then unwind as before.
+-    return due && !yieldFromCheckpoint();
+-#endif
++    // A native thread lets the scheduler run and continues in place; without a host stack of its own (or when
++    // its context moved meanwhile) the checkpoint is reported and the generated code unwinds.
++    return due && !suspendCurrentUnit();
+ }
+ 
+ void EeScheduler::accountCycles(uint32_t cycles) noexcept
+@@ -1165,6 +1195,7 @@
+         m_runtime.guestFree(ownedStack);
+     }
+     publishSnapshot();
++    ++g_transferWhy[kWhyExit];
+     throw EeDispatcherTransfer{};
+ }
+ 
+@@ -1454,6 +1485,12 @@
+     m_rescheduleRequested = false;
+     m_timeSliceExpired = false;
+     publishSnapshot();
++    // Every caller ends right after this call, so a native thread simply comes back here when it runs again.
++    if (suspendCurrentUnit())
++    {
++        return;
++    }
++    ++g_transferWhy[kWhySwitch];
+     throw EeDispatcherTransfer{};
+ }
+ 
+@@ -1746,7 +1783,7 @@
+     m_checkpointPending.store(true, std::memory_order_release);
+ }
+ 
+-[[noreturn]] void EeScheduler::invokeCurrent(GuestInvocation invocation)
++void EeScheduler::invokeCurrent(GuestInvocation invocation)
+ {
+     assertExecutor();
+     GuestThread *owner = currentThread();
+@@ -1759,6 +1796,12 @@
+     invocation.sequence = ++m_invocationSequence;
+     pushInvocation(*owner, std::move(invocation));
+     publishSnapshot();
++    // The invocation is one level deeper, so it gets a host stack of its own; this one waits for its end.
++    if (suspendCurrentUnit())
++    {
++        return;
++    }
++    ++g_transferWhy[kWhyInvoke];
+     throw EeDispatcherTransfer{};
+ }
+ 
+@@ -1779,6 +1822,7 @@
+         pushInvocation(*owner, std::move(*it));
+     }
+     publishSnapshot();
++    ++g_transferWhy[kWhyInvoke];
+     throw EeDispatcherTransfer{};
+ }
+ 
+@@ -1972,10 +2016,15 @@
+ 
+ [[noreturn]] void EeScheduler::waitVSync(uint64_t afterTick, int fixedResult, std::function<void(R5900Context &)> completion)
+ {
+-    blockCurrent(EeWaitState{
++    blockCurrentUnwinding(EeWaitState{
+         EeWaitReason::VSync,
+         EeVSyncWait{afterTick, fixedResult},
+         std::move(completion)});
++}
++
++void EeScheduler::waitVSyncTick(uint64_t afterTick, int fixedResult)
++{
++    blockCurrent(EeWaitState{EeWaitReason::VSync, EeVSyncWait{afterTick, fixedResult}});
+ }
+ 
+ void EeScheduler::completeVSync(uint64_t tick)
+@@ -2039,7 +2088,7 @@
+                                             std::function<void(R5900Context &)> completion)
+ {
+     EeWaitState wait{reason, EeExternalWait{type, token}, std::move(completion)};
+-    blockCurrent(std::move(wait));
++    blockCurrentUnwinding(std::move(wait));
+ }
+ 
+ GuestThread *EeScheduler::thread(int id)
+@@ -2341,7 +2390,7 @@
+     item.wait = {};
+ }
+ 
+-void EeScheduler::blockCurrent(EeWaitState wait)
++void EeScheduler::enterWait(EeWaitState wait)
+ {
+     GuestThread *self = currentThread();
+     assert(self != nullptr);
+@@ -2349,6 +2398,26 @@
+     self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
+     m_currentThreadId = 0;
+     publishSnapshot();
++}
++
++void EeScheduler::blockCurrent(EeWaitState wait)
++{
++    // A wait with a host completion continues in that closure, not in the caller: it keeps the unwind.
++    const bool inPlace = !wait.completion;
++    enterWait(std::move(wait));
++    // The wait's result is in $v0 already (makeReady) when the thread comes back to its host stack.
++    if (inPlace && suspendCurrentUnit())
++    {
++        return;
++    }
++    ++g_transferWhy[inPlace ? kWhyWaitMoved : kWhyWaitCompletion];
++    throw EeDispatcherTransfer{};
++}
++
++[[noreturn]] void EeScheduler::blockCurrentUnwinding(EeWaitState wait)
++{
++    enterWait(std::move(wait));
++    ++g_transferWhy[kWhyWaitCompletion];
+     throw EeDispatcherTransfer{};
+ }
+ 
+@@ -2908,6 +2977,7 @@
+             if (context.pc != 0u && m_runtime.hasFunction(context.pc))
+             {
+                 PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
++                fiber.context = &context;
+                 m_insideInterrupt = !running->invocations.empty() &&
+                                     running->invocations.back().kind == GuestInvocationKind::Interrupt;
+                 m_guestExecuting.store(true, std::memory_order_release);
+@@ -2931,7 +3001,9 @@
+             }
+         }
+         fiber.state = EeFiber::State::Parked;
+-        SwitchToFiber(m_fibers->schedulerFiber);
++        fiber.context = nullptr;
++        fiber.unwindRequested = false;
++        SwitchToFiber(fiber.returnTo);
+     }
+ }
+ 
+@@ -2965,6 +3037,7 @@
+     }
+     fiber->unit = unit;
+     fiber->state = EeFiber::State::Running;
++    fiber->returnTo = fibers.schedulerFiber;
+     fibers.current = fiber;
+     g_sfexaTailDepth = fiber->tailDepth;
+     m_unitUnwindCount = fiber->unitUnwinds;
+@@ -2983,54 +3056,137 @@
+     }
+ }
+ 
+-bool EeScheduler::yieldFromCheckpoint() noexcept
+-{
++void EeScheduler::unwindFiber(EeFiber &fiber)
++{
++    // As N64Recomp ends a thread: the stack is not dropped, its owner is resumed once and leaves it by itself
++    // (a reported checkpoint makes generated code return, a parked kernel call throws the dispatcher transfer),
++    // so every host frame is destroyed normally. Runs from the scheduler or from another guest stack.
++    FiberState &fibers = *m_fibers;
++    EeFiber *const caller = fibers.current;
++    const uint32_t callerTailDepth = g_sfexaTailDepth;
++    const uint64_t callerUnwinds = m_unitUnwindCount;
++    const bool callerExecuting = m_guestExecuting.load(std::memory_order_relaxed);
++    const bool callerInsideInterrupt = m_insideInterrupt;
++
++    fiber.unwindRequested = true;
++    fiber.returnTo = caller ? caller->handle : fibers.schedulerFiber;
++    fibers.current = &fiber;
++    g_sfexaTailDepth = fiber.tailDepth;
++    m_unitUnwindCount = fiber.unitUnwinds;
++    SwitchToFiber(fiber.handle);
++
++    fibers.current = caller;
++    g_sfexaTailDepth = callerTailDepth;
++    m_unitUnwindCount = callerUnwinds;
++    m_guestExecuting.store(callerExecuting, std::memory_order_release);
++    m_insideInterrupt = callerInsideInterrupt;
++    fiber.unwindRequested = false;
++    fiber.tailDepth = 0u;
++    fiber.unitUnwinds = 0u;
++    if (fiber.state != EeFiber::State::Parked)
++    {
++        // It parked again on the way out instead of reaching its top: replace the stack.
++        std::fprintf(stderr, "[ee:fibers] unit %d/%u did not unwind (pc 0x%x), stack replaced\n",
++                     static_cast<int>(static_cast<uint32_t>(fiber.unit >> 32u)), static_cast<uint32_t>(fiber.unit),
++                     fiber.savedPc);
++        DeleteFiber(fiber.handle);
++        fiber.handle = CreateFiberEx(kFiberStackCommit, kFiberStackReserve, kFiberFlagFloatSwitch,
++                                     &EeScheduler::fiberEntry, &fiber);
++        fiber.state = EeFiber::State::Parked;
++        fiber.context = nullptr;
++        if (!fiber.handle)
++        {
++            return;
++        }
++    }
++    fibers.parked.push_back(&fiber);
++}
++
++void EeScheduler::releaseThreadFibers(int threadId)
++{
++    if (!m_fibers)
++    {
++        return;
++    }
++    FiberState &fibers = *m_fibers;
++    std::vector<EeFiber *> ending;
++    for (auto it = fibers.suspended.begin(); it != fibers.suspended.end();)
++    {
++        if (static_cast<int>(static_cast<uint32_t>(it->first >> 32u)) != threadId)
++        {
++            ++it;
++            continue;
++        }
++        ending.push_back(it->second);
++        it = fibers.suspended.erase(it);
++    }
++    for (EeFiber *fiber : ending)
++    {
++        unwindFiber(*fiber);
++    }
++}
++#endif
++
++bool EeScheduler::suspendCurrentUnit() noexcept
++{
++#if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+     FiberState *fibers = m_fibers.get();
+     if (!fibers || !fibers->current)
+     {
+-        return false; // on the scheduler fiber: report the checkpoint as before
++        ++g_parkRefused[0];
++        return false; // the unwinding dispatcher, or the scheduler's own stack
+     }
+     EeFiber *fiber = fibers->current;
+-    R5900Context *context = currentContext();
+-    fiber->savedPc = context ? context->pc : 0u;
++    if (fiber->unwindRequested || !fiber->context)
++    {
++        ++g_parkRefused[1];
++        return false; // already leaving its stack
++    }
++    R5900Context *const context = fiber->context;
++    fiber->savedPc = context->pc;
+     fiber->state = EeFiber::State::Suspended;
+     const bool insideInterrupt = m_insideInterrupt;
+     m_guestExecuting.store(false, std::memory_order_release);
+     m_insideInterrupt = false;
+-    SwitchToFiber(fibers->schedulerFiber);
+-    // Resumed by runOnFiber for this unit, so the unit is current again.
++    SwitchToFiber(fiber->returnTo);
++    // Resumed by runOnFiber for this unit (it is current again), or by unwindFiber to leave the stack.
+     fiber->state = EeFiber::State::Running;
++    if (fiber->unwindRequested)
++    {
++        return false;
++    }
+     m_insideInterrupt = insideInterrupt;
+     m_guestExecuting.store(true, std::memory_order_release);
+-    return context != nullptr && currentContext() == context && context->pc == fiber->savedPc;
+-}
+-
+-void EeScheduler::releaseThreadFibers(int threadId)
+-{
++    // In place unless the scheduler moved this unit's context meanwhile (a completion, a restart).
++    const bool inPlace = currentContext() == context && context->pc == fiber->savedPc;
++    if (!inPlace)
++    {
++        ++g_parkRefused[2];
++    }
++    return inPlace;
++#else
++    return false;
++#endif
++}
++
++void EeScheduler::unwindHostStacksForState()
++{
++#if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+     if (!m_fibers)
+     {
+         return;
+     }
+-    FiberState &fibers = *m_fibers;
+-    for (auto it = fibers.suspended.begin(); it != fibers.suspended.end();)
+-    {
+-        if (static_cast<int>(static_cast<uint32_t>(it->first >> 32u)) != threadId)
+-        {
+-            ++it;
+-            continue;
+-        }
+-        // Its stack holds only guest frames stopped in a checkpoint; dropping them is the thread's end.
+-        EeFiber *fiber = it->second;
+-        DeleteFiber(fiber->handle);
+-        fiber->handle = CreateFiberEx(kFiberStackCommit, kFiberStackReserve, kFiberFlagFloatSwitch,
+-                                      &EeScheduler::fiberEntry, fiber);
+-        fiber->state = EeFiber::State::Parked;
+-        fiber->tailDepth = 0u;
+-        if (fiber->handle)
+-        {
+-            fibers.parked.push_back(fiber);
+-        }
+-        it = fibers.suspended.erase(it);
+-    }
+-}
++    std::vector<EeFiber *> parked;
++    parked.reserve(m_fibers->suspended.size());
++    for (const auto &[unit, fiber] : m_fibers->suspended)
++    {
++        parked.push_back(fiber);
++    }
++    m_fibers->suspended.clear();
++    for (EeFiber *fiber : parked)
++    {
++        unwindFiber(*fiber);
++    }
+ #endif
++}
++
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Interrupt.cpp
+@@ -78,7 +78,7 @@
+     void WaitVSyncTick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int fixedResult)
+     {
+         EeScheduler &ee = scheduler(rdram, ctx, runtime);
+-        ee.waitVSync(ee.currentVSyncTick(), fixedResult);
++        ee.waitVSyncTick(ee.currentVSyncTick(), fixedResult);
+     }
+ 
+     void SetVSyncFlag(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+@@ -697,6 +697,7 @@
+                 finishCall(&completed, parent);
+             };
+             runtime->eeScheduler().invokeCurrent(std::move(invocation));
++            return; // native threads: the server and finishCall have run, the caller goes on
+         }
+         finishCall(nullptr, *ctx);
+     }
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+@@ -428,6 +428,7 @@
+             parent.r[2] = completed.r[2];
+         };
+         scheduler.invokeCurrent(std::move(invocation));
++        return true; // native threads: the handler has run and its result is in $v0
+     }
+ 
+     static bool tryResolveGuestSyscallMirrorAddr(uint32_t syscallIndex, uint32_t &guestAddr)
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp
+@@ -400,8 +400,8 @@
+     void SleepThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         EeScheduler &ee = scheduler(rdram, ctx, runtime);
++        // $v0 is set by the scheduler: at once when a wakeup was pending, by the waker otherwise.
+         ee.sleepCurrent();
+-        setReturnS32(ctx, KE_OK);
+     }
+ 
+     void WakeupThread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -696,6 +696,12 @@
+     m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
+ 
+     m_eeScheduler = std::make_unique<EeScheduler>(*this);
++    m_unitUnwinds = m_eeScheduler->unitUnwindCountAddress();
++    // PS2X_BRANCH_HIST=1 counts call targets in dispatchGuestBranch: keep every call on that path then.
++    if (const char *hist = std::getenv("PS2X_BRANCH_HIST"))
++    {
++        m_slowGuestCalls = *hist == '1';
++    }
+ 
+     // Assign rather than memset: R5900Context's constructor zeroes itself and
+     // then applies the COP0 reset values, which a memset here would discard.
+@@ -1910,8 +1916,32 @@
+     RecompiledFunction targetFn = lookupFunction(targetPc);
+     const uint32_t entryPc = ctx->pc;
+     const uint64_t unwindCountBefore = m_eeScheduler ? m_eeScheduler->unitUnwindCount() : 0u;
++    const uint32_t spAtCall = getRegU32(ctx, 29);
+     targetFn(rdram, ctx, this);
+-
++    return finishGuestCall(rdram, ctx, entryPc, sourcePc, fallthroughPc, unwindCountBefore, spAtCall);
++}
++
++bool PS2Runtime::guestCallCheckpoint(uint32_t sourcePc) noexcept
++{
++    // Same safe point as dispatchGuestBranch: every call charges kGuestDispatchCycles.
++    if (m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
++    {
++        sfexaNoteUnwind(kUnwindCallCheckpoint, sourcePc);
++        m_eeScheduler->noteGuestUnwind();
++        return true;
++    }
++    return false;
++}
++
++// What a guest call does after the callee came back any other way than a plain return to the fallthrough.
++bool PS2Runtime::finishGuestCall(uint8_t *rdram,
++                                 R5900Context *ctx,
++                                 uint32_t entryPc,
++                                 uint32_t sourcePc,
++                                 uint32_t fallthroughPc,
++                                 uint64_t unwindCountBefore,
++                                 uint32_t spAtCall)
++{
+     if (isStopRequested() || ctx->pc == 0u)
+     {
+         return false;
+@@ -1929,6 +1959,32 @@
+     if (ctx->pc == entryPc)
+     {
+         ctx->pc = fallthroughPc;
++    }
++
++    // sfexa: the callee left through another function (a branch into a neighbour piece of a split function, a
++    // tail jump by branch) and has not returned to this call yet. Its continuation runs here, on this host
++    // stack, until it does; handing it to the scheduler made every caller up the chain re-enter through its
++    // resume point. A guest stack pointer above the one at the call means the frame of this call is gone
++    // (longjmp): that, an unwind inside the continuation or an unknown pc go to the scheduler as before.
++    if (ctx->pc != fallthroughPc && m_eeScheduler)
++    {
++        for (uint32_t hops = 0u; hops < 4096u; ++hops)
++        {
++            if (ctx->pc == fallthroughPc || ctx->pc == 0u || getRegU32(ctx, 29) > spAtCall || !hasFunction(ctx->pc))
++            {
++                break;
++            }
++            lookupFunction(ctx->pc)(rdram, ctx, this);
++            if (isStopRequested() || ctx->pc == 0u)
++            {
++                return false;
++            }
++            if (m_eeScheduler->unitUnwindCount() != unwindCountBefore)
++            {
++                sfexaNoteUnwind(kUnwindYieldedCallee, sourcePc);
++                return false;
++            }
++        }
+     }
+ 
+     if (ctx->pc != fallthroughPc)
+diff --git a/ps2xRuntime/src/lib/ps2_savestate.cpp b/ps2xRuntime/src/lib/ps2_savestate.cpp
+--- a/ps2xRuntime/src/lib/ps2_savestate.cpp
++++ b/ps2xRuntime/src/lib/ps2_savestate.cpp
+@@ -269,6 +269,7 @@
+         setStateNotice("no state in slot " + std::to_string(slot));
+         return;
+     }
++    m_eeScheduler->unwindHostStacksForState();
+     m_memory.waitVif1Idle();
+     m_gs.waitGsIdle();
+     const bool done = kind == 1 ? saveStateFile(path) : loadStateFile(path);

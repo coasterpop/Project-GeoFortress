@@ -18,6 +18,7 @@ BASE_PATCHES = ['ps2recomp-upstream-prs.patch', 'sfexa-runtime.patch']
 
 FILES = [
     'ps2xIOP/CMakeLists.txt',
+    'ps2xIOP/include/ps2x/iop/iop_host.h',
     'ps2xIOP/include/ps2x/iop/iop_trace.h',
     'ps2xIOP/src/emulator/core/iop_kernel.cpp',
     'ps2xIOP/src/emulator/core/iop_kernel.h',
@@ -30,6 +31,8 @@ FILES = [
     'ps2xIOP/src/native/iop_native_none.cpp',
     'ps2xIOP/src/native/iop_native_rt.h',
     'ps2xRuntime/src/lib/Kernel/Stubs/SIF.cpp',
+    'ps2xRuntime/src/lib/ps2_iop_host.cpp',
+    'ps2xRuntime/src/lib/ps2_iop_host.h',
 ]
 
 

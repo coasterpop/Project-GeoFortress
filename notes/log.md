@@ -2963,3 +2963,130 @@ primitive was drawn twice, ~45 % of fragments. The scanout now box-averages to P
 - Feedback on the hardware (`PS2X_GSN_HWFB=1`) is still slower: +1.5 ms, fill-bound. It stays opt-in.
 - Replay only; runner rebuilt, not launched.
 
+## 2026-11-11 - Native EE threads (own host stack per guest thread, N64Recomp model)
+
+Plan item "native EE threads". Design, comparison with N64Recomp's runtime and rules: notes/native_ee.md.
+
+**What changed (PS2Recomp, patches/sfexa-native-ee.patch, written by tools/windows/export_native_ee_patch.py).**
+- The Run 71 fiber runtime is now the default EE model in the normal build (out\build-clang); no separate build
+  dir. `PS2X_EE_FIBERS=0` in the environment runs the old unwinding dispatcher in the same exe.
+- Blocking kernel calls park the host stack and return to their caller, as `osRecvMesg` does in N64Recomp:
+  SleepThread, WaitSema, WaitEventFlag, WaitVSyncTick (`blockCurrent` -> `suspendCurrentUnit`). Before, they threw
+  `EeDispatcherTransfer` and the thread re-entered through the `switch (ctx->pc)` resume points.
+- Thread switches inside kernel calls (`transferIfRequested`: SignalSema, WakeupThread, StartThread, ...) and
+  `invokeCurrent` (RPC server / end callbacks, syscall overrides) park in place too.
+- A thread that ends while parked is resumed once and leaves its stack by itself (`unwindFiber`), as N64Recomp's
+  `thread_terminated`; the old code deleted the fiber with live frames.
+- Savestates work again with host stacks: `unwindHostStacksForState` before a save and a load. Same file format
+  in both modes.
+- `dispatchGuestBranch` runs a callee's continuation in place when it left through another function (the old
+  "nonlocal" unwind).
+- SleepThread no longer writes `$v0` after the wait (the waker's result was overwritten once the call returns).
+
+**Checks (automated, private state folder C:\sfexa\ee_test_states, owner's slot 1 copied, never written).**
+
+| Run (exe 21:13) | game5 | unwinds /5 s | dispatches /5 s | transfers /5 s |
+|---|---|---|---|---|
+| Field after slot 1, native threads | 59.98-59.99 | 0 | 943-947 | 0 |
+| Field after slot 1, `PS2X_EE_FIBERS=0` | 59.99 | 577-588 | 8287-8347 | 1500 |
+
+- Cold start, native threads, 50 s: boots through the intro to the memory card check, 0 unwinds, 0 transfers.
+- Load slot 1 (made by the old dispatcher) -> save slot 2 at 15 s (64 ms) -> load slot 2 at 32 s (46 ms): the
+  game goes on at 60, 0 late frames in the 5 s windows after each.
+- Slot 2 (made on native threads) loads under `PS2X_EE_FIBERS=0`.
+- The remaining ~190 dispatches per second are handler invocations (VBlank, timers), each one function entry.
+- Longest frame in a 5 s window in the field: 19.9-26 ms native, 19-24 ms old dispatcher; no late frame in either.
+  Not separated from noise.
+- Not checked: a long play session, movies (CD / MPEG waits keep the unwind path), chapter play, the 60 fps
+  overrides in battle. `[ee:state]` now ends with transfer and park-refusal counters for that.
+
+Rollback: `out\build-clang\ps2xRuntime\ps2EntryRunner.pre-native-ee.exe` (20:09), or `PS2X_EE_FIBERS=0`.
+build_fibers_local.cmd and run_fibers.bat moved to C:\sfexa\trash\native_ee_old_launchers.
+
+## 2026-11-11 - IOP interpreter out of the steady state: pad and memory card IRX recompiled
+
+- tools/iop_recomp now takes all ten disc IRX: sio2man, sio2d, Dbc_Manager, ds1o_d, mcman, mcserv added to the
+  command lines in build.bat, build_runner.sh, build_blockers_local.cmd. Recompiler fix: an export table whose
+  first entry is text offset 0 (a zero word with an R_MIPS_32 relocation) ended the table scan, so the rest of
+  the table was swept as code (sio2man, sio2d, dbcman: "unknown insn"). Sound modules regenerate byte-identical.
+- native_difftest on the six new modules: 152063 blocks compared against the interpreter, 0 mismatches.
+- ps2xIOP: `[IOP:interp] N interpreted instructions, pc= ra=` is logged at 1, 4, 16, ... interpreted
+  instructions (iop_emulator.cpp step()). No such line = the R3000A interpreter did not run at all.
+- Found with it: modules were bound to recompiled code only when this process loaded the IRX, so a state loaded
+  at start (PS2X_STATE_LOAD) ran the whole IOP, sound included, in the interpreter (67M instructions in 75 s).
+  nativeStateLoaded now binds the restored modules by .iopmod name and size ("bound from the savestate").
+- Runs (runner 21:3x, private state / control / shader cache dirs, muted):
+  cold 75 s: 10 modules "runs recompiled", 0 interpreted instructions, same game5 sequence as before;
+  cold + PS2X_PAD_SCRIPT 30=start: the press skips the intro movie (pad path sio2man/sio2d/dbcman/ds1o native);
+  fresh card (private PS2X_MC_ROOT) + left, cross: BASLUS-21567-OPT 40 / icon.sys 964 / sficon.ico 10484 written;
+  field from slot 1, save slot 2 at 30 s, load at 45 s: 59.99 fps, 0 interpreted, audio peaks equal to the
+  earlier baseline run.
+- patches/sfexa-iop-native.patch re-exported (13 files); sfexa-native-ee.patch unchanged.
+- Left: SIO2 register emulation (iop_sio2.cpp), IOP slices and cycle charging are still there under the
+  recompiled modules; the interpreter stays in the build for PS2X_IOP_NATIVE=0 and the difftest. Next: HLE the
+  dbcman / mcserv RPC straight to SDL input and card files, then drop slices (true vsync gate).
+- Not checked: the owner's live run with a real gamepad, in-game save / load screens, long session.
+- C:\sfexa\trash no longer exists (not removed by this session), so the pre-native-EE source backups there are
+  gone; the rollback exe and the patches remain.
+
+## 2026-11-12 - Direct calls in generated EE code
+
+- Recompiler: a JAL that leaves its function is emitted as `runtime->callGuest(rdram, ctx, target, source,
+  fallthrough)` (control_flow_emitter.cpp); ps2xRecomp/CMakeLists.txt got the ps2xIOP include path (the tool did
+  not build any more). Regenerated: 7754 of 11700 files differ, 39868 call sites, no other difference (checked by
+  rewriting the old text and comparing). 38 unhandled-instruction lines as before.
+- Runtime: inline `PS2Runtime::callGuest` (ps2_runtime.h), `guestCallCheckpoint`, `finishGuestCall` split out of
+  `dispatchGuestBranch` (ps2_runtime.cpp), `EeScheduler::unitUnwindCountAddress`. Calls go through the function
+  table slot, so game overrides still replace functions.
+- `[ee:dormant-at-0]` is printed only for real threads now: thread -1 (carrier of interrupt handlers with no
+  guest thread running) produced ~60 lines a second in every run (14500 in the owner 4 min run of 01:15).
+- Runner 01:38. Runs (private dirs, muted): cold start + scripted Start skips the intro movie; field from
+  slot 1 with save / load of slot 2: 59.99 fps, 0 unwinds, 944 dispatches, 0 transfers per 5 s, 0 interpreted
+  IOP instructions, audio peaks as before.
+- A/B against the 21:39 runner at the same render scale 8 (its settings ini copied for the test), two runs
+  each, field: EE sleep per 5 s 3110-3170 ms before, 3270-3275 ms after (about 6 % less EE thread time).
+- Seen in both runners at scale 8, not from this work: ~70 missed frames in the first 5 s after a state load
+  at start and ~40 around a state save (told to the GS session).
+- The runner settings ini is per exe name (ps2EntryRunner.settings.ini next to the exe): a backup exe with
+  another name runs with defaults (scale 1); copy the ini for an A/B.
+- Test script is now C:\sfexa\ee_test.ps1 (the session scratchpad was cleaned overnight).
+- patches/sfexa-native-ee.patch re-exported (12 files). Owner live run on this runner pending.
+
+## 2026-11-12 - Jumps and indirect calls inline, host pad library (pad / card IRX not loaded)
+
+- Recompiler (control_flow_emitter.cpp): a J that leaves its function is `runtime->jumpGuest(...); return;`,
+  JALR is `if (!runtime->callGuestIndirect(...)) { return; }`, JR through a register other than $ra is
+  `runtime->jumpGuestIndirect(...); return;`. Generated code now has 39868 callGuest, 719 callGuestIndirect,
+  1920 jumpGuest, 180 jumpGuestIndirect sites; `dispatchGuestBranch` is left only in the disabled strict JR $ra
+  diagnostics. Runtime (ps2_runtime.h): the jumps compare the rewritten J word like the calls, go through the
+  function table slot, and fall back to `dispatchGuestBranch` after 64 nested tail jumps (`g_sfexaTailDepth`,
+  per fiber) so a guest loop made of tail jumps cannot grow the host stack.
+- Runner 01:54: cold start + scripted pad, field slot 1 with save / load: 59.99 fps, 0 unwinds. EE sleep per
+  5 s 3385-3440 ms against 3340-3380 ms for the 01:38 runner (JAL only): no worse, a small gain.
+- `ctx->pc` stores, `in_delay_slot` / `branch_pc` and the `switch (ctx->pc)` resume entries stay, by decision:
+  they are what a savestate, a thread end and the old dispatcher resume from, and a store to a context field
+  costs nothing measurable next to the calls. Not a pending item any more.
+- Pad library traced (overrides/sfexa_pad_trace.cpp, `PS2X_PAD2_TRACE=1`, off by default): the game code calls
+  five entry points only (notes/functions.md "Pad library"); no vibration call exists in the game code.
+- Host pad library (overrides/sfexa_pad_hle.cpp, on by default, `PS2X_PAD_HLE=0` = IRX path): those five
+  functions are answered on the EE side from `PSPadBackend::readState`; the override also names the six pad /
+  card IRX as host-served, and `IopEmulator::loadModuleBuffer` then does not load them (`IopHost::
+  hostServesModule`, `PS2Runtime::setHostServedIopModules`; log line "[IOP] <name> not loaded: served by the
+  host"). The memory card API was already served by the runtime stubs on the EE side, so mcman / mcserv were
+  loaded for nothing. With this the SIO2 register emulation and the pad modules' IOP threads are not part of a
+  run at all; only the four sound modules load.
+- Runner 02:11. Runs (private dirs, muted, real DualShock 4 connected):
+  - cold start, scripted Start: intro skipped, main menu, card files read (`[MC]` lines), 59.99 fps;
+  - field from slot 1 (an old state, pad modules inside it idle) with save / load of slot 2: buttons arrive
+    (Left `7f ff`, Cross `ff bf`, Triangle `ff ef`), 59.99 fps, 0 unwinds, EE sleep 3208-3401 ms per 5 s;
+  - cold start, save in the menu, reload, pad after the reload works, audio in/out ~48000/s;
+  - `PS2X_PAD_HLE=0`: all ten modules load recompiled, the traced calls return the same values and the same
+    six data bytes (`ff ff 7a 81 7a 84` with the idle pad) as the host library;
+  - 0 `[IOP:interp]` lines in all four runs.
+- Savestates: a state made by a cold start of this build has no pad modules in it and needs the host pad library
+  (the default); older states load in both modes.
+- Patches re-exported: sfexa-native-ee.patch (12 files), sfexa-iop-native.patch (16 files: iop_host.h and
+  ps2_iop_host.cpp/.h added to the exporter list). Not checked: applying the whole patch chain to a clean tree.
+- Left on the IOP side: slices and cycle charging for the four sound modules; `iop_sio2.cpp` and the
+  interpreter stay in the build for `PS2X_PAD_HLE=0` / `PS2X_IOP_NATIVE=0` and the difftest. Owner live run on
+  this runner pending.

@@ -649,3 +649,16 @@ IOP side (CRI_ADX_Driver, offsets from the module base 0x78800):
   copies. The HLE kernel used to rotate equal-priority threads at every slice end (lowest id first), which
   split L/R consumption (L 0x800, R 0x400), desynced the EE rings and made the SJRBF extra copy replay stale
   samples at the R ring head (periodic click). IOP threads are FIFO within a priority; fixed in iop_kernel.
+
+## Pad library (libdbc / libpad2 on the EE, SLUS_215.67)
+The game code calls only these five (traced with PS2X_PAD2_TRACE=1; callers in brackets). Served by the host in
+overrides/sfexa_pad_hle.cpp.
+- 0x11AB80 sceDbcInit [0x1AD79C] -> 1.
+- 0x11BD78 scePad2Init(0) [0x1AD7AC] -> 1.
+- 0x11BE20 scePad2CreateSocket(param, buffer) [0x1AD738]: param @0x493800 = `02 00 00 00`, zeros; a1 = 0x493700;
+  returns socket 0.
+- 0x11C128 scePad2GetState(0) [0x1AD5A0]: 0 for the first 8 calls after the socket is made, then 1 (stable).
+- 0x11BF80 scePad2Read(0, data) [0x1AD260], data = 0x493864, ~60 calls/s: returns 6; data = 2 button bytes,
+  active low, libpad order (Start `f7 ff`, Left `7f ff`, Down `bf ff`, Cross `ff bf`, Triangle `ff ef`,
+  L1 `ff fb`, R2 `ff fd`), then right X, right Y, left X, left Y (0x80 = centre).
+No vibration entry point is called by the game code.
