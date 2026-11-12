@@ -2963,6 +2963,274 @@ primitive was drawn twice, ~45 % of fragments. The scanout now box-averages to P
 - Feedback on the hardware (`PS2X_GSN_HWFB=1`) is still slower: +1.5 ms, fill-bound. It stays opt-in.
 - Replay only; runner rebuilt, not launched.
 
+## 2026-11-08 — native renderer: feedback on the hardware, C = Ad > 128, hardware MSAA
+
+- Hardware PS without depth export when Z is unused (`PS2X_GSN_HWNZ`): S=8 18.64 -> 17.62 ms.
+- Feedback (73b glow) on the hardware by default: 0 shader-ROP primitives on the stream.
+- Latch 1650: C = Ad with Ad > 128 blended exactly in the shader (the hardware factor clamps at 1). Gates back to
+  127/159 @1.7892% at S=1 and S=8.
+- Hardware MSAA `PS2X_GSN_MSAA` 2/4/8 (host menu), S <= 2 only. S=1 4x: +1.6 ms GPU, HUD exact, 3D edges smoothed.
+- Seams (owner report): not located yet.
+- Replay only; runner rebuilt, not launched.
+- Live run 2026-11-08 10:03 (run_current, native, S=8 then 6/7/8 from the menu, MSAA off): ~5 min, no errors,
+  shaderPrimWhy all zero, closed by the owner.
+
+
+## 2026-11-10 — Launcher visual mockup
+
+Created launcher/mockup.html and self-contained launcher/preview.html using the unchanged owner artwork (1122x1402, SHA-256 df89a1a716a8f68355fef020f17620d9f96d18a9f4c2f3bf100ade566e7e2d2c). No image generation or filters. Text-only regular serif menu, centered PS2 Recomp, no Project GeoFortress heading, SEGA/Neverland footer. Original transparent logo sourced from LaunchBox; source is only 279x203 and remains a quality limitation. Verified a fresh headless Chrome render at 1440x900 (launcher/mockup.png). Visual prototype only; game launch/settings are not wired. No runner or runtime changes; cold game boot not applicable to this visual-only batch.
+
+
+## 2026-11-10 — Working WPF launcher prototype
+
+Implemented launcher/launcher.ps1, launcher/launch-session.ps1, launcher/launch.bat and tools/windows/launcher.bat. Uses the exact newly selected image launcher-layout.png (SHA-256 C060675498FBAFCF5B8B691B6B5A776F449ADDCE758C7B0D49E8B0FBB32A3778) with interactive hit areas, not image generation. Settings persists 30/60 FPS and hide preference; existing run_current.bat is the sole game launch path. Session helper observes PID and never kills game, no savestate/pad automation. Tested settings open/save/reopen/cancel and WPF render at 1280x801. Fixed missing WINDIR in tool-hosted WPF, inherited output pipe hang, shared log read, and ShowDialog exiting on Hide (uses persistent dispatcher). Cold start session_20261110_031126_281.json: runner 23112, run_manual_20261110_031127.log, game window PS2-Recomp | SLUS_215.67 present, state running. Launcher restarted/reconnected as PID 3400 and confirmed alive with no visible window while game runs. Game remains for owner to close; actual return after manual close pending. No runtime modifications in this batch.
+
+
+## 2026-11-10 — Launcher graphics/display settings
+
+Added aspect 4:3/16:9, renderer native/parallel, windowed/borderless fullscreen, VSync on/off (timer value 0), native resolution 1-8x, AF, MSAA, post-AA, anti-blur, FPS, audio. Shared settings.ps1 validates menu values and native/MSAA availability. Native runtime INI takes precedence over env; use a byte-identical staged current runner and DLLs in generated/launcher/runtime, with the real R1+SELECT sidecar there. Optional SFEXA_LAUNCHER_RUNNER in run_current.bat selects it; normal batch behavior unchanged. Source build settings untouched. Tests passed: all 11 value mappings/persistence/reopen/cancel; native-only availability; MSAA off above2x; executable SHA equality; WPF settings render; borderless handler on disposable WPF window (style and exact monitor rectangle). Cold start via run_current.bat: session_20261110_032308_593.json, runner22064, run_manual_20261110_032309.log/.err confirmed all selected keys and local INI. Game log reports window close requested, Window closed successfully; session finished, launcher7876 visible title Shining Force EXA HWND2164614. Return after owner close now verified. No paraLLEl gameplay validation in this batch.
+
+
+## 2026-11-11 - Launcher EXE and icon
+
+Built launcher/ShiningForceEXA.exe as a .NET Windows GUI executable (no console), with multi-resolution launcher/assets/launcher.ico derived from the existing logo. WPF window/taskbar use the same ICO. Both launcher BAT entry points now start the EXE. Added reproducible Launcher.cs, build.ps1 and build_icon.py. EXE --check returned 0; ExtractAssociatedIcon confirmed the embedded 32x32 icon; executable launched. No game/runtime/settings changes; no new game boot for this packaging-only batch.
+
+## 2026-11-11 - Portable release and NTSC-U ISO installer
+
+Created releases/ShiningForceEXA-Windows-NTSC-U-test using copies of GUI EXE, runtime EXE/DLLs, approved artwork, fresh defaults, licenses and source/patch references. No disc files, saves, private settings, logs or caches copied. Root EXE and release.json select portable paths; no fallback to C:/sfexa/disc. Added ISO9660 importer (C# DLL, Windows PowerShell 5.1), USA SLUS-21567/SYSTEM.CNF plus ELF SHA-256 validation (82e4a390a0865699db094be1518bdb5b70994ba3e8c9d001c5cd626bff3afee3), fresh staging, no overwrite, input read-only, progress and cleanup. Play on fresh package selects ISO; Settings has Install ISO. Package run_current.bat launches relative runtime and extracted ELF only, fresh saves under package/saves; no pad/savestate automation. Synthetic non-game ISO tests passed: nested extraction, byte integrity, readonly input, region/hash/path/format rejection, no-overwrite, staging cleanup. Root EXE --check returned0; portable Prepare-Runner resolves package runtime; launch without data refused exit1. No retail ISO available in workspace, so full install + cold boot from retail disc remains owner test. SHA256SUMS inventories all copies. No GitHub publication performed.
+
+## 2026-11-11 - Installation progress, readiness and attribution footer
+
+Replaced baked static readiness/footer with live WPF status and the owner's exact attribution paragraph (italics retained). Added determinate installation bar and footer percentage; repeated installing-state JSON updates are processed before state-change short-circuit. Portable readiness checks install manifest region/serial/schema, all file sizes/presence, USA ELF SHA-256, runner and inventoried DLL presence. Missing/incomplete data or install/launch failure uses red; validated ready uses green. Idle readiness refreshes every3s. Tests passed: progress JSON 0/17/53/92, red missing-data, green ready-state visual, red install error, exact footer text; synthetic ISO importer regression suite passed. Launcher cold-render visually reviewed. No retail ISO available, no actual retail import/cold game boot claimed for this UI batch. Updated same release folder, ZIP and integrity records without including installed data/saves. Concrete folder: C:/sfexa/Project-GeoFortress/releases/ShiningForceEXA-Windows-NTSC-U-test.
+
+## 2026-11-11 - Project branding and game-disc wording
+
+Replaced customer-facing installation terminology with own game disc / local backup from that disc; documented that the current installer reads a backup file, not an optical drive. Neutral notices do not claim rights-holder permission or guaranteed legality. Renamed installer to DiscInstaller.cs/.dll and ExaDiscInstaller, updated DiscPath argument, build and packaging. Removed obsolete installer files from active/release locations. Unified backdrop using original-art paper and the untouched scaled character pixels, retained visible sword/crest pixels, moved Project / Geo-Fortress and Shining Force EXA Recompiled into outlined Georgia vector text layers; main menu text is now native. App metadata/window title use Project Geo-Fortress. No original art regeneration. Windows PowerShell tests passed: synthetic disc import/rejection/rollback, status/progress/footer, EXE --check; cold WPF render visually checked. Same release folder and archive refreshed without game data or saves. Real retail-disc installation remains unvalidated.
+
+## 2026-11-11 - Red sword launcher icon
+
+Created a transparent red Shining Force-inspired sword-sigil icon master, generated only for the icon (main launcher artwork unchanged). build_icon.py emits transparent 16/24/32/48/64/128/256px ICO. Rebuilt Windows GUI EXE with the new icon; WPF uses that ICO for window/taskbar. Embedded 32px icon extracted and visually verified; EXE --check returned0. Updated same release folder, source icon master/build helper, ZIP and checksums. No game/runtime behavior changes or new game boot in this icon-only batch.
+
+## 2026-11-11 - Vertical sword icon
+
+Aligned the red sword axis vertically in the ICO build, preserving the original icon master. Rebuilt EXE; embedded32px icon visually verified upright. Same release folder, source build helper, ZIP and checksums updated. No other launcher changes.
+
+## 2026-11-11 - Icon refresh, lighter typography and clean emblem
+
+Restored the emblem as an independent transparent asset to eliminate lettering-shaped holes; original character art unchanged. Title and Play/Settings/Exit share regular Baskerville Old Face (Georgia fallback), no bold outlines. Added ProjectGeoFortress.exe with new file identity/version0.1.1.0 and a distinct project-sword.ico path; legacy executable also updated. Windows Shell was notified of updated files without deleting caches or restarting Explorer. WPF cold render reviewed; status/progress/footer tests passed; new EXE --check passed. Same release folder/ZIP, source helpers and integrity inventory updated; no game data included. New primary launch path releases/ShiningForceEXA-Windows-NTSC-U-test/ProjectGeoFortress.exe.
+
+## 2026-11-11 - Restore previous launcher font
+
+Owner requested previous typography. Restored Georgia title lettering with its previous outline/weight and Georgia regular34 menu labels. Clean emblem, vertical sword icon and other UI unchanged. Cold WPF render passed; preview, release folder and archive updated.
+
+## 2026-11-11 - Sole project executable and reference-like lettering
+
+Removed legacy ShiningForceEXA.exe from working/release folders and ZIP. Build now emits ProjectGeoFortress.exe directly; package script ships only this launcher entry point. Replaced main branding/menu Georgia with Goudy Old Style (Book Antiqua fallback), with a much thinner title outline. No claim that this is an exact font file from the earlier image-generated mockup. Cold WPF render visually checked. Preview/release/source scripts/archive/checksums refreshed; no other artwork or game changes.
+
+## 2026-11-11 - Original logo lettering reference
+
+Owner supplied a higher-resolution original cover/logo reference. Research did not establish an authoritative typeface name; no exact-font-identification claim is made. Prepared six reference-matched transparent word-art assets (Project, Geo-Fortress, subtitle, Play/Settings/Exit) and integrated them in native buttons/branding with existing accessible names and handlers. No main-label dependency on substituted OS fonts or redistributed font programs. Source illustration, emblem and vertical sword icon unchanged. Windows PowerShell cold render reviewed; status/progress/footer regression checks passed; release EXE --check verified required assets. Build helper/source master, release folder/ZIP/checksums updated. Only ProjectGeoFortress.exe remains in the distribution.
+
+## 2026-11-11 - Center main menu
+
+Centered Play/Settings/Exit images and equal-width button hit areas on logical X=320, the existing logo/branding axis. Preserved heights, vertical positions, lettering assets and handlers. Cold WPF render visually verified; previews, release folder, ZIP and checksums updated.
+
+## 2026-11-11 - Launcher executable renamed
+
+Renamed the sole launcher entry point to GeoFortress.exe as requested. Build scripts, launcher batch entry points, README, release source copies and archive use the new name. Removed previous launcher filenames from the distribution; preserved embedded vertical sword icon and UI. Rebuilt launcher and checked startup assets with --check; ZIP integrity and all SHA256 inventory entries verified. No runtime/game changes, game data copies or game boot in this packaging-only batch.
+
+
+## 2026-11-11 - CHD installation and launcher taskbar icon
+
+Observed two release install errors: unsupported disc-backup format (latest install_20261111_022123_904.json). Added bundled native GeoChdTool using libchdr pinned to 47d794151b2b64f6aba60304e6480f4f5a2bc24b; all 63 vendored source blobs verified against upstream Git object hashes. Offline static decoder build, no downloaded game data or external decoder installation. Supports self-contained 2048-byte DVD CHDs; parent-dependent and CD/audio layouts rejected. Read-only input, exclusive temporary output, hunk CRC verification, disk-space checks, 0-35% decompression then 35-100% normal extraction, existing fixed NTSC-U ELF hash validation, owned temporary-file cleanup. Native .NET Process async streams retain reliable decoder exit status (Windows PowerShell Start-Process could return a null ExitCode for a fast helper).
+
+Synthetic tests passed: compressed CHDv3/v4 and v5 uncompressed maps, Unicode/spaced paths, byte-for-byte decoding, corruption rejection, no overwrite, input unchanged, partial-output cleanup; copied production installer rejects synthetic ELF fingerprint, test-only copied installer accepts fixture fingerprint and extracts nested assets correctly, finished100 and cleanup verified. Existing disc installer and red/green/progress/footer tests passed. No retail CHD available; complete retail import remains unvalidated. No game boot in this launcher-only batch.
+
+Taskbar fix: WPF host explicitly sets AppUserModelID ProjectGeoFortress.Launcher to avoid PowerShell grouping. Native WM_SETICON sets both small/large icons from the same project-sword.ico embedded in GeoFortress.exe; owned HICON handles released on close. OS integration test confirms explicit identity and returned WM_GETICON handle; native32px bitmap equals source ICO32 frame byte-for-byte. Release folder, source/licence copies, README, ZIP and SHA256 inventories updated; archive excludes installed game data and saves. Existing launcher windows require restart to pick up shell identity.
+
+## 2026-11-11 - Broaden CHD sector-layout support
+
+Owner's screenshot showed the decoder's own overly strict 2048-byte unit rejection, before game validation. No owner CHD is present under C:/sfexa, so its exact header/layout remains unknown. Removed this narrow restriction: generic contiguous DVD streams with 512/1-byte unit labels are accepted; added CHTR/CHT2 single data-track layouts with 2352/2448-byte frames (MODE1, MODE1_RAW, MODE2_FORM1, MODE2_RAW). Strip frame headers/subcode, trim padded frames using metadata, validate raw sync/mode and bounds. Nonzero gaps, multitrack/audio, parent-dependent CHDs remain rejected explicitly; unsupported unit errors include actual unit/hunk/logical values. Existing fixed retail ELF hash/region validation unchanged.
+
+Rebuilt bundled decoder. Synthetic tests verified four 2448-byte layouts, 2352-byte raw frames, 512-unit contiguous DVD, both metadata formats, padding/subcode stripping, malformed sync/gaps/audio/bounds rejection and complete copied-script installer flow with synthetic fingerprint. Compressed v3/v4 and v5 map regressions passed. Retail CHD still requires owner's validation. Updated release folder, source decoder, README, ZIP and all SHA256 inventories; no game data added. No game boot for this decoder-only batch.
+
+## 2026-11-11 - Status-file contention fix and borderless resizing
+
+Owner saw a sharing violation on generated/launcher/install_*.json. Both PowerShell progress and C# extraction were replacing/deleting the same file while WPF Get-Content could hold it open. Added ExaLauncherStatus in DiscInstaller.dll for all installer, error, launch-session writes and WPF reads: synchronize with a named mutex keyed by normalized full-path SHA256, write the existing shared file without deletion/rename, set exact length, flush, read complete snapshots under the same mutex. Bounded sharing retries and abandoned-mutex recovery included. ReplaceFile/MoveFileEx approaches also failed against open handles on this workspace filesystem, so the final protocol does not rely on rename semantics. Error state uses the same writer; no alternate unsafe Set-Content path remains.
+
+Tests passed: 1000 updates with 3769 concurrent complete JSON reads, persistent open shared readers including handles denying deletion, error/finished states and no missing/partial documents; separate PowerShell writer made 300 updates while another process parsed 22932 snapshots and reached finished100. Synthetic CHD full install/hash rejection/cleanup regression passed. No retail game boot in this launcher-only batch.
+
+Removed baked perimeter frame in build_background.py, preserving original art and window control glyphs. Enabled CanResize with invisible 6px WindowChrome resize borders and Viewbox scaling. Native WM_NCHITTEST returns HTTOPLEFT at corner; resized-width check passed. Footer moved logical Y852->916, colour #62594F->#82786E; bottom973 within992, legal wording unchanged. Cold WPF render visually reviewed; status/progress/footer tests and release cold render passed.
+
+Release folder/ZIP/source copies and SHA256 inventories updated; no game data/saves copied. Existing running bootstrap EXE was locked: preserved its exact distributed bytes after verifying Launcher.cs and embedded sword source unchanged; all changed scripts, installer DLL and artwork updated and matched to tested files. Existing launcher must be closed/reopened to load the new code.
+
+## 2026-11-11 - Restore aspect launch baseline; rename Windows release
+
+Owner reported 4:3 and16:9 looked identical. Retail portable logs game_20261111_025139_658.err show PS2X_ASPECT=16:9 read successfully but 640x448 source and gameplay aspect1.333. Portable entry omitted the accepted run_current/check_blockers video baseline: PS2X_PROGRESSIVE_TEST=1 and PS2X_PCSX2_SCANOUT=1. Main-camera side policy only expands the progressive512x416 camera to684x416; setting the menu preference alone cannot enable that surface. Added Get-RunnerLaunchEnvironment in launcher/settings.ps1: validated saved knobs/defaults, accepted progressive/scanout baseline, explicit side/GS-ready/original43/viewport flags, legacy PS2X_WIDESCREEN=0 and stale side trace removal. Launch-session exports the complete environment before spawning the runner; portable script also derives it on direct entry and logs *.launch.json. Developer run_current.bat passes -Original43 when the launcher selects4:3 rather than unconditionally using the diagnostic helper's default16:9. Runtime and overrides unchanged; no upstream/runtime patch required.
+
+Tests passed:4:3->16:9->4:3 persistence and actual child process environment, stale/conflicting inherited variables cleared, production portable entry tested in an isolated synthetic fixture with only test-copy ELF fingerprint and process launch mocked, baseline/log values checked for both aspects; existing status/footer/progress regression passed. No new retail game boot or visual16:9 validation performed in this batch. Boot artwork/movies retain their intentional original presentation; gameplay expansion requires a new game process.
+
+Renamed the existing release directory to releases/ProjectGeoFortress-Win (same parent paths verified before rename), preserving installed data/saves without copying them. Renamed ZIP/internal root/checksum to ProjectGeoFortress-Win.zip, updated package default and current updater; all archive entries/manifest hashes and ZIP integrity verified, archive still excludes data/saves. Updated scripts/source copies packaged. Close any old launcher/game and reopen GeoFortress.exe from the renamed directory to discard cached old paths.
+
+## 2026-11-11 - Hub slowdown at S=8 fixed on the hardware path
+
+- Owner: S=8 stuttered in the hub since the glow (73b feedback) moved to the hardware. Shader feedback stays off.
+- Glow: sample-0 GS-exact lanes in every wave. The stencil bit 7 sample-0 mask now splits textured
+  render-target draws into two draws (`PS2X_GSN_HWSET`): 3.24 -> 2.22 ms.
+- DATE setups after alpha writes are redone only over the written rectangles (`PS2X_GSN_DATEINC`): 1.07 -> 0.48 ms
+  per present.
+- Hardware glow + setups 2.73 ms vs 2.76 ms on the old shader path. Gates 127/159 @1.7892% at S=1/8.
+- Per-run GPU totals drift by 1-1.5 ms between processes: compare per-pass timings.
+- Replay only; runner rebuilt, not launched.
+
+## 2026-11-11 - 16:9 main menu and cutscene side fills on the native renderer
+
+- Owner: at 16:9 the main menu lost its aspect and cutscenes lost their side fills.
+- Cause: the native backend kept its own `sidesFilled` member (boot art whose background reaches the expanded
+  edges). The presenter (ps2_runtime.cpp `bootArtwork`) reads the shared `SfexaSideRaster::sidesFilled()`, which only
+  paraLLEl-GS updated. On native it stayed 0, so every boot-art scene (main menu, scene 2 state 4) was cropped to 4:3.
+  Broken since native became the default (1ea7972).
+- Fix: the native backend uses the shared counter (set to 8 on boot-art side columns, -1 per present).
+- Runner rebuilt; not checked live yet.
+
+## 2026-11-11 - Aspect and 60 fps switch from the settings menu without a restart
+
+- Owner: change aspect / frame rate from the menu at once, no restart.
+- Aspect (native renderer): `SfexaSideRaster::enabled()` is now a live flag (`live()`, start value `atStart()` from
+  the environment); the menu stores into it. The native backend latches it per scanout (`sideOn`,
+  `applySideRequest`): on a change all targets are written back (16:9 -> 4:3 makes the guest copies the wide surfaces
+  owe first), the side state is reset, and the next frame draws with the other policy. The wide surfaces are not
+  re-seeded on 4:3 -> 16:9 (the game redraws colour, display and depth every frame).
+- The main-camera and Warning hooks are installed on every start and check `ps2_host_menu::sideExpansion()` per
+  call; switched off, the camera hook puts an expanded 684 main camera back to 512 (`SfexaSideCamera::restore`). The VU1
+  viewport tag uses qword 0x2DA while 16:9 is on; the presenter reads the live flag (4:3 -> original 4:3 picture).
+- paraLLEl-GS sizes its VRAM for 16:9 at start (`atStart()`), so there the aspect stays "after restart".
+- 60 fps: every hook of sfexa_60fps.cpp is installed at start through `install` (42 sites) and recorded; with 60 fps
+  off the game's functions go straight back into the table. `switch60` at the game's frame end (0x1A2360, now always
+  hooked; without 60 fps / debug it only checks the switch) swaps the table: on at once (game interval -> 1, the asked
+  one kept), off only on a frame that closes a requested interval and outside any hooked call (interval back to the
+  asked value). The half-step state is reset from a snapshot of the savestate section taken at start.
+- Menu: Aspect `Apply::LiveNative`, 60 fps `Apply::Live`; the settings file still saves both for the next start.
+- Live run run_manual_20261111_193119 (cold, run_current, S=6, 16:9, 60 fps on at start): the main menu (scene 2
+  states 1/3/4) is now `game ... output 1.778` (was 1.333 before the sidesFilled fix). The run ended at the main
+  menu (~tick 2760, window closed, no fault); the settings menu was not opened, so no live switch is checked yet.
+
+## 2026-11-11 - Watercolor launcher artwork
+
+Installed the approved art-2-soft-background PNG as the main launcher illustration. Kept the source image byte-identical and fitted it proportionally to the existing canvas. Extended the blank left background and narrowed the legal footer to avoid overlap. Reviewed the cold WPF render, passed launcher status/footer checks, and updated the release folder and ZIP with verified manifest hashes. No game boot for this artwork-only change.
+
+
+## 2026-11-11 - Smaller and lighter launcher footer
+
+Reduced the legal footer from 14 to 12 with 16 line height, lightened its color to #958D83, and placed it closer to the bottom. Cold launcher render and status/footer regression passed. Release ZIP and hashes updated. Artwork and runtime unchanged.
+
+
+## 2026-11-11 - Compact launcher layout
+
+Default window 1200x752. Illustration fitted proportionally at 950 logical pixels high and moved left. Footer reduced to 10.5 with 14 line height. Cold render reviewed, status and footer check passed, release ZIP and hashes verified.
+
+
+## 2026-11-11 - Mirror lower emblem ornament
+
+Completed the lower ring with a reflected copy of the upper arcs and curls behind the original sword and wings. Reviewed the cold launcher render and verified release ZIP and hashes.
+
+
+## 2026-11-11 - Launcher attribution wording
+
+Removed 'created by fans' from the footer and matching documentation. Lightened the footer to #A0988E. Cold WPF render, status/footer regression and ZIP manifest verification passed.
+
+
+## 2026-11-11 - Preserve triangular emblem forms
+
+Included angular wing tips in the lower reflected ornament. Reviewed the cold launcher render and verified release ZIP and hashes.
+
+
+## 2026-11-11 - Simplify emblem silhouette
+
+Restored the original triangular wing outlines and kept the mirrored ring behind them. Raised the emblem so the ring clears the title. Reviewed cold launcher render and verified release ZIP hashes.
+
+
+## 2026-11-11 - Cover reference emblem
+
+Replaced the mirrored ornament with an emblem reconstructed from the supplied cover reference. The isolated layer includes the full pastel seal, triangular wings, crescent and crimson sword. Reviewed cold WPF render and verified release ZIP hashes.
+
+
+## 2026-11-11 - Larger emblem and title halo
+
+Increased emblem height to 445 logical pixels. Lightened the title ink to a warm charcoal and added a soft white halo to the two title rows. Reviewed the cold render and verified release ZIP hashes.
+
+
+
+## 2026-11-11 - Pipeline compiles off the render thread (generic dynamic-ROP pipelines)
+
+The owner asked for an ubershader so the game does not stutter while pipelines compile.
+
+**Cause found first.** The live run of 2026-11-11 (run_manual_20261111_193119) had ~255 ms present hitches. They came from `savePipelines` writing the driver cache in Present. That cache was a single gsn_pipeline_cache.bin of 293 MB for 501 pipelines, and it grew with every build because old shaders' entries were never dropped.
+
+**What changed (gs_native_backend.cpp, rhi.h, rhi_vulkan.cpp):**
+- **Driver cache file.** It is now gsn_pipeline_cache_<shader hash>.bin. Other gsn_pipeline_cache* files are removed. A cold run makes about 8 MB.
+- **Saving.** The cache and the key list are written by a saver thread; the write is synchronous only at shutdown.
+- **Specialised pipelines.** Variant bits 0-11 and the ROP key compile on 2-4 worker threads. Draws use the generic pipeline (those bits off, run-time branches) until the specialised one is installed at the next miss or Present.
+- **Generic hardware pipelines.** They have depth, stencil, blend enable/equation and write mask as dynamic state: Vulkan 1.3 plus VK_EXT_extended_dynamic_state3, rhi `setRop`, hw key bit 30 `kHwDyn`. Every generic pipeline of the current scale is made at start and after a scale or MSAA change (`prewarmGeneric`, 15 at 1x, 42 at 8x). The render thread never compiles during play.
+- **Start-up.** Only the generic set compiles before the first frame; the listed specialised keys go to the workers.
+- **Switches:**
+  - `PS2X_GSN_PIPE_ASYNC=0`: old synchronous path.
+  - `PS2X_GSN_DYNROP=0`: no dynamic ROP (per-key static generic pipelines).
+  - `PS2X_GSN_PIPE_GENERIC=1`: check mode, generic pipelines only.
+- **Stats line.** `[gsn:stats] pipelines background=… pending=… genericDraws=… renderThread=… (ms, max)`. Each render-thread compile of 1 ms or more is logged as `[gsn] pipeline compiled on the render thread`.
+
+**Gate.** Every run is cold: an empty own cache and an empty NVIDIA disk cache via `__GL_SHADER_DISK_CACHE_PATH`. Stream gs_20261105_150328, compare every 50.
+- **Picture.** All modes give 127/159 within budget, worst 1.7892% at latch 6550, shaderPrimWhy all 0. This includes generic-only, so the dynamic-state generic pipelines draw the same picture.
+- **Render-thread compiles:**
+  - old sync path: 83 at S=1 (4.8 s total, max 83 ms) and 90 at S=8 (5.5 s, max 95 ms); 89 compiles of 16 ms or more;
+  - new path: 0 at S=1 and S=8.
+- **Replay wall time:**
+  - S=1: new 111 s, old 111 s;
+  - S=8: new 329 s, old 367 s;
+  - generic-only S=8: 378 s (generic shaders are ~3% slower; used only until the specialised pipeline arrives).
+- **Cold start-up compile.** S=1: 501 ms against 617 ms before. S=8: 899 ms against 612 ms; the generic set at 8x is 42 pipelines.
+- **Warm start-up.** About 15 ms (generic 3-4 ms, cache 8 MB). The specialised pipelines arrive in the background in about 72 ms.
+
+**First async attempt, rejected.** It used static per-key generic pipelines. Each new hardware key still compiled on the render thread: 30 compiles, max 150 ms, worse than the old max, so it was replaced by dynamic ROP.
+
+**Not verified yet.** Live run: the owner asked to clear every shader cache before it.
+
+## 2026-11-11 - Consistent lettering halo
+
+Reused the title halo for the subtitle and menu lettering. Moved the illustration 30 logical pixels right. Cold WPF render, launcher status regression and release ZIP checks passed.
+
+
+## 2026-11-11 - Separate the illustrated characters
+
+Restored the illustration placement and translated only the boar and rider 18 source pixels right, keeping Folkin in place. Reviewed the cold launcher render and verified the release ZIP.
+
+
+
+## 2026-11-11 - Release shader caches in the user's folder
+
+The owner asked for the final build to keep the shader caches in the user's own folder.
+
+**Where the cache goes.** `tools/windows/run_portable.ps1` is the release entry of both GeoFortress.exe and `run_current.bat`. It now sets two variables for the runner:
+- `PS2X_GSN_PIPELINE_CACHE` = `%LOCALAPPDATA%\ProjectGeoFortress\ShaderCache` (native: gsn_pipeline_cache_<hash>.bin and gsn_pipelines.txt);
+- `PS2X_PGS_PIPELINE_CACHE` = `...\ShaderCache\pipeline_cache.bin` (paraLLEl-GS).
+
+That folder is writable without admin rights and survives updates of the install folder.
+
+**Path encoding.** The runner reads these paths through the ANSI code page. A path that does not round-trip through it (a user name in another script) is passed as its 8.3 short form. If the folder cannot be made, the caches stay next to the exe as before.
+
+**Check.** A replay with the cache in a Cyrillic long path wrote the cache on run 1 and read it on run 2: 2.4 MB, 36 listed, generic set in 2 ms.
+
+**Fix found by that check.** A process ending mid-save could lose gsn_pipelines.txt, because the old file was removed before the rename. The key list and the driver cache file now replace the old file in one step (`std::filesystem::rename`), so an interrupted save keeps the previous file.
+
+**Dev runs are unchanged.** `run_current.bat` in the repo still keeps the caches next to the exe in out\build-clang.
+
+**Not built yet.** The runner build that includes the rename fix comes after the native EE session's build.
+
+## 2026-11-11 - Restore previous illustration placement
+
+Reverted the separate boar and rider translation at the owner's request. Restored the prior whole-illustration placement and verified cold render and release ZIP.
+
+
 ## 2026-11-11 - Native EE threads (own host stack per guest thread, N64Recomp model)
 
 Plan item "native EE threads". Design, comparison with N64Recomp's runtime and rules: notes/native_ee.md.
@@ -3052,6 +3320,22 @@ build_fibers_local.cmd and run_fibers.bat moved to C:\sfexa\trash\native_ee_old_
 - Test script is now C:\sfexa\ee_test.ps1 (the session scratchpad was cleaned overnight).
 - patches/sfexa-native-ee.patch re-exported (12 files). Owner live run on this runner pending.
 
+## 2026-11-12 - Live run after async pipelines: no compile stutter, GPU-bound lags at 8x in scene 2 state 28
+
+Owner run 01:15 (run_manual_20261112_011521, runner 21:39, cold shader caches, settings S=8 MSAA 1 AF on):
+- Pipelines: renderThread=0 compiles; 122 compiled in the background (9.7 s total, max 259 ms); 1236 generic draws.
+  Cache saved on exit (9.1 MB + list). Owner: no compile stutter.
+- Owner saw strong GPU-like lags after scene changes, GPU at 100%. 200 [run:host-hitch] swap 50-120 ms, all in
+  scene 2 state 28 (the game cycles states 17..28; each entry into 28 lags for a few seconds).
+- In the worst 300-present window GS work doubles: draws 11.6M vs 6.6M, passes 30198 vs 15610, resolves 2063 vs
+  1133, arenaWait 5.5 s (render thread waiting for the GPU). Copies are not the cost: replay GPU timestamps put
+  targetCopy at 0.1 ms and resolve at 0.03 ms per present; hwDraw variants (bb, 52b, 73b, 7) take ~11 of 14 ms.
+- Replay of the 11-05 stream at S=8 (--native-only --gpu-present, GPUTIME=1): worst window 14.2 ms GPU per present,
+  worst fps 65.7 at latch 5159 (was 56-58 in the 11-06 notes), so not a regression; the stream has no state-28
+  scene. The live scene simply needs ~2x the stream's fill at 8x and passes the 16.7 ms budget.
+- Previous live run at S=6 (11-11 19:31) had 11 hitches.
+- Next: record a GS stream of that scene (tools/windows/record_gs.bat) and profile hwDraw there.
+
 ## 2026-11-12 - Jumps and indirect calls inline, host pad library (pad / card IRX not loaded)
 
 - Recompiler (control_flow_emitter.cpp): a J that leaves its function is `runtime->jumpGuest(...); return;`,
@@ -3090,6 +3374,294 @@ build_fibers_local.cmd and run_fibers.bat moved to C:\sfexa\trash\native_ee_old_
 - Left on the IOP side: slices and cycle charging for the four sound modules; `iop_sio2.cpp` and the
   interpreter stay in the build for `PS2X_PAD_HLE=0` / `PS2X_IOP_NATIVE=0` and the difftest. Owner live run on
   this runner pending.
+
+## 2026-11-12 - Native GS: attachment clears for flat full-cover sprites (review item 1)
+
+- Flat untextured opaque sprites with whole-pixel edges are `vkCmdClearAttachments` instead of draws
+  (`PS2X_GSN_HWCLEAR=0` off). Replay gate S=8 127/159 @1.7892% (unchanged); GPU S=8 -0.13 ms per present.
+- A lean shader for flat sprites measured at no gain (class 7 is write/blend bound): dropped.
+- Runner rebuilt 03:00 with it; patches/sfexa-gs-workload.patch re-exported. Live check by the owner pending.
+- Details: notes/native_hw_renderer.md "Review item 1".
+
+## 2026-11-12 - Native GS: glow / post-pass shader ceilings at S=8
+
+- Constant-output ceilings: glow 2.34 -> 0.95 ms, post passes 4.68 -> 2.36 ms in the heavy windows (shader 60 % / 50 %).
+  Both worth a cheaper shader path; details in notes/native_hw_renderer.md. Experiment code removed.
+
+## 2026-11-12 - Native GS: glow through a CLUT pre-pass
+
+- T8H render-target textures with an expanded CLUT are converted once per barrier generation into an RGBA8 image
+  (glow.hlsl, texture slot 1); host samples take one bilinear tap. `PS2X_GSN_GLOWLUT=0` turns it off.
+- Gate S=8 unchanged (127/159 @1.7892%). GPU S=8: glow 2.34 -> 1.83 ms heavy, conversion +0.2..0.4 ms; frame
+  14.06 -> 13.55 ms heavy, worst fps 65.0 -> 66.9.
+- Runner rebuilt; patches/sfexa-gs-workload.patch re-exported (reverse check OK). Live check pending.
+- Live run_manual_20261112_035115 (clears + glow LUT, S=8): clean exit, glow looked right (owner). A ~35 s field
+  stretch (not the fortress) at game5 10-11, eeframes ~88 / 5 s, vif1ms ~4550 (vs ~2050), presents ~1150: EE held
+  back by the GS side. The reference stream has no field, so field cost is not measured offline yet; next: a
+  field recording (record_gs.bat), then GLOWLUT / HWCLEAR on/off A/B on it.
+
+## 2026-11-12 - Field slowdown at S=8: recorded and located (GPU bound)
+
+- Stream generated/gs_streams/gs_20261112_035800.gwl.zst (cold boot, field at the end, live game5 ~10 for ~50 s).
+- Replay S=8 (RTX 4070 Ti SUPER), per window: hub 4-17 ms per present, field window 59 ms per present, fragEstimate
+  18.2M GS px per present (hub 1.4-7.8M). Worst 9.2 fps @3659 with the glow LUT, 9.5 without: not the glow change.
+- Field window by pass: variant 51b (T8 textures from GS memory) 27.2 ms, bb (post) 11.5, 73b (glow) 8.4 (10.3
+  without the LUT; LUT conversions +1.1), 7 (flat) 5.2, compute other 2.9, DATE setup 1.1.
+- Drawdump @3700 (prims > 4096 px): big T8 triangles with texflags 1 (memory T8, GS CLUT, no CPU expanded CLUT:
+  no texture cache, four swizzled memory taps + CLUT per sample) next to T8 with cache (68a5). Next: why these
+  miss clutHost / the cache, and give them the cache path (one hardware tap).
+- Correction: the field cost is not fill rate. Survey of present 3700 (field): the frame's draw list (clear of
+  FBP 512, copy to display FBP 655, ~39k primitives) runs three times between two display latches: three full
+  frames rendered per frame shown. Fortress present 2500 in the same stream: one frame (9.5k primitives).
+  So the GS side does 3x the work in the field; per rendered frame the field costs ~20 ms GPU at S=8.
+  HWCLEAR / GLOWLUT off change nothing (9.4 fps). CT24-palette host CLUT tried (0.7 ms), reverted.
+  Open: why the field renders three frames per displayed one (frame pacing / flip), live eeframes ~88 per 5 s.
+
+## 2026-11-12 - Field at 10 fps (S=8): cause found in the live metrics, GS frame fence
+
+Recording run 03:57 (run_manual_20261112_035759 .log/.err) against the 60 fps run of 11-11 19:31, also at S=8 from
+its menu switch (line 7340 of its .err):
+- Per rendered frame the VU1 work is unchanged (vu1cnt ~21k). VIF1 thread wall time is 33 ms against 13 ms; it is
+  91% busy, blocked on the full GS queue.
+- GS render thread in the collapsed window (draws 29.3M per 300 presents): gif 9.2 s CPU, Present 11.7 s,
+  arenaWait 12.2 s. The thread is busy all the time and mostly waits for the GPU. Rendered frames ~27/s; distinct
+  frames shown ~10/s.
+- EE: [ee:waits] gs=560 ms/s at 0x12000090 (DISPFB2, the flip). A GS privileged write waits until VIF1 drains, but
+  nothing waits for the GS thread. The GS queue limit is 16 MiB and a field frame is ~5.7 MiB of GIF, so the game ran
+  ~3 frames ahead of the GS thread. The GPU drew all three, while the host's one pending latch (requestPresentationLatch
+  drops a latch while another is queued) showed only the newest. That is the "three frames per present" of the
+  replay survey. A slip over 16.7 ms therefore locks in at 10 fps instead of costing a few frames.
+- Fix (gs_frontend.cpp, ps2_vif1_interpreter.cpp): sfexaVif1FrameFence also waits until the GS thread has processed
+  every GIF byte queued at the previous frame's fence (s_gsEnqueuedTotal / s_gsDoneTotal). PS2X_GS_FRAME_FENCE=0
+  turns it off.
+- New counters every 2 s: "[gs:waits] ms/s fence=… queueFull=… latchDrops/s=…".
+- Still open: the GPU cost per field frame at S=8 (~20 ms replay, over the 16.7 ms budget), which the 11-11 runner
+  apparently met. That is the next item after this live check.
+- Live check 11:20 (run_manual_20261112_112016, runner 10:50, S=8, cold boot). Field windows (vu1cnt ~6.4M per 5 s,
+  the heavy load that fell to 10 fps at 03:57) hold game5 57-62 and eeframes 170-186. [gs:waits]: fence mostly 0,
+  up to 99 ms/s; queueFull 0; latchDrops 0-1/s. [ee:waits] gs at most 43 ms/s, was 560. Fixed.
+
+## 2026-11-12 - Field at S=8 after the fence: the GS thread's CPU is the limit (profile)
+
+- Live 11:20, field: the GS thread spends gif ~12.7 ms of CPU per frame (3.8 s per 300 presents, 43k primitives a
+  frame) and arenaWait only 1-3 ms. The GPU is not the limit at S=8 any more.
+- Replay profile of the field stream (gs_workload_replay --profile-from 1000, prof_field.log). Outside the GPU fence
+  wait the cost is flat across per-primitive code: emitPrimitive 15.2% of all samples, ProcessGIF 3.4, sideAppend
+  3.2, drawKick 2.7, vertexKick 1.7, markTargetRect 1.3, flushUpload 1.2, clutLoad 1.1. That is ~0.3 us per
+  primitive.
+- Why: emitPrimitive repeats every per-state step for each primitive: scissor, texture page set, guest aliases,
+  targetPrimitive, own pages, pending-upload check, hazards, memTexFind, drawStateIndex. Present 3700 has 115,949
+  primitives in 3,246 runs of the same state, ~36 per run.
+- Plan (RT64 model: GS register writes delimit a draw, primitives append to it): do the per-state work once per run
+  and per primitive only the vertex conversion and the run's rectangle union. Picture gate on the reference stream,
+  timing on the field stream.
+
+## 2026-11-12 - Primitive runs in the native GS backend (per-state work once per run)
+
+- gs_native_backend.cpp: a "steady" primitive (target memo hit, no load/store/setup/break/barrier/feedback/upload,
+  ROV) records a RunRecord. Its key covers the context bytes, attr, topology, register serial, target epoch,
+  dirty/state generations, submit serial, CLUT slot, live targets, side base, and the DATE setup (dateFb, DATM, dirty
+  list). The next primitive with the same key goes through runAppend: vertex conversion, bounds, arena copy,
+  rectangle bookkeeping (hwPrimWritten, markTargetRect). The full path is unchanged. Texture: the same page set
+  (TexKey incl. FST span), clean pages, no pending guest pages. Memory-cache textures: the same reach
+  (memTexReach) and the same page write stamp (memTexStamp). Any other register write and every entry point
+  (upload, flush, present, VRAM read/write, savestate) ends the run. PS2X_GSN_RUNS=0 turns it off. Stats:
+  runPrims, runWhy (miss reasons).
+- First cut excluded DATE and memory textures: only 227k of 29.3M primitives ran, and gif got slower. With both in
+  the run: 25.2M of 29.3M.
+- Field stream S=8, replay (runs_time.ps1): gif in the heavy window 3300-3600 is 8.2 s with runs vs 9.1 s without
+  (-10%). Other windows are also 3-10% lower.
+- Picture: the reference-field gate (gate_runs.ps1, compare-every 50, S=8) gives identical per-latch results with
+  runs on and off (54 lines, worst 3.2726% @1550, max_delta 109).
+- Profile after runs (--profile-from 3300): the GS thread waits on the GPU fence 55% of the time. CPU left:
+  emitPrimitive 11.3% (runAppend 2.9, canonical-copy elision 2.0), ProcessGIF 3.7, sideAppend 2.9, drawKick 2.6,
+  vertexKick 1.9. In this replay window the GPU is the limit, not the GS CPU.
+- Runner built 2026-11-12 (build_runs.log). Not yet checked live.
+- Live check 12:05 (run_manual_20261112_120529, cold boot, S=8). Field windows (vu1cnt ~6.0-6.5M per 5 s): gif
+  3.1-3.2 s per 300 presents = 10.5-10.7 ms of GS CPU per frame (was 3.7-3.8 s, 12.4-12.7 ms at 11:20; -16%).
+  runPrims ~10.8M of ~12.1M draws per window (88%). game5 58.5-60.2, eeframes 175-181, arenaWait 0.1-1.0 s per
+  window. No crash, no visible change reported.
+- Follow-up: the elided guest copy now stops after positions and the rectangle (attributes are converted only for
+  drawn primitives); elideGuestPrimitive skips re-marking guest pages already marked since the last clear
+  (guestMarked, guestPageClears); runAppend skips the guest-page and alias checks when the run's texture set is
+  outside guest buffer pages 0-311. Field replay gif, heavy window: 9.1 s (no runs) -> 8.2 -> 7.6 s (-17%).
+  Picture gate identical (54 latch lines). Runner rebuilt; not yet checked live.
+- Live check 12:30 (run_manual_20261112_123047, cold boot, S=8). Field windows at ~12.2M draws: gif 2.95-3.15 s per
+  300 presents = 9.8-10.5 ms of GS CPU per frame (12:05: 3.1-3.2 s; per draw 0.247 us vs 0.260, -5%; vs 11:20
+  -20%). game5 59.6-60.0 in the field; two dips (56.3, 55.1) coincide with arenaWait 1.3-1.5 s per window (GPU
+  side, a scene change for the second). No crash.
+
+## 2026-11-12 - Native GS: conservative depth export keeps the early depth test (review item 3)
+
+- Measured first (gputime_field.ps1, field stream, S=8, MSAA 1): GPU 12.2-14.9 ms per present in the field windows;
+  the largest class is now variant 51b (T8 memory-cache textures, world geometry, depth tested) at 4.6-6.8 ms,
+  then bb 2.3-3.0, 73b 1.9-2.2, 7 1.1-1.3.
+- Cause: every depth-tested hardware state exports the exact GS Z (SV_Depth), which turns the early depth test off;
+  hidden fragments paid texture, CLUT, fog and blend before rejection.
+- Fix (draw.hlsl, NativeGs.cmake draw_ps_hw_cz, gs_native_backend.cpp hwDesc): the export is declared
+  SV_DepthLessEqual and the vertex Z is raised by 4 units (clamped to 1.0), so the rasterized Z is never below the
+  exported one (rounding adds at most half a unit, interpolation error about one ulp). GS depth tests are only
+  GEQUAL / GREATER, so the early test rejects only fragments the exact test rejects; the written depth is the same
+  exact value. MSAA moves the shader's Z to the sample point, so MSAA keeps the plain export. PS2X_GSN_CONSZ=0 off.
+- Result: 51b 4.6-5.0 -> 3.3-3.8 ms (-25-30%); GPU per present in the steady field windows 12.2-12.8 ->
+  10.7-11.3 ms (-12%). Picture gate (gate_runs.ps1, S=8): identical to the previous gate, all 54 latch lines.
+- Runner rebuilt (build_cz.log); not yet checked live.
+
+### 2026-11-12 12:56 — live check, conservative depth (SV_DepthLessEqual + vertex Z margin)
+- run_manual_20261112_125638, cold boot via run_current.bat, owner closed the window. No crashes or device errors.
+- Field windows (draws > 9M per 300 presents): gif 2.91–3.27 s per 300 presents (12:30 run: 2.71–3.15 s), so GS CPU is unchanged; arenaWait mostly 2–450 ms, with two spikes of 1.5–1.6 s (12:30: up to 1.27 s).
+- game5 in the field and after it: 57.8–60.5. The lowest in-game value was 57.8 (12:30 dips: 56.3/55.1). The final 52.4/20.2 windows are the shutdown (vu1cnt=0).
+- Verdict: no regression in fps or stability. The GPU saving measured in the replay (51b 4.6–5.0 → 3.3–3.8 ms per present) does not show as an fps change live, because the field already ran at ~60.
+
+### 2026-11-12 — GPU program, review items 2 and 4: glow coarse shading, early tests for post sprites
+Measured first: PS2X_GSN_POSTTRAP=1, a new trap that groups post / glow / untextured hardware primitives by state and geometry,
+plus PS2X_GSN_GPUTIME=2, which splits hardware draws by sample set, Z write, blend and Z test. Field stream, S=8.
+- Glow (73b): 4 blended full-screen sprites per present, about 284544 GS px each (≈18 M host px each at S=8).
+  T8H render-target texture through the glow lookup.
+- bb: mainly two blended full-screen copies of the frame (tbp 0) into fbp 143, 284544 + 212992 GS px,
+  hw 838f (Z write, no Z test). Plus small unblended copies into fbp 432/504.
+- The split showed the cost of bb's sample-0 pass (kHwSet0, 1/64 of the pixels): 1.22 ms against 0.76 ms
+  for the 63/64 pass. The state writes Z, and the shader can discard, so the stencil ran after the shader:
+  the GS-exact path was shaded on all 31.8 M host px, about 26 Gpx/s. The glow's sample-0 pass (no Z, early
+  stencil) ran at about 172 Gpx/s.
+
+Changes (PS2Recomp tree):
+1. Coarse shading (VK_KHR_fragment_shading_rate, rhi DeviceCaps::maxShadingRate, DrawPipelineDesc::shadingRate):
+   - only the glow's kHwSetRest pass (T8H render-target texture), one sample;
+   - the GS sample point (kHwSet0) stays per pixel, so the GS-resolution gate is unchanged;
+   - rate min(2, S/2). PS2X_GSN_COARSE=0 turns it off; PS2X_GSN_COARSE_RATE=4 allows 4x4.
+   - Host-resolution check: new replay frame shots (PS2X_REPLAY_SHOTS) plus C:\sfexa\shotdiff.py, latch 1800.
+     - 4x4: visibly steps the glow outline around characters. Display-res (1920/2560 box) max delta 81-102,
+       0.10-0.13 % of px over 16. Rejected as the default.
+     - 2x2: display-res max delta 25-35, 0.004-0.011 % of px over 16. Taken.
+   - Glow 1.85 -> 0.80 ms per present (4x4 would be 0.62).
+2. Early depth / stencil for sprite batches (kHwEarly):
+   - applies to a batch that tests or writes Z, made only of sprites;
+   - each sprite must lie inside its scissor, by the GS coverage rule (ceil of the edges above S=1);
+   - the state must be discard-free: no alpha test (or ALWAYS), no AA1, no ZTST NEVER, no two-pass DATE.
+   - Build: VS draw_vs_hw_ez (exact Z / 2^24, no +4 margin; a sprite's Z is constant, D32F holds Z24 exactly)
+     plus the no-export PS (nz, [earlydepthstencil]).
+   - PS2X_GSN_EARLY=0 turns it off. earlyDraws=1200 per 300 presents on the field.
+   - bb Set0 1.22 -> 0.25 ms per present.
+
+Result, GPU ms per present over steady field windows: 10.7-11.3 (after conservative depth) -> 8.8-9.2.
+Menu windows: 5.0 -> 3.6.
+Picture gate (gate_runs.ps1, S=8, 78 compares incl. VRAM/Z): identical in every latch line with the baseline.
+Host-resolution frame 1800: bit-identical between the builds with and without kHwEarly.
+
+### 2026-11-12 — "dirty" upscaled picture: diagnosis
+Tools:
+- Replay frame shots at output scale 8: PS2X_REPLAY_SHOTS=<dir>, PS2X_REPLAY_SHOT_EVERY, --from/--to.
+- C:\sfexa\shots.ps1 drives them.
+- C:\sfexa\gridnoise.py: mean |pixel - mean of its 4 neighbours| for each position inside the S x S block.
+
+Result, field latch 1800, S=8:
+- The GS sample point (block position 0,0) deviates 8.02 on average from its neighbours, against ~1.2-1.7 at
+  every other position. 6.8 % of those pixels deviate by more than 24, against ~0.3-1.1 % elsewhere.
+- Positions (0,1), (1,0), (0,7) and (7,0) carry ~3.0: bleed through the post passes' bilinear taps.
+- The result is a dot grid every S host pixels over the whole frame, including flat HUD colours
+  (crop C:\sfexa\s0_crop.png). At a downscaled display this reads as noise / micro-flicker.
+
+Cause, verified with PS2X_GSN_EXP=8388608, which sends sample 0 of render-target textures through the texture unit:
+- the grid vanishes (position 0,0 drops to 1.20; every other position unchanged);
+- so the dots come from render-target-textured draws (post copies, glow), whose sample 0 takes the GS-exact
+  filter on the 1x texel grid while the other 63 samples take the hardware filter on the 8x image.
+- Memory-textured draws do not contribute.
+
+That bit is not a fix: gate within_budget 24 -> 3 of 78, worst 3.27 % -> 74.08 %, max delta 109 -> 235. The exact
+lane is what memory, the gate and the next exact reads depend on, and the error compounds through the post chain.
+
+Structural fix to do (the RT64 split):
+- the GS-exact lane leaves the host atlas and becomes its own 1x colour + depth target set;
+- the host atlas gets all S x S samples from the host path;
+- the exact pass of each hardware batch renders at 1x, which also replaces the full-resolution
+  stencil-masked kHwSet0 pass (glow 0.42 ms, bb 0.25 ms per present today).
+Users of sample 0 to move:
+- resolve to memory, load (write both), clears, target copies, depth store;
+- shader-ROP pass 1 (writes the exact lane) and pass 2 (now every host sample);
+- DATE setup on both depth images, the glow lookup (host), the gate snapshot.
+
+### 2026-11-12 — "dirty" upscaled picture: fixed (exact lane in its own 1x mirror)
+Change (gs_native_backend.cpp mirror(), draw.hlsl gMirror / mirrorPixel; on at S > 1 without MSAA; PS2X_GSN_MIRROR=0 restores sample 0):
+- The GS-exact lane is a 1x mirror of the atlas: host rows [atlasH (S-1), atlasH S), one pixel per GS pixel.
+  - The shelf allocator keeps that corner (allocH()); the rest of its rows is a hole.
+  - The host samples hold only host-path values.
+- Writers and readers of the exact lane moved to the mirror:
+  - resolve to memory reads it; target load writes host samples and the mirror;
+  - the 16:9 target copy, hardware depth load / store / partial store / move, DATE setup and attachment clears
+    act on both.
+- Shader ROP:
+  - pass 1 (1x raster) writes the mirror;
+  - pass 2 now covers every host sample, sample 0 included.
+- Hardware ROP:
+  - every batch at S > 1 is two draws: set 1, all host samples (no stencil mask, coarse shading allowed);
+  - set 2, kHwMirror: the 1x mirror (viewport unchanged, vertices at mirrorBase + origin / S + p, line width 1).
+  - hwSample0Mask is no longer used.
+- Exact texel reads of render-target textures (gSub0) read the mirror.
+- The picture gate compared sample 0 of each host block, which no longer holds exact values.
+  - New PS2X_GSN_SCANOUT_EXACT=1 scans out the exact lane at 1x; C:\sfexa\gate_runs.ps1 sets it.
+
+Results:
+- Gate (reference stream, S=8):
+  - compared=78, within_budget=24, worst 3.2726 % at 1550, max delta 109: the baseline numbers.
+  - Summed over the 54 listed latches: display pixels over tolerance 112825 -> 112820, vram bytes
+    9568884 -> 9568889.
+  - Per latch: +-1-6 pixels (1x raster interpolation vs host sample 0).
+- Host-res grid noise, field latch 1800 (gridnoise.py):
+  - position (0,0) mean deviation 8.02 -> 1.20, over-24 share 6.8 % -> 0.37 %;
+  - the bleed at (0,1), (1,0), (0,7), (7,0) is gone; every position is now 1.1-1.8.
+- GPU time on the field stream (PS2X_GSN_GPUTIME=2), per present:
+  - steady field windows 8.8-9.2 -> 7.6-8.2 ms; menu 3.56/3.20/3.84 -> 3.38/3.11/3.59 ms;
+  - heaviest window 47.0 -> 41.3 ms;
+  - replay wall time 77.1 -> 68.8 s.
+  - The exact pass now shades 1 pixel per GS pixel instead of S x S, stencil-masked.
+- Draw calls about double (stats window 30450 -> 55390): every hardware batch gets its 1x mirror draw. That is
+  ~185 per present.
+- Live (run_current, runner 14:40, run_manual_20261112_144101, 240 s, closed by me, no input):
+  - no errors; host 240 Hz, vsync 59.98, game5 30.6 (intro), earlyDraws=2400 per window.
+
+## 2026-11-12 — GPU load at 8x: where the time goes (live + replay measurements)
+
+- Trap (texWhy class counters per state, GS Mpx per present): live heavy scene had 8.5 Mpx/present of T8 memory
+  textures with NO expanded CLUT (class 4) -> no texture cache, every host sample (64 per GS pixel, AF16 loop) ran
+  the GS-exact decode; 51b = 12 ms of 18.8-20 ms per present. Cause: the CLUT was loaded on the GPU
+  (hostClutMiss noUpload ~660 loads/present: palette source not a kept upload), and memTexFind required clutHost.
+- Fix: memory-texture cache entries under a GPU CLUT slot. texcache.hlsl reads the GPU CLUT slot (CSA/CPSM/TEXA as
+  draw.hlsl clutColor) when push.stride bit 29; key = clut load id + CPSM/CSA/TEXA; the state memo key includes the
+  clut load id (hostClutWord field) so a reused slot never returns a stale cache position.
+  PS2X_GSN_MEMTEX_GPUCLUT=0 = old path. Live: class 4 gone in every scene; heaviest window 18.8-20 -> ~15 ms per
+  present, 51b 12 -> 7 ms. Picture gate on gs_20261112_191404 identical on/off (87 compares, same numbers).
+- Floor measurement (replay of the field stream, heavy window, PS2X_GSN_EXP bit 30 = constant colour): 10.6 -> 8.0 ms.
+  ~75% of GPU time is raster/depth/blend of the host samples, not shader. Bit 28 (no depth export): no change;
+  bit 27 (no blend): ~-0.4 ms; bit 25 (no depth): 7.25 ms. Fragment invocations (PS2X_GSN_FRAGSTATS=1): ~440M per
+  present (~6.9 Mpx GS x 64, ~30x screen overdraw by the game).
+- Upload-queue barriers (~85 per present, overlap flushes): removing them changed nothing (11.7 vs 11.8 ms). Closed.
+- Replay run-to-run noise is up to ~1 ms on the heavy window (10.6 / 11.7 for the same build): compare in one session.
+- Removed coarse shading (VK_KHR_fragment_shading_rate) on the glow: hwShadingRate always 1 (owner rule: no VRS).
+
+## 2026-11-13 — GPU load at 8x: colour compression ruled out, cost map per pass
+
+- Colour compression hypothesis (atlas R32_UINT + STORAGE + MUTABLE_FORMAT seen as RGBA8 attachment): ruled out.
+  Timing build rendering every hardware draw into a separate COLOR_ATTACHMENT-only RGBA8 image (no storage, no
+  mutable format): heavy window 11.89 / 11.81 ms vs base 11.81 / 11.68 (interleaved) -> no gain. VkImageFormatList
+  {R32_UINT, RGBA8}: 11.78 / 11.66 -> no gain. Both experiments removed again.
+- Coarse shading plumbing removed from the RHI too (device feature, extension, pipeline state, DeviceCaps field,
+  DrawPipelineDesc::shadingRate): the extension is no longer enabled on the device.
+- Replay note: the stream's recorded PS2X_* settings override the environment. PS2X_GSN_SCALE in the environment
+  did nothing (all earlier replay timings were at the recorded scale 8). Use PS2X_GSN_SCALE_SCHEDULE=1:<S>, or the
+  new PS2X_REPLAY_KEEP=KEY1,KEY2 (keys keep the replay's environment, e.g. PS2X_GSN_ANISO).
+- Short timing runs: floor_live.ps1 -Stop <latch> (191404 heavy from latch ~4019: --stop 4700 = 9 s;
+  035800 heavy field windows 4-7: --stop 2200).
+- Stream 191404 heavy window by scale: S=1 2.76 ms, S=4 6.8, S=8 11.8 per present; no colour write: S=4 5.6,
+  S=8 8.4. The cost is per host sample, growing sublinearly (no L2-thrash cliff).
+- Stream 191404 heavy (S=8), base / constant colour / no colour write, ms: bb (render-target texture, post)
+  2.05 / 1.03 / 0.62; 73b (T8H CLUT over a render target, glow) 1.55 / 0.86 / 1.40; 52b 1.5 / 0.9 / 1.19;
+  compute "other" split: depthMove (D32S8 copies between fb/z pairs) 0.55, glow LUT 0.36; dateSetup 0.43.
+- Stream 035800 (field, 51b-heavy like the live heavy scene) windows 5-6: total 11.6 / 10.0, 51b 3.5 / 3.1,
+  73b 2.0 / 1.7, bb 1.0 / 0.8. Constant colour: 51b 3.1 -> 1.7, 73b 1.7 -> 0.8 (shader ~3-3.5 ms of the window).
+  51b textures are class 2 (cache tap, one hardware bilinear sample) except sample 0 of each GS pixel (GS-exact
+  path incl. the AF loop). Sample 0 through the cache too (timing EXP 1048576): 51b -0.4 ms; AF 16 -> 1: same
+  -0.4 ms. The sample-0 exact path (warp divergence) is ~0.4 ms; the HW fragment shader uses 72 registers, 22 KB.
 
 ## 2026-11-13 — Native sound, step 1: host voice mixer + native libsd
 
@@ -3136,3 +3708,37 @@ build_fibers_local.cmd and run_fibers.bat moved to C:\sfexa\trash\native_ee_old_
 - Unattended note: ee_test.ps1 cold start + one Start press at the title reaches the hub in ~6 s (the card in
   PS2X_MC_ROOT has a save); pad.txt in the control folder drives the rest.
 - Patch: sfexa-iop-native.patch re-exported (22 files, now with ps2_audio.cpp/.h); the chain applies on a clean tree.
+
+## 2026-11-13 — Scanout switch renamed, dead switch removed
+
+- `PS2X_PCSX2_SCANOUT` is now `PS2X_CIRCUIT_SCANOUT` (same meaning: show one display circuit raw when EXA points
+  both PCRTC circuits at the same 512x416 buffer one line apart). Header `sfexa_pcsx2_scanout.h` ->
+  `sfexa_circuit_scanout.h`, `sfexaPcsx2Plan` -> `sfexaCircuitPlan`, log tag `[sfexa:circuit-scanout]`,
+  test `tools/windows/test_circuit_scanout.py`. The old name is not read any more.
+- `PS2X_SHARP_SCANOUT` removed from run.bat, check_blockers_local.ps1, launcher/settings.ps1 and ee_test.ps1:
+  no code read it.
+- Patches sfexa-runtime, sfexa-gs-workload, sfexa-host-menu edited in place; the whole chain applies on a clean
+  eb8688b. Older entries here and in STATUS.md keep the old name as history.
+- gs_workload_replay maps the stored key `PS2X_PCSX2_SCANOUT` of older streams to `PS2X_CIRCUIT_SCANOUT`
+  (checked on gs_20261112_191404: "env PS2X_CIRCUIT_SCANOUT=1"). Not yet in sfexa-gs-workload.patch (next export,
+  together with PS2X_REPLAY_KEEP).
+- Check: runner and replay rebuilt; 035800 host frames 1500-2100 at 8x bit-identical to the host-lane baseline.
+- releases/ProjectGeoFortress-Win keeps the old name on purpose: it pairs with its own older exe.
+
+## 2026-11-13 — Patches re-exported, chain reproduces the tree
+
+- sfexa-gs-workload.patch: today's renderer work (VRS removal, host-lane variant, compute timer split,
+  PS2X_REPLAY_KEEP, old scanout key in replay) plus files that were in the tree but not in the patch:
+  shaders/msaa.hlsl, shaders/glow.hlsl (NativeGs.cmake already compiled them), tools/gs_replay_profiler.cpp.
+- export_host_menu_patch.py: the push-constant edit's before text now has the mirror bit (1u << 24), so the
+  gs-workload export undoes the menu's aniso edit again.
+- sfexa-runtime.patch: sections of gs_frontend.cpp, ps2_runtime.cpp, ps2_vif1_interpreter.cpp and ps2_memory.cpp
+  rewritten from the tree with the new tools/windows/export_runtime_sections.py: GS frame fence and [gs:waits]
+  (11-12), host swap interval (PS2X_HOST_HZ_MAX) and the area present filter, VIF1 op counters in us and the
+  'g' wait kind as the tree has them (the 11-07 drift is gone). sfexa-native-ee.patch re-exported on top.
+- Check: pinned eb8688b + the build.bat chain = the PS2Recomp tree (diff -r over ps2xRuntime, ps2xIOP,
+  ps2xRecomp, CMake; only generated code differs).
+- Release folder releases/ProjectGeoFortress-Win refreshed from package-release.ps1 (staged, then copied over):
+  runner 01:07 (host-lane variant, circuit scanout name), launcher, patches; the installed data/, saves/ and the
+  owner's runtime/ps2EntryRunner.settings.ini kept. ProjectGeoFortress-Win.zip rebuilt from the fresh package
+  (170 entries, fresh defaults, no data or saves), .sha256 updated.

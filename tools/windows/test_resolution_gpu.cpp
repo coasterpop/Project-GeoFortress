@@ -3,7 +3,7 @@
 #include "context.hpp"
 #include "device.hpp"
 #include "sfexa_side_raster.h"
-#include "sfexa_pcsx2_scanout.h"
+#include "sfexa_circuit_scanout.h"
 #include "runtime/gs/ps2_gs_memory.h"
 #include <cassert>
 #include <cstdio>
@@ -61,7 +61,7 @@ int main(int argc,char **) {
         reg(0x18,0);reg(0x40,(511ull<<16)|(415ull<<48));reg(0x47,0x30000);reg(0x46,1);
         draw(1,40,0x800000ff);gs.flush();draw(2,300,0x8000ff00);gs.flush();
         auto &p=gs.get_priv_register_state();
-        const auto plan=sfexaPcsx2Plan(0x7f23,1,0x1000,0x1000,0x19f9ff0204327c,0x19f9ff0204227c);
+        const auto plan=sfexaCircuitPlan(0x7f23,1,0x1000,0x1000,0x19f9ff0204327c,0x19f9ff0204227c);
         assert(plan.active);
         p.qwords_lo[0]=plan.pmode;
         p.smode1.CMOD=SMODE1Bits::CMOD_NTSC;p.smode1.LC=SMODE1Bits::LC_ANALOG;

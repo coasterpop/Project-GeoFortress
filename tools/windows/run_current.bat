@@ -8,5 +8,9 @@ rem Hardware ROP (fixed-function depth/blend, DATE on the stencil) is on by defa
 if not defined PS2X_60FPS set PS2X_60FPS=1
 if not defined PS2X_PRESENT_PACING set PS2X_PRESENT_PACING=vsync
 if not defined PS2X_EE_CYCLE_SCALE set PS2X_EE_CYCLE_SCALE=0
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '%~dp0check_blockers_local.ps1' -KeepCards -Tag ('manual_'+(Get-Date -Format 'yyyyMMdd_HHmmss')+'')"
+if defined SFEXA_LAUNCHER_RUNNER (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$original43 = $env:PS2X_ASPECT -eq '4:3'; & '%~dp0check_blockers_local.ps1' -KeepCards -Original43:$original43 -Runner $env:SFEXA_LAUNCHER_RUNNER -Tag ('manual_'+(Get-Date -Format 'yyyyMMdd_HHmmss')+'')"
+) else (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '%~dp0check_blockers_local.ps1' -KeepCards -Tag ('manual_'+(Get-Date -Format 'yyyyMMdd_HHmmss')+'')"
+)
 if errorlevel 1 pause

@@ -20,8 +20,7 @@ $env:PS2X_480P='0'
 $env:PS2X_PROGRESSIVE_TEST=if ($Progressive) { '1' } else { '0' }
 Remove-Item Env:PS2X_PRESENT_FILTER,Env:PS2X_HUD_LAYOUT_TRACE -ErrorAction SilentlyContinue
 $env:PS2X_FORCE_POINT='0'
-$env:PS2X_SHARP_SCANOUT='0'
-$env:PS2X_PCSX2_SCANOUT='1'
+$env:PS2X_CIRCUIT_SCANOUT='1'
 $env:PS2X_GS_DETAIL='0'
 if ($Original43) { $SideExpansion = $false }
 $env:PS2X_SIDE_EXPANSION = if ($SideExpansion) { '1' } else { '0' }

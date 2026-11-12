@@ -9,7 +9,8 @@
 #include <cstdlib>
 
 namespace SfexaSideRaster {
-inline bool enabled() {
+// 16:9 at start (environment). paraLLEl-GS sizes its VRAM from it, so there it is fixed for the run.
+inline bool atStart() {
     static const bool value=[] {
         const char *side=std::getenv("PS2X_SIDE_EXPANSION"),*ready=std::getenv("PS2X_SIDE_GS_READY");
         const char *legacy=std::getenv("PS2X_WIDESCREEN");
@@ -17,6 +18,10 @@ inline bool enabled() {
     }();
     return value;
 }
+// 16:9 now: the host settings menu switches it while the game runs (native renderer only). The native renderer
+// takes a change at its next scanout; the game hooks, VU1 viewport tag and presenter read it on every use.
+inline std::atomic<bool> &live() {static std::atomic<bool> value{atStart()};return value;}
+inline bool enabled() {return live().load(std::memory_order_relaxed);}
 // Scanouts left before boot art stops counting as filling the side columns.
 inline std::atomic<int> &sidesFilled() {static std::atomic<int> value{0};return value;}
 inline bool &hostScanout() {static thread_local bool value=false;return value;}

@@ -3,6 +3,7 @@
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
 #include "sfexa_side_warning_policy.h"
+#include "runtime/ps2_host_menu.h"
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -11,7 +12,7 @@ PS2Runtime::RecompiledFunction original{};
 bool enabled(const char *key) {const auto *v=std::getenv(key);return v && v[0]=='1';}
 void draw(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const auto pointer=GPR_U32(ctx,4)&0x1FFFFFFFu;
-    const bool adjust=ctx->pc==0x1A86E0 && SfexaSideWarning::caller(GPR_U32(ctx,31)) &&
+    const bool adjust=ctx->pc==0x1A86E0 && ps2_host_menu::sideExpansion() && SfexaSideWarning::caller(GPR_U32(ctx,31)) &&
                       pointer && pointer<=0x02000000u-192;
     struct Restore {
         uint8_t *memory;uint32_t pointer;uint32_t values[4]{};bool active;
@@ -28,7 +29,8 @@ void draw(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     original(rdram,ctx,runtime);
 }
 void apply(PS2Runtime &runtime) {
-    if(!enabled("PS2X_SIDE_EXPANSION") || !enabled("PS2X_SIDE_GS_READY") || enabled("PS2X_WIDESCREEN"))return;
+    // Installed on every start; adjusts only while 16:9 is on (the host settings menu switches it while the game runs).
+    if(enabled("PS2X_WIDESCREEN"))return;
     original=runtime.lookupFunction(0x1A86E0);
     if(original)runtime.registerFunction(0x1A86E0,draw);
 }

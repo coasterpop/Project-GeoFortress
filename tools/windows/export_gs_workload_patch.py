@@ -36,6 +36,9 @@ NEW_FILES = [
     'ps2xRuntime/src/lib/gs/native/shaders/transfer.hlsl',
     'ps2xRuntime/src/lib/gs/native/shaders/scanout.hlsl',
     'ps2xRuntime/src/lib/gs/native/shaders/texcache.hlsl',
+    'ps2xRuntime/src/lib/gs/native/shaders/msaa.hlsl',
+    'ps2xRuntime/src/lib/gs/native/shaders/glow.hlsl',
+    'ps2xRuntime/src/tools/gs_replay_profiler.cpp',
 ]
 
 # file -> blocks of lines this patch inserts (exact text, newline-normalized)

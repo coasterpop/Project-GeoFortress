@@ -27,6 +27,17 @@ inline bool expand(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) 
     writeFloat(memory,camera+0xB8,684.f);
     return true;
 }
+// 16:9 switched off while the game runs (host settings menu): the expanded full-screen camera back to 512.
+inline bool restore(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) {
+    if(caller!=MainCaller || size<MainPointer+4 || !camera || camera>size || size-camera<0xC8)return false;
+    uint32_t active=0;std::memcpy(&active,memory+MainPointer,4);
+    if((active&0x1FFFFFFFu)!=camera)return false;
+    if(readFloat(memory,camera+0xB0)!=0 || readFloat(memory,camera+0xB4)!=0 ||
+       readFloat(memory,camera+0xB8)!=684 || readFloat(memory,camera+0xBC)!=416)return false;
+    writeFloat(memory,camera+0xAC,readFloat(memory,camera+0xAC)*(512.f/684.f));
+    writeFloat(memory,camera+0xB8,512.f);
+    return true;
+}
 // Viewport layout emitted by12E5C0/12E5F0 to VIF UNPACK address0x2DA.
 // Snapshot at XGKICK issue, not later on the asynchronous GS consumer thread.
 inline bool expandedViewport(const uint8_t *vu,size_t size) {

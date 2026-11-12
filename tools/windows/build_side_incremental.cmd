@@ -14,7 +14,7 @@ copy /Y C:\sfexa\Project-GeoFortress\overrides\sfexa_side_warning_policy.h C:\sf
 if errorlevel 1 exit /b 1
 copy /Y C:\sfexa\Project-GeoFortress\overrides\sfexa_progressive.cpp C:\sfexa\PS2Recomp\ps2xRuntime\src\runner\sfexa_progressive.cpp >nul
 if errorlevel 1 exit /b 1
-copy /Y C:\sfexa\Project-GeoFortress\tools\windows\sfexa_pcsx2_scanout.h C:\sfexa\PS2Recomp\ps2xRuntime\src\lib\gs\sfexa_pcsx2_scanout.h >nul
+copy /Y C:\sfexa\Project-GeoFortress\tools\windows\sfexa_circuit_scanout.h C:\sfexa\PS2Recomp\ps2xRuntime\src\lib\gs\sfexa_circuit_scanout.h >nul
 if errorlevel 1 exit /b 1
 cmake -S C:\sfexa\PS2Recomp -B C:\sfexa\PS2Recomp\out\build-clang > C:\sfexa\Project-GeoFortress\generated\configure_side.log 2>&1
 if errorlevel 1 exit /b 1

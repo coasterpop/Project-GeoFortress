@@ -902,7 +902,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/li
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -696,6 +696,12 @@
+@@ -774,6 +774,12 @@
      m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
  
      m_eeScheduler = std::make_unique<EeScheduler>(*this);
@@ -915,7 +915,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  
      // Assign rather than memset: R5900Context's constructor zeroes itself and
      // then applies the COP0 reset values, which a memset here would discard.
-@@ -1910,8 +1916,32 @@
+@@ -1996,8 +2002,32 @@
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
      const uint64_t unwindCountBefore = m_eeScheduler ? m_eeScheduler->unitUnwindCount() : 0u;
@@ -949,7 +949,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -1929,6 +1959,32 @@
+@@ -2015,6 +2045,32 @@
      if (ctx->pc == entryPc)
      {
          ctx->pc = fallthroughPc;

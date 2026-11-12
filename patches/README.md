@@ -11,7 +11,9 @@ Local edit: PR #353 `StackSizedThread.h` uses `__stdcall` instead of `WINAPI` (i
 windows.h, so MSVC failed).
 
 ## Our own runtime patch: `sfexa-runtime.patch`
-Applied after the PR set. Fixes found on this game (upstream candidates) — details in notes/log.md, run 8:
+Applied after the PR set. Mostly written by hand; `tools/windows/export_runtime_sections.py <files>` rewrites the
+sections of the named files from the tree (later patches reversed, base = pinned commit + PR set; re-export
+sfexa-native-ee.patch afterwards). Fixes found on this game (upstream candidates) — details in notes/log.md, run 8:
 - **SPU2 AutoDMA input** (`iop_spu2.cpp`, `iop_memory.cpp`): with ADMAS set, DMA data (blocks of 256
   left then 256 right samples) is queued and played one L/R pair per output sample through the core's
   sound data input (MMIX 0x80/0x40, volume BVOL; mirrored into the 0x2000/0x2400 input area with IRQA

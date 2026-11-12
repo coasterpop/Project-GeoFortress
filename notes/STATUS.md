@@ -1,3 +1,20 @@
+# GPU load at 8x: host-lane shader variant (2026-11-13)
+
+Heavy field windows at S=8 (replay, GPU time per present): 11.2-11.9 ms -> 9.4-10.1 ms, lighter ones 9.6 -> 7.6 ms;
+host frames bit-identical. The host-sample draws of the mirror (set=1) get their own pipeline variant
+(`kVariantHostLane`, bit 16): no exact-lane / sub-sample-0 code, and textured draws whose texture is in the cache
+as bilinear level 0 (`kVariantCacheTex`, bit 17) take one hardware tap. `PS2X_GSN_HOSTLANE=0` = old shaders.
+VRS / coarse shading removed from the renderer (no quality cuts). Compute "other" split in the GPU timer:
+texDecode / glow / depthMove / rest. Target ~11.7 ms live from ~15 ms: the live run is pending; next costs are
+depthMove 0.55, DATE setup 0.43, glow 0.36 ms, the bb post pass ~1 ms.
+- `PS2X_PCSX2_SCANOUT` renamed `PS2X_CIRCUIT_SCANOUT` (header sfexa_circuit_scanout.h); dead `PS2X_SHARP_SCANOUT`
+  removed. Replay maps the old key of older streams.
+- Patches re-exported; the build.bat chain on eb8688b reproduces the PS2Recomp tree file for file (GS frame
+  fence, swap interval / area filter, glow.hlsl, msaa.hlsl and gs_replay_profiler.cpp were missing before).
+- Open: softer in-game text reported by the owner (frames of this build match the previous one; window size is
+  the main suspect, a fullscreen check is pending).
+Details: notes/log.md (same date).
+
 # Native sound, step 1 (2026-11-13)
 
 The host voice mixer and a native libsd (ps2xIOP/src/audio) replace the disc's libsd IRX and the SPU2 register
@@ -49,6 +66,24 @@ Runner built 21:13 (includes the GS session's async pipeline change), not launch
 Details: notes/native_ee.md, notes/log.md. What is still software against the N64Recomp model, with an order
 of work (IOP interpreter for pad / card modules first): notes/n64recomp_audit.md. Left for the EE: direct calls in generated code (recompiler emitter,
 full regenerate), completion waits (CD / MPEG) in place, a fiber backend for Linux.
+
+# Hub at S=8: glow back to shader-path cost on the hardware (2026-11-11)
+
+The S=8 hub slowdown came from the hardware glow (73b), which cost more than the old shader path:
+- The glow now runs as two stencil-masked draws (sample 0 GS-exact, the rest on the texture unit): 3.24 -> 2.22 ms.
+- DATE setups after alpha writes are redone only over the written rectangles: 1.07 -> 0.48 ms per present.
+- Glow + setups: 2.73 ms on the hardware vs 2.76 ms on the shader path.
+- Gates 127/159 @1.7892% at S=1/8.
+
+Runner built, not launched. Next: the 16:9 settings report. Check the launcher's settings writer, which shares
+ps2EntryRunner.settings.ini with the in-game menu.
+
+# Shader ROP at zero, hardware MSAA (2026-11-08)
+
+Feedback (the glow) now draws on the hardware too: 0 shader-ROP primitives on the stream; the hardware PS skips the
+depth export when unused (S=8 -1 ms). C = Ad with Ad > 128 is blended exactly, so gates are back to 127/159
+@1.7892% at S=1/8. New hardware MSAA (PS2X_GSN_MSAA, menu "MSAA (resolution x1-x2)") at S <= 2: S=1 4x costs
++1.6 ms GPU. Open: the seams the owner sees at 1x (need a screenshot); D3D12/D3D11 RHI. Runner built, not launched.
 
 # Shader ROP down to feedback (2026-11-08)
 
@@ -443,6 +478,40 @@ be rebuilt from the pin plus ps2recomp-upstream-prs.patch.
 2. Done (owner confirmed): sprites that fall outside the 4:3 area (enemy health bars): in the side
    regions the texture looks sunk in.
 3. Open: flash effect glitch when mithril chests appear after a boss kill (owner, 2026-10-31); possibly caused by the bar/digit rule, unverified.
+
+## Pipeline compile stutter removed (2026-11-11; built into the runner by the native EE session's build, live run pending)
+
+- Specialised pipelines now compile on worker threads. Until each is ready, the draw uses a generic pipeline whose depth, stencil and blend state are dynamic (VK_EXT_extended_dynamic_state3).
+- The render thread compiles nothing during play: 0 compiles against 83-90 before, cold gate.
+- The picture gate is unchanged: 127/159 at 1.7892%.
+- The driver cache is saved off the render thread. It is named after the shader hash, so the old 293 MB file goes away; it was causing ~255 ms present hitches.
+- Details are in log.md, 2026-11-11 "Pipeline compiles off the render thread".
+- Before the next live run, clear the shader caches next to the runner exe (owner request) and the NVIDIA disk cache.
+- Next task: the "dirty" upscaled picture.
+
+## Queued: "dirty" upscaled picture (owner, 2026-11-11; priority above ultrawide, next after the live menu switch)
+Diagnosed 2026-11-12 (log.md "dirty upscaled picture: diagnosis"): a dot grid at every GS sample point. Render-target
+textures took the GS-exact filter at sample 0 and the hardware filter at the other samples.
+Fixed 2026-11-12 (log.md "dirty upscaled picture: fixed"): the exact lane now lives in its own 1x mirror of the atlas.
+- Gate unchanged.
+- Grid gone (8.02 -> 1.20).
+- GPU per present on the field 8.8-9.2 -> 7.6-8.2 ms.
+Still to check: the owner's eye on micro-flicker of small objects in motion (the grid was the measurable part).
+Owner suspects extra aliasing and micro-flicker on small objects and characters even when upscaled; reference
+screenshots at 6x from the owner. Suspects to check against them: texture LOD / mip selection at scale (the GS
+picks the level from Q at 1x footprint, so upscaled textures may shimmer), render-target textures sampled at
+the 1x footprint, sample-0 GS-exact lanes (hwSample0Mask) at S>1, half-pixel / rounding of upscaled vertex
+and texel coordinates, settings (POST_AA was smaa on 11-08, the dev ini now has off).
+
+## Queued: ultrawide aspect (owner, 2026-11-11; after the "dirty" upscaled picture task)
+Native renderer only (paraLLEl-GS sizes its VRAM at start). 21:9 is ~896 px wide (192 per side), 32:9 ~1366.
+1. Check 16:9 first: objects / effects vanishing at the expanded screen edges (the game's own frustum culling)
+   in hub, field and battle. If present, ultrawide needs a culling hook in the game code as well.
+2. One side-width parameter instead of the 16:9 constants (86, 684/683, 341, bw 11, wide pages 512/655/798,
+   camera 684/512, `expandedWorld` viewport 342/-208/2134, Warning, SideLight and Snapshot passes, scanout width).
+   Wider surfaces do not fit in 8 MB: `kDeviceBytes` -> 16 MB and the page arrays with it.
+3. Full-screen 2D (fades, flashes, backgrounds) stretched to the new width; movies / boot art stay 4:3 pillarboxed.
+4. Menu Aspect: 4:3 / 16:9 / 21:9 (live switch). Gate: 16:9 replays unchanged bit for bit, then live per scene.
 
 ## Current-build artifacts preserved; obsolete captures removed (2026-10-28)
 - Owner authorized cleanup after retaining everything needed by the current
@@ -1112,3 +1181,160 @@ Owner requested rollback to pre-native-renderer build and cleanup. Default runne
 Owner requested removal of the native renderer experiments. Dedicated sources, build helpers and generated staging removed. Running scanout_trace PID 17716 retained until owner close. Original renderer, menu build and captures retained.
 Cleanup continued: removed native trial capture tooling, generated trial input, architecture audit and experimental build logs. Remaining native candidate is in use by PID 17716.
 Cleanup follow-up: PID 17716 exited and the last native test build directory was removed. Ordinary launcher retains the pre-native renderer build.
+
+
+## 2026-11-10 — Launcher visual mockup
+
+Created launcher/mockup.html and self-contained launcher/preview.html using the unchanged owner artwork (1122x1402, SHA-256 df89a1a716a8f68355fef020f17620d9f96d18a9f4c2f3bf100ade566e7e2d2c). No image generation or filters. Text-only regular serif menu, centered PS2 Recomp, no Project GeoFortress heading, SEGA/Neverland footer. Original transparent logo sourced from LaunchBox; source is only 279x203 and remains a quality limitation. Verified a fresh headless Chrome render at 1440x900 (launcher/mockup.png). Visual prototype only; game launch/settings are not wired. No runner or runtime changes; cold game boot not applicable to this visual-only batch.
+
+
+## 2026-11-10 — Working WPF launcher prototype
+
+Implemented launcher/launcher.ps1, launcher/launch-session.ps1, launcher/launch.bat and tools/windows/launcher.bat. Uses the exact newly selected image launcher-layout.png (SHA-256 C060675498FBAFCF5B8B691B6B5A776F449ADDCE758C7B0D49E8B0FBB32A3778) with interactive hit areas, not image generation. Settings persists 30/60 FPS and hide preference; existing run_current.bat is the sole game launch path. Session helper observes PID and never kills game, no savestate/pad automation. Tested settings open/save/reopen/cancel and WPF render at 1280x801. Fixed missing WINDIR in tool-hosted WPF, inherited output pipe hang, shared log read, and ShowDialog exiting on Hide (uses persistent dispatcher). Cold start session_20261110_031126_281.json: runner 23112, run_manual_20261110_031127.log, game window PS2-Recomp | SLUS_215.67 present, state running. Launcher restarted/reconnected as PID 3400 and confirmed alive with no visible window while game runs. Game remains for owner to close; actual return after manual close pending. No runtime modifications in this batch.
+
+
+## 2026-11-10 — Launcher graphics/display settings
+
+Added aspect 4:3/16:9, renderer native/parallel, windowed/borderless fullscreen, VSync on/off (timer value 0), native resolution 1-8x, AF, MSAA, post-AA, anti-blur, FPS, audio. Shared settings.ps1 validates menu values and native/MSAA availability. Native runtime INI takes precedence over env; use a byte-identical staged current runner and DLLs in generated/launcher/runtime, with the real R1+SELECT sidecar there. Optional SFEXA_LAUNCHER_RUNNER in run_current.bat selects it; normal batch behavior unchanged. Source build settings untouched. Tests passed: all 11 value mappings/persistence/reopen/cancel; native-only availability; MSAA off above2x; executable SHA equality; WPF settings render; borderless handler on disposable WPF window (style and exact monitor rectangle). Cold start via run_current.bat: session_20261110_032308_593.json, runner22064, run_manual_20261110_032309.log/.err confirmed all selected keys and local INI. Game log reports window close requested, Window closed successfully; session finished, launcher7876 visible title Shining Force EXA HWND2164614. Return after owner close now verified. No paraLLEl gameplay validation in this batch.
+
+
+## 2026-11-11 - Launcher EXE and icon
+
+Built launcher/ShiningForceEXA.exe as a .NET Windows GUI executable (no console), with multi-resolution launcher/assets/launcher.ico derived from the existing logo. WPF window/taskbar use the same ICO. Both launcher BAT entry points now start the EXE. Added reproducible Launcher.cs, build.ps1 and build_icon.py. EXE --check returned 0; ExtractAssociatedIcon confirmed the embedded 32x32 icon; executable launched. No game/runtime/settings changes; no new game boot for this packaging-only batch.
+
+## 2026-11-11 - Portable release and NTSC-U ISO installer
+
+Created releases/ShiningForceEXA-Windows-NTSC-U-test using copies of GUI EXE, runtime EXE/DLLs, approved artwork, fresh defaults, licenses and source/patch references. No disc files, saves, private settings, logs or caches copied. Root EXE and release.json select portable paths; no fallback to C:/sfexa/disc. Added ISO9660 importer (C# DLL, Windows PowerShell 5.1), USA SLUS-21567/SYSTEM.CNF plus ELF SHA-256 validation (82e4a390a0865699db094be1518bdb5b70994ba3e8c9d001c5cd626bff3afee3), fresh staging, no overwrite, input read-only, progress and cleanup. Play on fresh package selects ISO; Settings has Install ISO. Package run_current.bat launches relative runtime and extracted ELF only, fresh saves under package/saves; no pad/savestate automation. Synthetic non-game ISO tests passed: nested extraction, byte integrity, readonly input, region/hash/path/format rejection, no-overwrite, staging cleanup. Root EXE --check returned0; portable Prepare-Runner resolves package runtime; launch without data refused exit1. No retail ISO available in workspace, so full install + cold boot from retail disc remains owner test. SHA256SUMS inventories all copies. No GitHub publication performed.
+
+## 2026-11-11 - Installation progress, readiness and attribution footer
+
+Replaced baked static readiness/footer with live WPF status and the owner's exact attribution paragraph (italics retained). Added determinate installation bar and footer percentage; repeated installing-state JSON updates are processed before state-change short-circuit. Portable readiness checks install manifest region/serial/schema, all file sizes/presence, USA ELF SHA-256, runner and inventoried DLL presence. Missing/incomplete data or install/launch failure uses red; validated ready uses green. Idle readiness refreshes every3s. Tests passed: progress JSON 0/17/53/92, red missing-data, green ready-state visual, red install error, exact footer text; synthetic ISO importer regression suite passed. Launcher cold-render visually reviewed. No retail ISO available, no actual retail import/cold game boot claimed for this UI batch. Updated same release folder, ZIP and integrity records without including installed data/saves. Concrete folder: C:/sfexa/Project-GeoFortress/releases/ShiningForceEXA-Windows-NTSC-U-test.
+
+## 2026-11-11 - Project branding and game-disc wording
+
+Replaced customer-facing installation terminology with own game disc / local backup from that disc; documented that the current installer reads a backup file, not an optical drive. Neutral notices do not claim rights-holder permission or guaranteed legality. Renamed installer to DiscInstaller.cs/.dll and ExaDiscInstaller, updated DiscPath argument, build and packaging. Removed obsolete installer files from active/release locations. Unified backdrop using original-art paper and the untouched scaled character pixels, retained visible sword/crest pixels, moved Project / Geo-Fortress and Shining Force EXA Recompiled into outlined Georgia vector text layers; main menu text is now native. App metadata/window title use Project Geo-Fortress. No original art regeneration. Windows PowerShell tests passed: synthetic disc import/rejection/rollback, status/progress/footer, EXE --check; cold WPF render visually checked. Same release folder and archive refreshed without game data or saves. Real retail-disc installation remains unvalidated.
+
+## 2026-11-11 - Red sword launcher icon
+
+Created a transparent red Shining Force-inspired sword-sigil icon master, generated only for the icon (main launcher artwork unchanged). build_icon.py emits transparent 16/24/32/48/64/128/256px ICO. Rebuilt Windows GUI EXE with the new icon; WPF uses that ICO for window/taskbar. Embedded 32px icon extracted and visually verified; EXE --check returned0. Updated same release folder, source icon master/build helper, ZIP and checksums. No game/runtime behavior changes or new game boot in this icon-only batch.
+
+## 2026-11-11 - Vertical sword icon
+
+Aligned the red sword axis vertically in the ICO build, preserving the original icon master. Rebuilt EXE; embedded32px icon visually verified upright. Same release folder, source build helper, ZIP and checksums updated. No other launcher changes.
+
+## 2026-11-11 - Icon refresh, lighter typography and clean emblem
+
+Restored the emblem as an independent transparent asset to eliminate lettering-shaped holes; original character art unchanged. Title and Play/Settings/Exit share regular Baskerville Old Face (Georgia fallback), no bold outlines. Added ProjectGeoFortress.exe with new file identity/version0.1.1.0 and a distinct project-sword.ico path; legacy executable also updated. Windows Shell was notified of updated files without deleting caches or restarting Explorer. WPF cold render reviewed; status/progress/footer tests passed; new EXE --check passed. Same release folder/ZIP, source helpers and integrity inventory updated; no game data included. New primary launch path releases/ShiningForceEXA-Windows-NTSC-U-test/ProjectGeoFortress.exe.
+
+## 2026-11-11 - Restore previous launcher font
+
+Owner requested previous typography. Restored Georgia title lettering with its previous outline/weight and Georgia regular34 menu labels. Clean emblem, vertical sword icon and other UI unchanged. Cold WPF render passed; preview, release folder and archive updated.
+
+## 2026-11-11 - Sole project executable and reference-like lettering
+
+Removed legacy ShiningForceEXA.exe from working/release folders and ZIP. Build now emits ProjectGeoFortress.exe directly; package script ships only this launcher entry point. Replaced main branding/menu Georgia with Goudy Old Style (Book Antiqua fallback), with a much thinner title outline. No claim that this is an exact font file from the earlier image-generated mockup. Cold WPF render visually checked. Preview/release/source scripts/archive/checksums refreshed; no other artwork or game changes.
+
+## 2026-11-11 - Original logo lettering reference
+
+Owner supplied a higher-resolution original cover/logo reference. Research did not establish an authoritative typeface name; no exact-font-identification claim is made. Prepared six reference-matched transparent word-art assets (Project, Geo-Fortress, subtitle, Play/Settings/Exit) and integrated them in native buttons/branding with existing accessible names and handlers. No main-label dependency on substituted OS fonts or redistributed font programs. Source illustration, emblem and vertical sword icon unchanged. Windows PowerShell cold render reviewed; status/progress/footer regression checks passed; release EXE --check verified required assets. Build helper/source master, release folder/ZIP/checksums updated. Only ProjectGeoFortress.exe remains in the distribution.
+
+## 2026-11-11 - Center main menu
+
+Centered Play/Settings/Exit images and equal-width button hit areas on logical X=320, the existing logo/branding axis. Preserved heights, vertical positions, lettering assets and handlers. Cold WPF render visually verified; previews, release folder, ZIP and checksums updated.
+
+## 2026-11-11 - Launcher executable renamed
+
+Renamed the sole launcher entry point to GeoFortress.exe as requested. Build scripts, launcher batch entry points, README, release source copies and archive use the new name. Removed previous launcher filenames from the distribution; preserved embedded vertical sword icon and UI. Rebuilt launcher and checked startup assets with --check; ZIP integrity and all SHA256 inventory entries verified. No runtime/game changes, game data copies or game boot in this packaging-only batch.
+
+
+## 2026-11-11 - CHD installation and launcher taskbar icon
+
+Observed two release install errors: unsupported disc-backup format (latest install_20261111_022123_904.json). Added bundled native GeoChdTool using libchdr pinned to 47d794151b2b64f6aba60304e6480f4f5a2bc24b; all 63 vendored source blobs verified against upstream Git object hashes. Offline static decoder build, no downloaded game data or external decoder installation. Supports self-contained 2048-byte DVD CHDs; parent-dependent and CD/audio layouts rejected. Read-only input, exclusive temporary output, hunk CRC verification, disk-space checks, 0-35% decompression then 35-100% normal extraction, existing fixed NTSC-U ELF hash validation, owned temporary-file cleanup. Native .NET Process async streams retain reliable decoder exit status (Windows PowerShell Start-Process could return a null ExitCode for a fast helper).
+
+Synthetic tests passed: compressed CHDv3/v4 and v5 uncompressed maps, Unicode/spaced paths, byte-for-byte decoding, corruption rejection, no overwrite, input unchanged, partial-output cleanup; copied production installer rejects synthetic ELF fingerprint, test-only copied installer accepts fixture fingerprint and extracts nested assets correctly, finished100 and cleanup verified. Existing disc installer and red/green/progress/footer tests passed. No retail CHD available; complete retail import remains unvalidated. No game boot in this launcher-only batch.
+
+Taskbar fix: WPF host explicitly sets AppUserModelID ProjectGeoFortress.Launcher to avoid PowerShell grouping. Native WM_SETICON sets both small/large icons from the same project-sword.ico embedded in GeoFortress.exe; owned HICON handles released on close. OS integration test confirms explicit identity and returned WM_GETICON handle; native32px bitmap equals source ICO32 frame byte-for-byte. Release folder, source/licence copies, README, ZIP and SHA256 inventories updated; archive excludes installed game data and saves. Existing launcher windows require restart to pick up shell identity.
+
+## 2026-11-11 - Broaden CHD sector-layout support
+
+Owner's screenshot showed the decoder's own overly strict 2048-byte unit rejection, before game validation. No owner CHD is present under C:/sfexa, so its exact header/layout remains unknown. Removed this narrow restriction: generic contiguous DVD streams with 512/1-byte unit labels are accepted; added CHTR/CHT2 single data-track layouts with 2352/2448-byte frames (MODE1, MODE1_RAW, MODE2_FORM1, MODE2_RAW). Strip frame headers/subcode, trim padded frames using metadata, validate raw sync/mode and bounds. Nonzero gaps, multitrack/audio, parent-dependent CHDs remain rejected explicitly; unsupported unit errors include actual unit/hunk/logical values. Existing fixed retail ELF hash/region validation unchanged.
+
+Rebuilt bundled decoder. Synthetic tests verified four 2448-byte layouts, 2352-byte raw frames, 512-unit contiguous DVD, both metadata formats, padding/subcode stripping, malformed sync/gaps/audio/bounds rejection and complete copied-script installer flow with synthetic fingerprint. Compressed v3/v4 and v5 map regressions passed. Retail CHD still requires owner's validation. Updated release folder, source decoder, README, ZIP and all SHA256 inventories; no game data added. No game boot for this decoder-only batch.
+
+## 2026-11-11 - Status-file contention fix and borderless resizing
+
+Owner saw a sharing violation on generated/launcher/install_*.json. Both PowerShell progress and C# extraction were replacing/deleting the same file while WPF Get-Content could hold it open. Added ExaLauncherStatus in DiscInstaller.dll for all installer, error, launch-session writes and WPF reads: synchronize with a named mutex keyed by normalized full-path SHA256, write the existing shared file without deletion/rename, set exact length, flush, read complete snapshots under the same mutex. Bounded sharing retries and abandoned-mutex recovery included. ReplaceFile/MoveFileEx approaches also failed against open handles on this workspace filesystem, so the final protocol does not rely on rename semantics. Error state uses the same writer; no alternate unsafe Set-Content path remains.
+
+Tests passed: 1000 updates with 3769 concurrent complete JSON reads, persistent open shared readers including handles denying deletion, error/finished states and no missing/partial documents; separate PowerShell writer made 300 updates while another process parsed 22932 snapshots and reached finished100. Synthetic CHD full install/hash rejection/cleanup regression passed. No retail game boot in this launcher-only batch.
+
+Removed baked perimeter frame in build_background.py, preserving original art and window control glyphs. Enabled CanResize with invisible 6px WindowChrome resize borders and Viewbox scaling. Native WM_NCHITTEST returns HTTOPLEFT at corner; resized-width check passed. Footer moved logical Y852->916, colour #62594F->#82786E; bottom973 within992, legal wording unchanged. Cold WPF render visually reviewed; status/progress/footer tests and release cold render passed.
+
+Release folder/ZIP/source copies and SHA256 inventories updated; no game data/saves copied. Existing running bootstrap EXE was locked: preserved its exact distributed bytes after verifying Launcher.cs and embedded sword source unchanged; all changed scripts, installer DLL and artwork updated and matched to tested files. Existing launcher must be closed/reopened to load the new code.
+
+## 2026-11-11 - Restore aspect launch baseline; rename Windows release
+
+Owner reported 4:3 and16:9 looked identical. Retail portable logs game_20261111_025139_658.err show PS2X_ASPECT=16:9 read successfully but 640x448 source and gameplay aspect1.333. Portable entry omitted the accepted run_current/check_blockers video baseline: PS2X_PROGRESSIVE_TEST=1 and PS2X_PCSX2_SCANOUT=1. Main-camera side policy only expands the progressive512x416 camera to684x416; setting the menu preference alone cannot enable that surface. Added Get-RunnerLaunchEnvironment in launcher/settings.ps1: validated saved knobs/defaults, accepted progressive/scanout baseline, explicit side/GS-ready/original43/viewport flags, legacy PS2X_WIDESCREEN=0 and stale side trace removal. Launch-session exports the complete environment before spawning the runner; portable script also derives it on direct entry and logs *.launch.json. Developer run_current.bat passes -Original43 when the launcher selects4:3 rather than unconditionally using the diagnostic helper's default16:9. Runtime and overrides unchanged; no upstream/runtime patch required.
+
+Tests passed:4:3->16:9->4:3 persistence and actual child process environment, stale/conflicting inherited variables cleared, production portable entry tested in an isolated synthetic fixture with only test-copy ELF fingerprint and process launch mocked, baseline/log values checked for both aspects; existing status/footer/progress regression passed. No new retail game boot or visual16:9 validation performed in this batch. Boot artwork/movies retain their intentional original presentation; gameplay expansion requires a new game process.
+
+Renamed the existing release directory to releases/ProjectGeoFortress-Win (same parent paths verified before rename), preserving installed data/saves without copying them. Renamed ZIP/internal root/checksum to ProjectGeoFortress-Win.zip, updated package default and current updater; all archive entries/manifest hashes and ZIP integrity verified, archive still excludes data/saves. Updated scripts/source copies packaged. Close any old launcher/game and reopen GeoFortress.exe from the renamed directory to discard cached old paths.
+
+## 2026-11-11 - Watercolor launcher artwork
+
+Installed the approved art-2-soft-background PNG as the main launcher illustration. Kept the source image byte-identical and fitted it proportionally to the existing canvas. Extended the blank left background and narrowed the legal footer to avoid overlap. Reviewed the cold WPF render, passed launcher status/footer checks, and updated the release folder and ZIP with verified manifest hashes. No game boot for this artwork-only change.
+
+
+## 2026-11-11 - Smaller and lighter launcher footer
+
+Reduced the legal footer from 14 to 12 with 16 line height, lightened its color to #958D83, and placed it closer to the bottom. Cold launcher render and status/footer regression passed. Release ZIP and hashes updated. Artwork and runtime unchanged.
+
+
+## 2026-11-11 - Compact launcher layout
+
+Default window 1200x752. Illustration fitted proportionally at 950 logical pixels high and moved left. Footer reduced to 10.5 with 14 line height. Cold render reviewed, status and footer check passed, release ZIP and hashes verified.
+
+
+## 2026-11-11 - Mirror lower emblem ornament
+
+Completed the lower ring with a reflected copy of the upper arcs and curls behind the original sword and wings. Reviewed the cold launcher render and verified release ZIP and hashes.
+
+
+## 2026-11-11 - Launcher attribution wording
+
+Removed 'created by fans' from the footer and matching documentation. Lightened the footer to #A0988E. Cold WPF render, status/footer regression and ZIP manifest verification passed.
+
+
+## 2026-11-11 - Preserve triangular emblem forms
+
+Included angular wing tips in the lower reflected ornament. Reviewed the cold launcher render and verified release ZIP and hashes.
+
+
+## 2026-11-11 - Simplify emblem silhouette
+
+Restored the original triangular wing outlines and kept the mirrored ring behind them. Raised the emblem so the ring clears the title. Reviewed cold launcher render and verified release ZIP hashes.
+
+
+## 2026-11-11 - Cover reference emblem
+
+Replaced the mirrored ornament with an emblem reconstructed from the supplied cover reference. The isolated layer includes the full pastel seal, triangular wings, crescent and crimson sword. Reviewed cold WPF render and verified release ZIP hashes.
+
+
+## 2026-11-11 - Larger emblem and title halo
+
+Increased emblem height to 445 logical pixels. Lightened the title ink to a warm charcoal and added a soft white halo to the two title rows. Reviewed the cold render and verified release ZIP hashes.
+
+
+## 2026-11-11 - Consistent lettering halo
+
+Reused the title halo for the subtitle and menu lettering. Moved the illustration 30 logical pixels right. Cold WPF render, launcher status regression and release ZIP checks passed.
+
+
+## 2026-11-11 - Separate the illustrated characters
+
+Restored the illustration placement and translated only the boar and rider 18 source pixels right, keeping Folkin in place. Reviewed the cold launcher render and verified the release ZIP.
+
+
+## 2026-11-11 - Restore previous illustration placement
+
+Reverted the separate boar and rider translation at the owner's request. Restored the prior whole-illustration placement and verified cold render and release ZIP.
+

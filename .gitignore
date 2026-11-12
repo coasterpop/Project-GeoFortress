@@ -20,3 +20,15 @@ notes/analyzer.log
 __pycache__/
 *.pyc
 imgui.ini
+data/
+releases/
+# Launcher build output and unused reference images (cover / logo references stay local)
+launcher/*.exe
+launcher/*.dll
+launcher/tools/
+launcher/assets/game-logo.png
+launcher/assets/logo-reference.png
+launcher/assets/launcher-art.png
+launcher/assets/sword-emblem.png
+# Art drafts
+output/

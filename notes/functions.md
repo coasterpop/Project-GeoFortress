@@ -650,6 +650,25 @@ IOP side (CRI_ADX_Driver, offsets from the module base 0x78800):
   split L/R consumption (L 0x800, R 0x400), desynced the EE rings and made the SJRBF extra copy replay stale
   samples at the R ring head (periodic click). IOP threads are FIFO within a priority; fixed in iop_kernel.
 
+
+### Host launcher configuration (2026-11-10; no guest address)
+`ps2_host_menu.cpp::settingsPath()` resolves <runner executable stem>.settings.ini beside the executable. Menu initialize loads PS2X_* saved keys over the inherited environment, so launch-only env changes may not take effect. Aspect key PS2X_ASPECT expands the side-raster knobs. Launcher uses the same INI on its staged identical runner. `ps2_runtime.cpp::presentPacing()` accepts vsync or 0 (host 60Hz timer). No startup fullscreen option was found in the inspected runtime; launcher implements borderless fullscreen through Win32 window styles and monitor bounds.
+
+## 2026-11-11 - Launcher helpers (host only, no guest addresses)
+GeoChdTool wmain decodes self-contained DVD CHDs into a temporary 2048-byte sector disc file. install-game.ps1 retains NTSC-U/ELF verification via ExaDiscInstaller.Install; ProgressBase maps extraction after CHD decompression. Set-LauncherShellIcon assigns native small/large sword HICONs to WPF window; explicit AppUserModelID separates it from PowerShell taskbar grouping.
+
+
+## 2026-11-11 - CHD host layout normalization
+launcher/chd/main.cpp::layout reads CHTR/CHT2 track metadata and chooses contiguous DVD or 2352/2448-byte data-frame stripping; metadata frame count trims padding. No guest addresses changed.
+
+
+## 2026-11-11 - Launcher status synchronization (host only)
+ExaLauncherStatus.ReadJson/WriteJson synchronize a status path via Local named mutex and shared in-place file access. Installer progress/errors, launch-session and WPF polling use this protocol; no guest addresses or runtime behavior changed.
+
+
+## 2026-11-11 - Aspect launch environment (host only)
+Get-RunnerLaunchEnvironment normalizes saved4:3/16:9 into side expansion/GS-ready/original43/viewport flags and supplies the accepted progressive512x416 baseline before runner startup. Existing main camera expansion at0x1ABE00 requires512x416; no guest implementation/address changed.
+
 ## Pad library (libdbc / libpad2 on the EE, SLUS_215.67)
 The game code calls only these five (traced with PS2X_PAD2_TRACE=1; callers in brackets). Served by the host in
 overrides/sfexa_pad_hle.cpp.

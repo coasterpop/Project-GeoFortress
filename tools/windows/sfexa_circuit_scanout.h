@@ -1,8 +1,7 @@
-// Narrow EXA adapter for PCSX2's PCRTC framebuffer/display rectangle policy.
-// Algorithm references: PCSX2 GSState.cpp GSPCRTCRegs::SetRects,
-// CalculateDisplayOffset, GetResolution; GSRenderer.cpp Merge identical-source bypass.
-// https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
-// Original implementation below; no GS rasterizer or guest registers replaced.
+// EXA scanout of one display circuit: the game points both PCRTC circuits at the same 512x416 frame buffer,
+// one line apart (an anti-flicker merge for interlaced output). The host presents whole progressive frames, so
+// the merge only blurs: show circuit 2's source rectangle raw, both circuits aligned on the same line, and
+// drop the alpha-blended first copy and BGCOLOR. Only the scanout registers change; guest timing stays interlaced.
 #pragma once
 #include <cstdint>
 struct SfexaPcrtcPlan {
@@ -10,7 +9,7 @@ struct SfexaPcrtcPlan {
     uint64_t pmode{}, display1{}, display2{};
     unsigned width{}, height{};
 };
-inline SfexaPcrtcPlan sfexaPcsx2Plan(uint64_t pmode, uint64_t smode2,
+inline SfexaPcrtcPlan sfexaCircuitPlan(uint64_t pmode, uint64_t smode2,
     uint64_t fb1, uint64_t fb2, uint64_t d1, uint64_t d2) {
     SfexaPcrtcPlan plan{};
     constexpr uint64_t yMask = 0x7FFull << 12;
@@ -31,7 +30,7 @@ inline SfexaPcrtcPlan sfexaPcsx2Plan(uint64_t pmode, uint64_t smode2,
     plan.display1 = (d1 & ~yMask) | y;
     plan.display2 = (d2 & ~yMask) | y;
     // Two identical source/destination rectangles: skip the alpha-blended first
-    // copy, as PCSX2 Merge does. Circuit2 is the raw source, without BGCOLOR.
+    // copy. Circuit2 is the raw source, without BGCOLOR.
     plan.pmode = pmode & ~(1ull | (1ull << 7));
     plan.width = width; plan.height = height;
     return plan;

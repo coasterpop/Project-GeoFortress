@@ -33,6 +33,24 @@ EDITS = {
     'ps2xRuntime/src/lib/ps2_runtime.cpp': [
         ('#include "ps2_runtime.h"\n',
          '#include "ps2_runtime.h"\n#include "runtime/ps2_host_menu.h"\n#include "runtime/ps2_post_aa.h"\n'),
+        # 2026-11-11: 16:9 follows the host settings menu while the game runs (native renderer).
+        ('''        static const bool original43 = [] {
+            const char *v = std::getenv("PS2X_ORIGINAL_43");
+            return v && v[0] == '1';
+        }();
+        if (original43) aspectRatio = 4.0f / 3.0f;
+        // The extra columns are rasterized pixels, not an image stretch.
+        static const bool sideAspect=[] {const char *v=std::getenv("PS2X_SIDE_EXPANSION");return v && v[0]=='1';}();
+''', '''        static const bool original43AtStart = [] {
+            const char *v = std::getenv("PS2X_ORIGINAL_43");
+            return v && v[0] == '1';
+        }();
+        // The extra columns are rasterized pixels, not an image stretch. 16:9 follows the host settings menu while
+        // the game runs; switched to 4:3 there, the picture is the original 4:3 one.
+        const bool sideAspect = SfexaSideRaster::enabled();
+        const bool original43 = original43AtStart || (!sideAspect && SfexaSideRaster::atStart());
+        if (original43) aspectRatio = 4.0f / 3.0f;
+'''),
         ('''        if(sideAspect)aspectRatio=(guestWidth==684 && guestHeight==416) ? 16.f/9.f : 4.f/3.f;
         BeginDrawing();
 ''', '''        if(sideAspect)aspectRatio=(guestWidth==684 && guestHeight==416) ? 16.f/9.f : 4.f/3.f;
@@ -72,6 +90,33 @@ EDITS = {
         ('''            // resolution. TODO: an on/off graphics option.
             info.anti_blur = true;''', '''            // resolution. On by default; PS2X_ANTI_BLUR=0 or the host settings menu (R1+Select) turns it off.
             info.anti_blur = g_ps2xGsAntiBlur.load(std::memory_order_relaxed);'''),
+        # 2026-11-11: the menu switches 16:9 while the game runs on the native renderer; paraLLEl-GS keeps the
+        # aspect it started with (VRAM sized at start).
+        ('            if(SfexaSideRaster::enabled())detailOptions.vram_size=8u*1024u*1024u;\n',
+         '            if(SfexaSideRaster::atStart())detailOptions.vram_size=8u*1024u*1024u;\n'),
+        ('            if(SfexaSideRaster::enabled()) {\n                ',
+         '            if(SfexaSideRaster::atStart()) {\n                '),
+        ('            const size_t vramBytes = SfexaSideRaster::enabled() ? 8u * 1024u * 1024u : VramSize;\n',
+         '            const size_t vramBytes = SfexaSideRaster::atStart() ? 8u * 1024u * 1024u : VramSize;\n'),
+    ],
+    'ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp': [
+        ('#include "runtime/vu/vu1_exec.h"\n',
+         '#include "runtime/vu/vu1_exec.h"\n#include "sfexa_side_raster.h"\n'),
+        ('''    static const int viewportQword=[] {
+        const char *value=std::getenv("PS2X_GIF_VIEWPORT_QWORD");
+        if(!value || !*value)return -1; char *end=nullptr;
+        const long qword=std::strtol(value,&end,0);
+        return end && !*end && qword>=0 && qword<=1022 ? int(qword) : -1;
+    }();
+''', '''    static const int viewportQwordEnv=[] {
+        const char *value=std::getenv("PS2X_GIF_VIEWPORT_QWORD");
+        if(!value || !*value)return -1; char *end=nullptr;
+        const long qword=std::strtol(value,&end,0);
+        return end && !*end && qword>=0 && qword<=1022 ? int(qword) : -1;
+    }();
+    // 16:9 switched on in the host settings menu while the game runs: the viewport the side camera writes (0x2DA).
+    const int viewportQword=viewportQwordEnv>=0 || !SfexaSideRaster::enabled() ? viewportQwordEnv : 0x2DA;
+'''),
     ],
     'ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp': [
         ('#include "runtime/gs/gs_frontend.h"\n',
@@ -79,9 +124,13 @@ EDITS = {
         ('''            else
                 antiBlur(pmode, request.smode2, dispfb, display);''', '''            else if (g_ps2xGsAntiBlur.load(std::memory_order_relaxed)) // host settings menu / PS2X_ANTI_BLUR
                 antiBlur(pmode, request.smode2, dispfb, display);'''),
-        ('''                const uint32_t push[4] = {0u, scale, (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (pass == 1 ? 2u : 0u), exp()};
+        ('''                const uint32_t push[4] = {0u, scale,
+                                          (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (pass == 1 ? 2u : 0u) |
+                                              (mirror() ? 1u << 24 : 0u),
+                                          exp()};
 ''', '''                const uint32_t push[4] = {0u, scale,
-                                          (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (pass == 1 ? 2u : 0u) | (aniso << 8),
+                                          (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (pass == 1 ? 2u : 0u) | (aniso << 8) |
+                                              (mirror() ? 1u << 24 : 0u),
                                           exp()};
 '''),
         ('''            const uint32_t variant = (pass == 2 ? batch.variant : batch.variant & ~kVariantHwTex) | (pass << kVariantPassShift);

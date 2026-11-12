@@ -266,7 +266,7 @@ accepts them as is, budget unchanged (0.5%).
   the owner rejected that: the native path must give the same 16:9 picture and the same sharp output).
 - Present runs the CRTC scanout compute and reads the image back to host memory (synchronously, no extra frame
   of latency); GPU-only present comes after the cold-boot test.
-- Scanout policy, same as paraLLEl's Present: with `PS2X_PCSX2_SCANOUT=1` and an active
+- Scanout policy, same as paraLLEl's Present: with `PS2X_CIRCUIT_SCANOUT=1` and an active
   `sfexaPcsx2Plan` (sfexa_pcsx2_scanout.h) the plan's PMODE/DISPFB/DISPLAY are used (circuit 2 alone); else the
   `anti_blur` rules (layer 0 when both circuits show the same buffer offset by under one display pixel, or one
   circuit by DBY/DY parity under alternative interlace sampling), ported as `antiBlur()`.
@@ -823,20 +823,11 @@ the GPU): S=8 AF off 58.2 / 56.2, AF 16x 51.9 / 53.0 (both at latch 5159; the ne
 62-65). AF 16x costs ~5 fps at S=8 there; S=1 AF 16x showed no cost (102-105, as AF off). An earlier pair of
 runs (22 fps) had a stray second replay on the GPU and is discarded.
 
-### MSAA — why there is none (2026-11-07)
+### MSAA — superseded (2026-11-07, see "Hardware MSAA" 2026-11-08)
 
-The renderer has no hardware colour or depth attachments: the whole GS pixel pipeline (Z test, blending, masks)
-runs in the fragment shader on the R32 atlas under the interlock. Hardware MSAA (per-sample coverage, depth and
-blend, resolve) has nothing to attach to. A software MSAA would need:
-- per-sample storage, N times the atlas: at S >= 4 the atlas is already 16384^2 R32 = 1 GiB (the per-axis
-  limit), so MSAA would only fit at S = 1-2;
-- the memory stage looping over the covered samples inside the interlock: the same shape as the reverted
-  "block raster for sprites" experiment, which made the GPU slower because the loop serializes the interlock;
-- a resolve wherever a target is read (scanout, texture sampling, HWTEX, copies, Resolve to memory).
-Native resolution S already supersamples every edge (S x S samples per GS pixel) and the scanout averages
-them when the output scale is below S (e.g. 8x render, 4x output = 4 samples per output pixel; 2x output = 16).
-That is SSAA, at least as good as MSAA of the same count on edges and better on textures, at a cost the
-offline gates already measured. So the MSAA request is answered by S / output scale, not by a separate option.
+Written when the whole pixel pipeline ran in the fragment shader on the R32 atlas: hardware MSAA had nothing to
+attach to, and S x S supersampling was the answer. The hardware ROP now draws into real colour/depth attachments,
+so hardware MSAA exists (`PS2X_GSN_MSAA`, below). At S >= 4 supersampling is still the anti-aliasing.
 
 ### Post anti-aliasing (`PS2X_POST_AA` off/fxaa/smaa, host menu, live) — 2026-11-07
 
@@ -1105,3 +1096,119 @@ feedback 23928 only.
     the hardware draw's fill at S=8 (dual-source blend on a storage-usable RGBA8 attachment), not the read of its own
     pixel. Next: find why that fill is slower than the shader pass 2 for the same samples.
 
+### Feedback on the hardware, C = Ad above 128, hardware MSAA — 2026-11-08
+
+- **No depth export when unused (`PS2X_GSN_HWNZ=0` off).** The hardware PS always wrote SV_Depth, which turned the
+  early depth / stencil tests off for every hardware draw. A second PS build without the export is used when the
+  draw's Z comes from the rasterizer. S=8 GPU 18.64 -> 17.62 ms per present.
+- **Feedback (73b) on the hardware by default (`PS2X_GSN_HWFB=0` off).** With the early tests back, the glow costs
+  about what the two shader passes did. Shader-ROP primitives on the stream: 0 (shaderPrimWhy all zero).
+- **C = Ad with Ad > 128 (latch 1650 fix).** The GS factor Ad/128 can exceed 1, making Cd (1 - f) negative; the
+  hardware blend factor clamps at 1. For those pixels the shader reads the atlas word once (Cd and Ad), blends
+  exactly (A - B) C / 128 + D with the colour clamp or wrap, and sets the destination factor to 0 (1 for
+  Cs - Cd + Cd forms). A C = Ad state whose target got hardware writes in the scope under its rectangle
+  (`hwWrittenRects`, 64 per target, then whole) ends the scope first. Gates back to 127/159 @1.7892% at S=1/8.
+- **Hardware MSAA (`PS2X_GSN_MSAA` 1/2/4/8, host menu "MSAA (resolution x1-x2)", restart).** shaders/msaa.hlsl.
+  - The R32 atlas stays the truth. Hardware scopes draw into `msColor` (RGBA8, N samples) and the multisampled
+    D32S8 depth atlas.
+  - Resolve (compute, average of the samples, rounded) when a hardware scope ends, only over each written target's
+    drawn scissor bounds (`msRect`): 70M -> 1.9M host pixels per present at S=1.
+  - Load (fullscreen triangle, scissor = target) before a hardware draw into a stale target. Stale: atlas writes by
+    compute (loads, copies, shader-ROP passes), depth stores, target (re)allocation, image re-creation.
+  - Depth stores read sample 0 (`msStorePipe`).
+  - Sample-point shift: with MSAA the geometry moves -0.5 host pixel (push.blocks bit 20, not points/lines) so
+    integer GS edges fall on pixel edges; the PS moves its interpolants back by -0.5 (ddx + ddy). Without it every
+    sprite / HUD edge was half-covered (gate 14.7%); with it the HUD is exact.
+  - Only at S <= 2 and while colour + depth fit 4 GiB (12 bytes per sample); above that S x S supersampling covers
+    the edges. `[gs:native] MSAA Nx` reports the count in use.
+  - Gates (AA differences on 3D edges are expected): S=1 4x 28/159, S=2 4x 36/159. Default (off): 127/159.
+  - GPU S=1: 10.4 -> 12.0 ms per present at 4x.
+- **Shader ROP status.** 0 primitives on the stream. The ROV path stays for cases the game does not hit here:
+  16-bit or memory frames (reason 0), non-Z24 depth formats (5), frame == Z (13), C = Ad on a 16-bit frame (7).
+- **Seams** reported by the owner at 1x and up: not reproduced on the replay yet; needs a screenshot to locate.
+
+### Hub slowdown at S=8: glow on the hardware, sample sets, partial DATE setups — 2026-11-11
+
+- **Owner report:** S=8 stuttered in the hub after feedback (73b, the glow) moved to the hardware. Before, on the
+  shader path, it did not. Shader feedback stays off: the fix is on the hardware path.
+- **Cause 1, the glow draw (3.2 ms vs 1.9 ms on the shader path).** The hardware PS picks the GS-exact path at sample 0
+  of each GS pixel and the texture unit elsewhere. At S=8 every wave holds sample-0 lanes, so every wave ran both
+  paths. The texture unit everywhere costs 1.8 ms but breaks the gates (S=8 2/159).
+  - Fix: stencil bit 7 marks sample 0 of each GS pixel (`hwSample0Mask`, once per depth atlas). DATE keeps bits 0-6
+    (generations wrap at 127).
+  - Textured draws at S > 1 without MSAA run as two draws over that bit: `kHwSetRest` (texture unit) and `kHwSet0`
+    (GS-exact). push.blocks bits 21-22 carry the set; the early stencil test culls the other set.
+  - Applies to render-target textures only (`kVariantHwTex`): for the other textured draws the second draw costs
+    more than it saves (52b +1.3 ms). `PS2X_GSN_HWSET=0` turns it off.
+  - Glow 3.24 -> 2.22 ms.
+- **Cause 2, DATE setups (1.07 ms per present).** Every setup follows an alpha write by an untextured draw (variant 7)
+  between DATE draws. In the hub this alternates with the glow sprites, so the hardware glow added 4 full-target
+  setups per frame (640x448 GS pixels x 64 host pixels each).
+  - Fix: hardware alpha writes into the setup's frame record their rectangles (`dateDirty`, up to 16). The next DATE
+    draw redoes the setup only there: clear to 0, then the current generation where alpha bit 7 == DATM. This applies
+    while the rectangles cover under half the target; otherwise the whole setup runs.
+  - `PS2X_GSN_DATEINC=0` turns it off.
+  - Setups 1.07 -> 0.48 ms per present (full setups 11223 -> 3741 on the stream).
+- **Result in the hub windows (S=8).** Glow + setups on the hardware: 2.25 + 0.48 = 2.73 ms. Shader feedback: 1.88 +
+  0.88 = 2.76 ms. Gates 127/159 @1.7892% at S=1/8. shaderPrimWhy all zero.
+- **Measuring.** Whole-frame GPU totals drift by 1-1.5 ms between two processes, even in windows the change does not
+  touch. Compare per-pass timings (`[gsn:gputime]` lines) per 300-present window, never the totals of two runs.
+- **Ruled out:**
+  - an RGBA8 colour attachment (`PS2X_GSN_HWCOLOR=1`, opt-in, no gain);
+  - `[earlydepthstencil]` alone;
+  - the C = Ad atlas read in the glow (no change with it replaced);
+  - splitting by discard (slower).
+
+## Review item 1: clears as attachment clears, lean flat shader measured (2026-11-12)
+
+Input: notes/native_hw_renderer_review.md (untextured class 7 = 1.94 ms at S=8, one full-screen colour + Z clear
+per present drawn as a sprite).
+- **Attachment clears (on, `PS2X_GSN_HWCLEAR=0` off).** A hardware sprite with no texture, blend, alpha / depth /
+  destination alpha test, fog, AA1 or frame mask, all four channels written and edges on whole GS pixels becomes
+  `rhi::CommandList::clearRect` (`vkCmdClearAttachments`, colour and, with a Z write, depth; stencil kept) on its
+  rectangle inside the scissor and the target. All bookkeeping (targets, pairs, DATE, msRect) runs as for the draw;
+  only the GPU command changes. GPU time tag `hwDraw variant=fff`. Stats: `clears=` on the `hwRop` line
+  (293 per 600 presents on the stream).
+- Gate S=8 (OUTPUT_SCALE 8): 127/159 @1.7892% @6550, unchanged.
+- GPU S=8 (gs_20261105_150328, per 300-present window, mean / heavy): variant 7 1.427 -> 1.096 / 1.92 -> 1.59 ms,
+  clears 0.198 ms: net -0.13 ms per present. Worst window 62.9 -> 63.3 fps @5159.
+- **Lean flat shader: not worth it.** Timing ceiling (temporary PS2X_GSN_EXP bit 30: untextured hardware draws
+  output the vertex colour, nothing else): variant 7 1.096 -> 1.089 ms. The class is bound by colour / depth
+  writes and blending at S x S samples, not by the shader; the experiment was removed.
+- So the rest of class 7 (flat fades) only shrinks with fewer samples (coarse shading or a lower-rate pass),
+  not with a cheaper shader.
+
+## Glow and post-pass shader ceilings (2026-11-12)
+
+Temporary PS2X_GSN_EXP bits (removed again): render-target textured hardware draws output the vertex colour, no
+texture or GS maths; bit 30 the T8H ones (glow, 73b), bit 31 the others (post passes, bb). S=8, stream
+gs_20261105_150328, per 300-present window, same build:
+
+| pass | base mean / heavy | ceiling mean / heavy | shader share (heavy) |
+|---|---|---|---|
+| glow 73b | 1.77 / 2.34 ms | 0.72 / 0.95 ms | 1.4 ms (60 %) |
+| post bb | 2.81 / 4.68 ms | 1.46 / 2.36 ms | 2.3 ms (50 %) |
+
+Worst window 65.0 -> 68.8 fps (glow ceiling) / 69.0 fps (post ceiling) @5159. Unlike class 7 (flat sprites, no gain
+from a constant shader) both passes are half or more shader: a cheaper per-fragment path pays here. What is left at
+the ceiling (write, blend, the two sample-set draws over the stencil) stays.
+Next: glow through a CLUT pre-pass (one hardware tap instead of four CLUT reads, no feedback read of the atlas).
+
+## Glow through a CLUT pre-pass (2026-11-12, on, `PS2X_GSN_GLOWLUT=0` off)
+
+- **What.** A hardware draw sampling a render target as T8H with an expanded CPU CLUT, bilinear, host samples
+  (texflags bits 10 + 11, new bit 15): `glowPos` converts the box the wrap mode reaches inside the target (hwBox,
+  at the host scale) once with compute `gsn.glowLut` (shaders/glow.hlsl: atlas alpha byte -> expanded CLUT ->
+  RGBA8) into its own image `glowImg` (made at the first conversion, the first box rounded up to 1024, max 8192;
+  a stand-in 8x8 before). Draw pipelines have texture slot 1 (binding 17) for it. draw.hlsl `sampleHw` then takes
+  one hardware bilinear tap at `hc - lo + 0.5` instead of GatherAlpha + four CLUT lookups. Sample 0 keeps the GS path.
+- **Validity.** Memo: box position and size, CLUT content hash, `dirtyGeneration`. The conversion takes its own
+  barrier and records the generation after it. Any later write of the sampled bits comes after a barrier (draw of
+  them then a sampler: targetPrimitive hazard; compute / copy: bindCompute or the next scope's barrier), so a
+  generation change is the only invalidation needed. drawStateIndex keys its memo with `glowGen` for T8H target
+  textures, so a new generation reaches buildDrawState.
+- **Stream.** One conversion per frame (5472x3328 texels at S=8); the four blur sprites share it. Fallbacks 0.
+- Gate S=8: 127/159 @1.7892% @6550, unchanged.
+- GPU S=8 (per 300-present window, mean / heavy): glow 73b 1.772 -> 1.390 / 2.34 -> 1.83 ms; conversion (compute
+  other) +0.17 / +0.2..0.4 ms; total 9.52 -> 9.10 / 14.06 -> 13.55 ms. Worst window 65.0 -> 66.9 fps @5159.
+- What is left of glow over its ceiling (0.72 / 0.95): DATE stencil, blend, the per-fragment GS maths.

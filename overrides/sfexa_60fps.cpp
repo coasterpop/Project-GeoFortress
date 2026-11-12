@@ -14,7 +14,9 @@
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
 #include "runtime/sfexa_hitch.h"
+#include "runtime/ps2_host_menu.h"
 #include "sfexa_rate_trap.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -42,6 +44,46 @@ namespace
     uint32_t s_update = 0;    // updates since the interval was set
     bool s_tick = true;       // this update closes a requested interval
     int s_gatedDepth = 0;     // > 0 inside a gated (frame-counting) function
+
+    // The host settings menu switches 60 fps while the game runs (ps2_host_menu::want60fps). Every hook is installed
+    // at start and recorded here; switch60 (end of a game frame) puts either the hooks or the functions they
+    // replaced into the function table, so with 60 fps off the game runs its own code as without this file.
+    struct Hook
+    {
+        uint32_t address;
+        PS2Runtime::RecompiledFunction original, hook;
+    };
+    std::vector<Hook> s_hooks;
+    void install(PS2Runtime &runtime, uint32_t address, PS2Runtime::RecompiledFunction hook)
+    {
+        const PS2Runtime::RecompiledFunction original = runtime.hasFunction(address) ? runtime.lookupFunction(address) : nullptr;
+        if (!runtime.registerFunction(address, hook))
+            return;
+        if (original)
+            s_hooks.push_back({address, original, hook});
+        else
+            std::fprintf(stderr, "[sfexa] 60 fps: 0x%x has no function of its own, its hook stays installed%c", address, 10);
+    }
+    // Installs the hooks (on) or the functions they replaced (off). A slot that holds neither (an override
+    // registered over it later) is left alone and counted.
+    void setHooks(PS2Runtime &runtime, bool on)
+    {
+        uint32_t skipped = 0;
+        auto put = [&](const Hook &h, PS2Runtime::RecompiledFunction from, PS2Runtime::RecompiledFunction to) {
+            if (runtime.hasFunction(h.address) && runtime.lookupFunction(h.address) == from)
+                runtime.registerFunction(h.address, to);
+            else
+                ++skipped;
+        };
+        if (on)
+            for (const Hook &h : s_hooks)
+                put(h, h.original, h.hook);
+        else
+            for (auto it = s_hooks.rbegin(); it != s_hooks.rend(); ++it)
+                put(*it, it->hook, it->original);
+        if (skipped)
+            std::fprintf(stderr, "[sfexa] 60 fps: %u hooked functions were replaced by another override, left as they are%c", skipped, 10);
+    }
 
     uint32_t actualInterval(uint8_t *rdram, R5900Context *ctx)
     {
@@ -1087,7 +1129,7 @@ namespace
         }
         s_gatedOrig[used] = orig;
         s_gatedAddress[used] = address;
-        runtime.registerFunction(address, kGatedTrampolines[used++]);
+        install(runtime, address, kGatedTrampolines[used++]);
     }
 
     // 0x1F7060 CharaAttackMove(chara, attack): moves attack data +0x84 * motion speed (chara+0x20 -> +0x1C) *
@@ -2445,8 +2487,44 @@ namespace
         reinterpret_cast<AddHandlerFn>(__imp_AddVectoredExceptionHandler)(1u, &faultHandler);
         std::thread(hangWatch, rdram).detach();
     }
+    // Savestate section and its values at start (switch60 resets the half-step state with them).
+    void stateIo60(ps2x::StateIo &s);
+    std::vector<uint8_t> s_defaults60;
+    bool s_frameEndFull = false; // PS2X_CONTROL / PS2X_60FPS_TRACE: the frame end's debug work also with 60 fps off
+
+    // A menu change of 60 fps, at the end of a game frame (frameEnd): on at once; off on a frame that closes a
+    // requested interval (the gated code has run as many ticks as at 30 fps) and outside any hooked call. The
+    // half-step state starts from its values at start, the game's frame interval gets the value it asked for (off)
+    // or 1 (on), and the function table gets the hooks or the game's functions.
+    void switch60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const bool want = ps2_host_menu::want60fps().load(std::memory_order_relaxed);
+        if (want == s_enabled || s_hooks.empty() || !s_frames.empty() || s_gatedDepth != 0 || (s_enabled && !s_tick))
+            return;
+        const uint32_t interval = ADD32(GPR_U32(ctx, 28), 0xFFFF8014u);
+        const uint32_t requested = want ? std::max(1u, FAST_READ32(interval)) : s_requested;
+        {
+            ps2x::StateIo s(s_defaults60.data(), s_defaults60.size());
+            stateIo60(s);
+        }
+        s_requested = requested;
+        s_update = 0;
+        s_tick = true;
+        FAST_WRITE32(interval, want ? 1u : requested);
+        setHooks(*runtime, want);
+        s_enabled = want;
+        std::fprintf(stderr, "[sfexa] 60 fps %s while running (host settings menu), game interval %u, frame %u%c",
+                     want ? "on" : "off", requested, unsigned(s_frameCount), 10);
+    }
+
     void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        if (!s_enabled && !s_frameEndFull)
+        {
+            switch60(rdram, ctx, runtime);
+            s_frameEnd(rdram, ctx, runtime);
+            return;
+        }
         faultWatch(rdram, ctx);
         ++s_frameCount;
         uiLog(rdram);
@@ -2482,6 +2560,7 @@ namespace
             if (s_tick)
                 s_gatePools.clear();
         }
+        switch60(rdram, ctx, runtime);
         fdumpStep(rdram);
         s_frameEnd(rdram, ctx, runtime);
         // Debug: PS2X_60FPS_TRACE=addr[r],addr[r],... (hex, r = float) prints those words once per game tick,
@@ -2633,34 +2712,31 @@ namespace
                 if ((s_dialogOriginal[i] = runtime.lookupFunction(addresses[i])))
                     runtime.registerFunction(addresses[i], probes[i]);
         }
-        const char *v = std::getenv("PS2X_60FPS");
-        s_enabled = v && v[0] == '1';
-        if (s_enabled || std::getenv("PS2X_CONTROL") || std::getenv("PS2X_60FPS_TRACE"))
-        {
-            s_frameEnd = runtime.lookupFunction(0x1A2360u);
-            if (s_frameEnd)
-                runtime.registerFunction(0x1A2360u, &frameEnd);
-        }
-        if (!s_enabled)
-            return;
+        // PS2X_60FPS at start (with the settings file), later the host settings menu: every hook is installed now,
+        // and with 60 fps off the game's own functions go back into the table at once (switch60 swaps them later).
+        const bool want = ps2_host_menu::want60fps().load(std::memory_order_relaxed);
+        s_frameEndFull = std::getenv("PS2X_CONTROL") || std::getenv("PS2X_60FPS_TRACE");
+        s_frameEnd = runtime.lookupFunction(0x1A2360u);
+        if (s_frameEnd)
+            runtime.registerFunction(0x1A2360u, &frameEnd);
         runtime.registerFunction(kReturnPad, &returnPad);
-        runtime.registerFunction(0x1A2660u, &setFrameInterval60);
-        runtime.registerFunction(0x1A2650u, &getFrameStep60);
+        install(runtime, 0x1A2660u, &setFrameInterval60);
+        install(runtime, 0x1A2650u, &getFrameStep60);
         if (const char *late = std::getenv("PS2X_60FPS_LATE_SWAP"))
             s_lateSwap = late[0] != '0';
         if ((s_adxWaitVsync = runtime.lookupFunction(0x13B7C8u)))
-            runtime.registerFunction(0x13B7C8u, &adxWaitVsync60);
+            install(runtime, 0x13B7C8u, &adxWaitVsync60);
         if ((s_gsSyncV = runtime.lookupFunction(0x101548u)))
-            runtime.registerFunction(0x101548u, &gsSyncV60);
+            install(runtime, 0x101548u, &gsSyncV60);
         s_waitVBlank = runtime.lookupFunction(0x1A23A0u);
         if (s_waitVBlank)
-            runtime.registerFunction(0x1A23A0u, &waitVBlank60);
+            install(runtime, 0x1A23A0u, &waitVBlank60);
         s_motionAdvance = runtime.lookupFunction(0x196E40u);
-        runtime.registerFunction(0x196E40u, &motionAdvance60);
+        install(runtime, 0x196E40u, &motionAdvance60);
         s_charaMotion = runtime.lookupFunction(0x1C0E80u);
-        runtime.registerFunction(0x1C0E80u, &charaMotion60);
+        install(runtime, 0x1C0E80u, &charaMotion60);
         s_blendAdvance = runtime.lookupFunction(0x1963F0u);
-        runtime.registerFunction(0x1963F0u, &blendAdvance60);
+        install(runtime, 0x1963F0u, &blendAdvance60);
         // sfexa debug: PS2X_60FPS_NOGATE=addr,addr (hex) leaves built-in gated functions running every update.
         const char *noGate = std::getenv("PS2X_60FPS_NOGATE");
         for (const uint32_t address : kGated)
@@ -2673,101 +2749,101 @@ namespace
         for (const uint32_t address : kGatedEffects)
             gateFunction(runtime, address);
         s_charaPhysics = runtime.lookupFunction(0x1C6040u);
-        runtime.registerFunction(0x1C6040u, &charaPhysics60);
+        install(runtime, 0x1C6040u, &charaPhysics60);
         s_wrapTime = runtime.lookupFunction(0x286A80u);
-        runtime.registerFunction(0x286A80u, &wrapTime60);
+        install(runtime, 0x286A80u, &wrapTime60);
         s_curveSegment = runtime.lookupFunction(0x192FA0u);
-        runtime.registerFunction(0x192FA0u, &curveSegment60);
+        install(runtime, 0x192FA0u, &curveSegment60);
         s_ringUpdate = runtime.lookupFunction(0x294AA0u);
-        runtime.registerFunction(0x294AA0u, &ringUpdate60);
+        install(runtime, 0x294AA0u, &ringUpdate60);
         for (int i = 0; i < kPulseCount; ++i)
         {
             s_pulseUpdate[i] = runtime.lookupFunction(kPulseUpdates[i].update);
-            runtime.registerFunction(kPulseUpdates[i].update, kPulseTrampolines[i]);
+            install(runtime, kPulseUpdates[i].update, kPulseTrampolines[i]);
         }
         s_materialAnim = runtime.lookupFunction(0x1A5560u);
-        runtime.registerFunction(0x1A5560u, &materialAnim60);
+        install(runtime, 0x1A5560u, &materialAnim60);
         s_cameraZones = runtime.lookupFunction(0x295CF0u);
-        runtime.registerFunction(0x295CF0u, &cameraZones60);
+        install(runtime, 0x295CF0u, &cameraZones60);
         s_cameraZonesSet = runtime.lookupFunction(0x295AC0u);
-        runtime.registerFunction(0x295AC0u, &cameraZonesSet60);
+        install(runtime, 0x295AC0u, &cameraZonesSet60);
         s_tickOnly[0] = runtime.lookupFunction(kTickOnly[0]);
-        runtime.registerFunction(kTickOnly[0], &tickOnly<0>);
+        install(runtime, kTickOnly[0], &tickOnly<0>);
         s_tickOnly[1] = runtime.lookupFunction(kTickOnly[1]);
-        runtime.registerFunction(kTickOnly[1], &tickOnly<1>);
+        install(runtime, kTickOnly[1], &tickOnly<1>);
         s_tickOnly[2] = runtime.lookupFunction(kTickOnly[2]);
-        runtime.registerFunction(kTickOnly[2], &tickOnly<2>);
+        install(runtime, kTickOnly[2], &tickOnly<2>);
         s_fadeUpdate = runtime.lookupFunction(0x1DFB90u);
-        runtime.registerFunction(0x1DFB90u, &fadeUpdate60);
+        install(runtime, 0x1DFB90u, &fadeUpdate60);
         s_attackMove = runtime.lookupFunction(0x1F7060u);
-        runtime.registerFunction(0x1F7060u, &attackMove60);
+        install(runtime, 0x1F7060u, &attackMove60);
         s_particlePool = runtime.lookupFunction(0x274AF0u);
-        runtime.registerFunction(0x274AF0u, &particlePool60);
+        install(runtime, 0x274AF0u, &particlePool60);
         s_softBodyMatrices = runtime.lookupFunction(0x289E20u);
         s_modelPose = runtime.lookupFunction(0x196EE0u);
         s_orbDraw = runtime.lookupFunction(0x281DE0u);
-        runtime.registerFunction(0x281DE0u, &orbDraw60);
+        install(runtime, 0x281DE0u, &orbDraw60);
         s_warpActive = runtime.lookupFunction(0x2832F0u);
         s_warpMatrices = runtime.lookupFunction(0x2827C0u);
         s_modelLocals = runtime.lookupFunction(0x190B00u);
         s_modelWorld = runtime.lookupFunction(0x190B90u);
         s_effectModelUpdate = runtime.lookupFunction(0x2C3610u);
-        runtime.registerFunction(0x2C3610u, &effectModelUpdate60);
+        install(runtime, 0x2C3610u, &effectModelUpdate60);
         s_effectModelDraw = runtime.lookupFunction(0x2C3660u);
-        runtime.registerFunction(0x2C3660u, &effectModelDraw60);
+        install(runtime, 0x2C3660u, &effectModelDraw60);
         s_effectModelMatrix = runtime.lookupFunction(0x190C70u);
-        runtime.registerFunction(0x190C70u, &effectModelMatrix60);
+        install(runtime, 0x190C70u, &effectModelMatrix60);
         s_particleDraw = runtime.lookupFunction(0x274D90u);
-        runtime.registerFunction(0x274D90u, &particleDraw60);
+        install(runtime, 0x274D90u, &particleDraw60);
         s_particleSpawn = runtime.lookupFunction(0x274A90u);
-        runtime.registerFunction(0x274A90u, &particleSpawn60);
+        install(runtime, 0x274A90u, &particleSpawn60);
         s_particleList = runtime.lookupFunction(0x2C4150u);
-        runtime.registerFunction(0x2C4150u, &particleList60);
+        install(runtime, 0x2C4150u, &particleList60);
         s_listMenuDraw = runtime.lookupFunction(0x222590u);
-        runtime.registerFunction(0x222590u, &listMenuDraw60);
+        install(runtime, 0x222590u, &listMenuDraw60);
         s_windowsUpdate = runtime.lookupFunction(0x220EC0u);
-        runtime.registerFunction(0x220EC0u, &windowsUpdate60);
+        install(runtime, 0x220EC0u, &windowsUpdate60);
         s_cameraView = runtime.lookupFunction(0x1DB1B0u);
-        runtime.registerFunction(0x1DB1B0u, &cameraView60);
+        install(runtime, 0x1DB1B0u, &cameraView60);
         if (std::getenv("PS2X_60FPS_MOVIE"))
         {
             s_movieUpload = runtime.lookupFunction(0x1B1C70u);
-            runtime.registerFunction(0x1B1C70u, &movieUploadProbe);
+            install(runtime, 0x1B1C70u, &movieUploadProbe);
         }
         s_yesNoDraw = runtime.lookupFunction(0x273B30u);
-        runtime.registerFunction(0x273B30u, &yesNoDraw60);
+        install(runtime, 0x273B30u, &yesNoDraw60);
         s_padReplay = runtime.lookupFunction(0x1AD070u);
-        runtime.registerFunction(0x1AD070u, &padReplay60);
+        install(runtime, 0x1AD070u, &padReplay60);
         s_chargeTime = runtime.lookupFunction(0x1D9B00u);
-        runtime.registerFunction(0x1D9B00u, &chargeTime60);
+        install(runtime, 0x1D9B00u, &chargeTime60);
         s_charaWalk = runtime.lookupFunction(0x1F8280u);
-        runtime.registerFunction(0x1F8280u, &charaWalk60);
+        install(runtime, 0x1F8280u, &charaWalk60);
         s_vectorAdd = runtime.lookupFunction(0x1AB810u);
-        runtime.registerFunction(0x1AB810u, &vectorAdd60);
+        install(runtime, 0x1AB810u, &vectorAdd60);
         int heldUsed = 0;
         for (const Held &spec : kHeld)
         {
             s_heldOrig[heldUsed] = runtime.lookupFunction(spec.address);
             s_heldSpec[heldUsed] = spec;
-            runtime.registerFunction(spec.address, kHeldTrampolines[heldUsed++]);
+            install(runtime, spec.address, kHeldTrampolines[heldUsed++]);
         }
         int stepUsed = 0;
         for (const StepCounted &spec : kStepCounted)
         {
             s_stepOrig[stepUsed] = runtime.lookupFunction(spec.address);
             s_stepSpec[stepUsed] = spec;
-            runtime.registerFunction(spec.address, kStepTrampolines[stepUsed++]);
+            install(runtime, spec.address, kStepTrampolines[stepUsed++]);
         }
         if (std::getenv("PS2X_60FPS_OBJECTS"))
         {
             s_groupUpdate = runtime.lookupFunction(0x285C60u);
-            runtime.registerFunction(0x285C60u, &groupUpdateProbe);
+            install(runtime, 0x285C60u, &groupUpdateProbe);
         }
         if (const char *probe = std::getenv("PS2X_60FPS_CALLERS"))
         {
             s_callersAddr = static_cast<uint32_t>(std::strtoul(probe, nullptr, 16));
             s_callersOrig = runtime.lookupFunction(s_callersAddr);
-            runtime.registerFunction(s_callersAddr, &callersProbe);
+            install(runtime, s_callersAddr, &callersProbe);
         }
         if (const char *extra = std::getenv("PS2X_60FPS_GATE"))
             for (char *end = nullptr; *extra; extra = *end ? end + 1 : end)
@@ -2777,6 +2853,17 @@ namespace
                     break;
                 gateFunction(runtime, address);
             }
+        {
+            ps2x::StateIo s(s_defaults60);
+            stateIo60(s);
+        }
+        s_enabled = true;
+        if (!want)
+        {
+            setHooks(runtime, false);
+            s_enabled = false;
+            return;
+        }
         std::fprintf(stderr, "[sfexa] 60 fps: interval 1, frame-counting code ticks at the game's rate (PS2X_60FPS)\n");
     }
 }

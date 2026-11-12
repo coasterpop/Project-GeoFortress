@@ -2,10 +2,11 @@ diff --git a/ps2xRuntime/include/runtime/ps2_host_menu.h b/ps2xRuntime/include/r
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/ps2_host_menu.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,41 @@
 +#ifndef PS2X_HOST_MENU_H
 +#define PS2X_HOST_MENU_H
 +
++#include <atomic>
 +#include <cstdint>
 +
 +// sfexa: host settings menu of the runner window (R1+Select on the pad, F1 or E+Tab on the keyboard) and its
@@ -33,6 +34,13 @@ new file mode 100644
 +    // draws the menu when it is open; when closed it only checks the open combination. Returns true when Quit was
 +    // chosen.
 +    bool frame();
++
++    // Options the menu switches while the game runs, for the game overrides (they cannot see the GS headers).
++    // 16:9 side expansion now (SfexaSideRaster::enabled(): the environment at start, then the menu, native
++    // renderer only).
++    bool sideExpansion();
++    // 60 fps wanted now: PS2X_60FPS at start, then the menu. sfexa_60fps.cpp switches at the end of a game frame.
++    std::atomic<bool> &want60fps();
 +}
 +
 +#endif
@@ -76,17 +84,19 @@ diff --git a/ps2xRuntime/src/lib/ps2_host_menu.cpp b/ps2xRuntime/src/lib/ps2_hos
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_host_menu.cpp
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,630 @@
 +// sfexa: host settings menu of the runner window and its settings file (runtime/ps2_host_menu.h).
 +//
 +// Open / close: R1+Select on the pad (also E+Tab, the keyboard's R1 and Select), or F1. Up/Down select a line,
 +// Left/Right change its value, Cross (X / Space) changes it or runs the line, Circle (C / Esc) or Backspace closes.
 +// While it is open the game runs on but gets a released pad. Options marked "after restart" are read once at start
-+// (renderer setup, 60 fps hooks); their new value is saved now and used from the next launch.
++// (renderer, MSAA); their new value is saved now and used from the next launch. Aspect and 60 fps switch while the
++// game runs (aspect: native renderer only; paraLLEl-GS sizes its memory for 16:9 at start).
 +#include "runtime/ps2_host_menu.h"
 +#include "runtime/gs/gs_scanout_options.h"
 +#include "runtime/ps2_post_aa.h"
 +#include "ps2_host_backend.h"
++#include "sfexa_side_raster.h"
 +#include <algorithm>
 +#include <atomic>
 +#include <chrono>
@@ -121,6 +131,7 @@ new file mode 100644
 +    enum class Apply
 +    {
 +        Live,
++        LiveNative, // live with the native renderer, after a restart with paraLLEl-GS
 +        Restart,
 +    };
 +
@@ -142,6 +153,11 @@ new file mode 100644
 +    std::filesystem::path s_path;
 +    bool s_nativeRenderer = false;
 +    bool s_loaded = false;
++
++    bool afterRestart(const Option &option)
++    {
++        return option.apply == Apply::Restart || (option.apply == Apply::LiveNative && !s_nativeRenderer);
++    }
 +
 +    // Menu lines after the options.
 +    enum Action
@@ -190,6 +206,16 @@ new file mode 100644
 +#endif
 +    }
 +
++    // PS2X_WIDESCREEN=1 (the old stretched widescreen) conflicts with the side expansion, which stays off then.
++    bool legacyWidescreen()
++    {
++        static const bool value = [] {
++            const char *v = std::getenv("PS2X_WIDESCREEN");
++            return v && v[0] == '1';
++        }();
++        return value;
++    }
++
 +    void unsetEnv(const char *key)
 +    {
 +#if defined(_WIN32)
@@ -200,8 +226,8 @@ new file mode 100644
 +    }
 +
 +    // PS2X_ASPECT=4:3|16:9 stands for the knobs check_blockers_local.ps1 sets together for -SideExpansion (16:9: the
-+    // side expansion's extra rasterized columns) or without it (4:3: the original picture). All are read once at
-+    // start, so the choice applies after a restart.
++    // side expansion's extra rasterized columns) or without it (4:3: the original picture). They set the aspect at
++    // start; a menu change while the game runs goes through SfexaSideRaster::live() (applyLive).
 +    void exportAspect(const std::string &value)
 +    {
 +        const bool wide = value == "16:9";
@@ -255,6 +281,11 @@ new file mode 100644
 +            const uint32_t taps = ps2xGsAnisoTaps(value ? std::atol(value) : 1);
 +            return taps == 16u ? 3 : taps == 8u ? 2 : taps == 4u ? 1 : 0;
 +        }
++        if (key == "PS2X_GSN_MSAA") // gs_native_backend.cpp: >= 8, >= 4, >= 2 samples, else off
++        {
++            const int n = value ? std::atoi(value) : 1;
++            return n >= 8 ? 3 : n >= 4 ? 2 : n >= 2 ? 1 : 0;
++        }
 +        if (key == "PS2X_GS_BACKEND") // ps2_runtime.cpp initialize: "parallel" -> paraLLEl-GS, else the native renderer
 +            return value && std::strcmp(value, "parallel") == 0 ? 1 : 0;
 +        if (key == "PS2X_POST_AA") // ps2_post_aa.h modeFromText: "fxaa" / "1", "smaa" / "2", else off
@@ -276,10 +307,11 @@ new file mode 100644
 +            {"Renderer", "PS2X_GS_BACKEND", {"native", "parallel"}, {"native hardware", "paraLLEl-GS"}, Apply::Restart, false},
 +            {"Resolution", "PS2X_GSN_SCALE", scales, scalesShown, Apply::Live, true},
 +            {"Anisotropic filtering", "PS2X_GSN_ANISO", {"1", "4", "8", "16"}, {"off", "4x", "8x", "16x"}, Apply::Live, true},
++            {"MSAA (resolution x1-x2)", "PS2X_GSN_MSAA", {"1", "2", "4", "8"}, {"off", "2x", "4x", "8x"}, Apply::Restart, true},
 +            {"Anti-aliasing", "PS2X_POST_AA", {"off", "fxaa", "smaa"}, {"off", "FXAA", "SMAA"}, Apply::Live, false},
 +            {"Anti-blur (one circuit, sharp)", "PS2X_ANTI_BLUR", offOn, offOnShown, Apply::Live, false},
-+            {"Aspect", "PS2X_ASPECT", {"4:3", "16:9"}, {"4:3", "16:9"}, Apply::Restart, false},
-+            {"60 fps", "PS2X_60FPS", offOn, offOnShown, Apply::Restart, false},
++            {"Aspect", "PS2X_ASPECT", {"4:3", "16:9"}, {"4:3", "16:9"}, Apply::LiveNative, false},
++            {"60 fps", "PS2X_60FPS", offOn, offOnShown, Apply::Live, false},
 +            {"Mute audio (M)", "PS2X_AUDIO_MUTE", offOn, offOnShown, Apply::Live, false},
 +        };
 +    }
@@ -325,6 +357,10 @@ new file mode 100644
 +            ps2_post_aa::g_mode.store(ps2_post_aa::modeFromText(option.values[option.current]), std::memory_order_relaxed);
 +        else if (std::strcmp(option.key, "PS2X_AUDIO_MUTE") == 0)
 +            g_ps2AudioMuted.store(on);
++        else if (std::strcmp(option.key, "PS2X_60FPS") == 0) // sfexa_60fps.cpp, at the end of a game frame
++            ps2_host_menu::want60fps().store(on, std::memory_order_relaxed);
++        else if (std::strcmp(option.key, "PS2X_ASPECT") == 0 && s_nativeRenderer) // native renderer: next scanout
++            SfexaSideRaster::live().store(on && !legacyWidescreen(), std::memory_order_relaxed);
 +    }
 +
 +    void notice(const std::string &text)
@@ -339,11 +375,11 @@ new file mode 100644
 +        option.current = (option.current + step + count) % count;
 +        s_saved[option.key] = option.values[option.current];
 +        setEnv(option.key, option.values[option.current]);
-+        if (option.apply == Apply::Live)
++        if (!afterRestart(option))
 +            applyLive(option);
 +        saveSettings();
 +        std::fprintf(stderr, "[menu] %s=%s%s\n", option.key, option.values[option.current],
-+                     option.apply == Apply::Restart && option.current != option.atStart ? " (after restart)" : "");
++                     afterRestart(option) && option.current != option.atStart ? " (after restart)" : "");
 +    }
 +
 +    void resetToDefaults()
@@ -352,7 +388,7 @@ new file mode 100644
 +        {
 +            s_saved.erase(option.key);
 +            option.current = option.envDefault;
-+            if (option.apply == Apply::Live)
++            if (!afterRestart(option))
 +                applyLive(option);
 +        }
 +        saveSettings();
@@ -473,7 +509,7 @@ new file mode 100644
 +                line.noteColor = GRAY;
 +                line.dim = true;
 +            }
-+            if (option.apply == Apply::Restart && option.current != option.atStart)
++            if (afterRestart(option) && option.current != option.atStart)
 +            {
 +                line.note = restartNote;
 +                line.noteColor = YELLOW;
@@ -549,6 +585,20 @@ new file mode 100644
 +
 +namespace ps2_host_menu
 +{
++    bool sideExpansion()
++    {
++        return SfexaSideRaster::enabled();
++    }
++
++    std::atomic<bool> &want60fps()
++    {
++        static std::atomic<bool> value{[] {
++            const char *v = std::getenv("PS2X_60FPS"); // sfexa_60fps.cpp: on only for "1..."
++            return v && v[0] == '1';
++        }()};
++        return value;
++    }
++
 +    void loadSettings()
 +    {
 +        if (s_loaded)
@@ -589,14 +639,15 @@ new file mode 100644
 +        if (!(backendAtStart && std::strcmp(backendAtStart, "parallel") == 0) && !targetsAtStart)
 +            setEnv("PS2X_GSN_TARGETS", "1");
 +
++        const char *backend = std::getenv("PS2X_GS_BACKEND");
++        s_nativeRenderer = !(backend && std::strcmp(backend, "parallel") == 0);
++        // The aspect at start is the environment's (SfexaSideRaster::atStart); the other live options are set here.
 +        for (Option &option : s_options)
 +        {
 +            option.current = option.atStart = indexFor(option, std::getenv(option.key));
 +            if (option.apply == Apply::Live)
 +                applyLive(option);
 +        }
-+        const char *backend = std::getenv("PS2X_GS_BACKEND");
-+        s_nativeRenderer = !(backend && std::strcmp(backend, "parallel") == 0);
 +        std::fprintf(stderr, "[menu] settings file %s (%s); R1+Select or F1 opens the menu\n", s_path.string().c_str(),
 +                     s_saved.empty() ? "no saved keys" : "loaded");
 +    }
@@ -16771,7 +16822,7 @@ new file mode 100644
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -423,6 +423,8 @@
+@@ -424,6 +424,8 @@
      src/lib/ps2_guest_code_image.cpp
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
@@ -16790,7 +16841,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  extern "C" volatile int g_sfexaShotBurst;
  #include "sfexa_side_presentation.h"
  #include "sfexa_side_raster.h"
-@@ -981,6 +983,9 @@
+@@ -1065,6 +1067,9 @@
  {
      try
      {
@@ -16800,7 +16851,22 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
          if (!m_memory.initialize())
          {
              std::cerr << "Failed to initialize PS2 memory" << std::endl;
-@@ -3452,6 +3457,8 @@
+@@ -3584,16 +3589,20 @@
+                                             PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+ 
+         // Readback has no GPU-frame aspect metadata; preserve original4:3.
+-        static const bool original43 = [] {
++        static const bool original43AtStart = [] {
+             const char *v = std::getenv("PS2X_ORIGINAL_43");
+             return v && v[0] == '1';
+         }();
++        // The extra columns are rasterized pixels, not an image stretch. 16:9 follows the host settings menu while
++        // the game runs; switched to 4:3 there, the picture is the original 4:3 one.
++        const bool sideAspect = SfexaSideRaster::enabled();
++        const bool original43 = original43AtStart || (!sideAspect && SfexaSideRaster::atStart());
+         if (original43) aspectRatio = 4.0f / 3.0f;
+-        // The extra columns are rasterized pixels, not an image stretch.
+-        static const bool sideAspect=[] {const char *v=std::getenv("PS2X_SIDE_EXPANSION");return v && v[0]=='1';}();
          // Guest frame-buffer size of the picture: the 684x416 side-expanded surface stays 684x416 at any output scale.
          const uint32_t guestWidth = presentWidth / gridScale, guestHeight = presentHeight / gridScale;
          if(sideAspect)aspectRatio=(guestWidth==684 && guestHeight==416) ? 16.f/9.f : 4.f/3.f;
@@ -16809,7 +16875,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
          BeginDrawing();
          ClearBackground(BLACK);
          float srcWidth = static_cast<float>(std::max<uint32_t>(1u, presentWidth));
-@@ -3782,6 +3789,8 @@
+@@ -3935,6 +3944,8 @@
                  DrawText(notice.c_str(), 10, 40, 20, YELLOW);
              }
          }
@@ -16818,7 +16884,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
          if (m_debugUiInitialized && m_debugUiDrawCallback)
          {
              m_debugUiDrawCallback(*this, m_debugUiUserData);
-@@ -3918,7 +3927,7 @@
+@@ -4071,7 +4082,7 @@
              }
          }
  
@@ -16837,6 +16903,33 @@ diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/li
  #include "runtime/sfexa_hitch.h"
  #include "runtime/gs/ps2_gs_memory.h"
  #include "runtime/ps2_memory.h"
+@@ -287,7 +288,7 @@
+         explicit ParallelBackend(GSRegisters &registers) : priv(registers)
+         {
+             ParallelGS::GSOptions detailOptions{};
+-            if(SfexaSideRaster::enabled())detailOptions.vram_size=8u*1024u*1024u;
++            if(SfexaSideRaster::atStart())detailOptions.vram_size=8u*1024u*1024u;
+             if (!gs.init(&interop.device(), detailOptions))
+                 throw std::runtime_error("parallel-gs: GS initialization failed; check Vulkan feature diagnostics above");
+             gs.set_signal_interface(this);
+@@ -317,7 +318,7 @@
+             Lock lock(mutex);
+             if (!vram || size < VramSize)
+                 throw std::invalid_argument("parallel-gs requires 4 MiB initial VRAM");
+-            if(SfexaSideRaster::enabled()) {
++            if(SfexaSideRaster::atStart()) {
+                 std::vector<uint8_t> expanded(8u*1024u*1024u,0);
+                 std::memcpy(expanded.data(),vram,VramSize);GSMem::InitLookupTables();
+                 for(unsigned y=0;y<416;++y)for(unsigned x=0;x<512;++x) {
+@@ -348,7 +349,7 @@
+         void SaveLoadState(ps2x::StateIo &s) override
+         {
+             Lock lock(mutex);
+-            const size_t vramBytes = SfexaSideRaster::enabled() ? 8u * 1024u * 1024u : VramSize;
++            const size_t vramBytes = SfexaSideRaster::atStart() ? 8u * 1024u * 1024u : VramSize;
+             std::vector<uint8_t> vram;
+             auto registers = gs.get_register_state();
+             std::array<ParallelGS::GIFPath, 4> paths{};
 @@ -565,8 +566,8 @@
              // (INT=1, FFMD=0 games) instead of one field's lines with black lines between.
              info.force_progressive = true;
@@ -16845,9 +16938,36 @@ diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/li
 -            info.anti_blur = true;
 +            // resolution. On by default; PS2X_ANTI_BLUR=0 or the host settings menu (R1+Select) turns it off.
 +            info.anti_blur = g_ps2xGsAntiBlur.load(std::memory_order_relaxed);
-             // PCSX2 PCRTC policy for the measured EXA INT=1/FFMD=0 frame.
+             // One display circuit for the measured EXA INT=1/FFMD=0 frame (sfexa_circuit_scanout.h).
              // All adjustments are local to scanout; guest timing stays interlaced.
-             static const bool pcsx2Output = [] {
+             static const bool circuitOutput = [] {
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -4,6 +4,7 @@
+ #include "runtime/ps2_memory.h"
+ #include "ps2_vu1_detail.h"
+ #include "runtime/vu/vu1_exec.h"
++#include "sfexa_side_raster.h"
+ 
+ #include <chrono>
+ #include <unordered_map>
+@@ -1055,12 +1056,14 @@
+     m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
+     m_xgkick.issueCycle = m_cycle;
+     // Snapshot on issue; later VIF/EE camera updates cannot retag this packet.
+-    static const int viewportQword=[] {
++    static const int viewportQwordEnv=[] {
+         const char *value=std::getenv("PS2X_GIF_VIEWPORT_QWORD");
+         if(!value || !*value)return -1; char *end=nullptr;
+         const long qword=std::strtol(value,&end,0);
+         return end && !*end && qword>=0 && qword<=1022 ? int(qword) : -1;
+     }();
++    // 16:9 switched on in the host settings menu while the game runs: the viewport the side camera writes (0x2DA).
++    const int viewportQword=viewportQwordEnv>=0 || !SfexaSideRaster::enabled() ? viewportQwordEnv : 0x2DA;
+     m_xgkick.viewport=GsPacketViewport::snapshot(m_activeVuData,m_activeVuDataSize,viewportQword);
+ }
+ 
 diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
 --- a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
@@ -16859,7 +16979,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
  #include "runtime/gs/ps2_gs_memory.h"
  #include "runtime/gs/ps2_gs_psmct32.h"
  #include "runtime/gs/ps2_gs_psmt8.h"
-@@ -1967,7 +1968,11 @@
+@@ -2343,7 +2344,11 @@
          // One draw of the batch: pass 0 (S = 1), 1 (sample 0 on the GS pixel raster) or 2 (the other host samples).
          void drawPass(uint32_t pass)
          {
@@ -16872,18 +16992,16 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
              rhi::Pipeline *p = drawPipe(variant, batch.topology, batch.rop);
              auto &c = cmd();
              if (bound != p)
-@@ -1985,7 +1990,9 @@
-                 c.setBuffer(8, arena().payload.get());
-                 c.setImage(atlas.get());
+@@ -2363,7 +2368,7 @@
                  c.setTexture(0, texCacheImage(), texCacheSampler());
--                const uint32_t push[4] = {0u, scale, (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (pass == 1 ? 2u : 0u), exp()};
-+                const uint32_t push[4] = {0u, scale,
-+                                          (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (pass == 1 ? 2u : 0u) | (aniso << 8),
-+                                          exp()};
+                 c.setTexture(1, glowImage(), texCacheSampler());
+                 const uint32_t push[4] = {0u, scale,
+-                                          (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (pass == 1 ? 2u : 0u) |
++                                          (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (pass == 1 ? 2u : 0u) | (aniso << 8) |
+                                               (mirror() ? 1u << 24 : 0u),
+                                           exp()};
                  c.pushConstants(push, sizeof(push));
-             }
-             if (exp() & 4)
-@@ -6404,7 +6411,7 @@
+@@ -7956,7 +7961,7 @@
                  display[0] = plan.display1;
                  display[1] = plan.display2;
              }
@@ -16891,7 +17009,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
 +            else if (g_ps2xGsAntiBlur.load(std::memory_order_relaxed)) // host settings menu / PS2X_ANTI_BLUR
                  antiBlur(pmode, request.smode2, dispfb, display);
              // 16:9: the private 684-pixel surfaces replace the guest's 512-pixel colour and display buffers.
-             const bool sideOutput = SfexaSideRaster::enabled() && pcsx2Output && plan.active && plan.width == 512 && plan.height == 416 &&
+             const bool sideOutput = sideOn && circuitOutput && plan.active && plan.width == 512 && plan.height == 416 &&
 diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
 --- a/ps2xRuntime/src/lib/ps2_pad.cpp
 +++ b/ps2xRuntime/src/lib/ps2_pad.cpp
