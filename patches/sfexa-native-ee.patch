@@ -372,7 +372,16 @@ diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/ru
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-@@ -23,6 +23,7 @@
+@@ -1,6 +1,8 @@
+ #include "runtime/ee_scheduler.h"
+ 
+ #include "ps2_log.h"
++#include "ps2x/iop/host_wait.h"
++#include "ps2x/iop/iop_subsystem.h"
+ #include "ps2_runtime_macros.h"
+ 
+ #include <algorithm>
+@@ -23,6 +25,7 @@
  extern std::atomic<int64_t> g_sfexaFrameNs;
  extern std::atomic<int64_t> g_sfexaLatchDoneNs;
  extern std::atomic<int64_t> g_sfexaLockErrorNs, g_sfexaLockMinNs, g_sfexaLockMaxNs;
@@ -380,7 +389,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
  // Win32 fiber API, declared here instead of including windows.h (its macros collide with kernel names).
-@@ -55,6 +56,9 @@
+@@ -55,6 +58,9 @@
      uint32_t savedPc = 0;
      uint64_t unitUnwinds = 0; // m_unitUnwindCount while switched out
      uint32_t tailDepth = 0; // g_sfexaTailDepth of this stack while switched out
@@ -390,7 +399,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  };
  
  extern thread_local uint32_t g_sfexaTailDepth; // ps2_runtime.cpp
-@@ -88,6 +92,12 @@
+@@ -88,6 +94,12 @@
  
  namespace
  {
@@ -403,7 +412,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      void pushInvocation(GuestThread &owner, GuestInvocation invocation)
      {
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
-@@ -287,6 +297,20 @@
+@@ -287,6 +299,20 @@
  EeScheduler::~EeScheduler()
  {
      requestStop();
@@ -424,7 +433,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
-@@ -362,9 +386,14 @@
+@@ -362,9 +388,14 @@
      main.status = EeThreadStatus::Ready;
      m_threads.emplace(main.id, std::move(main));
      m_readyQueues[0].push_back(kMainThreadId);
@@ -442,7 +451,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      publishSnapshot();
  }
  
-@@ -447,9 +476,6 @@
+@@ -447,9 +478,6 @@
  
  const char *EeScheduler::stateBlocker() const
  {
@@ -452,7 +461,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      if (!m_pendingInvocations.empty())
          return "pending invocation";
      for (const auto &[id, item] : m_threads)
-@@ -460,7 +486,6 @@
+@@ -460,7 +488,6 @@
              return "wait with a host completion";
      }
      return nullptr;
@@ -460,7 +469,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::stateIo(ps2x::StateIo &s)
-@@ -531,6 +556,14 @@
+@@ -531,6 +558,14 @@
      }
      if (s.loading())
      {
@@ -475,7 +484,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
          m_checkpointPending.store(false, std::memory_order_release);
          updateNextDeadline();
          publishSnapshot();
-@@ -550,16 +583,24 @@
+@@ -550,16 +585,24 @@
      m_running.store(true, std::memory_order_release);
      sfexaStartHostProfiler();
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -510,7 +519,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  #endif
  
      while (!m_stopRequested.load(std::memory_order_acquire))
-@@ -603,7 +644,7 @@
+@@ -603,7 +646,7 @@
                      {
                          lastStateReport = now;
                          std::string line = "[ee:state] threads:";
@@ -519,7 +528,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                          for (const auto &[id, t] : m_threads)
                          {
                              if (t.status == EeThreadStatus::Dormant && t.invocations.empty())
-@@ -635,17 +676,27 @@
+@@ -635,17 +678,27 @@
                                  line += item;
                              }
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -553,7 +562,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                          line += item;
                          std::fprintf(stderr, "%s\n", line.c_str());
                      }
-@@ -728,6 +779,9 @@
+@@ -728,6 +781,9 @@
                  }
                  continue;
              }
@@ -563,7 +572,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
              {
                  // sfexa debug: a thread that branches to 0 outside an interrupt invocation
                  // (null function pointer, clobbered $ra) ends silently; say where it came from.
-@@ -815,20 +869,25 @@
+@@ -815,20 +871,25 @@
              continue;
          }
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -603,7 +612,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
          PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
  
          if (checkpointDue(kGuestDispatchCycles))
-@@ -862,8 +921,7 @@
+@@ -862,8 +923,7 @@
              publishSnapshot();
              throw;
          }
@@ -613,7 +622,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  
          processPendingEvents();
          if (m_rescheduleRequested && m_currentThreadId != 0 && !inHandlerContext(*currentThread()))
-@@ -884,17 +942,109 @@
+@@ -884,17 +944,114 @@
      copyMainContextToRuntime();
      publishSnapshot();
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -665,21 +674,18 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
 +
 +namespace
 +{
-+    // Sleep until `until`: the OS timer for all but the last stretch, then yield.
++    // Sleep until `until` on a high-resolution OS timer (no spinning); false when stopping.
 +    bool viSleepUntil(std::chrono::steady_clock::time_point until, const std::atomic<bool> &stop)
 +    {
++        thread_local ps2x::HostWaiter waiter;
 +        for (;;)
 +        {
 +            if (stop.load(std::memory_order_acquire))
 +                return false;
-+            const auto left = until - std::chrono::steady_clock::now();
-+            if (left <= std::chrono::nanoseconds::zero())
++            const auto now = std::chrono::steady_clock::now();
++            if (now >= until)
 +                return true;
-+            if (left > std::chrono::microseconds(1500))
-+                std::this_thread::sleep_for(std::min<std::chrono::nanoseconds>(left - std::chrono::milliseconds(1),
-+                                                                               std::chrono::milliseconds(20)));
-+            else
-+                std::this_thread::yield();
++            waiter.waitUntil(std::min(until, now + std::chrono::milliseconds(20)));
 +        }
 +    }
 +}
@@ -689,8 +695,12 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
 +    auto next = std::chrono::steady_clock::now() + kVBlankPeriod;
 +    uint64_t posted = 0, merged = 0;
 +    auto reportAt = std::chrono::steady_clock::now() + std::chrono::seconds(30);
++    int64_t lateMaxNs = 0, lateSumNs = 0;
 +    while (viSleepUntil(next, m_viStop))
 +    {
++        const int64_t lateNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - next).count();
++        lateMaxNs = std::max(lateMaxNs, lateNs);
++        lateSumNs += lateNs;
 +        const int64_t startNs = std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count();
 +        if (!m_viStartPending.exchange(true, std::memory_order_acq_rel))
 +        {
@@ -713,9 +723,13 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
 +            next = now;
 +        if (now >= reportAt)
 +        {
-+            std::fprintf(stderr, "[ee:vi] 30 s: %llu VBlanks posted, %llu merged with an undelivered one\n",
-+                         static_cast<unsigned long long>(posted), static_cast<unsigned long long>(merged));
++            std::fprintf(stderr, "[ee:vi] 30 s: %llu VBlanks posted, %llu merged with an undelivered one; "
++                                 "OS timer wake-up late by %.0f us on average, %.0f us at most\n",
++                         static_cast<unsigned long long>(posted), static_cast<unsigned long long>(merged),
++                         posted + merged ? static_cast<double>(lateSumNs) / 1000.0 / static_cast<double>(posted + merged) : 0.0,
++                         static_cast<double>(lateMaxNs) / 1000.0);
 +            posted = merged = 0;
++            lateMaxNs = lateSumNs = 0;
 +            reportAt = now + std::chrono::seconds(30);
 +        }
 +    }
@@ -724,7 +738,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  void EeScheduler::postEvent(EeEvent event)
  {
      if (event.type == EeEventType::Stop)
-@@ -913,10 +1063,8 @@
+@@ -913,10 +1070,8 @@
  
  bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
  {
@@ -735,7 +749,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      accountCycles(cycles);
  
      if (m_checkpointPending.load(std::memory_order_acquire) ||
-@@ -949,11 +1097,10 @@
+@@ -949,11 +1104,10 @@
  
      renewTimeSlice();
      return false;
@@ -750,7 +764,18 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::accountCycles(uint32_t cycles) noexcept
-@@ -1165,6 +1312,7 @@
+@@ -1023,7 +1177,9 @@
+     const uint64_t batch = m_unflushedSubsystemCycles;
+     m_unflushedSubsystemCycles = 0u;
+     m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(batch);
+-    m_runtime.advanceIopEeCycles(batch);
++    // The IOP keeps its own (host) time on its own thread; only the EE-cycle model is fed here.
++    if (!ps2x::iop::IopSubsystem::hostClockEnabled())
++        m_runtime.advanceIopEeCycles(batch);
+     if (m_pendingEeTimerInterrupts != 0u)
+     {
+         m_checkpointPending.store(true, std::memory_order_release);
+@@ -1165,6 +1321,7 @@
          m_runtime.guestFree(ownedStack);
      }
      publishSnapshot();
@@ -758,7 +783,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1454,6 +1602,12 @@
+@@ -1454,6 +1611,12 @@
      m_rescheduleRequested = false;
      m_timeSliceExpired = false;
      publishSnapshot();
@@ -771,7 +796,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1746,7 +1900,7 @@
+@@ -1746,7 +1909,7 @@
      m_checkpointPending.store(true, std::memory_order_release);
  }
  
@@ -780,7 +805,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  {
      assertExecutor();
      GuestThread *owner = currentThread();
-@@ -1759,6 +1913,12 @@
+@@ -1759,6 +1922,12 @@
      invocation.sequence = ++m_invocationSequence;
      pushInvocation(*owner, std::move(invocation));
      publishSnapshot();
@@ -793,7 +818,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1779,6 +1939,7 @@
+@@ -1779,6 +1948,7 @@
          pushInvocation(*owner, std::move(*it));
      }
      publishSnapshot();
@@ -801,7 +826,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1972,10 +2133,15 @@
+@@ -1972,10 +2142,15 @@
  
  [[noreturn]] void EeScheduler::waitVSync(uint64_t afterTick, int fixedResult, std::function<void(R5900Context &)> completion)
  {
@@ -818,7 +843,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::completeVSync(uint64_t tick)
-@@ -2039,7 +2205,7 @@
+@@ -2039,7 +2214,7 @@
                                              std::function<void(R5900Context &)> completion)
  {
      EeWaitState wait{reason, EeExternalWait{type, token}, std::move(completion)};
@@ -827,7 +852,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  GuestThread *EeScheduler::thread(int id)
-@@ -2341,7 +2507,7 @@
+@@ -2341,7 +2516,7 @@
      item.wait = {};
  }
  
@@ -836,7 +861,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  {
      GuestThread *self = currentThread();
      assert(self != nullptr);
-@@ -2349,6 +2515,26 @@
+@@ -2349,6 +2524,26 @@
      self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
      m_currentThreadId = 0;
      publishSnapshot();
@@ -863,7 +888,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -2461,6 +2647,34 @@
+@@ -2461,6 +2656,34 @@
          m_checkpointPending.store(pendingWork, std::memory_order_release);
      }
      applyPendingPreemption();
@@ -898,7 +923,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::processDueDeadlines()
-@@ -2560,28 +2774,7 @@
+@@ -2560,28 +2783,7 @@
                  scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                                paced + kVBlankDuration,
                                EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
@@ -928,7 +953,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                  // The EE clock follows the host, so its deadline moves with the host one.
                  const uint64_t periodCycles = kVBlankPeriodCycles * static_cast<uint64_t>(period.count()) /
                                                static_cast<uint64_t>(std::chrono::nanoseconds(kVBlankPeriod).count());
-@@ -2602,6 +2795,11 @@
+@@ -2602,6 +2804,11 @@
          requestStop();
          break;
      case EeEventType::VBlankStart:
@@ -940,7 +965,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
          // Safety net for interrupts queued by DMA/VIF work outside a guest
          // store (e.g. from a stub) while the guest spins on loads only.
          m_runtime.drainCompletedDmacHandlers(m_rdram);
-@@ -2645,6 +2843,17 @@
+@@ -2645,6 +2852,17 @@
      case EeEventType::ExternalWake:
          completeExternalWait(event.id, event.value, KE_OK);
          break;
@@ -958,7 +983,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      case EeEventType::VBlankEnd:
          dispatchIrq(false, 3u);
          break;
-@@ -2908,6 +3117,7 @@
+@@ -2908,6 +3126,7 @@
              if (context.pc != 0u && m_runtime.hasFunction(context.pc))
              {
                  PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
@@ -966,7 +991,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                  m_insideInterrupt = !running->invocations.empty() &&
                                      running->invocations.back().kind == GuestInvocationKind::Interrupt;
                  m_guestExecuting.store(true, std::memory_order_release);
-@@ -2931,7 +3141,9 @@
+@@ -2931,7 +3150,9 @@
              }
          }
          fiber.state = EeFiber::State::Parked;
@@ -977,7 +1002,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      }
  }
  
-@@ -2965,6 +3177,7 @@
+@@ -2965,6 +3186,7 @@
      }
      fiber->unit = unit;
      fiber->state = EeFiber::State::Running;
@@ -985,7 +1010,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      fibers.current = fiber;
      g_sfexaTailDepth = fiber->tailDepth;
      m_unitUnwindCount = fiber->unitUnwinds;
-@@ -2983,54 +3196,137 @@
+@@ -2983,54 +3205,137 @@
      }
  }
  
@@ -1207,7 +1232,12 @@ diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/li
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -773,6 +773,12 @@
+@@ -770,9 +770,17 @@
+ PS2Runtime::PS2Runtime()
+ {
+     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
++    // sfexa: the IOP runs at host time on a host thread of its own (notes/native_iop_time.md).
++    ps2x::iop::IopSubsystem::setHostClock(true);
      m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
  
      m_eeScheduler = std::make_unique<EeScheduler>(*this);
@@ -1220,18 +1250,13 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  
      // Assign rather than memset: R5900Context's constructor zeroes itself and
      // then applies the COP0 reset values, which a memset here would discard.
-@@ -912,7 +918,21 @@
+@@ -912,7 +920,16 @@
  
  void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
  {
-+    // sfexa: host clock (PS2X_IOP_THREAD, default on): the IOP runs on its own host thread at host time;
-+    // the first EE grant starts it and EE cycles are not handed over any more.
++    // sfexa: host clock: the IOP runs on its own host thread at host time; EE cycles are not handed over.
 +    if (ps2x::iop::IopSubsystem::hostClockEnabled())
-+    {
-+        if (!m_iopSubsystem->hostThreadRunning())
-+            m_iopSubsystem->startHostThread();
 +        return;
-+    }
      m_iopSubsystem->runEeCycles(eeCycles);
 +}
 +
@@ -1242,7 +1267,15 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  }
  
  void PS2Runtime::resetIop()
-@@ -1995,8 +2015,32 @@
+@@ -1405,6 +1422,7 @@
+     }
+ 
+     m_iopSubsystem->reset();
++    m_iopSubsystem->startHostThread();
+ 
+     ps2_game_overrides::applyMatching(*this,
+                                       elfPath,
+@@ -1995,8 +2013,32 @@
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
      const uint64_t unwindCountBefore = m_eeScheduler ? m_eeScheduler->unitUnwindCount() : 0u;
@@ -1276,7 +1309,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2014,6 +2058,32 @@
+@@ -2014,6 +2056,32 @@
      if (ctx->pc == entryPc)
      {
          ctx->pc = fallthroughPc;
@@ -1309,6 +1342,31 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
      }
  
      if (ctx->pc != fallthroughPc)
+@@ -3923,6 +3991,24 @@
+                 if (swapMs > 2.0 && swapMs < 40.0)
+                     refreshMs = refreshMs > 0.0 ? refreshMs + (swapMs - refreshMs) * 0.02 : swapMs;
+                 ++swaps;
++                // sfexa debug: swap-to-swap intervals every 5 s (what the frame grid's refresh estimate is built from).
++                {
++                    static uint32_t swapBuckets[8] = {};
++                    static auto swapLog = hitchEnd;
++                    constexpr double kSwapLimits[7] = {2.0, 5.0, 7.5, 9.5, 12.5, 17.5, 26.0};
++                    int bucket = 0;
++                    while (bucket < 7 && swapMs > kSwapLimits[bucket])
++                        ++bucket;
++                    ++swapBuckets[bucket];
++                    if (hitchEnd - swapLog >= std::chrono::seconds(5))
++                    {
++                        swapLog = hitchEnd;
++                        std::fprintf(stderr, "[present:swap] <=2:%u <=5:%u <=7.5:%u <=9.5:%u <=12.5:%u <=17.5:%u <=26:%u more:%u refresh %.3f ms swaps %llu%c",
++                                     swapBuckets[0], swapBuckets[1], swapBuckets[2], swapBuckets[3], swapBuckets[4], swapBuckets[5],
++                                     swapBuckets[6], swapBuckets[7], refreshMs, static_cast<unsigned long long>(swaps), 10);
++                        std::fill(std::begin(swapBuckets), std::end(swapBuckets), 0u);
++                    }
++                }
+                 if (refreshMs > 0.0)
+                 {
+                     const long refreshes = std::max(1l, std::lround(16.667 / refreshMs));
 diff --git a/ps2xRuntime/src/lib/ps2_savestate.cpp b/ps2xRuntime/src/lib/ps2_savestate.cpp
 --- a/ps2xRuntime/src/lib/ps2_savestate.cpp
 +++ b/ps2xRuntime/src/lib/ps2_savestate.cpp

@@ -272,11 +272,9 @@ class Recompiler:
                         work.append(tgt)
                     if k in ('jr', 'j'):
                         break
-                    # Fall-through point of a call or conditional branch. A label here makes every
-                    # block straight-line, so the instruction count charged at its label is
-                    # exactly what runs (IOP timing as in the interpreter), and a thread parked at
-                    # a call's return (import that blocks, call into interpreted code) can be
-                    # restarted from its PC after a savestate load.
+                    # Fall-through point of a call or conditional branch: a thread parked at a
+                    # call's return (import that blocks, call into interpreted code) is resumed
+                    # here, and restarted from its PC after a savestate load.
                     self.labels.add(a + 8)
                     a += 8
                     if k == 'branch' and i.op == 4 and i.rs == 0 and i.rt == 0:  # b
@@ -446,8 +444,9 @@ class Recompiler:
                 n = 1
                 while a + 4 * n in self.reach and a + 4 * n not in self.labels:
                     n += 1
-                lines.append('L_%x: if (tick(C, %d)) { C->rt->preempt(C, B + 0x%xu); if (C->unwinding) return; '
-                             'R = C->regs(); C->left -= %d; }' % (a, n, a, n))
+                # A plain label: no instruction count, no preemption (a thread runs until a kernel
+                # call, as in N64Recomp; the host runtime takes due interrupts there).
+                lines.append('L_%x:;' % a)
                 if a in self.probes:
                     lines.append(pre + 'C->rt->probe(C, B + 0x%xu);' % a)
             i = self.ins(a)

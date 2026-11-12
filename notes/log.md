@@ -3756,3 +3756,24 @@ Results:
     at 60, missed 46 over 80 s.
 - Seen in both paths, not from this change: 8 ms `host.swap` hitch lines (also in sndnative2 before it), the
   `vsync5=3.7e18` stat glitch on a state load.
+
+## 2026-11-13 — IOP and VBlank to the ultramodern model: no instruction counting, OS-timer waits
+
+- Recompiled IRX code is no longer instrumented: `tools/iop_recomp` emits plain labels (no `tick()` per block,
+  no `preempt`); a thread runs to its kernel calls and gives way there when an interrupt is due
+  (`interruptDueAtKernelCall`). Host-thread waits (IOP host thread, VI thread, EE inside an RPC call) sleep on a
+  high-resolution waitable timer (`ps2x::HostWaiter`, ps2xIOP/src/host_wait.cpp) instead of yield spins. The
+  runtime turns the host clock on (`IopSubsystem::setHostClock`); `PS2X_IOP_THREAD` removed (the library
+  default is now off, so the upstream tests keep EE-cycle IOP time). Design: notes/native_iop_time.md.
+- Cold runs (ee_test, PS2X_PAD_SCRIPT=25=start, 120 s): 60 fps in the field, audio ~48000/s, save 93 ms / load
+  44 ms, 0 rpc-stuck / call-abandoned. Missed vsyncs 24 and 15 (iopmodel, iopmodel2) vs 12 on the spin build
+  (iophc); input from the owner during those runs is not logged, so they are not a clean comparison.
+- Clean runs from slot 1, 60 s, no input: iopss1 missed 2, iopss2 missed 1, iopfinal (diagnostics removed)
+  missed 6, all of them in the first 5 s window (state load); 0 in every later window, game5 59.6-60.1. Audio
+  in/out ~48000/s, 0 underruns. `[IOP:host]` 32k passes / 30 s, 396 kernel-call yields, longest run without a
+  kernel call 150 us. `[IOP:rpc-wait]` 0 waits. `[ee:vi]` OS timer late by ~290 us on average, ~1 ms at most,
+  5-6 merged VBlanks / 30 s: no missed frames follow from it, so no spin tail was kept (a `PS2X_VI_SPIN_US` /
+  `PS2X_IOP_SPIN_US` trial build existed only for this check).
+- EE timers seen with a temporary log: T0 0x82, T1 0x82, T2 0x382 compare 0xffff (EE cycle count = host time).
+- Patches: sfexa-iop-native.patch (+ host_wait.h/.cpp), sfexa-native-ee.patch re-exported; the six-patch chain
+  on eb8688b reproduces the tree (203 files, 0 differ).

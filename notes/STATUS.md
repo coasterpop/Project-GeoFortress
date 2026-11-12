@@ -1,11 +1,12 @@
-# IOP and VBlank on the host clock (2026-11-13)
+# IOP and VBlank on the host clock, ultramodern model (2026-11-13)
 
-The IOP runs on a host thread of its own at host time (36.864 MHz from the steady clock): recompiled IRX code charges
-no cycles, `runEeCycles` / catch-up / lead repayment are out of the steady state, EE calls into the IOP take a lock and
-stay synchronous, IOP -> EE SIF commands are posted to the EE thread. VBlank comes from a host VI thread on the monitor
-swap grid (no EE-cycle deadline); IOP VBlank waits follow its phase. `PS2X_IOP_THREAD=0` / `PS2X_VI_THREAD=0` = old
-paths. Cold start (hidden ee_test, 120 s, save at 70 / load at 90): 60 fps in the field, audio 48000/s in and out, no
-underruns, 0 rpc-stuck, 12 missed vsyncs (old path, 80 s: 46). Not yet played live by the owner. Details:
+The IOP runs on a host thread of its own at host time (36.864 MHz from the steady clock). Recompiled IRX code is
+not instrumented: no instruction count, threads run to their kernel calls and give way there when an interrupt is
+due, as ultramodern threads switch at OS calls. VBlank comes from a host VI thread on the monitor swap grid; IOP
+VBlank waits follow its phase. Host waits sleep on high-resolution OS timers (no spinning). EE calls into the IOP
+take a lock and stay synchronous; IOP -> EE SIF commands are posted to the EE thread. `PS2X_VI_THREAD=0` = old
+VBlank path; the IOP host clock is always on in the game. Clean runs from slot 1: 60 fps, 0 missed vsyncs after
+the state-load window, audio 48000/s, 0 underruns. Not yet played live by the owner on this build. Details:
 notes/native_iop_time.md, notes/log.md.
 
 # GPU load at 8x: host-lane shader variant (2026-11-13)

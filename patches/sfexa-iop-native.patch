@@ -1,7 +1,14 @@
 diff --git a/ps2xIOP/CMakeLists.txt b/ps2xIOP/CMakeLists.txt
 --- a/ps2xIOP/CMakeLists.txt
 +++ b/ps2xIOP/CMakeLists.txt
-@@ -14,6 +14,8 @@
+@@ -8,12 +8,15 @@
+     src/ps2_path.cpp
+     src/iop_module_manager.cpp
+     src/iop_subsystem.cpp
++    src/host_wait.cpp
+     src/emulator/iop_emulator.cpp
+     src/emulator/iop_state.cpp
+     src/emulator/core/iop_cpu.cpp
      src/emulator/core/iop_kernel.cpp
      src/emulator/core/iop_memory.cpp
      src/emulator/core/iop_spu2.cpp
@@ -10,7 +17,7 @@ diff --git a/ps2xIOP/CMakeLists.txt b/ps2xIOP/CMakeLists.txt
      src/emulator/core/iop_sio2.cpp
      src/emulator/services/iop_module_loader.cpp
      src/emulator/services/iop_rpc.cpp
-@@ -32,7 +34,21 @@
+@@ -32,7 +35,21 @@
      src/modules/dbcman.cpp
      src/modules/libsd.cpp
      src/modules/mcserv.cpp
@@ -32,6 +39,42 @@ diff --git a/ps2xIOP/CMakeLists.txt b/ps2xIOP/CMakeLists.txt
  
  target_compile_features(ps2_iop PUBLIC cxx_std_20)
  
+diff --git a/ps2xIOP/include/ps2x/iop/host_wait.h b/ps2xIOP/include/ps2x/iop/host_wait.h
+new file mode 100644
+--- /dev/null
++++ b/ps2xIOP/include/ps2x/iop/host_wait.h
+@@ -0,0 +1,31 @@
++#pragma once
++
++#include <chrono>
++#include <condition_variable>
++#include <mutex>
++
++namespace ps2x
++{
++    // Blocking wait on the host clock for host threads (IOP host thread, VI thread): a high-resolution
++    // waitable timer on Windows (no spinning), a condition variable elsewhere. wake() from any thread
++    // ends a wait early; a wake with nobody waiting ends the next wait at once.
++    class HostWaiter
++    {
++    public:
++        HostWaiter();
++        ~HostWaiter();
++        HostWaiter(const HostWaiter &) = delete;
++        HostWaiter &operator=(const HostWaiter &) = delete;
++
++        // True when `until` was reached, false when woken before it.
++        bool waitUntil(std::chrono::steady_clock::time_point until);
++        void wake();
++
++    private:
++        void *m_timer = nullptr;
++        void *m_event = nullptr;
++        std::mutex m_mutex;
++        std::condition_variable m_cv;
++        bool m_woken = false;
++    };
++}
 diff --git a/ps2xIOP/include/ps2x/iop/iop_host.h b/ps2xIOP/include/ps2x/iop/iop_host.h
 --- a/ps2xIOP/include/ps2x/iop/iop_host.h
 +++ b/ps2xIOP/include/ps2x/iop/iop_host.h
@@ -65,12 +108,15 @@ diff --git a/ps2xIOP/include/ps2x/iop/iop_host.h b/ps2xIOP/include/ps2x/iop/iop_
 diff --git a/ps2xIOP/include/ps2x/iop/iop_subsystem.h b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
 --- a/ps2xIOP/include/ps2x/iop/iop_subsystem.h
 +++ b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
-@@ -26,6 +26,16 @@
+@@ -26,6 +26,19 @@
          // Savestate: everything the IOP holds, modules included. Only outside runEeCycles.
          void stateIo(ps2x::StateIo &s);
          void resyncClock() noexcept;
-+        // Host clock (PS2X_IOP_THREAD, default on): starts the IOP host thread; IOP time is host
-+        // time from then on and runEeCycles is not needed. No-op when switched off or running.
++        // Host clock: IOP time is host time and the IOP runs on a host thread of its own
++        // (startHostThread); runEeCycles is then not used. The game runtime turns it on before the
++        // first reset; without it (tests, tools) IOP time is EE cycles / 8.
++        static void setHostClock(bool enabled) noexcept;
++        // Starts the IOP host thread (host clock only; no-op when running).
 +        void startHostThread();
 +        // Keeps the IOP host thread out (savestates); calls nest with resumeHost.
 +        void pauseHost();
@@ -2586,12 +2632,13 @@ diff --git a/ps2xIOP/src/emulator/imports/iop_vblank.h b/ps2xIOP/src/emulator/im
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++#include "ps2x/iop/host_wait.h"
 +#include "ps2x/iop/iop_trace.h"
  #include "iop_emulator.h"
  #include "imports/iop_cdvd.h"
  #include "core/iop_cpu.h"
-@@ -17,8 +18,12 @@
+@@ -17,8 +19,12 @@
  #include "imports/iop_timrman.h"
  #include "imports/iop_vblank.h"
  #include "iop_emulator_const.h"
@@ -2604,7 +2651,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
  #include <cctype>
  #include <cstdlib>
  #include <chrono>
-@@ -30,6 +35,7 @@
+@@ -30,6 +36,7 @@
  #include <optional>
  #include <span>
  #include <sstream>
@@ -2612,7 +2659,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
  #include <utility>
  
  namespace ps2x::iop::detail
-@@ -73,7 +79,7 @@
+@@ -73,7 +80,7 @@
  
      }
  
@@ -2621,7 +2668,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
      {
      public:
          using CpuState = IopCpuState;
-@@ -145,6 +151,25 @@
+@@ -145,6 +152,25 @@
              s.io(secrMcDevIdHandler);
              s.io(checkKelfPathCallback);
              realtimeStarted = false;
@@ -2647,7 +2694,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
          }
  
          explicit Impl(IopHost &hostRef)
-@@ -189,6 +214,8 @@
+@@ -189,6 +215,8 @@
              memory.reset();
              kernel.reset();
              modules.clear();
@@ -2656,7 +2703,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              imports.reset();
              rpc.reset();
              cdvd.reset();
-@@ -198,8 +225,14 @@
+@@ -198,8 +226,14 @@
              ioman.reset();
              pendingDmaInterrupts.clear();
              pendingGuestCallbacks.clear();
@@ -2671,7 +2718,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              spuCycle = 0;
              realtimeStarted = false;
              totalInstructions = 0;
-@@ -406,7 +439,7 @@
+@@ -406,7 +440,7 @@
                  }
                  return ImportDisposition::Handled;
              }
@@ -2680,7 +2727,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
                  return ImportDisposition::Handled;
              if (iequals(call.library, "timrman") && timrman.dispatchImport(call.ordinal, cpu, totalCycles))
                  return ImportDisposition::Handled;
-@@ -429,6 +462,38 @@
+@@ -429,6 +463,38 @@
                  return ImportDisposition::Handled;
  
              const uint32_t target = imports.resolve(call.library, call.ordinal, call.version);
@@ -2719,7 +2766,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              if (target != 0u)
              {
                  cpu.pc = target;
-@@ -506,6 +571,12 @@
+@@ -506,6 +572,12 @@
              if (checkInterrupt(cpu))
                  return true;
  
@@ -2732,7 +2779,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              if (const auto import = imports.decode(cpu.pc))
              {
                  const ImportDisposition disposition = dispatchImport(*import, cpu);
-@@ -518,6 +589,16 @@
+@@ -518,6 +590,16 @@
                  return !cpu.stopped;
              }
  
@@ -2749,7 +2796,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              const bool running = cpuCore.executeInstruction(cpu);
              schedulePendingDma();
              ++totalInstructions;
-@@ -549,6 +630,7 @@
+@@ -549,6 +631,7 @@
              const uint64_t start = totalInstructions;
              while (!cpu.stopped && !cpu.yielded && totalInstructions - start < instructionBudget)
              {
@@ -2757,7 +2804,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
                  if (!step(cpu))
                      break;
                  if (!servicingDmaInterrupts && !pendingDmaInterrupts.empty())
-@@ -672,13 +754,27 @@
+@@ -672,13 +755,27 @@
              rpcCallDone = false;
              rpcCallResult = 0u;
              const uint64_t start = totalCycles;
@@ -2791,7 +2838,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              if (!rpcCallDone)
              {
                  std::ostringstream out;
-@@ -795,6 +891,37 @@
+@@ -795,6 +892,37 @@
              constexpr uint64_t kCyclesPerSample = IopSpu2::IopCyclesPerSample;
              constexpr uint32_t kChunkFrames = 256u;
              IopSpu2 &spu = memory.spu2();
@@ -2829,7 +2876,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              while (spuCycle + kCyclesPerSample <= totalCycles)
              {
                  const uint32_t frames = static_cast<uint32_t>(
-@@ -803,6 +930,8 @@
+@@ -803,6 +931,8 @@
                  const uint32_t produced = spu.generate(spuBuffer.data(), frames);
                  spuCycle += produced * kCyclesPerSample;
                  host.audioOutput(spuBuffer.data(), produced);
@@ -2838,7 +2885,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
                  if (spu.takeIrq())
                      pendingDmaInterrupts[kSpu2Irq] = totalCycles;
                  // An AutoDMA transfer finished: raise its interrupt and let the driver run before
-@@ -821,6 +950,151 @@
+@@ -821,6 +951,151 @@
                  pendingDmaInterrupts[kSpu2Irq] = totalCycles;
          }
  
@@ -2990,26 +3037,67 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
          // IOP time is derived from the EE cycle estimate (EE cycles / 8), and the recompiled EE's
          // estimate can run far behind real time. Anything on the IOP that has to keep pace with the
          // host (IOP timers, sound output, drivers that stream against hardware progress) then runs
-@@ -885,6 +1159,166 @@
+@@ -885,6 +1160,213 @@
              return std::min(pendingCycles, limit - totalCycles);
          }
  
-+        // ---- Host clock (PS2X_IOP_THREAD, default on) ----------------------------------------------
-+        // IOP time is host time: 36.864 MHz from a steady clock base. Recompiled code charges no
-+        // cycles; a thread runs until it blocks (or a long slice ends), and timers, DMA completions,
-+        // sound and callbacks are serviced at the host time. The IOP runs on its own host thread
-+        // (IopSubsystem) and on the EE's host thread while the EE waits in an RPC call.
-+        static bool hostClockMode()
++        // ---- Host clock ------------------------------------------------------------------------
++        // IOP time is host time: 36.864 MHz from a steady clock base. Recompiled code is not
++        // instrumented: a thread runs until a kernel call, where it gives way when an interrupt
++        // (DMA completion, timer, sound, guest callback, thread wake-up) is due, as ultramodern
++        // threads do at OS calls. The IOP runs on its own host thread (IopSubsystem) and on the
++        // EE's host thread while the EE waits in an RPC call. The game runtime turns it on
++        // (setHostClock); without it (tests, tools) IOP time is EE cycles / 8 as before.
++        static std::atomic<bool> &hostClockFlag()
 +        {
-+            static const bool enabled = []
-+            {
-+                const char *value = std::getenv("PS2X_IOP_THREAD");
-+                return value == nullptr || std::strcmp(value, "0") != 0;
-+            }();
++            static std::atomic<bool> enabled{false};
 +            return enabled;
 +        }
 +
++        static bool hostClockMode()
++        {
++            return hostClockFlag().load(std::memory_order_relaxed);
++        }
++
++        // Interpreted code only (PS2X_IOP_NATIVE=0): the interpreter checks for due interrupts
++        // after this many instructions. Recompiled code has no such count.
 +        static constexpr int32_t kHostSlice = 1 << 16;
++
++        // Host clock: a kernel call made by a thread (not by an interrupt handler) is where due
++        // interrupts and wake-ups take over.
++        bool interruptDueAtKernelCall() const noexcept
++        {
++            if (!hostClock || callDepth != 0u || servicingSound || servicingDmaInterrupts || servicingGuestCallbacks ||
++                !interruptsEnabled())
++                return false;
++            if (soundNative && libsd.interruptPending())
++                return true;
++            const uint64_t now = totalCycles;
++            for (const auto &[irq, completionCycle] : pendingDmaInterrupts)
++                if (completionCycle <= now)
++                    return true;
++            if (!pendingGuestCallbacks.empty() && pendingGuestCallbacks.begin()->first <= now)
++                return true;
++            return timrman.nextEventCycle(UINT64_MAX) <= now || kernel.nextWakeCycle(UINT64_MAX) <= now;
++        }
++
++        // Host clock statistics, every 30 s from runHostPass.
++        uint64_t statKernelYields = 0;
++        uint64_t statPasses = 0;
++        uint64_t statStretchStart = 0;
++        uint64_t statLongestStretch = 0;
++        uint32_t statLongestPc = 0;
++        std::chrono::steady_clock::time_point statReportAt{};
++
++        void noteKernelCall(uint32_t pc) noexcept
++        {
++            if (statStretchStart != 0u && totalCycles > statStretchStart &&
++                totalCycles - statStretchStart > statLongestStretch)
++            {
++                statLongestStretch = totalCycles - statStretchStart;
++                statLongestPc = pc;
++            }
++        }
 +
 +        uint64_t hostCycleNow() const noexcept
 +        {
@@ -3052,21 +3140,27 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 +            return timrman.nextEventCycle(wake);
 +        }
 +
-+        // Sleep (spin the last stretch) until host time reaches `cycle`.
-+        void sleepUntilCycle(uint64_t cycle) const
++        // Sleep until host time reaches `cycle` (high-resolution OS timer, no spinning).
++        void sleepUntilCycle(uint64_t cycle)
 +        {
++            thread_local ps2x::HostWaiter waiter;
 +            const auto until = hostTimeOf(cycle);
-+            for (;;)
++            const auto begin = std::chrono::steady_clock::now();
++            while (!waiter.waitUntil(until))
 +            {
-+                const auto left = until - std::chrono::steady_clock::now();
-+                if (left <= std::chrono::nanoseconds::zero())
-+                    return;
-+                if (left > std::chrono::milliseconds(2))
-+                    std::this_thread::sleep_for(left - std::chrono::milliseconds(1));
-+                else
-+                    std::this_thread::yield();
++            }
++            // Statistics: the EE thread waits here inside an RPC call (executeRpcServer).
++            const auto end = std::chrono::steady_clock::now();
++            ++statRpcSleeps;
++            statRpcSleepNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count());
++            if (end > until)
++            {
++                const uint64_t late = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - until).count());
++                statRpcLateNs += late;
++                statRpcLateMaxNs = std::max(statRpcLateMaxNs, late);
 +            }
 +        }
++        uint64_t statRpcSleeps = 0, statRpcSleepNs = 0, statRpcLateNs = 0, statRpcLateMaxNs = 0;
 +
 +        // Runs IOP threads at host time until none is ready. Returns the IOP cycle of the next
 +        // timed event (UINT64_MAX: nothing timed), or the current cycle when `budgetNs` of host time
@@ -3157,7 +3251,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
          void runCycles(uint64_t cycles) noexcept
          {
              const bool wasDriving = drivingCycles;
-@@ -896,6 +1330,7 @@
+@@ -896,6 +1378,7 @@
                  {
                      advanceSpu();
                      servicePendingDmaInterrupts();
@@ -3165,7 +3259,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
                      servicePendingGuestCallbacks();
                      if (interruptsEnabled())
                          timrman.serviceDue(totalCycles, *this);
-@@ -909,6 +1344,8 @@
+@@ -909,6 +1392,8 @@
                          if (!pendingGuestCallbacks.empty())
                              nextWake = std::min(nextWake, pendingGuestCallbacks.begin()->first);
                          nextWake = timrman.nextEventCycle(nextWake);
@@ -3174,7 +3268,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
                          totalCycles = std::max(totalCycles + 1u, std::min(target, nextWake));
                          continue;
                      }
-@@ -979,6 +1416,7 @@
+@@ -979,6 +1464,7 @@
              module.size = loaded.size;
              module.entry = loaded.entry;
              module.gp = loaded.gp;
@@ -3182,7 +3276,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
  
              uint32_t args = 0u;
              if (arguments && argumentSize)
-@@ -1028,12 +1466,54 @@
+@@ -1028,12 +1514,54 @@
              return -1;
          }
  
@@ -3237,7 +3331,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              std::ostringstream tag;
              tag << "buffer@0x" << std::hex << guestAddress;
              return loadImage(tag.str(), image, arguments, argumentSize);
-@@ -1046,6 +1526,8 @@
+@@ -1046,6 +1574,8 @@
                  return false;
              // A removable IRX normally exposes a stop entry through module metadata. We do not guess it; terminate owned execution and release the image cleanly.
              kernel.terminateThreadsInRange(it->second.base, it->second.size);
@@ -3246,7 +3340,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              rpc.removeServersInRange(it->second.base, it->second.size);
              imports.eraseRange(it->second.base, it->second.size);
              (void)memory.freeAllocation(it->second.base);
-@@ -1081,6 +1563,24 @@
+@@ -1081,6 +1611,24 @@
          uint64_t spuCycle = 0;
          std::vector<int16_t> spuBuffer;
          bool realtimeStarted = false;
@@ -3271,7 +3365,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
          std::chrono::steady_clock::time_point realtimeBase{};
          uint64_t realtimeBaseCycle = 0;
          uint64_t totalInstructions = 0;
-@@ -1099,10 +1599,31 @@
+@@ -1099,10 +1647,31 @@
          int interruptOwner = 0; // thread whose interrupt enable is in I_CTRL (0 = idle)
          std::unordered_map<int, uint32_t> threadInterruptControl;
          bool servicingGuestCallbacks = false;
@@ -3303,7 +3397,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
      };
  
      IopEmulator::IopEmulator(IopHost &host)
-@@ -1145,6 +1666,7 @@
+@@ -1145,6 +1714,7 @@
      void IopEmulator::resyncClock() noexcept
      {
          m_impl->realtimeStarted = false;
@@ -3311,7 +3405,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
      }
  
      void IopEmulator::runEeCycles(uint64_t eeCycles) noexcept
-@@ -1155,10 +1677,62 @@
+@@ -1155,10 +1725,93 @@
          const uint64_t repaid = std::min(iopCycles, m_impl->leadCycles);
          m_impl->leadCycles -= repaid;
          iopCycles -= repaid;
@@ -3350,12 +3444,43 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 +        return Impl::hostClockMode();
 +    }
 +
++    void IopEmulator::setHostClock(bool enabled) noexcept
++    {
++        Impl::hostClockFlag().store(enabled, std::memory_order_relaxed);
++    }
++
 +    int64_t IopEmulator::runHostPass() noexcept
 +    {
 +        Impl &m = *m_impl;
 +        constexpr int64_t kMaxSleepNs = 2'000'000;
 +        const uint64_t wake = m.runHost(0u, kMaxSleepNs);
 +        serviceDebugDumps();
++        ++m.statPasses;
++        const auto nowTime = std::chrono::steady_clock::now();
++        if (m.statReportAt == std::chrono::steady_clock::time_point{})
++            m.statReportAt = nowTime + std::chrono::seconds(30);
++        else if (nowTime >= m.statReportAt)
++        {
++            char line[256];
++            std::snprintf(line, sizeof(line),
++                          "[IOP:host] 30 s: %llu passes, %llu kernel calls gave way to a due interrupt, longest run "
++                          "without a kernel call %.1f us (to the call at 0x%x)",
++                          static_cast<unsigned long long>(m.statPasses),
++                          static_cast<unsigned long long>(m.statKernelYields),
++                          static_cast<double>(m.statLongestStretch) * 1e6 / 36864000.0, m.statLongestPc);
++            m.log(LogLevel::Info, line);
++            std::snprintf(line, sizeof(line),
++                          "[IOP:rpc-wait] 30 s: the EE waited %llu times for IOP time inside RPC calls, %.1f ms in all; "
++                          "OS timer late by %.0f us on average, %.0f us at most",
++                          static_cast<unsigned long long>(m.statRpcSleeps), static_cast<double>(m.statRpcSleepNs) / 1e6,
++                          m.statRpcSleeps ? static_cast<double>(m.statRpcLateNs) / 1e3 / static_cast<double>(m.statRpcSleeps) : 0.0,
++                          static_cast<double>(m.statRpcLateMaxNs) / 1e3);
++            m.log(LogLevel::Info, line);
++            m.statRpcSleeps = m.statRpcSleepNs = m.statRpcLateNs = m.statRpcLateMaxNs = 0;
++            m.statPasses = m.statKernelYields = m.statLongestStretch = 0;
++            m.statLongestPc = 0;
++            m.statReportAt = nowTime + std::chrono::seconds(30);
++        }
 +        if (wake == UINT64_MAX)
 +            return kMaxSleepNs;
 +        const uint64_t now = m.hostCycleNow();
@@ -3377,20 +3502,22 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 diff --git a/ps2xIOP/src/emulator/iop_emulator.h b/ps2xIOP/src/emulator/iop_emulator.h
 --- a/ps2xIOP/src/emulator/iop_emulator.h
 +++ b/ps2xIOP/src/emulator/iop_emulator.h
-@@ -30,6 +30,12 @@
+@@ -30,6 +30,14 @@
          [[nodiscard]] int32_t findModuleByName(std::string_view name) const;
          [[nodiscard]] bool stopModule(int32_t moduleId, int32_t *result);
          void runEeCycles(uint64_t eeCycles) noexcept;
-+        // Host clock (PS2X_IOP_THREAD, default on): IOP time is host time and the IOP runs on a host
++        // Host clock (set by the game runtime): IOP time is host time and the IOP runs on a host
 +        // thread of its own. One pass runs every ready thread; returns the ns it may sleep.
 +        [[nodiscard]] static bool hostClockEnabled() noexcept;
++        // The game runtime turns the host clock on before the IOP is reset (tests keep EE cycles).
++        static void setHostClock(bool enabled) noexcept;
 +        [[nodiscard]] int64_t runHostPass() noexcept;
 +        // Host time (steady clock ns) of an EE VBlank start: IOP VBlank waits follow its phase.
 +        void noteVblank(int64_t steadyNs) noexcept;
          [[nodiscard]] RpcResult handleRpc(const RpcRequest &request);
          [[nodiscard]] bool hasRpcServer(uint32_t sid) const noexcept;
          void onSifTransfer(const SifTransfer &transfer);
-@@ -49,6 +55,7 @@
+@@ -49,6 +57,7 @@
          [[nodiscard]] uint32_t rpcServerCount() const noexcept;
  
      private:
@@ -3454,10 +3581,104 @@ diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/se
          result.handled = true;
          result.resultAddress = request.receive.address;
          result.serverDispatchPolicy = ServerDispatchPolicy::Suppress;
+diff --git a/ps2xIOP/src/host_wait.cpp b/ps2xIOP/src/host_wait.cpp
+new file mode 100644
+--- /dev/null
++++ b/ps2xIOP/src/host_wait.cpp
+@@ -0,0 +1,84 @@
++#include "ps2x/iop/host_wait.h"
++
++#if defined(_WIN32)
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
++#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
++#endif
++#endif
++
++namespace ps2x
++{
++#if defined(_WIN32)
++    HostWaiter::HostWaiter()
++    {
++        m_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
++        if (m_timer == nullptr) // before Windows 10 1803: a plain timer (system timer resolution)
++            m_timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
++        m_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
++    }
++
++    HostWaiter::~HostWaiter()
++    {
++        if (m_timer != nullptr)
++            CloseHandle(static_cast<HANDLE>(m_timer));
++        if (m_event != nullptr)
++            CloseHandle(static_cast<HANDLE>(m_event));
++    }
++
++    bool HostWaiter::waitUntil(std::chrono::steady_clock::time_point until)
++    {
++        const auto left = until - std::chrono::steady_clock::now();
++        if (left <= std::chrono::nanoseconds::zero())
++            return true;
++        LARGE_INTEGER due{};
++        // Relative due time in 100 ns units (negative = relative).
++        due.QuadPart = -static_cast<LONGLONG>((std::chrono::duration_cast<std::chrono::nanoseconds>(left).count() + 99) / 100);
++        if (m_timer == nullptr || !SetWaitableTimerEx(static_cast<HANDLE>(m_timer), &due, 0, nullptr, nullptr, nullptr, 0))
++        {
++            const DWORD ms = static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(left).count());
++            return WaitForSingleObject(static_cast<HANDLE>(m_event), ms) != WAIT_OBJECT_0;
++        }
++        const HANDLE handles[2] = {static_cast<HANDLE>(m_event), static_cast<HANDLE>(m_timer)};
++        const DWORD result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
++        if (result == WAIT_OBJECT_0)
++        {
++            CancelWaitableTimer(static_cast<HANDLE>(m_timer));
++            return false;
++        }
++        return true;
++    }
++
++    void HostWaiter::wake()
++    {
++        if (m_event != nullptr)
++            SetEvent(static_cast<HANDLE>(m_event));
++    }
++#else
++    HostWaiter::HostWaiter() = default;
++    HostWaiter::~HostWaiter() = default;
++
++    bool HostWaiter::waitUntil(std::chrono::steady_clock::time_point until)
++    {
++        std::unique_lock<std::mutex> guard(m_mutex);
++        const bool woken = m_cv.wait_until(guard, until, [this] { return m_woken; });
++        m_woken = false;
++        return !woken;
++    }
++
++    void HostWaiter::wake()
++    {
++        {
++            std::lock_guard<std::mutex> guard(m_mutex);
++            m_woken = true;
++        }
++        m_cv.notify_one();
++    }
++#endif
++}
 diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
 --- a/ps2xIOP/src/iop_subsystem.cpp
 +++ b/ps2xIOP/src/iop_subsystem.cpp
-@@ -6,8 +6,13 @@
+@@ -1,3 +1,4 @@
++#include "ps2x/iop/host_wait.h"
+ #include "ps2x/iop/iop_subsystem.h"
+ 
+ #include "iop_service.h"
+@@ -6,8 +7,13 @@
  #include "module_factories.h"
  #include "ps2x/iop/ps2_path.h"
  
@@ -3471,7 +3692,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
  #include <unordered_map>
  #include <unordered_set>
  #include <utility>
-@@ -79,6 +84,103 @@
+@@ -79,6 +85,88 @@
              host.log(hle ? LogLevel::Info : LogLevel::Warning, message);
          }
  
@@ -3480,7 +3701,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
 +            stopHostThread();
 +        }
 +
-+        // ---- IOP host thread (host clock, PS2X_IOP_THREAD) ------------------------------------
++        // ---- IOP host thread (host clock) ---------------------------------------------------------
 +        // The IOP runs on a host thread of its own at host time, like a second CPU. Every entry
 +        // from the EE (RPC, SIF transfers and commands, IOP memory, savestates) takes `lock`, so
 +        // IOP state is only touched by one host thread at a time; the EE calls stay synchronous.
@@ -3490,7 +3711,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
 +                return;
 +            stopRequested.store(false);
 +            hostThread = std::thread([this] { hostLoop(); });
-+            host.log(LogLevel::Info, "[IOP] host thread started: IOP time is host time (PS2X_IOP_THREAD=0: EE cycles)");
++            host.log(LogLevel::Info, "[IOP] host thread started: IOP time is host time, recompiled code runs to its kernel calls");
 +        }
 +
 +        void stopHostThread()
@@ -3504,20 +3725,17 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
 +
 +        void wake()
 +        {
-+            {
-+                std::lock_guard<std::mutex> guard(wakeMutex);
-+                kicked.store(true, std::memory_order_release);
-+            }
-+            wakeCv.notify_one();
++            waiter.wake();
 +        }
 +
 +        void hostLoop()
 +        {
 +            while (!stopRequested.load(std::memory_order_acquire))
 +            {
-+                // An EE call waiting for the lock goes first.
++                // An EE call waiting for the lock goes first: block until it has the lock (its
++                // Entry wakes this thread once no EE call is waiting).
 +                while (waiters.load(std::memory_order_acquire) > 0 && !stopRequested.load(std::memory_order_acquire))
-+                    std::this_thread::yield();
++                    waiter.waitUntil(std::chrono::steady_clock::now() + std::chrono::milliseconds(2));
 +                int64_t sleepNs = 0;
 +                {
 +                    std::lock_guard<std::recursive_mutex> guard(lock);
@@ -3525,20 +3743,9 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
 +                }
 +                if (sleepNs <= 0)
 +                    continue;
-+                const auto until = std::chrono::steady_clock::now() + std::chrono::nanoseconds(sleepNs);
-+                if (sleepNs < 1000000)
-+                {
-+                    // Short waits (a DMA completion, a timer tick) do not trust the OS timer.
-+                    while (std::chrono::steady_clock::now() < until && !kicked.load(std::memory_order_acquire) &&
-+                           !stopRequested.load(std::memory_order_acquire))
-+                        std::this_thread::yield();
-+                    kicked.store(false, std::memory_order_release);
-+                    continue;
-+                }
-+                std::unique_lock<std::mutex> guard(wakeMutex);
-+                wakeCv.wait_until(guard, until, [this]
-+                                  { return kicked.load(std::memory_order_acquire) || stopRequested.load(std::memory_order_acquire); });
-+                kicked.store(false, std::memory_order_release);
++                // The next timed IOP event on a high-resolution OS timer; an EE call that readies a
++                // thread wakes it earlier.
++                waiter.waitUntil(std::chrono::steady_clock::now() + std::chrono::nanoseconds(sleepNs));
 +            }
 +        }
 +
@@ -3552,7 +3759,8 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
 +            {
 +                impl.waiters.fetch_add(1, std::memory_order_acq_rel);
 +                impl.lock.lock();
-+                impl.waiters.fetch_sub(1, std::memory_order_acq_rel);
++                if (impl.waiters.fetch_sub(1, std::memory_order_acq_rel) == 1 && impl.hostThread.joinable())
++                    impl.wake();
 +            }
 +            ~Entry()
 +            {
@@ -3568,14 +3776,12 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
 +        std::atomic<int> waiters{0};
 +        std::thread hostThread;
 +        std::atomic<bool> stopRequested{false};
-+        std::atomic<bool> kicked{false};
-+        std::mutex wakeMutex;
-+        std::condition_variable wakeCv;
++        ps2x::HostWaiter waiter;
 +
          IopHost &host;
          detail::ServiceList coreServices;
          std::unordered_map<uint32_t, detail::IopService *> routes;
-@@ -95,11 +197,44 @@
+@@ -95,11 +183,49 @@
      }
  
      IopSubsystem::~IopSubsystem() = default;
@@ -3602,6 +3808,11 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
 +        return detail::IopEmulator::hostClockEnabled();
 +    }
 +
++    void IopSubsystem::setHostClock(bool enabled) noexcept
++    {
++        detail::IopEmulator::setHostClock(enabled);
++    }
++
 +    bool IopSubsystem::hostThreadRunning() const noexcept
 +    {
 +        return m_impl->hostThread.joinable();
@@ -3620,7 +3831,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          m_impl->moduleManager.stateIo(s);
          m_impl->emulator.stateIo(s);
          if (s.loading())
-@@ -108,11 +243,13 @@
+@@ -108,11 +234,13 @@
  
      void IopSubsystem::resyncClock() noexcept
      {
@@ -3634,7 +3845,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          m_impl->moduleManager.reset();
          m_impl->loadOutcomes.clear();
          m_impl->loggedLoadPaths.clear();
-@@ -130,6 +267,7 @@
+@@ -130,6 +258,7 @@
  
      ModuleLoadResult IopSubsystem::loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
      {
@@ -3642,7 +3853,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          const ParsedPs2Path parsed = parsePs2Path(path);
          if (!parsed)
              return {true, -1, -1};
-@@ -161,17 +299,20 @@
+@@ -161,17 +290,20 @@
  
      ModuleLoadResult IopSubsystem::loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
      {
@@ -3663,7 +3874,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          if (m_impl->moduleManager.stopHle(moduleId, result))
          {
              m_impl->rebuildRoutes();
-@@ -186,11 +327,13 @@
+@@ -186,11 +318,13 @@
  
      void IopSubsystem::runEeCycles(uint64_t eeCycles) noexcept
      {
@@ -3677,7 +3888,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          for (const auto &service : m_impl->coreServices)
          {
              if (service && m_impl->serviceActive(*service))
-@@ -207,6 +350,7 @@
+@@ -207,6 +341,7 @@
  
      bool IopSubsystem::canBindRpc(uint32_t sid) const noexcept
      {
@@ -3685,7 +3896,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          if (m_impl->routes.find(sid) != m_impl->routes.end())
          {
              return true;
-@@ -216,6 +360,7 @@
+@@ -216,6 +351,7 @@
  
      RpcResult IopSubsystem::handleRpc(const RpcRequest &request)
      {
@@ -3693,7 +3904,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          const auto route = m_impl->routes.find(request.sid);
          detail::IopService *hle = route != m_impl->routes.end() ? route->second : nullptr;
  
-@@ -238,6 +383,7 @@
+@@ -238,6 +374,7 @@
  
      void IopSubsystem::onSifTransfer(const SifTransfer &transfer)
      {
@@ -3701,7 +3912,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          for (auto &service : m_impl->coreServices)
          {
              if (service && m_impl->serviceActive(*service))
-@@ -250,31 +396,37 @@
+@@ -250,31 +387,37 @@
  
      bool IopSubsystem::receiveSifCommand(uint32_t commandId, const void *packet, size_t packetSize)
      {
@@ -3739,7 +3950,7 @@ diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
          return m_impl->emulator.zeroMemory(address, size);
      }
  
-@@ -285,6 +437,7 @@
+@@ -285,6 +428,7 @@
  
      DebugSnapshot IopSubsystem::debugSnapshot() const
      {
@@ -3751,7 +3962,7 @@ diff --git a/ps2xIOP/src/native/iop_native_bridge.inl b/ps2xIOP/src/native/iop_n
 new file mode 100644
 --- /dev/null
 +++ b/ps2xIOP/src/native/iop_native_bridge.inl
-@@ -0,0 +1,386 @@
+@@ -0,0 +1,384 @@
 +// IopEmulator::Impl members that run recompiled IRX code (src/native). Included inside the class
 +// body of IopEmulator::Impl (iop_emulator.cpp); not a standalone header.
 +
@@ -3946,20 +4157,11 @@ new file mode 100644
 +            native::Ctx &ctx = *fiber->active;
 +            ctx.cpu = &cpu;
 +            ctx.ram = memory.ramData();
-+            // End the slice where the interpreter would take a pending DMA interrupt or guest
-+            // callback (runCpu services them between steps).
-+            int64_t slice = nativeSlice;
-+            for (const auto &[irq, completionCycle] : pendingDmaInterrupts)
-+                slice = std::min<int64_t>(slice, static_cast<int64_t>(completionCycle - std::min(completionCycle, totalCycles)));
-+            if (!pendingGuestCallbacks.empty())
-+            {
-+                const uint64_t due = pendingGuestCallbacks.begin()->first;
-+                slice = std::min<int64_t>(slice, static_cast<int64_t>(due - std::min(due, totalCycles)));
-+            }
-+            // Host clock: a due interrupt ends the slice after a short stretch of code, not a cycle
-+            // count (code does not advance the clock).
-+            ctx.left = static_cast<int32_t>(std::max<int64_t>(slice, hostClock ? 256 : 1));
++            // Recompiled code is not instrumented: it runs until a kernel call parks it.
++            ctx.left = 0x40000000;
 +            ctx.accounted = ctx.left;
++            syncHostClock();
++            statStretchStart = totalCycles;
 +            fibers.resume(fiber);
 +            // The fiber is waiting or idle now; nothing reused it in between.
 +            accountNative(fiber->active);
@@ -3994,6 +4196,7 @@ new file mode 100644
 +        bool callImport(native::Ctx *c, uint32_t stub) override
 +        {
 +            accountNative(c);
++            noteKernelCall(stub);
 +            CpuState &cpu = *c->cpu;
 +            const auto import = imports.decode(stub);
 +            if (!import)
@@ -4047,8 +4250,21 @@ new file mode 100644
 +            {
 +                cpu.pc = cpu.gpr[31];
 +                nativeWait(c, cpu.gpr[31]);
++                statStretchStart = totalCycles;
 +                return c->unwinding;
 +            }
++            syncHostClock();
++            if (interruptDueAtKernelCall())
++            {
++                // A due interrupt or wake-up takes over at this kernel call; the thread continues
++                // at the call's return when the scheduler picks it again.
++                ++statKernelYields;
++                cpu.pc = cpu.gpr[31];
++                nativeWait(c, cpu.gpr[31]);
++                statStretchStart = totalCycles;
++                return c->unwinding;
++            }
++            statStretchStart = totalCycles;
 +            return false;
 +        }
 +
@@ -4075,13 +4291,6 @@ new file mode 100644
 +                        pc - c->base, r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[16], r[17], r[18], r[29], r[31],
 +                        word(r[6]), sp10, word(sp10), word(r[4] + 0x2cu), word(r[4] + 0x30u), word(r[4] + 0x14u),
 +                        word(r[4] + 0x18u));
-+        }
-+
-+        void preempt(native::Ctx *c, uint32_t resume) override
-+        {
-+            accountNative(c);
-+            c->cpu->pc = resume;
-+            nativeWait(c, resume);
 +        }
 +
 +        void badJump(native::Ctx *c, uint32_t target) override
@@ -4491,7 +4700,7 @@ diff --git a/ps2xIOP/src/native/iop_native_rt.h b/ps2xIOP/src/native/iop_native_
 new file mode 100644
 --- /dev/null
 +++ b/ps2xIOP/src/native/iop_native_rt.h
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,212 @@
 +#pragma once
 +
 +// Runtime interface for IOP modules statically recompiled from their IRX (tools/iop_recomp in
@@ -4525,8 +4734,6 @@ new file mode 100644
 +        virtual bool callImport(Ctx *c, uint32_t stub) = 0;
 +        // `jalr` to an address outside this module.
 +        virtual void callAddress(Ctx *c, uint32_t target, uint32_t returnAddress) = 0;
-+        // Out of the instruction slice at label `resume`: let the scheduler run.
-+        virtual void preempt(Ctx *c, uint32_t resume) = 0;
 +        // A jump to an address this module has no label for (another module, or a return through
 +        // a $ra that is not our caller's).
 +        virtual void badJump(Ctx *c, uint32_t target) = 0;
@@ -4705,18 +4912,6 @@ new file mode 100644
 +        }
 +    }
 +
-+    // Charged at every label: the block up to the next label, which is straight-line code (every
-+    // branch target and fall-through is a label), so the count is exactly what executes. A block
-+    // starts while any of the slice is left and may run past its end, as an interpreter that
-+    // checks its budget between blocks; with nothing left the caller preempts and charges the
-+    // block after it resumes.
-+    inline bool tick(Ctx *c, int32_t n) noexcept
-+    {
-+        if (c->left <= 0)
-+            return true;
-+        c->left -= n;
-+        return false;
-+    }
 +}
 diff --git a/ps2xRuntime/include/runtime/ps2_audio.h b/ps2xRuntime/include/runtime/ps2_audio.h
 --- a/ps2xRuntime/include/runtime/ps2_audio.h
