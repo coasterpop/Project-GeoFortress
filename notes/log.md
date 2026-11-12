@@ -3742,3 +3742,17 @@ Results:
   runner 01:07 (host-lane variant, circuit scanout name), launcher, patches; the installed data/, saves/ and the
   owner's runtime/ps2EntryRunner.settings.ini kept. ProjectGeoFortress-Win.zip rebuilt from the fresh package
   (170 entries, fresh defaults, no data or saves), .sha256 updated.
+
+## 2026-11-13 — IOP on a host thread, VBlank from a VI thread
+
+- Design and code: notes/native_iop_time.md. Switches `PS2X_IOP_THREAD=0`, `PS2X_VI_THREAD=0` (both default on).
+- Runner built 01:40 (build_iop_host_clock.log, exit 0). Hidden ee_test runs, cold start, Start at 25 s:
+  - iophc (new, 120 s, save 70 / load 90): field at 59.9-60.1 fps from 50 s on; audio in/out 47970-48025 per s,
+    queue ~1700-2100, one underrun line at start; [ee:vi] 1792-1799 VBlanks per 30 s, 0-4 merged; rpc-stuck 0;
+    state saved 73 ms, loaded 45 ms, play continues at 60. Missed vsyncs over 120 s: 12.
+  - iophc_vioff / iophc_iopoff (one switch off each, 80 s): 60 fps, missed 11 / 10, no rpc-stuck, no underruns.
+  - iophc_old (both off): 30 fps in the end. Not a regression: the scripted Start landed between the two attract
+    movies (aspect log: game scene 2 state 4 -> movie again), the movie plays at 30. Repeat iophc_old2: field
+    at 60, missed 46 over 80 s.
+- Seen in both paths, not from this change: 8 ms `host.swap` hitch lines (also in sndnative2 before it), the
+  `vsync5=3.7e18` stat glitch on a state load.

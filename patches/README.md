@@ -207,6 +207,11 @@ temporary worktree and diffs the listed files against it.
   `Sound_Device_Library` is not loaded. `PS2X_SOUND_NATIVE=0` = disc libsd + SPU2 model, `shadow` = both with a
   sample comparison in `advanceSpu`. The native state is appended to the "iop" savestate section. The mixer follows
   the audio device queue (`IopHost::audioQueuedFrames`, `PS2AudioBackend::queuedPcmFrames`; `PS2X_SOUND_CLOCK_LOG=1`).
+- 2026-11-13: IOP on a host thread at host time (notes/native_iop_time.md): `IopSubsystem` (host thread, entry
+  lock, pause / resume for savestates), `IopEmulator::runHost` / `runHostPass` / `noteVblank`, no cycle charge in
+  `accountNative`, vblank imports on the EE VBlank phase (`iop_vblank`), IOP -> EE SIF commands posted to the EE
+  thread (`ps2_iop_host.cpp`). The EE side (VI thread, `EeEventType::HostTask`, `advanceIopEeCycles`, savestate
+  pause) is in sfexa-native-ee.patch. `PS2X_IOP_THREAD=0` / `PS2X_VI_THREAD=0` = old EE-cycle paths.
 - Debug probes: `IOP_RECOMP_PROBES="cri:a8bc,..."` at recompile time; normal builds have none.
 
 ## In-game settings menu: `sfexa-host-menu.patch` (2026-11-07)

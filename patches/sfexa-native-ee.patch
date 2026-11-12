@@ -116,7 +116,16 @@ diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime
      inline const PSPadBackend &padBackend() const { return m_padBackend; }
      inline PS2RomDevice &romDevice() { return m_romDevice; }
      inline const PS2RomDevice &romDevice() const { return m_romDevice; }
-@@ -648,4 +676,92 @@
+@@ -529,6 +557,8 @@
+     void notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransfer &transfer);
+     bool sendIopSifCommand(uint8_t *rdram, uint32_t commandId, const void *packet, size_t packetSize);
+     void advanceIopEeCycles(uint64_t eeCycles) noexcept;
++    // Host time (steady clock ns) of an EE VBlank start, for the IOP's VBlank waits.
++    void noteIopVblank(int64_t steadyNs) noexcept;
+     void resetIop();
+ 
+     friend class PS2IopTransport;
+@@ -648,4 +678,92 @@
  extern const uint32_t g_ps2RecompiledFunctionTableSlotCount;
  extern PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[];
  
@@ -255,7 +264,26 @@ diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/ru
  
  // This exception is the EE equivalent of a longjmp to the dispatcher.  It is
  // not an error and must only be caught at EeScheduler::run().
-@@ -321,6 +333,8 @@
+@@ -262,6 +274,7 @@
+     Dmac,
+     ExternalWake,
+     Alarm,
++    HostTask, // sfexa: run EeScheduler::m_hostTasks (postHostTask)
+ };
+ 
+ struct EeEvent
+@@ -304,6 +317,10 @@
+     void run();
+     void requestStop();
+     void postEvent(EeEvent event);
++    // Runs `task` on the EE thread at its next event pass (callers on other host threads, e.g. the IOP
++    // thread queueing a SIF command handler).
++    void postHostTask(std::function<void()> task);
++    [[nodiscard]] bool onExecutorThread() const noexcept { return m_executorThread == std::this_thread::get_id(); }
+     [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
+     void accountCycles(uint32_t cycles) noexcept;
+     [[nodiscard]] uint64_t eeCycle() const noexcept { return m_eeCycle; }
+@@ -321,6 +338,8 @@
      }
      [[nodiscard]] uint64_t guestUnwindCount() const noexcept { return m_guestUnwindCount.load(std::memory_order_relaxed); }
      [[nodiscard]] uint64_t unitUnwindCount() const noexcept { return m_unitUnwindCount; }
@@ -264,7 +292,7 @@ diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/ru
  
      // Kernel object API. All calls except postEvent/requestStop execute on the
      // EE executor and therefore need no host synchronization.
-@@ -356,7 +370,10 @@
+@@ -356,7 +375,10 @@
      int setAlarm(uint16_t ticks, uint32_t handler, uint32_t argument, uint32_t gp, uint32_t sp);
      int cancelAlarm(int id);
      void queueInvocation(GuestInvocation invocation);
@@ -276,7 +304,7 @@ diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/ru
      [[noreturn]] void invokeCurrentSequence(std::vector<GuestInvocation> invocations);
      [[nodiscard]] bool hasInvocation(GuestInvocationKind kind, uint64_t tag) const;
      [[nodiscard]] uint32_t invocationStackTop();
-@@ -377,6 +394,9 @@
+@@ -377,6 +399,9 @@
      uint32_t setGsVSyncCallback(uint32_t callback, uint32_t gp, uint32_t sp);
  
      [[noreturn]] void waitVSync(uint64_t afterTick, int fixedResult = -1, std::function<void(R5900Context &)> completion = {});
@@ -286,7 +314,7 @@ diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/ru
      void completeVSync(uint64_t tick);
      void completeExternalWait(uint32_t type, uint64_t token, int result);
      [[noreturn]] void waitExternal(EeWaitReason reason, uint32_t type, uint64_t token, std::function<void(R5900Context &)> completion = {});
-@@ -401,6 +421,9 @@
+@@ -401,6 +426,9 @@
      // stateBlocker: why this instant cannot go to a file (a closure or a running handler), or nullptr.
      [[nodiscard]] const char *stateBlocker() const;
      void stateIo(ps2x::StateIo &s);
@@ -296,7 +324,7 @@ diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/ru
      // After a stall on the host: the EE clock continues from now instead of accounting the stall.
      void resyncHostClock() noexcept;
  
-@@ -425,7 +448,13 @@
+@@ -425,7 +453,13 @@
      void makeRunning(GuestThread &thread);
      void makeDormant(GuestThread &thread);
      void removeFromWaitObject(GuestThread &thread);
@@ -311,7 +339,28 @@ diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/ru
      void makeReady(GuestThread &thread, int result, bool interruptSafe);
      void requestPreemptionIfHigher(const GuestThread &readyThread, bool interruptSafe);
      static bool inHandlerContext(const GuestThread &item);
-@@ -516,7 +545,7 @@
+@@ -481,6 +515,20 @@
+     uint64_t m_unflushedSubsystemCycles = 0;
+     uint64_t m_sliceEndCycle = kDefaultTimeSliceCycles;
+     std::thread::id m_executorThread{};
++    // sfexa: VI thread (PS2X_VI_THREAD, default on). VBlank start / end are posted from a host thread on
++    // the host clock (monitor swap grid), like N64Recomp ultramodern's VI thread; they are no EE-cycle
++    // deadlines. A VBlank that comes while the previous one is still undelivered is merged with it (the
++    // INTC bit is already set on hardware).
++    void startViThread();
++    void stopViThread();
++    void viLoop();
++    bool m_viMode = false;
++    std::thread m_viThread;
++    std::atomic<bool> m_viStop{false};
++    std::atomic<bool> m_viStartPending{false};
++    std::atomic<uint64_t> m_viMerged{0u};
++    std::mutex m_hostTaskMutex;
++    std::vector<std::function<void()>> m_hostTasks;
+     std::atomic<bool> m_running{false};
+     std::atomic<bool> m_guestExecuting{false};
+     std::atomic<uint64_t> m_guestUnwindCount{0u};
+@@ -516,7 +564,7 @@
      struct FiberState;
      std::unique_ptr<FiberState> m_fibers;
      void runOnFiber(GuestThread &running);
@@ -323,7 +372,15 @@ diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/ru
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-@@ -55,6 +55,9 @@
+@@ -23,6 +23,7 @@
+ extern std::atomic<int64_t> g_sfexaFrameNs;
+ extern std::atomic<int64_t> g_sfexaLatchDoneNs;
+ extern std::atomic<int64_t> g_sfexaLockErrorNs, g_sfexaLockMinNs, g_sfexaLockMaxNs;
++std::chrono::nanoseconds sfexaVBlankPeriodAfter(std::chrono::steady_clock::time_point paced);
+ 
+ #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
+ // Win32 fiber API, declared here instead of including windows.h (its macros collide with kernel names).
+@@ -55,6 +56,9 @@
      uint32_t savedPc = 0;
      uint64_t unitUnwinds = 0; // m_unitUnwindCount while switched out
      uint32_t tailDepth = 0; // g_sfexaTailDepth of this stack while switched out
@@ -333,7 +390,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  };
  
  extern thread_local uint32_t g_sfexaTailDepth; // ps2_runtime.cpp
-@@ -88,6 +91,12 @@
+@@ -88,6 +92,12 @@
  
  namespace
  {
@@ -346,7 +403,46 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      void pushInvocation(GuestThread &owner, GuestInvocation invocation)
      {
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
-@@ -447,9 +456,6 @@
+@@ -287,6 +297,20 @@
+ EeScheduler::~EeScheduler()
+ {
+     requestStop();
++    stopViThread();
++}
++
++namespace
++{
++    bool viThreadMode()
++    {
++        static const bool enabled = []
++        {
++            const char *value = std::getenv("PS2X_VI_THREAD");
++            return value == nullptr || std::strcmp(value, "0") != 0;
++        }();
++        return enabled;
++    }
+ }
+ 
+ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+@@ -362,9 +386,14 @@
+     main.status = EeThreadStatus::Ready;
+     m_threads.emplace(main.id, std::move(main));
+     m_readyQueues[0].push_back(kMainThreadId);
+-    scheduleEvent(m_eeCycle + kVBlankPeriodCycles,
+-                  std::chrono::steady_clock::now() + kVBlankPeriod,
+-                  EeEvent{EeEventType::VBlankStart, 0, 0});
++    m_viMode = viThreadMode();
++    m_viStartPending.store(false, std::memory_order_release);
++    if (m_viMode)
++        startViThread();
++    else
++        scheduleEvent(m_eeCycle + kVBlankPeriodCycles,
++                      std::chrono::steady_clock::now() + kVBlankPeriod,
++                      EeEvent{EeEventType::VBlankStart, 0, 0});
+     publishSnapshot();
+ }
+ 
+@@ -447,9 +476,6 @@
  
  const char *EeScheduler::stateBlocker() const
  {
@@ -356,7 +452,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      if (!m_pendingInvocations.empty())
          return "pending invocation";
      for (const auto &[id, item] : m_threads)
-@@ -460,7 +466,6 @@
+@@ -460,7 +486,6 @@
              return "wait with a host completion";
      }
      return nullptr;
@@ -364,7 +460,22 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::stateIo(ps2x::StateIo &s)
-@@ -550,16 +555,24 @@
+@@ -531,6 +556,14 @@
+     }
+     if (s.loading())
+     {
++        // VI thread: the VBlank deadlines of the file are not used (the host thread posts them).
++        if (m_viMode)
++        {
++            std::lock_guard lock(m_eventMutex);
++            std::erase_if(m_deadlines, [](const ScheduledEvent &item)
++                          { return item.event.type == EeEventType::VBlankStart || item.event.type == EeEventType::VBlankEnd; });
++            m_viStartPending.store(false, std::memory_order_release);
++        }
+         m_checkpointPending.store(false, std::memory_order_release);
+         updateNextDeadline();
+         publishSnapshot();
+@@ -550,16 +583,24 @@
      m_running.store(true, std::memory_order_release);
      sfexaStartHostProfiler();
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -399,7 +510,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  #endif
  
      while (!m_stopRequested.load(std::memory_order_acquire))
-@@ -603,7 +616,7 @@
+@@ -603,7 +644,7 @@
                      {
                          lastStateReport = now;
                          std::string line = "[ee:state] threads:";
@@ -408,7 +519,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                          for (const auto &[id, t] : m_threads)
                          {
                              if (t.status == EeThreadStatus::Dormant && t.invocations.empty())
-@@ -635,17 +648,27 @@
+@@ -635,17 +676,27 @@
                                  line += item;
                              }
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -442,7 +553,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                          line += item;
                          std::fprintf(stderr, "%s\n", line.c_str());
                      }
-@@ -728,6 +751,9 @@
+@@ -728,6 +779,9 @@
                  }
                  continue;
              }
@@ -452,7 +563,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
              {
                  // sfexa debug: a thread that branches to 0 outside an interrupt invocation
                  // (null function pointer, clobbered $ra) ends silently; say where it came from.
-@@ -815,20 +841,25 @@
+@@ -815,20 +869,25 @@
              continue;
          }
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -492,7 +603,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
          PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
  
          if (checkpointDue(kGuestDispatchCycles))
-@@ -862,8 +893,7 @@
+@@ -862,8 +921,7 @@
              publishSnapshot();
              throw;
          }
@@ -502,7 +613,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  
          processPendingEvents();
          if (m_rescheduleRequested && m_currentThreadId != 0 && !inHandlerContext(*currentThread()))
-@@ -884,7 +914,10 @@
+@@ -884,17 +942,109 @@
      copyMainContextToRuntime();
      publishSnapshot();
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -514,7 +625,106 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  #endif
  }
  
-@@ -913,10 +946,8 @@
+ void EeScheduler::requestStop()
+ {
++    m_viStop.store(true, std::memory_order_release);
+     m_stopRequested.store(true, std::memory_order_release);
+     m_checkpointPending.store(true, std::memory_order_release);
+     m_eventCv.notify_all();
+ }
+ 
++void EeScheduler::postHostTask(std::function<void()> task)
++{
++    {
++        std::lock_guard lock(m_hostTaskMutex);
++        m_hostTasks.push_back(std::move(task));
++    }
++    postEvent(EeEvent{EeEventType::HostTask, 0, 0});
++}
++
++void EeScheduler::startViThread()
++{
++    if (m_viThread.joinable())
++    {
++        if (!m_viStop.load(std::memory_order_acquire))
++            return;
++        m_viThread.join();
++    }
++    m_viStop.store(false, std::memory_order_release);
++    m_viThread = std::thread([this] { viLoop(); });
++    std::fprintf(stderr, "[ee:vi] VI thread started: VBlank on the host clock (PS2X_VI_THREAD=0: EE-cycle deadlines)\n");
++}
++
++void EeScheduler::stopViThread()
++{
++    if (!m_viThread.joinable())
++        return;
++    m_viStop.store(true, std::memory_order_release);
++    m_viThread.join();
++}
++
++namespace
++{
++    // Sleep until `until`: the OS timer for all but the last stretch, then yield.
++    bool viSleepUntil(std::chrono::steady_clock::time_point until, const std::atomic<bool> &stop)
++    {
++        for (;;)
++        {
++            if (stop.load(std::memory_order_acquire))
++                return false;
++            const auto left = until - std::chrono::steady_clock::now();
++            if (left <= std::chrono::nanoseconds::zero())
++                return true;
++            if (left > std::chrono::microseconds(1500))
++                std::this_thread::sleep_for(std::min<std::chrono::nanoseconds>(left - std::chrono::milliseconds(1),
++                                                                               std::chrono::milliseconds(20)));
++            else
++                std::this_thread::yield();
++        }
++    }
++}
++
++void EeScheduler::viLoop()
++{
++    auto next = std::chrono::steady_clock::now() + kVBlankPeriod;
++    uint64_t posted = 0, merged = 0;
++    auto reportAt = std::chrono::steady_clock::now() + std::chrono::seconds(30);
++    while (viSleepUntil(next, m_viStop))
++    {
++        const int64_t startNs = std::chrono::duration_cast<std::chrono::nanoseconds>(next.time_since_epoch()).count();
++        if (!m_viStartPending.exchange(true, std::memory_order_acq_rel))
++        {
++            m_runtime.noteIopVblank(startNs);
++            postEvent(EeEvent{EeEventType::VBlankStart, 0, 0});
++            ++posted;
++        }
++        else
++        {
++            ++merged;
++            m_viMerged.fetch_add(1u, std::memory_order_relaxed);
++        }
++        if (!viSleepUntil(next + kVBlankDuration, m_viStop))
++            break;
++        postEvent(EeEvent{EeEventType::VBlankEnd, 0, 0});
++        next += sfexaVBlankPeriodAfter(next);
++        // A host stall (debugger, sleep) does not leave a burst of VBlanks behind.
++        const auto now = std::chrono::steady_clock::now();
++        if (next < now - kMaxVBlankPacingDebt)
++            next = now;
++        if (now >= reportAt)
++        {
++            std::fprintf(stderr, "[ee:vi] 30 s: %llu VBlanks posted, %llu merged with an undelivered one\n",
++                         static_cast<unsigned long long>(posted), static_cast<unsigned long long>(merged));
++            posted = merged = 0;
++            reportAt = now + std::chrono::seconds(30);
++        }
++    }
++}
++
+ void EeScheduler::postEvent(EeEvent event)
+ {
+     if (event.type == EeEventType::Stop)
+@@ -913,10 +1063,8 @@
  
  bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
  {
@@ -525,7 +735,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      accountCycles(cycles);
  
      if (m_checkpointPending.load(std::memory_order_acquire) ||
-@@ -949,11 +980,10 @@
+@@ -949,11 +1097,10 @@
  
      renewTimeSlice();
      return false;
@@ -540,7 +750,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::accountCycles(uint32_t cycles) noexcept
-@@ -1165,6 +1195,7 @@
+@@ -1165,6 +1312,7 @@
          m_runtime.guestFree(ownedStack);
      }
      publishSnapshot();
@@ -548,7 +758,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1454,6 +1485,12 @@
+@@ -1454,6 +1602,12 @@
      m_rescheduleRequested = false;
      m_timeSliceExpired = false;
      publishSnapshot();
@@ -561,7 +771,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1746,7 +1783,7 @@
+@@ -1746,7 +1900,7 @@
      m_checkpointPending.store(true, std::memory_order_release);
  }
  
@@ -570,7 +780,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  {
      assertExecutor();
      GuestThread *owner = currentThread();
-@@ -1759,6 +1796,12 @@
+@@ -1759,6 +1913,12 @@
      invocation.sequence = ++m_invocationSequence;
      pushInvocation(*owner, std::move(invocation));
      publishSnapshot();
@@ -583,7 +793,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1779,6 +1822,7 @@
+@@ -1779,6 +1939,7 @@
          pushInvocation(*owner, std::move(*it));
      }
      publishSnapshot();
@@ -591,7 +801,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1972,10 +2016,15 @@
+@@ -1972,10 +2133,15 @@
  
  [[noreturn]] void EeScheduler::waitVSync(uint64_t afterTick, int fixedResult, std::function<void(R5900Context &)> completion)
  {
@@ -608,7 +818,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::completeVSync(uint64_t tick)
-@@ -2039,7 +2088,7 @@
+@@ -2039,7 +2205,7 @@
                                              std::function<void(R5900Context &)> completion)
  {
      EeWaitState wait{reason, EeExternalWait{type, token}, std::move(completion)};
@@ -617,7 +827,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  GuestThread *EeScheduler::thread(int id)
-@@ -2341,7 +2390,7 @@
+@@ -2341,7 +2507,7 @@
      item.wait = {};
  }
  
@@ -626,7 +836,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  {
      GuestThread *self = currentThread();
      assert(self != nullptr);
-@@ -2349,6 +2398,26 @@
+@@ -2349,6 +2515,26 @@
      self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
      m_currentThreadId = 0;
      publishSnapshot();
@@ -653,7 +863,102 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -2908,6 +2977,7 @@
+@@ -2461,6 +2647,34 @@
+         m_checkpointPending.store(pendingWork, std::memory_order_release);
+     }
+     applyPendingPreemption();
++}
++
++// sfexa: with vsync the monitor is the clock: the next VBlank is the point midway between two swaps on the
++// frame grid, the farthest from both, and a stall simply lands on the grid again. Returns the time from the
++// VBlank at `paced` to the next one (EE-cycle deadlines and the VI thread).
++std::chrono::nanoseconds sfexaVBlankPeriodAfter(std::chrono::steady_clock::time_point paced)
++{
++    std::chrono::nanoseconds period = kVBlankPeriod;
++    const int64_t frameNs = g_sfexaFrameNs.load(std::memory_order_relaxed);
++    const auto wrapToFrame = [frameNs](int64_t ns)
++    {
++        int64_t wrapped = (ns % frameNs + frameNs) % frameNs;
++        return wrapped > frameNs / 2 ? wrapped - frameNs : wrapped;
++    };
++    if (frameNs > 0)
++    {
++        const int64_t anchorNs = g_sfexaSwapAnchorNs.load(std::memory_order_relaxed);
++        const int64_t error = wrapToFrame(g_sfexaLatchDoneNs.load(std::memory_order_relaxed) - anchorNs - frameNs / 2);
++        g_sfexaLockErrorNs.store(error, std::memory_order_relaxed);
++        if (error < g_sfexaLockMinNs.load(std::memory_order_relaxed))
++            g_sfexaLockMinNs.store(error, std::memory_order_relaxed);
++        if (error > g_sfexaLockMaxNs.load(std::memory_order_relaxed))
++            g_sfexaLockMaxNs.store(error, std::memory_order_relaxed);
++        const auto nominal = paced + kVBlankPeriod;
++        const int64_t nominalNs = std::chrono::duration_cast<std::chrono::nanoseconds>(nominal.time_since_epoch()).count();
++        period -= std::chrono::nanoseconds(wrapToFrame(nominalNs - anchorNs - frameNs / 2));
++    }
++    return period;
+ }
+ 
+ void EeScheduler::processDueDeadlines()
+@@ -2560,28 +2774,7 @@
+                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
+                               paced + kVBlankDuration,
+                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
+-                // sfexa: with vsync the monitor is the clock: the next VBlank is the point midway between two swaps on the
+-                // frame grid, the farthest from both, and a stall simply lands on the grid again.
+-                std::chrono::nanoseconds period = kVBlankPeriod;
+-                const int64_t frameNs = g_sfexaFrameNs.load(std::memory_order_relaxed);
+-                const auto wrapToFrame = [frameNs](int64_t ns)
+-                {
+-                    int64_t wrapped = (ns % frameNs + frameNs) % frameNs;
+-                    return wrapped > frameNs / 2 ? wrapped - frameNs : wrapped;
+-                };
+-                if (frameNs > 0)
+-                {
+-                    const int64_t anchorNs = g_sfexaSwapAnchorNs.load(std::memory_order_relaxed);
+-                    const int64_t error = wrapToFrame(g_sfexaLatchDoneNs.load(std::memory_order_relaxed) - anchorNs - frameNs / 2);
+-                    g_sfexaLockErrorNs.store(error, std::memory_order_relaxed);
+-                    if (error < g_sfexaLockMinNs.load(std::memory_order_relaxed))
+-                        g_sfexaLockMinNs.store(error, std::memory_order_relaxed);
+-                    if (error > g_sfexaLockMaxNs.load(std::memory_order_relaxed))
+-                        g_sfexaLockMaxNs.store(error, std::memory_order_relaxed);
+-                    const auto nominal = paced + kVBlankPeriod;
+-                    const int64_t nominalNs = std::chrono::duration_cast<std::chrono::nanoseconds>(nominal.time_since_epoch()).count();
+-                    period -= std::chrono::nanoseconds(wrapToFrame(nominalNs - anchorNs - frameNs / 2));
+-                }
++                const std::chrono::nanoseconds period = sfexaVBlankPeriodAfter(paced);
+                 // The EE clock follows the host, so its deadline moves with the host one.
+                 const uint64_t periodCycles = kVBlankPeriodCycles * static_cast<uint64_t>(period.count()) /
+                                               static_cast<uint64_t>(std::chrono::nanoseconds(kVBlankPeriod).count());
+@@ -2602,6 +2795,11 @@
+         requestStop();
+         break;
+     case EeEventType::VBlankStart:
++        m_viStartPending.store(false, std::memory_order_release);
++        if (!m_viMode)
++            m_runtime.noteIopVblank(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                        std::chrono::steady_clock::now().time_since_epoch())
++                                        .count());
+         // Safety net for interrupts queued by DMA/VIF work outside a guest
+         // store (e.g. from a stub) while the guest spins on loads only.
+         m_runtime.drainCompletedDmacHandlers(m_rdram);
+@@ -2645,6 +2843,17 @@
+     case EeEventType::ExternalWake:
+         completeExternalWait(event.id, event.value, KE_OK);
+         break;
++    case EeEventType::HostTask:
++    {
++        std::vector<std::function<void()>> tasks;
++        {
++            std::lock_guard lock(m_hostTaskMutex);
++            tasks.swap(m_hostTasks);
++        }
++        for (auto &task : tasks)
++            task();
++        break;
++    }
+     case EeEventType::VBlankEnd:
+         dispatchIrq(false, 3u);
+         break;
+@@ -2908,6 +3117,7 @@
              if (context.pc != 0u && m_runtime.hasFunction(context.pc))
              {
                  PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
@@ -661,7 +966,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                  m_insideInterrupt = !running->invocations.empty() &&
                                      running->invocations.back().kind == GuestInvocationKind::Interrupt;
                  m_guestExecuting.store(true, std::memory_order_release);
-@@ -2931,7 +3001,9 @@
+@@ -2931,7 +3141,9 @@
              }
          }
          fiber.state = EeFiber::State::Parked;
@@ -672,7 +977,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      }
  }
  
-@@ -2965,6 +3037,7 @@
+@@ -2965,6 +3177,7 @@
      }
      fiber->unit = unit;
      fiber->state = EeFiber::State::Running;
@@ -680,7 +985,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      fibers.current = fiber;
      g_sfexaTailDepth = fiber->tailDepth;
      m_unitUnwindCount = fiber->unitUnwinds;
-@@ -2983,54 +3056,137 @@
+@@ -2983,54 +3196,137 @@
      }
  }
  
@@ -902,7 +1207,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/li
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -774,6 +774,12 @@
+@@ -773,6 +773,12 @@
      m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
  
      m_eeScheduler = std::make_unique<EeScheduler>(*this);
@@ -915,7 +1220,29 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  
      // Assign rather than memset: R5900Context's constructor zeroes itself and
      // then applies the COP0 reset values, which a memset here would discard.
-@@ -1996,8 +2002,32 @@
+@@ -912,7 +918,21 @@
+ 
+ void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
+ {
++    // sfexa: host clock (PS2X_IOP_THREAD, default on): the IOP runs on its own host thread at host time;
++    // the first EE grant starts it and EE cycles are not handed over any more.
++    if (ps2x::iop::IopSubsystem::hostClockEnabled())
++    {
++        if (!m_iopSubsystem->hostThreadRunning())
++            m_iopSubsystem->startHostThread();
++        return;
++    }
+     m_iopSubsystem->runEeCycles(eeCycles);
++}
++
++void PS2Runtime::noteIopVblank(int64_t steadyNs) noexcept
++{
++    if (m_iopSubsystem)
++        m_iopSubsystem->noteVblank(steadyNs);
+ }
+ 
+ void PS2Runtime::resetIop()
+@@ -1995,8 +2015,32 @@
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
      const uint64_t unwindCountBefore = m_eeScheduler ? m_eeScheduler->unitUnwindCount() : 0u;
@@ -949,7 +1276,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2015,6 +2045,32 @@
+@@ -2014,6 +2058,32 @@
      if (ctx->pc == entryPc)
      {
          ctx->pc = fallthroughPc;
@@ -985,11 +1312,24 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
 diff --git a/ps2xRuntime/src/lib/ps2_savestate.cpp b/ps2xRuntime/src/lib/ps2_savestate.cpp
 --- a/ps2xRuntime/src/lib/ps2_savestate.cpp
 +++ b/ps2xRuntime/src/lib/ps2_savestate.cpp
-@@ -269,6 +269,7 @@
+@@ -269,12 +269,20 @@
          setStateNotice("no state in slot " + std::to_string(slot));
          return;
      }
++    // sfexa: the IOP host thread stays out for the whole save / load, so EE RAM (IOP -> EE rings) and IOP
++    // state are one snapshot.
++    if (m_iopSubsystem)
++        m_iopSubsystem->pauseHost();
 +    m_eeScheduler->unwindHostStacksForState();
      m_memory.waitVif1Idle();
      m_gs.waitGsIdle();
      const bool done = kind == 1 ? saveStateFile(path) : loadStateFile(path);
+     m_eeScheduler->resyncHostClock();
+     if (m_iopSubsystem)
++    {
+         m_iopSubsystem->resyncClock();
++        m_iopSubsystem->resumeHost();
++    }
+     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+     setStateNotice(std::string(kind == 1 ? "state saved" : "state loaded") + (done ? "" : " FAILED") + ", slot " +
+                    std::to_string(slot) + ", " + std::to_string(ms) + " ms");
