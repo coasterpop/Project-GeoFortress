@@ -22,7 +22,7 @@ the steady state.
 | IOP sound drivers (libsd, sdrdrv, CRI ADX, SNDF) | (audio microcode recompiled) | Recompiled to C++ (`tools/iop_recomp`), fibers, HLE IOP kernel | - | Checked (log: 4 modules bound) |
 | IOP pad and memory card modules (sio2man, sio2d, dbcman, ds1o_d, mcman, mcserv) | HLE controller / pak | Not loaded since 2026-11-12: the game's five pad calls are served on the EE side (overrides/sfexa_pad_hle.cpp), the card API by the runtime stubs. `PS2X_PAD_HLE=0` loads the recompiled IRX | Nothing in a default run; the recompiled modules, `iop_sio2.cpp` and the interpreter stay in the build for the switches and the difftest | Checked (IRX ids 1-5 loaded, `[IOP] slice ended` lines) / Notes |
 | SIO2 (pad / card bus) | - | `iop_sio2.cpp` hardware emulation under those modules | Not reached in a default run since 2026-11-12 (modules not loaded) | Checked (exists) |
-| SPU2 | Audio is PCM from recompiled code to the host device | `iop_spu2.cpp`: register-level SPU2 emulation with a software voice mixer, AutoDMA | Hardware emulation driven by register writes and DMA. The planned call-driven host mixer paced by the host audio clock (notes/native_audio.md, layers 1-2) was not built; libsd was recompiled instead | Notes |
+| SPU2 | Audio is PCM from recompiled code to the host device | Since 2026-11-13: `ps2xIOP/src/audio` host voice mixer driven by calls from a native libsd, following the host audio device; the libsd IRX is not loaded | `iop_spu2.cpp` is reached only with `PS2X_SOUND_NATIVE=0` / `shadow` and by older savestates | Checked (shadow: 0 differing samples) |
 | CD / files | HLE | HLE file reads from the disc folder | - | Checked (log) |
 | Movies | - | IPU emulation (`ps2_ipu.cpp`) decodes the Sofdec movies | Hardware emulation: the game's libmpeg drives IPU registers and DMA (`[run:ipu]` in the 2026-11-12 run: 120k BDEC, 575k VDEC, 162k FDEC). The earlier "ffmpeg stubs" entry was wrong. N64Recomp shape would be an HLE of the decode calls (sceMpeg*) to a host decoder | Checked 2026-11-12 (run log) |
 | Memory card files | HLE | `Stubs/MemoryCard.cpp` serves files (`[MC]` lines) | None: all 21 `sceMc*` entry points are stubs in config/sfexa.toml, so card file I/O never reaches mcman / mcserv on the IOP. Those two modules are loaded (recompiled) but idle for files | Checked 2026-11-12 (config, run log) |
@@ -39,7 +39,7 @@ the steady state.
 3. **VU1 interpreter out of release** (already in the plan): first measure the interpreted share with
    `PS2X_VU1_STATS=1` (exported / branchState / pipelinesPending), then make the compiled code handle those
    entries. VCALLMS checked 2026-11-12: the game has no VU0 micro programs; the VU0 interpreter can leave the build.
-4. **Host voice mixer** instead of SPU2 register emulation (notes/native_audio.md layers 1-2), paced by the
+4. **Host voice mixer** (done 2026-11-13, notes/log.md) instead of SPU2 register emulation (notes/native_audio.md layers 1-2), paced by the
    host audio clock.
 5. **Movies through an HLE decoder** instead of IPU emulation (sceMpeg* calls to a host MPEG-2 decoder), since
    the IPU path is in use. `GSCpuBackend` checked 2026-11-12: only a placeholder and fallback, can stay out of

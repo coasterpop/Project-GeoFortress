@@ -107,6 +107,8 @@ Runtime (ps2xIOP `src/native`):
 
 ## Work order (after the decision)
 
+Step 1 is done (2026-11-13, see the section at the end); 2-5 are open.
+
 1. Host voice mixer + native libsd; unit test against the current SPU2 model with the captured key-on traces.
 2. sdrdrv RPC native; EE uploads land in the native sound RAM.
 3. SNDF native (A or B), RPC SNDF/SFSV served natively.
@@ -121,3 +123,21 @@ mismatches). `iop_recomp.py`: an export table may start with a zero word that ca
 (export of text offset 0); the table ends at a zero word without one. `nativeStateLoaded` binds restored modules
 by .iopmod name and size, so a state loaded at start no longer runs the IOP interpreted. `[IOP:interp]` lines
 (1, 4, 16, ... instructions) show anything the interpreter still executes.
+
+## 2026-11-13: step 1 - host mixer and native libsd
+
+`ps2xIOP/src/audio/host_mixer.*` and `native_libsd.*`; wired in `iop_emulator.cpp` (`dispatchImport`, `advanceSpu`,
+`serviceSoundInterrupts`). `PS2X_SOUND_NATIVE` = unset/1 native, 0 legacy, shadow = comparison. Shadow result:
+0 differing samples over 6.72 M frames (boot, intro, title).
+
+- Transfers are memory copies. The library's transfer interrupt is an event: the mixer reports the last block of
+  an input region (`takeInputDone`), the runtime calls the library's handler logic where interrupts are enabled
+  (`serviceSoundInterrupts`), which restarts a looping block transfer and calls the driver's handler / callback
+  with the registering module's $gp.
+- Savestate: appended to the "iop" section (`soundNative`, mixer, libsd). A state without it has the libsd IRX
+  loaded and continues on the SPU2 model.
+- Open: block read direction, batch commands 6 / 7 (EE writes), SetEffectMode / ModeParams are approximate, noise
+  voices are silent (as in the SPU2 model).
+- Clock: the mixer follows the host audio device (`followAudioDevice`): 768 +- 4 IOP cycles per sample from the
+  device queue average against 1920 frames. Field shadow run: 0 differences. Details: notes/log.md, 2026-11-13.
+- The disc libsd facts used are in notes/functions.md ("Sound_Device_Library 3.x").

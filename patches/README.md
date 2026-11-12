@@ -200,6 +200,11 @@ temporary worktree and diffs the listed files against it.
 - 2026-11-11: the pad and memory card IRX are recompiled too (all ten disc modules). `[IOP:interp]` log lines count
   instructions the interpreter still runs (none in normal play). A savestate load binds the restored modules to
   their recompiled code by name and size (before, a state loaded at start ran the whole IOP interpreted).
+- 2026-11-13: `ps2xIOP/src/audio` - `HostMixer` (voices, reverb, input streams by function calls) and `NativeLibSd`
+  (the disc libsd's exports on it). `dispatchImport` sends "libsd" imports there when no libsd IRX is resolved;
+  `Sound_Device_Library` is not loaded. `PS2X_SOUND_NATIVE=0` = disc libsd + SPU2 model, `shadow` = both with a
+  sample comparison in `advanceSpu`. The native state is appended to the "iop" savestate section. The mixer follows
+  the audio device queue (`IopHost::audioQueuedFrames`, `PS2AudioBackend::queuedPcmFrames`; `PS2X_SOUND_CLOCK_LOG=1`).
 - Debug probes: `IOP_RECOMP_PROBES="cri:a8bc,..."` at recompile time; normal builds have none.
 
 ## In-game settings menu: `sfexa-host-menu.patch` (2026-11-07)

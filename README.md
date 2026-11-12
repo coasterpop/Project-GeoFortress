@@ -120,6 +120,7 @@ Useful switches (set before the launcher):
 | `PS2X_GS_BACKEND=parallel` | paraLLEl-GS instead of the native renderer |
 | `PS2X_GSN_HWROP=0` | Shader ROP instead of the hardware ROP in the native renderer |
 | `PS2X_IOP_NATIVE=0` | Interpreted sound IRX instead of the recompiled ones |
+| `PS2X_SOUND_NATIVE=0` | Disc libsd on the SPU2 model instead of the native libsd and host mixer (`shadow` = both, compared) |
 | `PS2X_PAD_HLE=0` | Pad through the disc IRX (SIO2 emulation) instead of the host pad library |
 | `PS2X_AUDIO_MUTE=1` | Start muted (M toggles) |
 

@@ -1,3 +1,13 @@
+# Native sound, step 1 (2026-11-13)
+
+The host voice mixer and a native libsd (ps2xIOP/src/audio) replace the disc's libsd IRX and the SPU2 register
+model: SNDF, CRI ADX and sdrdrv import the native library. `PS2X_SOUND_NATIVE=0` = old path, `=shadow` = old path
+plus a sample-by-sample comparison (0 differences over 150 s: boot, intro, title). Native cold start: intro and
+title sound, state save / load checked unattended. Field: shadow 0 differences over 110 s (hub, dungeon, attacks);
+the owner played ~13 min on the native path. The mixer follows the audio device (queue held at ~1700 frames, no
+drops). Audit item 4 is done; sdrdrv, SNDF and CRI stay recompiled IRX code on the native libsd.
+Older savestates keep the SPU2 path; native sound starts from a cold start.
+
 # Host pad library, jumps inline (2026-11-12)
 
 The game's five pad calls are answered on the EE side from the host pad (overrides/sfexa_pad_hle.cpp); the pad

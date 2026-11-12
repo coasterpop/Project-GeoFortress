@@ -662,3 +662,22 @@ overrides/sfexa_pad_hle.cpp.
   active low, libpad order (Start `f7 ff`, Left `7f ff`, Down `bf ff`, Cross `ff bf`, Triangle `ff ef`,
   L1 `ff fb`, R2 `ff fd`), then right X, right Y, left X, left Y (0x80 = centre).
 No vibration entry point is called by the game code.
+
+## Sound_Device_Library 3.x (disc libsd IRX, .text crc32 0x5c352ca0) - semantics used by the native libsd (2026-11-13)
+
+Module-relative, from the disassembly; implemented in ps2xIOP/src/audio/native_libsd.cpp.
+- Imports used by the drivers (ordinals): SNDF 4-9, 11, 17, 19, 23; CRI 4-6, 11, 12, 17-20, 26, 28;
+  sdrdrv 4-20, 23-27, 30-33.
+- VoiceTrans errors: -100 (size 0 or bad direction), -210 (transfer busy), -201 (status != 1). mode & 8 = I/O mode.
+- Interrupt mode word: 0x500 voice write, 0x900 voice read, 0x600 block write, 0xa00 block read, |0x1000 loop,
+  |0x8000 block handler mode (BlockTrans mode & 0x80; handler and argument are stack arguments at sp+16).
+- Block interrupt: handler mode calls handler(core, arg, &addr, &size); loop mode flips the buffer and restarts at
+  BlockAddr + Buff * Size; otherwise the transfer stops (ADMAS = 0, MMIX untouched). Then TransIntrHandler(core,
+  data) or the callback.
+- BlockTransStatus = Buff << 24 | MADR & 0xFFFFFF (0 with ADMAS off); stop returns the same when a transfer ran.
+  WRITE_FROM start is aligned to 1024 bytes.
+- SetAddr / GetAddr: hi = value >> 17, lo = (value >> 1) & 0xFFF8; EEA writes the high word only.
+- SetEffectAttr: preset table at data 0x4de0 + mode * 0x44 ({u32 flags; u16 data[32]}, values identical to ps2sdk
+  freesd), work sizes u32[10] at 0x4db8 = {2, 0x4D8, 0x3E8, 0x908, 0xDFC, 0x15BC, 0x1ED8, 0x3008, 0x3008, 0x780}
+  (units of 8 bytes); EffectAddr = EEA - (size * 8 - 1); feedback * 258; mode & 0x100 clears the work area,
+  mode & 0x200 = channel form.

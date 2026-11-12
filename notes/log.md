@@ -3090,3 +3090,49 @@ build_fibers_local.cmd and run_fibers.bat moved to C:\sfexa\trash\native_ee_old_
 - Left on the IOP side: slices and cycle charging for the four sound modules; `iop_sio2.cpp` and the
   interpreter stay in the build for `PS2X_PAD_HLE=0` / `PS2X_IOP_NATIVE=0` and the difftest. Owner live run on
   this runner pending.
+
+## 2026-11-13 — Native sound, step 1: host voice mixer + native libsd
+
+- New in the runtime (ps2xIOP/src/audio): `HostMixer` (2 cores x 24 voices, VAG decode, ADSR, pitch, sweeps,
+  reverb, core input streams; driven by function calls, no registers, no DMA; the math is the SPU2 model's, noise
+  voices stay silent as before) and `NativeLibSd` (every export of the disc's Sound_Device_Library 3.x by ordinal,
+  semantics from its disassembly). The recompiled drivers (SNDF, CRI ADX, sdrdrv) import it instead of the disc IRX;
+  the libsd IRX is not loaded and the SPU2 register model is out of a run.
+- `PS2X_SOUND_NATIVE`: unset/1 = native (default), 0 = disc libsd on the SPU2 model, shadow = the disc libsd serves
+  and the native one gets the same calls; both outputs are compared sample by sample.
+- Shadow run (cold start, 150 s, intro skipped by the owner, title): 6.72 M frames, 11.33 M non-zero samples,
+  0 differing samples (C:\sfexa\run_eetest_sndshadow.err).
+- Native run (cold start, 150 s, save at 100 s, load at 125 s; run_eetest_sndnative.err): "Sound_Device_Library not
+  loaded", no [libsd] warnings, no [IOP:interp] lines, audio in ~48000/s, 0-1 underruns, 0 dropped. First 15.02 s
+  identical to the legacy dump sample for sample (after that the owner skipped the intro in the legacy run only);
+  the intro movie's audio plays to its end (~95 s), then the title. State save / load keeps the sound.
+- Savestates: the native sound state is appended to the "iop" section. An older state (libsd IRX in memory) keeps
+  playing through the SPU2 model; native sound starts from a cold start.
+- Not covered yet: field / battle SFX and SNDF reverb in native mode (shadow covered the title only), a long
+  session, the owner's live run. Block transfers in the read direction and batch commands that write to EE memory
+  are not implemented (not used so far: each logs once). Pacing is still IOP time.
+- Patch: sfexa-iop-native.patch re-exported (20 files); the chain applies on a clean tree and reproduces the files.
+- Host-lane HW shader variant (kVariantHostLane bit 16 + kVariantCacheTex bit 17, draw.hlsl V_HOSTLANE /
+  V_CACHETEX; PS2X_GSN_HOSTLANE=0 off): set 1 of a mirrored batch never has sample 0 or the exact lane, so those
+  are compile-time false there; when every state of the batch reads the memory-texture cache the texture read is
+  compiled down to the one cache tap. hwPipes key: variant 18 bits | hw << 32. Result (interleaved, 2 rounds):
+  035800 field windows 11.2-11.5 -> 9.4-9.5 ms, 9.6-10.0 -> 7.6 ms per present (51b 3.1-3.5 -> 1.9-2.3,
+  73b 2.0 -> 1.25, bb 1.0 -> 0.8); 191404 heavy 11.85 -> 10.13 ms. Host-resolution frames (shots 1500-2100 of
+  035800, 5472x3328) identical bit for bit on/off. Runner rebuilt; not yet run live.
+- Sibling exchange: one series ran 2-3x slower in both variants (GPU busy elsewhere); discarded.
+
+## 2026-11-13 — Native sound: field check, mixer follows the audio device
+
+- Shadow run on the field (cold start, title, Start, hub, dungeon, attacks; run_eetest_sndshadow2.err): 5.28 M frames,
+  7.91 M non-zero samples, 0 differing samples against the SPU2 model.
+- Native run, same route, then ~13 min of the owner playing in it (run_eetest_sndnative2.err): no [libsd] warnings,
+  no [IOP:interp] lines, 48000/s. Underruns / drops only around host-menu pauses ("[menu] closed", 363 ms frame).
+- Host audio clock: `followAudioDevice` (iop_emulator.cpp). IOP time (already tied to the host steady clock) says
+  how many samples are due; the cycles one sample costs are 768 +- 4, set every 100 ms from the average device
+  queue (`IopHost::audioQueuedFrames`, `PS2AudioBackend::queuedPcmFrames`) against 1920 frames, one step per
+  250 frames of error. Nothing is dropped or repeated. `PS2X_SOUND_CLOCK_LOG=1` prints the range every 5 s.
+  Run (170 s, run_eetest_sndclock.err): the queue fell ~2.5 frames/s (device faster than the steady clock) until
+  step 1 held it at 1650-1750 frames; 0 underruns, 0 dropped. Legacy / shadow paths are unchanged (768 fixed).
+- Unattended note: ee_test.ps1 cold start + one Start press at the title reaches the hub in ~6 s (the card in
+  PS2X_MC_ROOT has a save); pad.txt in the control folder drives the rest.
+- Patch: sfexa-iop-native.patch re-exported (22 files, now with ps2_audio.cpp/.h); the chain applies on a clean tree.
