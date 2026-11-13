@@ -24,7 +24,7 @@ the steady state.
 | SIO2 (pad / card bus) | - | `iop_sio2.cpp` hardware emulation under those modules | Not reached in a default run since 2026-11-12 (modules not loaded) | Checked (exists) |
 | SPU2 | Audio is PCM from recompiled code to the host device | Since 2026-11-13: `ps2xIOP/src/audio` host voice mixer driven by calls from a native libsd, following the host audio device; the libsd IRX is not loaded | `iop_spu2.cpp` is reached only with `PS2X_SOUND_NATIVE=0` / `shadow` and by older savestates | Checked (shadow: 0 differing samples) |
 | CD / files | HLE | HLE file reads from the disc folder | - | Checked (log) |
-| Movies | - | IPU emulation (`ps2_ipu.cpp`) decodes the Sofdec movies | Hardware emulation: the game's libmpeg drives IPU registers and DMA (`[run:ipu]` in the 2026-11-12 run: 120k BDEC, 575k VDEC, 162k FDEC). The earlier "ffmpeg stubs" entry was wrong. N64Recomp shape would be an HLE of the decode calls (sceMpeg*) to a host decoder | Checked 2026-11-12 (run log) |
+| Movies | - | Since 2026-11-13: the eight libmpeg entry points CRI Sofdec calls (sceMpegInit/Create/AddCallback/GetPicture/GetPictureRAW8/end/Reset/Delete) are served by a host MPEG decoder (FFmpeg, `overrides/sfexa_movie_hle.cpp`); the elementary stream still comes through CRI's vibuf and DMA ch.4, the NoData callback runs as guest code. The IPU reads idle and takes no writes in this mode | `ps2_ipu.cpp` is reached only with `PS2X_MOVIE_HLE=0` (kept for comparison). DMA ch.4 stays: it is how the game hands over the stream | Checked 2026-11-13 (dump compare: 1535 pictures within 6 levels of the IPU path, mean 0.035; 0.8-0.9 ms per picture vs 9.3 ms) |
 | Memory card files | HLE | `Stubs/MemoryCard.cpp` serves files (`[MC]` lines) | None: all 21 `sceMc*` entry points are stubs in config/sfexa.toml, so card file I/O never reaches mcman / mcserv on the IOP. Those two modules are loaded (recompiled) but idle for files | Checked 2026-11-12 (config, run log) |
 | Savestates | None | Kept | Needs the resume entries in generated code | Checked |
 
@@ -41,7 +41,7 @@ the steady state.
    entries. VCALLMS checked 2026-11-12: the game has no VU0 micro programs; the VU0 interpreter can leave the build.
 4. **Host voice mixer** (done 2026-11-13, notes/log.md) instead of SPU2 register emulation (notes/native_audio.md layers 1-2), paced by the
    host audio clock.
-5. **Movies through an HLE decoder** instead of IPU emulation (sceMpeg* calls to a host MPEG-2 decoder), since
+5. **Movies through an HLE decoder** (done 2026-11-13: libmpeg entry points on FFmpeg, `PS2X_MOVIE_HLE=0` = IPU) instead of IPU emulation (sceMpeg* calls to a host MPEG-2 decoder), since
    the IPU path is in use. `GSCpuBackend` checked 2026-11-12: only a placeholder and fallback, can stay out of
    release once the native backend is the only one.
 6. Fiber backend for Linux / Android (ucontext or a small context switch), completion waits in place.
@@ -52,5 +52,5 @@ Already in the N64Recomp shape: EE game code (recompiled, direct JAL calls), EE 
 EE kernel (HLE), VU0 macro ops (inline), VU1 (ahead-of-time; interpreter only for leftover slices), all IOP drivers
 (recompiled, 0 interpreted instructions), graphics (native hardware renderer), CD and memory card files (HLE).
 
-Still emulator-shaped, by size: IPU emulation for movies; pc stores / resume entries / loop checkpoints in generated code; DMAC / VIF1 register emulation (kept on
+Still emulator-shaped, by size: pc stores / resume entries / loop checkpoints in generated code; DMAC / VIF1 register emulation (kept on
 purpose: the game's DMA kicks are its interface).

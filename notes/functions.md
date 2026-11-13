@@ -175,6 +175,32 @@
 | 0x00184D10 | — | SFD: current time (audio clock callback sfd+0x1064, else EE timer via 0x18CC10) | CRI |
 | 0x0018CC10 | — | CRI: 64-bit time from an EE timer COUNT (table 0x44D880, timer [0x3CF59C]) | CRI |
 
+### libmpeg entry points and CRI SFD video decode (movie HLE, 2026-11-13)
+
+`overrides/sfexa_movie_hle.cpp` serves the first eight on a host MPEG decoder (FFmpeg). Movies are 512x416
+(32x26 = 832 MB), MPEG-1 video, RGB32 output.
+
+| Address | Name | Purpose | Lib |
+|---|---|---|---|
+| 0x00114970 | sceMpegInit | D_ENABLEW, D3/D4 QWC = 0, then sceIpuInit 0x10ECF8 (reset, BCLR, SETIQ x2, SETVQ; no SETTH, so TH0 = TH1 = 0 and CSC alpha is always 0x80); returns 1 | Sony |
+| 0x00113DC8 | sceMpegCreate(mp, work, size) | Returns 1 (CRI ignores it); mp+0x40 = sys (work area) | Sony |
+| 0x00114BE0 | sceMpegAddCallback(mp, type, func, data) | sys+0xC+type*12 = func, +0x10 data, +0x14 gp; returns the previous func. Types: 0 Error, 1 NoData, 2 StopDMA, 3 RestartDMA, 4 Background, 5 TimeStamp | Sony |
+| 0x00114A68 | sceMpegGetPicture(mp, out, mbcount) | RGB32 picture -> 0x1141C8; 1 = picture, -1 = end. Output is 1024-byte macroblocks in MB **column** order (index i -> mbx = i / mbh, mby = i % mbh) | Sony |
+| 0x00114AB0 | sceMpegGetPictureRAW8 | Same, RAW8 macroblocks (Y 16x16, Cb 8x8, Cr 8x8 = 384 bytes) | Sony |
+| 0x00114AF8 | — | End of data: sets sys+0x878 = 1 (ends the NoData wait) | Sony |
+| 0x00114B08 | sceMpegReset(mp) | Restart; zeroes sys+0xC0 | Sony |
+| 0x00114A20 | sceMpegDelete(mp) | Returns 1 | Sony |
+| 0x00114C60 | — | libmpeg: call callback (generic): func(mp, &cbdata{type,...}, data) with the saved gp | Sony |
+| 0x00114CD8 | — | libmpeg: call the NoData callback (type 1) | Sony |
+| 0x00110188 | — | libmpeg NoData wait: calls NoData while D4 QWC == 0 and CHCR.STR == 0, until sys+0x878 | Sony |
+| — | mp+8 frameCount | sys+0x128 - sys+0xC0 = pictures output before this one since Create / Reset (display order) | Sony |
+| 0x0017E848 | — | CRI SFD decode one picture (a3 = ctxobj, sys = [ctxobj+0x2020]): 0x17E030 active check, restart DMA 0x17DC60, kick 0x17D960, GetPicture(sys+0x1150, [a2+0x30], mbcount), stop DMA 0x17DB60, 0x17EBB8; -3 when ended | CRI |
+| 0x0017EBD0 | — | CRI SFD: can decode (picture count at sys+0x1128+0xC >= 3, or input ended: +0x20 == 1) | CRI |
+| 0x0017EBB8 | — | CRI SFD: picture count at sys+0x1128+0xC minus one | CRI |
+| 0x0017E030 | — | CRI SFD: decoder active check | CRI |
+| 0x0017DC60 | — | CRI vibuf restart: rewinds D4 MADR by (IPU_CTRL.IFC + IPU_BP.FP) * 16, restores D4/D3 regs, waits for IPU idle, IPU_CMD = BCLR(BP) | CRI |
+| — | vibuf (sys+0x1198) | Ring of 256 x 2 KB blocks feeding D4 as a chain; stop saves D4 MADR/TADR/QWC/CHCR at +0x1C..+0x28, D3 at +0x2C..+0x34, IPU_BP +0x38, IPU_CTRL +0x3C | CRI |
+
 ## VU1 microcode (run 27)
 - 21 VU1 code images (game\vu1, hashed by vu1recomp). Each has a main program from 0x0000 and a shared
   subroutine block from 0x2000 (called by JALR at 0x2C0, returns by JR). The only flag reads are in the

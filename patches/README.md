@@ -112,6 +112,11 @@ sfexa-native-ee.patch afterwards). Fixes found on this game (upstream candidates
   register (BEQ/BNE already compare 64 bits). libmpeg's `_sceMpegWaitIpuIdle64` loads IPU_CMD with `ld` and
   branches on its sign (BUSY = bit 63): any FDEC result with bit 31 set read as busy forever. Same fix as the
   closed, unmerged upstream PRs #114/#208.
+- **IPU host-decoder mode** (`ps2_memory.h/.cpp`, 2026-11-13): `setIpuHostDecoder(true)` (turned on by
+  overrides/sfexa_movie_hle.cpp, which serves libmpeg on FFmpeg) makes every IPU register read 0 (idle) and drops
+  IPU writes. A ch.3/ch.4 start no longer pumps the IPU. `pullIpuDmaInput` hands ch.4 qwords to the host decoder.
+  Without this the IPU model's pump on IPU_BP reads and IPU_CTRL writes took 10 qwords from ch.4 behind the
+  decoder's back. Off by default; `PS2X_MOVIE_HLE=0` keeps the IPU path.
 - **IOP interrupts respect CpuSuspendIntr** (`ps2xIOP/src/emulator/iop_emulator.cpp`): DMA-completion handlers,
   SIF DMA callbacks and timer callbacks ran after any IOP instruction even inside a CpuSuspendIntr critical
   section. CRI ADX's SJ chunk lists (IOP side of the movie audio DTX link) were reordered by the libsd transfer

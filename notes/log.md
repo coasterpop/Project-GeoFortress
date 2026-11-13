@@ -3777,3 +3777,80 @@ Results:
 - EE timers seen with a temporary log: T0 0x82, T1 0x82, T2 0x382 compare 0xffff (EE cycle count = host time).
 - Patches: sfexa-iop-native.patch (+ host_wait.h/.cpp), sfexa-native-ee.patch re-exported; the six-patch chain
   on eb8688b reproduces the tree (203 files, 0 differ).
+
+## 2026-11-13 — Movies on a host MPEG decoder (libmpeg HLE), IPU out of the default path
+
+**What.** CRI Sofdec decodes video through Sony's libmpeg (0x113000-0x116800), which drove the emulated IPU
+(`ps2_ipu.cpp`). `overrides/sfexa_movie_hle.cpp` now replaces the eight libmpeg entry points CRI calls (addresses
+and semantics in notes/functions.md, "libmpeg entry points"):
+- The elementary stream still arrives the game's way: CRI's vibuf ring feeds DMA ch.4.
+- The override drains ch.4 itself (`PS2Memory::pullIpuDmaInput`), cuts the stream into pictures with the FFmpeg
+  parser and decodes MPEG-1/2 with FFmpeg (one thread, no added delay).
+- When ch.4 is dry it runs the guest NoData callback, as libmpeg's wait loop does.
+- Pictures go out in display order, in libmpeg's macroblock **column** order, converted with the IPU CSC
+  arithmetic (alpha 0x80).
+- mp->width/height/frameCount are kept as libmpeg keeps them.
+- Sequence end: flush. End flag plus no data: flush, then -1.
+
+Runtime side (`ps2_memory.h/.cpp`, in sfexa-runtime.patch): `setIpuHostDecoder(true)` makes the IPU read idle
+(all registers 0) and drops IPU writes, and a ch.4/ch.3 start no longer pumps the IPU. Switches:
+- `PS2X_MOVIE_HLE=0`: the old IPU path.
+- `PS2X_MOVIE_DUMP=<dir>`: dump every picture the game gets, from either path, for `movie_tools/movie_cmp.py`.
+
+**Bugs found on the way (all in how the IPU model shared ch.4 with the host decoder):**
+1. Stall after ~300 pictures. `Ps2Ipu::readBp()` pumps: CRI's vibuf stop read IPU_BP, the IPU pulled 10 qwords
+   from ch.4, and the restart rewound MADR by (IFC+FP)*16 = 0xA0 each time. The host decoder then re-read
+   duplicated data, and CRI's picture count fell below the 3 its can-decode check needs.
+   Fix: IPU reads return 0 in host mode.
+2. One corrupt macroblock row in picture 1. FFmpeg reported "mb incr damaged" and concealed 32 MBs of a B frame.
+   The cause was an IPU_CTRL reset write still reaching the IPU model: its `pump()` filled the 10-qword FIFO from
+   ch.4 between pictures 1 and 2 (MADR 0x15f73c0 -> 0x15f7460 with no pull from the decoder).
+   Fix: no IPU writes in host mode.
+3. A scrambled picture came from writing macroblocks in raster order; libmpeg's order is MB columns.
+
+**Verified (cold boots, ee_test, native renderer):**
+- Per-picture dump compare against the IPU path, 75 s:
+  - 1535 HLE / 1536 IPU pictures;
+  - mean abs diff 0.035 (max frame mean 0.089), largest byte difference 6;
+  - no frame with >1% of bytes off by more than 4;
+  - 0 FFmpeg errors.
+- Decode time per picture: 0.8-0.9 ms on average (max 4.5 ms, the first picture) against 9.3 ms (max 12.5 ms) on
+  the IPU model.
+- 180 s runs on both paths:
+  - The opening movie plays to its end: 2189 pictures, one flush, Reset, Delete.
+  - Both paths then show the same title screen at 120 s.
+  - The attract FMV that follows (second Create) runs in lockstep with the IPU run (3953 CRI decode calls on both).
+  - Screenshots at 60/120/170 s match.
+- `[run:fps]` is the same on both paths: missed 0-2 per 5 s, which is the screenshot-encode window the render
+  session fixed, vsync 59.9-60.0.
+- After removing the trap code: HLE 45 s compare again within 6 levels (805 pictures). The IPU path without a dump
+  runs unwrapped and shows the movie.
+
+**Patches.** sfexa-runtime.patch was re-exported for the ps2_memory.h/.cpp sections only
+(export_runtime_sections.py). The full chain applies to a clean eb8688b and reproduces both files.
+## 2026-11-13 — VK present cadence: 3/5 pairs from run to run; present a quarter refresh after the vblank
+
+- Symptom: on the same exe some runs held every picture 4 refreshes at 240 Hz, others had 3/5 pairs for 10-40% of
+  pictures ([present:vk] "went up after", "vs target vblank 4.2..10.5 ms").
+- Trap (PS2X_VK_SHOWN_DUMP now writes 12 columns: + the picture's GS submit, its GPU done, the swapchain copy done, the
+  scanout acquire; include/runtime/sfexa_pic_trace.h, fences waited on two watcher threads, off without the dump):
+  the GS submits each frame ~7.9 ms before the slot boundary, its GPU work takes ~10 ms (8x), the swapchain copy is
+  done ~2.6 ms into the slot (max ~7 ms), the present call comes ~8 ms later. Late and on-time pictures have the same
+  GPU times: the GPU is not the cause. GPU clocks (nvidia-smi, 2685 MHz P0) and load (66%) were the same in good and
+  bad runs. The raw present_wait returns are bimodal (gap 6.5-8 ms): real flips a refresh late, not wake-up noise.
+- RTSS (MSI Afterburner) is injected into the runner (RTSSHooks64.dll, VK_LAYER_RTSS, OSD on); with the layer off
+  for the process (DISABLE_RTSS_LAYER=1) the 3/5 pairs stay. PresentMon (FrameView SDK) needs admin: no screen truth.
+- What moves it is where the present lands against the compositor's pickup, and that drifts over minutes. Clean
+  interleaved sweep (3 runs x 840 presents each, share of pictures held 4 refreshes): a quarter refresh after the
+  vblank before the target 100/100/99.5%; half a refresh (old default) 82/99.5/99.5%; 0.5 ms after 91/91/92%;
+  1.5 ms before that vblank 88/90/81% (most of those go up a refresh earlier). In an earlier, worse stretch half a
+  refresh had 24-30% pairs and a quarter 11-12%.
+- Default now a quarter refresh, from the current period on every call (PS2X_VK_AFTER_VBLANK_US still overrides;
+  negative = before that vblank). No [run:long], no late/no-time presents in the sweep runs.
+- Pitfall: ee_test.ps1 sets the EE_TEST_EXTRA variables in the calling PowerShell process and never clears them;
+  multi-run scripts inherit the previous run's settings unless they clear them (the first sweeps did, and an early
+  "frozen period" explanation built on them was wrong).
+- Patches re-exported: sfexa-gs-workload (new sfexa_pic_trace.h, backend / gl hooks), sfexa-host-menu
+  (sfexa_vk_present.cpp), sfexa-native-ee (vkPresentOnGrid); the full chain on eb8688b reproduces the tree.
+- Not solved: which vblank a windowed present lands on is up to the compositor; a residual 0-12% of pairs can come
+  back in a bad stretch. Screen truth needs PresentMon run as admin.

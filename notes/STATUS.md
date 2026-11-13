@@ -1,3 +1,18 @@
+# Movies on a host MPEG decoder (2026-11-13)
+
+The Sofdec movies no longer go through IPU emulation. The eight libmpeg entry points CRI calls are served by FFmpeg in
+`overrides/sfexa_movie_hle.cpp`. The stream still comes through CRI's vibuf and DMA ch.4, and the NoData callback
+runs as guest code.
+
+Results against the IPU path:
+- every picture within 6 levels (mean 0.035);
+- 0.8-0.9 ms per picture instead of 9.3 ms;
+- the opening movie plays to its end, then the title screen and the attract FMV match the IPU run;
+- same frame pacing.
+
+`PS2X_MOVIE_HLE=0` = old IPU path; `PS2X_MOVIE_DUMP=<dir>` + `C:\sfexa\movie_tools\movie_cmp.py` = per-picture
+compare. Not yet watched live by the owner with sound. Details: notes/log.md.
+
 # IOP and VBlank on the host clock, ultramodern model (2026-11-13)
 
 The IOP runs on a host thread of its own at host time (36.864 MHz from the steady clock). Recompiled IRX code is
