@@ -444,6 +444,7 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | Address | Purpose |
 |---|---|
 | 0x1DB1B0 | End of the camera update in every mode; builds the view from +0 / +0x10, wrapped for the midpoint on tick-only motion |
+| Camera +0x158 | Height; changes on ticks while running (not only in zooms). Camera +0xA2 fov. While running the camera moves every update (caller 0x1DA200, mode 0) |
 | 0x221DA0 / 0x221E90 | Window open / close animation: counter +8 minus the frame step; called from gated script code |
 | 0x220930 | Places a window from counter +8 (0x98 / 0x9C target, 0xA0 / 0xA4 result) |
 | 0x1D9DA0 modes | Jump table 0x44DFB0: 0 0x1D9E00, 1 0x1D9F34, 2 0x1DA000, 3 0x1DA05C, 4 0x1DA190 (path, time +0x228 += +0x22C), 5 0x1D9DF0 (lerp 0x1DB830) |
@@ -805,3 +806,5 @@ functions). Map and HLE notes: notes/engine_draw_map.md.
 | 0x334E60 / 0x334FE0 / 0x335010 | — | Screen tint clear / set from RGBA / get |
 | 0x21AE20 / 0x21AE70 | — | Script commands: set / get screen tint (location fade-in / fade-out per script step) |
 | 0x286EA0 / 0x286F40 | — | Interaction object highlight level +0x164 +-0.1 per update by distance to the player (50) / fade out |
+| 0x1A8780 | — | 2D sprite: one GIF SPRITE (ST + RGBA + XYZ2) from a0 = {S0 +0, T0 +4, RGBA +0x10.., X0/Y0 +0x20/+0x24, S1 +0x30, T1 +0x34, ..., X1/Y1 +0x50/+0x54} via 0x1A8660 |
+| 0x1DDEA0 | — | Dialog box frame (a0..a3 = rect, a4 = colour, a5 = tail: 0 none, 1 left mirrored, 2 right): corners, edges, body of atlas DAT_00495c28 and the 48 x 47.5 speech tail at S 36..84 / 128 (art is 36..82: black column 83, fixed by overrides/sfexa_dialog_tail.cpp). Caller 0x222E00 |

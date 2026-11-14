@@ -28,7 +28,6 @@ NEW_FILES = [
     'ps2xRuntime/src/lib/gs/native/gs_native_backend.h',
     'ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp',
     'ps2xRuntime/src/lib/gs/native/gs_native_gl.h',
-    'ps2xRuntime/include/runtime/sfexa_pic_trace.h', # per-picture GPU timing for PS2X_VK_SHOWN_DUMP
     'ps2xRuntime/src/lib/gs/native/gs_native_gl.cpp',
     'ps2xRuntime/src/lib/gs/native/shaders/common.hlsli',
     'ps2xRuntime/src/lib/gs/native/shaders/draw.hlsl',

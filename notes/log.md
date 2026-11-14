@@ -4423,3 +4423,144 @@ Owner's FX30 runs: `run_manual_20261114_033409` (rocks, no ice ring), `run_manua
   to C:\sfexa\trash\workspace_20261114 (MANIFEST.txt lists them). Kept: PS2Recomp, Project-GeoFortress, disc,
   ee_test.ps1 and its ee_test_* dirs, check_strings.py, build_target.bat, tool dirs, decomp, third_party_dl,
   build_clang.log, run.log and today's run_manual logs.
+
+## 2026-11-14 — Dialog box: black line next to the speech tail (game bug, fixed)
+
+- Recording rec_dialog/gs_20261114_051049 (Toma dialog). Display frame: one black column (3,3,4) at FB x 193,
+  rows 276-287 (the border rows), present in the paraLLEl frame as well.
+- GIF parse of the frame (rec_dialog/tools/gifparse.py): the dialog frame packet has the left top-border sprite
+  x 105..193 and the tail sprite x 193..241, y 240.5..288, S 0.65625 -> 0.28125 (mirrored), T 1/128 .. 48.5/128,
+  texture 0x3CF8 (PSMT8 128x128, CLUT 0x3DF8). Decoded atlas (tools/t8.py): the tail art is columns 36..82;
+  column 83 is opaque black (unused atlas area). Pixel 193 is the tail's first column and samples texel 83.
+- Code: 0x1DDEA0 draws the frame; tail a5 = 1 (left, S 84 -> 36) or 2 (right, S 36 -> 84) through 0x1A8780.
+  Both orientations put column 83 on the tail's border edge: the line is the game's own UV (also seen elsewhere).
+- Fix: overrides/sfexa_dialog_tail.cpp hooks 0x1A8780; a call from 0x1DDEA0 with the tail's ST (S 36/84 of 128,
+  T 1 and 48.5 of 128) gets S 83/128 instead of 84/128: the 47 art columns over the same 48 pixels, geometry and the
+  other border sprites unchanged. `PS2X_DIALOG_TAIL_FIX=0` = off; first use prints `[sfexa:dialog-tail]`.
+
+## 2026-11-14 — 16:9 side columns: stale world frame under 4:3 art (native)
+
+- Recording rec_dialog2/gs_20261114_072431 (Toma dialog over the pre-rendered dome, latches ~11900-12700). The game
+  draws this scene as 64x64 tiles over 0..512 only. paraLLEl presents black side columns; native showed an old,
+  pale world frame there (the restore from display copy 0xD00 carries the side columns from frame to frame).
+- PS2X_GSN_SIDE_TRACE=12500:12500 on native: every frame the full black clear (fbp 0, 0..512, rgba 0) fired
+  side-clear, edge-layer and boot-art. boot-art set SfexaSideRaster::sidesFilled() = 8, which turns off the
+  "blank-4:3" rule (top-left opaque tile blanks the side columns).
+- Cause: sideAppend (gs_native_backend.cpp) computed `hud` (scissor 86..597) once at entry; side-clear widens the
+  scissor to 0..683 first, so later rules still saw a native-screen layer. paraLLEl (gs_interface.cpp) tests the
+  live scissor in every rule, so its boot-art never sees the widened clear.
+- Fix (PS2Recomp tree, native backend): `hud` became `hudNow()`, evaluated at each rule (warning surround, edge
+  layer, health bars, boot art). Replay: latch 12500 fires side-clear, edge-layer, blank-4:3 (no boot-art); native
+  side columns black like paraLLEl (left column mean 163,172,172 -> 0,0,0).
+- Live: confirmed by the owner (sides even under the dome dialog).
+
+## 2026-11-14 — periodic stutter: host-thread stalls and the feed pacer (in progress)
+- Old path (submit a quarter refresh after the vblank) sat on the compositor's pass: 3/5 refresh pairs in stretches (up to 81 per 300).
+- Feed mode (PS2X_VK_FEED, default on; =0 restores the old path): one present per refresh, picture + repeats from private held images, each queued 1.5 refreshes before its vblank. First run: 4:296/300.
+- Remaining hitch: every ~2 s (later ~4 s) the host loop thread stands still ~10 ms without running (QueryThreadCycleTime: ~1 ms of cycles in 11 ms; the stall lands on code with no calls), plus ~20 ms waits inside PollInputEvents. Not our CPU load (24 threads, other threads idle in the window). Closing HWiNFO64 changed the period 2 s -> ~4 s; closing Afterburner as well did not remove it. Cause still open (next: thread placement away from the interrupt core, DPC check).
+- A stall makes the picture miss position 0. Presenting it at once added a present to the queue: latency stacked (lag 3 seen) and the loop slid behind a blocking present_wait.
+- Rewrite in progress: late picture takes the next queue position at its own submit time (one refresh late, queue depth kept); measurement must not block the loop. A bounded wait (target + 0.75 refresh) timed out on most pictures (N rows, sheds every 3), so the next step is a present_wait watcher thread (as DXVK does) and shed only from its results.
+- Traces: PS2X_PRESENT_TRACE (columns incl. wait/wake/upload/drawn/vkcall/endFrame steps), [run:gap] and [run:gap-threads] in stderr. Backups of pre-change sources: C:\sfexa\trash\stutter_backups_20261114.
+
+## 2026-11-14 — periodic stutter found: 60 fps camera zoom walk, GS latch after the slot boundary, low GPU clocks
+
+Owner symptom: "the frame shifts slightly at some period", independent of resolution, RTSS micro-spikes.
+Findings in the order they were ruled in/out:
+- RTSS micro-spikes in feed mode are the present call times (submitAt clamps the last repeat: 4.2/4.2/1/7.7 ms), not
+  display timing. PS2X_VK_FEED=0 gives a flat graph. Display timing itself was right.
+- 5 s suspects that were not it: [run:gap-threads] snapshot, [run:tick], gsn:stats report (1.3-12.5 ms on the GS
+  thread). Kept as env gates (PS2X_GAP_THREADS=1, PS2X_RUN_TICK, PS2X_GSN_STATS=0).
+- Latch after the boundary: the VI thread posts VBlankStart mid-slot; the latch is queued behind GIF packets on the GS
+  thread and with a GS backlog ends after the host slot boundary -> that slot repeats the old picture and the next
+  skips one. Host pick now waits for the slot's latch (g_sfexaViPostNs / g_sfexaLatchDoneNs, PS2X_LATCH_WAIT_US,
+  default 3500; [run:latch] per 5 s). At 3.5 ms the heavy dome scene still had 15-16 of 300 picks not in time;
+  10000 us -> 0.
+- NVIDIA DVFS: in a vsync-paced game the driver holds the GPU ~92-95% busy at ~1500-1700 MHz (unpaced replay 2685 MHz).
+  GS GPU frames then take ~15 of 16.7 ms and a slightly longer frame misses its vblank (~21 late presents/min).
+  Locked clocks (nvidia-smi -lgc) removed them. VK_NV_low_latency2 lowLatencyBoost (sfexa_vk_present.cpp,
+  PS2X_VK_BOOST=0 off) is accepted by the driver but does not raise the clock without full Reflex sleep markers.
+  PS2X_VK_LEAD=7 (one guest frame more) -> 3 late presents in ~9 min.
+- EE frames never cross a VBlank in the heavy scene ([60fps:cross] trap, 0 per 5 s; also logs EE thread cycles).
+- The visible shift: overrides/sfexa_60fps.cpp cameraView60 zoom walk. The game's camera moves evenly every update
+  (follows the half-stepped player), but camera height +0x158 changes on ticks while running, which turned the zoom
+  walk on (view half a tick behind) and off about every 5 s: one update showed a 0 step, the switch back a double step
+  (camera log: 16,16,32,16 / 16,0,16). Fix: the zoom walk only runs when the update between ticks moved less than
+  0.8 of the tick's step (s_cameraNonTickStep2). Camera log after: 0 uneven steps in 7425 moving frames (6 in 2600
+  before). Owner: "definitely better".
+- Tools: PS2X_60FPS_CAMLOG=<file> (shown and true camera per view, mode, caller), [60fps:cross], [run:latch].
+- Remaining "here and there" stutters (after the camera fix): bursts of 4-8 guest frames taking 2 VBlanks, mostly the
+  fade-in after a load (state 28) and heavy effects. [60fps:cross] with EE wait split (GS queue full / GS idle / no
+  guest event, monotonic counters in ps2_runtime.cpp) showed none of those; [gs:waits] showed the GS frame fence at
+  50-93 ms/s in each burst. [gs:slow] (gs_frontend.cpp, GS thread per latch; rhi_vulkan.cpp thread_local waits) on
+  frames over 14 ms of work: GPU fence waits up to 29 ms (arena ring), submit 0.04 ms, pipeline creation 0. GPU-bound
+  at 1230-1500 MHz / 97-99% SM. NVIDIA "Prefer maximum performance" for ps2EntryRunner.exe did not change the clock.
+  Next: GPU cost at 8x (render optimization), the real fix.
+- Lead 4 with the 10 ms latch wait: up to 17 late presents per 300 again; run_current.bat now sets PS2X_VK_LEAD=7 and
+  PS2X_LATCH_WAIT_US=10000 when not set (costs 16.7 ms of latency vs lead 3).
+
+## 2026-11-14 — GPU load at low clock is the native GS renderer itself, not the output chain
+- gs_workload_replay got PS2X_REPLAY_PACE_HZ=N: one latch per 1/N s of wall time from --from on (game cadence offline).
+- rec_dialog2 stream, S=8, --native-only --gpu-present: unpaced the whole stream runs 300-460 fps, but latches
+  8200-9480 (the dialog; stream latch numbers, not the game's ~11900) only ~100 fps at 2685 MHz = ~10 ms GPU per present.
+- Same range paced at 60 Hz, no window/presenter/DWM: 1335-1605 MHz at 80-96% utilization, worst window 55 fps --
+  the in-game picture reproduced without the output chain. The interop-chain hypothesis is refuted.
+- In game from the owner's slot 1 (16:57 state): 1500-1560 MHz at 91-94%, ~8700 GS draws and fragEstimate 6.37M
+  GS pixels per present (x64 at S=8 = ~400M fragments per frame).
+- The driver holds the clock where utilization stays ~90%; the frame needs ~10 ms at max clock, so any spike at
+  1.3-1.5 GHz exceeds 16.7 ms. Fix target: GS renderer cost per present (next: PS2X_GSN_GPUTIME breakdown on 8300-9400).
+- Streams from a savestate are now replayable: on a state load the recorder writes StateIo arg 2 with the backend's
+  own save right after the load (gs_workload_recorder.cpp), and gs_workload_replay restores it into the native
+  backend (--native-only / --native). rec_slot1 (owner's slot 1, 2026-11-14 16:57; ee_test -LoadSlot 1, 40 s):
+  "GS restored from the stream (4197064 bytes, ok)", 2365 latches.
+- rec_slot1 at S=8, MSAA 1, unpaced: 87 latches/s at 2685 MHz. PS2X_GSN_GPUTIME=2: 8.3-8.5 ms GPU per present.
+  ~10000 class-2 prims and 5.5 GS Mpx per present (x64 = ~350M fragments). Top: hwDraw 51b untextured, blend, Z
+  test+write, dst=3: 2.27 ms; hwDraw 73b textured, blend, no Z, dst=3: 1.94 ms; hwDraw bb textured blend Z write:
+  0.64 ms; compute dateSetup 0.48 ms. At the 1.3-1.5 GHz the driver picks this is ~15-17 ms: the stutter budget.
+
+## 2026-11-14 — Glow LUT under a GPU-loaded CLUT (field scene from the owner's slot 1)
+
+- Trap (new [gsn:stats] glowLut skip counters): in rec_slot1 every T8H render-target state of the glow (2380 per
+  700 latches) had its CLUT loaded on the GPU (no CPU palette copy), so glowPos never ran (calls=0) and every host
+  sample of the four blur sprites gathered four index bytes and four CLUT lookups.
+- Fix (gs_native_backend.cpp glowPos, shaders/glow.hlsl): the conversion reads the GPU CLUT slot like
+  texcache.hlsl (CPSM / CSA / TEXA in the push constants, flags bit 0); the memo is keyed by the CLUT load id and
+  the lookup fields. PS2X_GSN_GLOW_GPUCLUT=0 = old path.
+- Timing, rec_slot1, S=8, interleaved 2 rounds, ms per present (GPUTIME=2): total 8.20-8.41 -> 7.53-7.79;
+  73b 1.92-1.97 -> 0.96-1.01. 2 conversions per present (the 4 sprites share 2 boxes).
+- Picture: --native shots at host resolution (2736x1664), latches 0/300/600/900/1200, on vs off: 0 differing pixels
+  (path confirmed active in that mode: calls=1180 vs 0).
+- DATE setup measured (new [gsn:stats] dateArea): whole-target setups ~2.9 per present (864k GS px), the DATE
+  draws after them reach a union box of 38 % of that. Restricting the setup to the draws' box would save ~0.3 ms
+  but needs the setup after the batch bounds are known (scope order change): not done yet.
+- Runner rebuilt; live check from slot 1 started (run 175106).
+- Live from slot 1 (run_manual_20261114_175109, glow path active: ~2 conversions per present, 0 fallbacks):
+  1455-1500 MHz at 88-91 % utilization, against 1500-1560 MHz at 91-94 % on the same spot before (run 173107).
+  The driver took the ~8 % saving as a lower clock: it settles around ~90 % busy above its ~780 MHz floor (the light
+  title replay sat at 780 MHz with 30-49 %). Less GPU work alone does not add headroom for heavier frames until the
+  load falls toward that floor; the frame-to-frame spikes stay ~10 % above a 90 %-busy average.
+- Repeat live run from slot 1 (run_manual_20261114_175717, owner: "no change overall"): 60 fps held, missed=0 in
+  every 5 s window after the state load; GPU 1425-1650 MHz, mean 1512 MHz at 91 % busy. Against the 2685 MHz
+  boost clock that is ~45 % headroom left on the table by DVFS, not a renderer limit.
+- What is left on this scene without quality cuts: 51b is at its fill floor (raster + Z + colour write of the
+  game's overdraw at 64 samples per GS pixel, shader ~0.25 ms of ~2 ms); DATE setup box ~0.3 ms (needs the setup
+  moved after the batch bounds: scope order change); bb post copies ~1.0 ms. Together ~15 % of the frame, which
+  the driver would again turn into a lower clock.
+
+## 2026-11-14 — One Vulkan output path (raylib window, GL, interop and host pacer removed)
+
+- Owner: remove every extra link from the output chain, direct output on Vulkan, SDL3 as the primary window, and
+  PS2X_VK_LEAD / PS2X_LATCH_WAIT_US out of the code. Design and result: notes/vk_output.md.
+- Chain now: SDL3 window -> GS native scanout image (gsn::OutputFrame, same VkDevice) -> post AA / scale passes
+  -> capture readback -> ImGui (overlay, menu, debug panel) -> swapchain copy -> FIFO present. The GS latch
+  (gs_frontend.cpp) notifies the window thread; the VI phase lock anchors on the display clock's own origin.
+- Removed (files in C:\sfexa\trash\vk_output_2026-11-14): gs_native_gl, gs_gl_interop, ps2_post_aa GLSL, the GL
+  capture header, sfexa_pic_trace (its only consumer was the old output), smaa_glsl.inc, rlImGui,
+  /FORCE:MULTIPLE, presentPacing/hostSwapInterval/presentTrace and every PS2X_VK_* / PRESENT_PACING /
+  PRESENT_TRACE / HOST_HZ_MAX / LATCH_WAIT_US / PGS_INTEROP knob (scripts too: run_current.bat,
+  check_blockers_local.ps1 -MonitorPacing, package-release.ps1, ee_test.ps1).
+- Build fixes: SDL3 Render/GPU/Camera off (duplicate MatrixIdentity/MatrixMultiply against raylib rcore);
+  VkBufferImpl/VkImageImpl restored in rhi_vulkan.cpp; present pipelines use entry "main".
+- Run vkdirect (slot 1, 40 s): 60 fps, missed 0, 300/300 shown per 5 s, present->screen 12.8 ms, DWM missed 0,
+  clock err max 0.1 ms. Captures correct (gpu=true). AA modes fxaa / smaa_extreme build and draw.
+- Patches: export_native_ee_patch.py carries the whole rewrite (53 files, deletions included); the full patch set
+  reproduces the tree (checked by applying all six on the pinned commit).

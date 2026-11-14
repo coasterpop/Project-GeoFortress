@@ -21,7 +21,7 @@ $runner='C:\sfexa\PS2Recomp\out\build-clang\ps2xRuntime\ps2EntryRunner.exe'
 Copy-Item -LiteralPath $runner -Destination (Join-Path $destination 'runtime')
 Get-ChildItem -LiteralPath (Split-Path $runner -Parent) -File -Filter '*.dll' | Copy-Item -Destination (Join-Path $destination 'runtime')
 # Fresh defaults, never copy the owner's settings, memory cards, logs or caches.
-$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_MUTE=0','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GS_BACKEND=native','PS2X_POST_AA=off','PS2X_PRESENT_PACING=vsync')
+$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_MUTE=0','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GS_BACKEND=native','PS2X_POST_AA=off')
 [IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner.settings.ini'),$defaults)
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'run_portable.ps1') -Destination (Join-Path $destination 'tools\windows')
 $batch="@echo off`r`nsetlocal`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0run_portable.ps1`"`r`nexit /b %errorlevel%`r`n"

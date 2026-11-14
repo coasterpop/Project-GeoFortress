@@ -30,6 +30,13 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+
+extern std::atomic<uint32_t> g_sfexaViSeq;      // ps2_runtime.cpp: VBlankStart posts so far
+extern std::atomic<int64_t> g_sfexaViPostNs;    // ps2_runtime.cpp: time of the last post
+extern std::atomic<int64_t> g_sfexaLatchDoneNs; // ps2_runtime.cpp: time the last presentation latch finished
+extern std::atomic<uint64_t> g_sfexaEeWaitGsFullUs, g_sfexaEeWaitGsIdleUs, g_sfexaEeWaitIdleUs; // ps2_runtime.cpp
+extern "C" __declspec(dllimport) void *__stdcall GetCurrentThread(void);
+extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
 #include <vector>
 
 // Debug (fault report below): an import slot, not a declaration, so a unity batch with windows.h does not clash.
@@ -179,6 +186,60 @@ namespace
         if (frameWait)
         {
             sfexa_hitch::g_frames.fetch_add(1u, std::memory_order_relaxed);
+            sfexa_hitch::g_tickState.store((s_update << 1) | (s_tick ? 1u : 0u), std::memory_order_relaxed);
+            // "[60fps:cross]": a frame that reaches its wait after the next VBlank was posted (or two frames in one
+            // VBlank) puts up the old picture at that VBlank's latch and the new one a VBlank later: a repeat and a
+            // skip in the picture although every host present is on time. Logged with the frame's wall time, the
+            // EE thread's own CPU cycles over it (work vs. waiting/preempted) and its logic tick.
+            {
+                static uint32_t prevSeq = 0u;
+                static int64_t prevEndNs = 0;
+                static unsigned long long prevCyc = 0ull;
+                static uint64_t prevWait[3] = {};
+                const uint64_t wait[3] = {g_sfexaEeWaitGsFullUs.load(std::memory_order_relaxed),
+                                          g_sfexaEeWaitGsIdleUs.load(std::memory_order_relaxed),
+                                          g_sfexaEeWaitIdleUs.load(std::memory_order_relaxed)};
+                static double cycPerMsAvg = 0.0;
+                static uint32_t crossLogged = 0u, cross0 = 0u, cross2 = 0u, crossFrames = 0u;
+                static auto crossReport = std::chrono::steady_clock::now();
+                const auto nowTp = std::chrono::steady_clock::now();
+                const int64_t endNs = std::chrono::duration_cast<std::chrono::nanoseconds>(nowTp.time_since_epoch()).count();
+                unsigned long long cyc = 0ull;
+                QueryThreadCycleTime(GetCurrentThread(), &cyc);
+                const uint32_t seq = g_sfexaViSeq.load(std::memory_order_acquire);
+                const int64_t viNs = g_sfexaViPostNs.load(std::memory_order_acquire);
+                const int64_t latchNs = g_sfexaLatchDoneNs.load(std::memory_order_acquire);
+                if (prevEndNs != 0)
+                {
+                    const uint32_t dSeq = seq - prevSeq;
+                    const double wallMs = double(endNs - prevEndNs) / 1e6;
+                    const double cycM = double(cyc - prevCyc) / 1e6;
+                    ++crossFrames;
+                    if (dSeq == 1u)
+                        cycPerMsAvg = cycPerMsAvg == 0.0 ? cycM : cycPerMsAvg * 0.99 + 0.01 * cycM;
+                    if (dSeq != 1u)
+                    {
+                        ++(dSeq == 0u ? cross0 : cross2);
+                        if (crossLogged++ < 400u)
+                            std::fprintf(stderr, "[60fps:cross] frame %u vblanks %u wall %.2f ms, EE thread %.1f Mcyc (%.1f on a normal frame), end %.2f ms after the last VBlank post, latch %.2f ms after it, tick %d update %u counter %d; waits: GS queue full %.2f ms, GS idle %.2f ms, no guest event %.2f ms%c",
+                                         sfexa_hitch::g_frames.load(std::memory_order_relaxed), dSeq, wallMs,
+                                         cycM, cycPerMsAvg, double(endNs - viNs) / 1e6,
+                                         double(latchNs - viNs) / 1e6, s_tick ? 1 : 0, s_update, vblanks, double(wait[0] - prevWait[0]) / 1000.0,
+                                         double(wait[1] - prevWait[1]) / 1000.0, double(wait[2] - prevWait[2]) / 1000.0, 10);
+                    }
+                }
+                prevSeq = seq;
+                prevEndNs = endNs;
+                prevCyc = cyc;
+                std::memcpy(prevWait, wait, sizeof(wait));
+                if (nowTp - crossReport >= std::chrono::seconds(5))
+                {
+                    std::fprintf(stderr, "[60fps:cross] 5 s: %u frames, %u ended in the same VBlank as the previous, %u crossed one%c",
+                                 crossFrames, cross0, cross2, 10);
+                    crossReport = nowTp;
+                    crossFrames = cross0 = cross2 = 0u;
+                }
+            }
             // "[60fps:frames]" every 600 frames: VBlanks already counted when the frame reached its wait
             // (0 = on time) and the time between frame ends.
             static auto last = std::chrono::steady_clock::now();
@@ -2316,10 +2377,17 @@ namespace
     int16_t s_cameraTickFov = 0;
     float s_cameraTickHeight = 0.0f;
     bool s_cameraZoom = false;
+    float s_cameraNonTickStep2 = 0.0f; // squared position + target step of the last update between ticks
 
     void cameraView60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t camera = FAST_READ32(ADD32(GPR_U32(ctx, 28), 0xFFFF92D4u));
+        float camTrue[6] = {};
+        const bool camMovedBefore = s_cameraMoved;
+        const uint32_t camRa = GPR_U32(ctx, 31);
+        if (camera)
+            for (int i = 0; i < 6; ++i)
+                camTrue[i] = readFloat(rdram, camera + kCameraFields[i]);
         if (s_requested == 2u && camera && s_cameraHalf == 0u)
         {
             float now[6];
@@ -2345,9 +2413,16 @@ namespace
                     const float step = now[i] - s_cameraTick[i];
                     (i < 3 ? tickPosition : tickTarget) += step * step;
                 }
-                s_cameraZoom = s_cameraValid && (fov != s_cameraTickFov || height != s_cameraTickHeight) &&
+                // A camera that already moves on the update between ticks (it follows the half-stepped player) walks
+                // evenly by itself; the zoom walk would hold it half a tick behind and every switch in or out of it
+                // showed as a 0 or double step (height +0x158 changes on ticks while running, about every 5 s).
+                const float tickStep2 = position + target;
+                const bool evenAlready = tickStep2 > 1e-4f && s_cameraNonTickStep2 >= 0.64f * tickStep2; // within 0.8 of the tick step
+                s_cameraZoom = s_cameraValid && !evenAlready && (fov != s_cameraTickFov || height != s_cameraTickHeight) &&
                                tickPosition < kCameraCut * kCameraCut && tickTarget < kCameraCut * kCameraCut;
             }
+            if (!s_tick)
+                s_cameraNonTickStep2 = position + target;
             if (s_cameraZoom)
             {
                 for (int i = 0; i < 6; ++i)
@@ -2381,6 +2456,28 @@ namespace
             std::memcpy(s_cameraTrue, now, sizeof(now));
             s_cameraMoved = moved;
             s_cameraValid = true;
+        }
+        // Debug: PS2X_60FPS_CAMLOG=<file> writes the values every view is built from, one line per call: guest frame,
+        // tick, update, position, target, fov, whether the midpoint is shown. Uneven steps here move the whole picture.
+        static FILE *camLog = [] {
+            const char *v = std::getenv("PS2X_60FPS_CAMLOG");
+            FILE *f = v && v[0] && v[0] != '0' ? std::fopen(v, "w") : nullptr;
+            if (f)
+                std::fprintf(f, "frame tick update x y z tx ty tz fov half requested truex truey truez truetx truety truetz movedbefore mode ra%c", 10);
+            return f;
+        }();
+        if (camLog && camera)
+        {
+            std::fprintf(camLog, "%u %d %u %.4f %.4f %.4f %.4f %.4f %.4f %d %d %u%c", sfexa_hitch::g_frames.load(std::memory_order_relaxed),
+                         s_tick ? 1 : 0, s_update, readFloat(rdram, camera + 0x0u), readFloat(rdram, camera + 0x4u),
+                         readFloat(rdram, camera + 0x8u), readFloat(rdram, camera + 0x10u), readFloat(rdram, camera + 0x14u),
+                         readFloat(rdram, camera + 0x18u), int(static_cast<int16_t>(FAST_READ16(camera + 0xA2u))),
+                         s_cameraHalf != 0u ? 1 : 0, s_requested, 32);
+            std::fprintf(camLog, "%.4f %.4f %.4f %.4f %.4f %.4f %d %x %x%c", camTrue[0], camTrue[1], camTrue[2], camTrue[3],
+                         camTrue[4], camTrue[5], camMovedBefore ? 1 : 0, FAST_READ32(camera + 0x140u), camRa, 10);
+            static uint32_t camLines = 0;
+            if (++camLines % 120u == 0u)
+                std::fflush(camLog);
         }
         s_cameraView(rdram, ctx, runtime);
     }

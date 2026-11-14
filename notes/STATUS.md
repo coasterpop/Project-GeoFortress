@@ -1,3 +1,12 @@
+# Periodic stutter (2026-11-14)
+- Visible periodic shift: 60 fps camera zoom walk switched on/off while running (0 / double steps); fixed in
+  overrides/sfexa_60fps.cpp, camera log clean, owner: "definitely better".
+- Output (2026-11-14 evening): one Vulkan path, no knobs (notes/vk_output.md). SDL3 window, the GS frame straight to
+  the swapchain on the shared device, FIFO, the GS latch wakes the window thread. Host pacer, lead and latch wait
+  are gone. Slot 1 run: 60.0 fps, missed 0, 300 of 300 pictures shown per 5 s, DWM missed 0, present->screen 12.8 ms.
+- Still open: GPU-bound bursts (fade-in after loads, heavy effects) at the driver's ~1.3-1.5 GHz; next task is GPU cost
+  at 8x. Traps: [60fps:cross], [gs:slow], [run:latch], PS2X_60FPS_CAMLOG. NV low latency boost is always on.
+
 # 60 fps cosmetics (2026-11-14)
 
 Owner's list: cannon gauge blink, ice ring at 30, rock throws at 30, white charge bar.
@@ -24,7 +33,12 @@ Owner's list: cannon gauge blink, ice ring at 30, rock throws at 30, white charg
   ticks only; between ticks it is now evaluated at step + 0.5 (fadeUpdate60). Verified: trap of run 050024
   shows the fade alpha changing every update; the replay of its recording has fade-ins stepping 1, 3, 5, 7, 9
   instead of 1, 1, 5, 5, 9. Script tint gp-0x6AE4 (0x334E80) also half steps (screenTint60), not the transition.
-- Black line on the dialog box top border (Toma dialog): in the accurate paraLLEl dump too; game data, not ours.
+- Black line on the dialog box top border next to the speech tail: the game's tail UV samples one black atlas column
+  (0x1DDEA0 -> 0x1A8780, S 84/128); fixed by overrides/sfexa_dialog_tail.cpp (S 83/128), verified live.
+- 16:9 side columns under 4:3 art (Toma dialog over the dome picture): native showed the last world frame there.
+  Native side rules tested the scissor once, before the frame clear widened it, so the clear also counted as boot
+  art (sidesFilled) and the 4:3 blanking never ran. Rules now test the live scissor as paraLLEl does; replay of
+  rec_dialog2 matches paraLLEl (black sides). Confirmed live by the owner.
 - Left: world object kind 0x54 (draw 0x282DC0) tick-only; one 0x27EBA0 model key; batch 0x3505B4 (caller 0x350108).
   Details: notes/log.md.
 

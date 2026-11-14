@@ -1,4 +1,4 @@
-param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards, [switch]$DetailedStats, [switch]$MonitorPacing, [switch]$Original43, [switch]$SideExpansion = $true, [switch]$Progressive = $true, [switch]$AudioTrace, [switch]$Unmuted, [switch]$VifProfile, [ValidateSet('1','lines','callers','owncallers')][string]$VifHostProfile='1', [string]$Runner = 'C:/sfexa/PS2Recomp/out/build-clang/ps2xRuntime/ps2EntryRunner.exe')
+param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards, [switch]$DetailedStats, [switch]$Original43, [switch]$SideExpansion = $true, [switch]$Progressive = $true, [switch]$AudioTrace, [switch]$Unmuted, [switch]$VifProfile, [ValidateSet('1','lines','callers','owncallers')][string]$VifHostProfile='1', [string]$Runner = 'C:/sfexa/PS2Recomp/out/build-clang/ps2xRuntime/ps2EntryRunner.exe')
 $ErrorActionPreference = 'Stop'
 # A second runner shares control files and invalidates captures.
 if (Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue) {
@@ -29,10 +29,6 @@ if ($SideExpansion) { $env:PS2X_GIF_VIEWPORT_QWORD='0x2DA'; $env:PS2X_SIDE_PACKE
 else { Remove-Item Env:PS2X_GIF_VIEWPORT_QWORD,Env:PS2X_SIDE_PACKET_TRACE -ErrorAction SilentlyContinue }
 $env:PS2X_WIDESCREEN='0'
 $env:PS2X_ORIGINAL_43=if ($SideExpansion) { '0' } else { '1' }
-# 240-Hz monitors otherwise repeat GS upload/readback four times per 60-Hz tick.
-# Timer pacing changes host presentation only, never guest update/VBlank frequency.
-if ($MonitorPacing) { $env:PS2X_PRESENT_PACING = 'vsync' }
-elseif (!$env:PS2X_PRESENT_PACING) { $env:PS2X_PRESENT_PACING = 'vsync' }
 # Detailed GS counters allocate strings/lock a map on millions of VIF/GIF events,
 # and scan VRAM every 120 presents. Keep them explicit even in sampling-profile runs.
 if ($DetailedStats) { $env:PS2X_GS_STATS = '1' }
@@ -47,7 +43,7 @@ if (!$KeepCards -or !$env:PS2X_MC_ROOT) {
     }
 }
 Remove-Item Env:PS2X_PAD_SCRIPT -ErrorAction SilentlyContinue
-$env:PS2X_RUN_TICK = '1'
+if ($env:PS2X_RUN_TICK -eq '0') { Remove-Item Env:PS2X_RUN_TICK } else { $env:PS2X_RUN_TICK = '1' }
 # Preserve an invalid split before corruption; this optional override never changes guest logic.
 $env:PS2X_BUFFER_HEAP_CAPTURE = "C:/sfexa/Project-GeoFortress/generated/heap_first_$Tag.bin"
 if ($VerifyVu) {

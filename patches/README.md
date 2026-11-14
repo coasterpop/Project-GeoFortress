@@ -36,7 +36,7 @@ sfexa-native-ee.patch afterwards). Fixes found on this game (upstream candidates
   VU and IOP code): `cmake/ParallelGS.cmake` fetches Arntzen-Software/parallel-gs (LGPL-3.0-or-later,
   pinned commit, built as its own library) and `gs_parallel_backend.cpp` feeds it raw GIF packets
   (with the GIF path) and register writes; `gs_gl_interop.cpp` shares the scanout image with raylib's
-  OpenGL context (zero-copy; black on our window so far, opt-in with `PS2X_PGS_INTEROP=1`; by default the
+  OpenGL context [removed 2026-11-14, see the native-ee section] (zero-copy; black on our window so far, opt-in with `PS2X_PGS_INTEROP=1`; by default the
   scanout is read back to host memory and presented like the software GS). `PS2X_GS_BACKEND=cpu` at run time keeps the software
   rasterizer (also the fallback if Vulkan/GL interop is unavailable); CMake `-DPS2X_GS_BACKEND=CPU`
   builds without it.
@@ -378,6 +378,19 @@ on the result. Hunks with the VIF1 per-op profiler counter rename are left out (
   generated code must be regenerated with this recompiler (old generated code still builds and runs).
 - `[ee:dormant-at-0]` is printed for real threads only (thread -1 logged ~60 lines a second).
 Model, rules and what is left: notes/native_ee.md.
+
+### 2026-11-14: one Vulkan output path (notes/vk_output.md)
+- sfexa-native-ee.patch also carries the window output rewrite, as whole-file diffs against the five patches
+  before it (it deletes files those patches add): SDL3 owns the window and input (`ps2_host_window.*`); the GS
+  frame goes to the swapchain on the shared `rhi::hostVulkanDevice()` (`sfexa_vk_present.*`, shaders
+  `present.hlsl`, `smaa.hlsl`); ImGui draws through imgui_impl_vulkan. Removed: raylib window and rlgl,
+  `gs_gl_interop.*`, `gs_native_gl.*`, `ps2_post_aa.cpp` (GLSL), `sfexa_present_capture.h`, `sfexa_pic_trace.h`,
+  `smaa_glsl.inc`, rlImGui, `/FORCE:MULTIPLE`, the host present pacer and its knobs (`PS2X_PRESENT_PACING`,
+  `PS2X_PRESENT_TRACE`, `PS2X_HOST_HZ_MAX`, `PS2X_VK_*`, `PS2X_LATCH_WAIT_US`, `PS2X_PGS_INTEROP`). paraLLEl-GS keeps
+  its own Granite device (`gs_parallel_device.*`) and hands CPU pixels to the window. raylib stays for audio only;
+  SDL3 is built without its Render, GPU and Camera subsystems (its D3D math clashed with raylib's rcore).
+- The exporter now skips a profiler-rename hunk only when the rename is on a changed line (it used to drop any
+  hunk with the name in its context, which lost a ps2_runtime.cpp hunk).
 
 ### 2026-11-12: host pad library
 - sfexa-iop-native.patch also carries `IopHost::hostServesModule` (iop_host.h), its adapter
