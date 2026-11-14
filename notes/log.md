@@ -4412,3 +4412,14 @@ Owner's FX30 runs: `run_manual_20261114_033409` (rocks, no ice ring), `run_manua
 - Run 050024 (recording rec_transition4, gs_20261114_050025): `[load]` watch lines show the colour alpha changing
   every update (0x78, 0x72, 0x6C, 0x64, 0x5C, 0x53, ...) with the half counter rising; the paraLLEl replay of the
   recording steps fade-in brightness 1, 3, 5, 7, 9, 12, 15, 20, 23 (was 1, 1, 5, 5, 9, 9). Verified.
+
+## 2026-11-14 — Release folder refresh, workspace cleanup
+
+- releases/ProjectGeoFortress-Win refreshed from package-release.ps1 (staged as -stage, then copied over): runner
+  11-14 05:00 (native 60 fade/ray/trail/load fixes, commit 422da63), launcher, patches; installed data/, saves/,
+  generated/ and the owner's runtime/ps2EntryRunner.settings.ini kept. ZIP rebuilt from the fresh package
+  (170 entries), .sha256 updated; old ZIP and the stage folder are in C:\sfexa\trash.
+- C:\sfexa root: 1130 scratch items (old run logs, recordings rec_*, dumps, shots_*, bak_*/backup_*, probes) moved
+  to C:\sfexa\trash\workspace_20261114 (MANIFEST.txt lists them). Kept: PS2Recomp, Project-GeoFortress, disc,
+  ee_test.ps1 and its ee_test_* dirs, check_strings.py, build_target.bat, tool dirs, decomp, third_party_dl,
+  build_clang.log, run.log and today's run_manual logs.
