@@ -222,13 +222,14 @@
 | 0x1B9AD0 / 0x1B9B30 / 0x1B9B80 | Event script init / per-update tick / end (context at scene struct +0xA4); also enemy scripts via 0x288B10/20/30 |
 | 0x205350 / 0x205470 | Script VM: runs a context; 0x205470 executes opcodes (0x3B.. = assignment ops: =, +=, -=, *=, /=, %=, &=, |= on int and float variables) |
 | 0x1C4FE0 | Character update: array gp-0x6D30 (0xC65980), stride 0xAC0, active flag +0xAB0, type +0xA (3 player, 2 enemy, 0 NPC); position +0x520 (vec4), copy +0x890 |
-| 0x1C5280 / 0x1C48E0 | Character draw pass / per-character draw (material animation 0x1A5560 with time +0x2C, model 0x1914B0) |
+| 0x1C5280 / 0x1C48E0 | Character draw pass / per-character draw (material animation 0x1A5560 with time +0x2C, model 0x1914B0). Death fade: alpha +0x814 * (1 - (t - 0x5A) / 15) for death time t 0x5A..0x68, not drawn above 0x68 |
 | 0x1D7FF0 | Facial expression timers (actor +0x81C: 30 / 10 / 20-update steps, 180-update idle cycle) |
 | 0x1C8D10 | Per-character status update incl. HP regen (called for 0x148 entries, stride 0xAC0) |
 | 0x2270D0 | Status effect durations: 6 halfword timers -1 per update |
 | 0x278900 | Object system update: groups in order table 0x437C20, calls class +4 (update) per object (0x285C60), then message 1 to groups 5/7/6/8/9/0xD; class descriptors e.g. 0x437180 (5 function pointers + sizes) |
 | 0x2854C0 | Object manager tail: effect managers 0x292010 / 0x291580 / 0x293000 / 0x292AA0 (singletons gp-0x6BCC / 0x6BD0 / 0x6BC4 / 0x6BC8) |
-| 0x1D1430 | Character action handler (actions 0x1F7640, 0x1F9750, ...): move a per-update distance with sub-stepped collision (0x1F7060, 0x1F8280) |
+| 0x1D1430 | Character action handler (actions 0x1F7640, 0x1F9750, ...): move a per-update distance with sub-stepped collision (0x1F7060, 0x1F8280). Dead character (+0x494 < 1) with +0x811: death timer +0x4A4 -= 1 per call, down to -0x74 (the usual countdown is 0x1C6EA0) |
+| 0x1D05C0 / 0x1D05D0 | Chara is dead (+0x494 < 1) / death time = -(short)+0x4A4 (0 when alive) |
 | 0x1914B0 | Draw model instance (a0 instance: +0xE node count, +0x10 nodes, stride 0x60 / 0xA0 / 0xE0 by type +0xC; node +0x30 translation) |
 | 0x1C6040 | Character physics(a0, chara): if chara+0x5B6 == 2, block chara+0x720: vy +0x34 -= gravity +0x18, y += vy with ground collision, vy *= damping +0x1C; x/z += dir +0x30/+0x38 * speed +0x14 (sub-stepped, 0x1C3BC0), speed *= 0.93 on the ground |
 | 0x1F7640 / 0x1F7060 | Enemy attack action / attack move: distance per update = attack data +0x84 * motion speed (chara+0x20 -> +0x1C) * chara+0x554, sub-stepped in 10-unit steps |
@@ -240,7 +241,7 @@
 | 0x203590 | Battle music hold: 0x4C4F64 set to 150 while 0x495BAC > 0, then -1 per update, fades through 0x1E1860 |
 | 0x1E1E00 | Sound fade 0x495D9C: +0 to +4, lerp +0xC to +0x10 into +8, then voice volumes |
 | 0x1C5380 | Per-update character scan: clears and counts 0x495BAC, lock fade chara+0x810 (0..10), +0x814 |
-| 0x1DFB90 | Fade / caption manager (gp-0x6D08): step counter +0x10 up to +0x14 (0x1E01F0 per step), level +0x1C += rate +0x20, counter +0x28 toward +0x2C |
+| 0x1DFB90 | Fade manager (gp-0x6D08 = *0x451268): colour step counter +0x10 up to +0x14 (0x1E01F0 lerps colour +8 -> +0xC into +0..3, drawn by 0x1E03E0 while +0x18 set: location fades), level +0x1C += rate +0x20 (0x1E0530 white flash above 0.1), counter +0x28 toward +0x2C |
 | 0x1BD760 / 0x1BE210 / 0x1CDC80 / 0x1FA330 | Area load: spawns characters (0x1BD890 per spawn list entry), character setup, starts its script via 0x1C7F50 -> 0x204BF0 |
 | 0x204A30 / 0x204C60 / 0x204DE0 | Script context start+run / tick / end (VM 0x205350) |
 | 0x31A340 | Script table set: tab[i][j] = v (dims at +4, data at +0x10) |
@@ -460,6 +461,16 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | 0x278280 / 0x278290 | — | Read interaction target kind / id |
 
 | 0x2AB7D0 | — | HUD update (state 0x4D40C0): +2 pulse angle of selection halos, +8 ease; called from 0x2A7590 |
+| 0x2A7590 | — | Field HUD update (all parts: eases 0x2743D0, fades, message timers, blinks, halo pulses), counts updates; gated to the 30 fps tick, state 0x4D3E90..0x4D4280 half steps between ticks (hudHalfStep) |
+| 0x2A7630 | — | Field HUD draw, called separately from 0x2A7590 every update |
+| 0x33F6E0 | — | Fortress (cannon) gauge part of the HUD: slide and flash colour at 0x4D9988..0x4D9994 ("can't use" blink) |
+| 0x2E3360 | — | HUD part with state 0x4D9240..0x4D9250 |
+| 0x1CC550 | — | Charge gauge draw: three layers by 0x1CC1E0 (blue frame 40 80 FF, dark 40 40 40, grey fill = ratio * 100) |
+| 0x1CC650 / 0x1CC720 / 0x1CC780 | — | Charge gauge object (class 0x3D7E40): create (ratio, list, x, y, life) / update (+0x3C counts to life +0x40) / draw |
+| 0x1CC800 | — | Spawns a charge gauge at the character, life 2; called by 0x1CCCD0 every update; at 60 fps on ticks only (kTickSpawners) |
+| 0x1A8860 | — | ObjectCreate(list, tag, descriptor {size, init, update, message, draw}, ...) |
+| 0x1A88F0 | — | ObjectDelete: flag +8 bit 3, frees at once when refcount +0x10 is 0 (0x1A9050) |
+| 0x1E7710 / 0x1E7BC0 | — | Effect class 0x3D96E0, tag INVS (not the ice ring, which is MFZ1): update / draw; half-time draw between ticks |
 | 0x2BC990 | — | Map screen update (state 0x4D4D00): +0x116 arrow pulse angle, +0x124 ease |
 | 0x283F30 | — | Breakable update (class 0x437520): +0x12C hit points; 0x283B00 takes one and spawns debris 0x284470 |
 
@@ -726,3 +737,71 @@ Module-relative, from the disassembly; implemented in ps2xIOP/src/audio/native_l
   freesd), work sizes u32[10] at 0x4db8 = {2, 0x4D8, 0x3E8, 0x908, 0xDFC, 0x15BC, 0x1ED8, 0x3008, 0x3008, 0x780}
   (units of 8 bytes); EffectAddr = EEA - (size * 8 - 1); feedback * 258; mode & 0x100 clears the work area,
   mode & 0x200 = channel form.
+
+## Engine draw path (static RE, 2026-11-14)
+Read from a full Ghidra decompile (`tools/ghidra/DecompileAll.java`, output `C:\sfexa\decomp\<addr>.c`, 10814
+functions). Map and HLE notes: notes/engine_draw_map.md.
+
+| Address | Purpose |
+|---|---|
+| 0x3CFC50..0x3CFC7C | Scene class vtable; draw slots 0x3CFC64 = 0x1B6960, 0x3CFC68 = 0x1B6DF0 (field/battle scene draw, ~490 calls) |
+| 0x1914B0 | Draw model instance (a0 model, a1 flags): nodes at +0x14 (count +0xE); node +0x48 bit 0x1000 / 0x4000 = skip; pass by material flag: 0x100 opaque, 0x200 translucent; 0x400 = no cull. ~45 direct callers |
+| 0x191150 / 0x191740 | Draw one node / draw nodes whose layer byte +0x4B is in [a2, a3] |
+| 0x191070 | Skinned model: bone palette at [gp-0x6ED0] (0x40 per bone) from the node array (node stride 0x60 / 0xA0 / 0xE0 by type) |
+| 0x190FA0 | Node world matrix by node type: 0 = M x view (0x1AC520), 1 = camera-facing billboard (0x190E70), 2 = axis billboard (0x190DA0) |
+| 0x1AC520 | Matrix x view; the view matrix lives in VU0 vf15..vf18 |
+| 0x199AF0 | Cull: 8 bounding-box corners (node source +0x90) projected, near / far from 0x4936B0 / 0x4936B4 (0x1ABED0) |
+| 0x191020 | Matrix upload: kind 1 -> VU1 0x1FC (4 qw, local to screen), kind 0 -> RAM 0x4613F0 (for lights), then 0x12E450 |
+| 0x12E450 | Light matrix to VU1 0x3F8 (8 qw), or 0x3F8 + 0x3FC (4 + 4) |
+| 0x12E620 | Upload kind 0..3: RAM 0x4613F0 / VU1 0x1FC / 0x3F0 / 0x3F4 |
+| 0x12E580 | Bone matrix to VU1 0x180 + slot * 4 (slots 0..28) |
+| 0x1912D0 / 0x191390 | Per part (0x30 bytes, count +2, parts +4): material (0x1A50E0 -> 0x1A78D0), MSCAL (0x12EBA0), DMA ref to the part's prebuilt "PXVB" packet (+0x24, 0x12FF50). 0x191390 = skinned: bytes +0..+0x1B = bone slot per VU slot (0xFF = none) |
+| 0x12FF50 | Checks the "PXVB" header (+4 == 0x10) and chains +0x10 / +0x14 by DMA ref (0x12EBC0 -> 0x12F3C0) |
+| 0x1A50E0 | Material lookup (+0x20 id, +0x22, +0x1C): cache 0x481A40..0x481A5C, material object vtable +0x2C or hook 0x481A58; returns shader index (low byte) + flags |
+| 0x1A78D0 | Shader bind: table 0x3CF7B0 (122 x {type, value}); type 0 -> 0x12DE60(value | flags), type 1 -> 0x12EB90 (custom packet). Current in 0x493620 / 0x493624 |
+| 0x12DE60 | VU1 program select: value bits 0x80000000, 0xF0000 (family 0 / 1 / 4 / 5), 0xF000 == 0x1000, 0x100000, low 12 bits index -> one of 12 tables at 0x3AAF40..0x3AB840 (~200 distinct programs, default 0x357F00) -> 0x12F4F0 |
+| 0x12F4F0 | Chains a VU1 program packet (MPG blocks in 0x357F00..0x3A7000) by DMA ref |
+| 0x1A5220 / 0x1A5240 | Draw-state flags begin (0x481A4A) / reset after a model (material cache, texture state 0x4819C0) |
+| 0x19DD30 | Model compile at load: source model -> compiled model with prebuilt VIF packets; totals at gp-0x6E1C / -0x6E18 / -0x6E14 (triangles, vertices, parts) |
+| 0x19DB30 / 0x19D8E0 | Compile one mesh / one part (part record 0x30 bytes, packet pointer +0x24) |
+| 0x1A0FE0 | Part packet builder dispatch by part flags +0x22: bit 2, bit 3, weights per vertex (flags >> 4: 0, 1, 2, 4) and context +0x2C: 24 builders 0x19E2A0..0x1A0D70 |
+| 0x199F40 | Index stride of a part: 2 halfwords per flag bit 0..3 + 4 per weight |
+| 0x19E2A0 | Example builder (rigid, no weights): strips {u16 count, u16 prim 3 tri list / 4 strip / 5 fan}; per vertex position (+0x1C, 3 floats) and normal (+0x20, 3 floats) by index, UV slot zero; UNPACK V3-32 / V3-32 / V2-32 with mask, MSCNT |
+| 0x130000 / 0x1300E0 / 0x130180 / 0x130310 | Compiled packet pieces: GIF-tag header into VU1 0 / 0x200 (flip at +0x20), masked UNPACKs (V4/V3/V2), MSCNT + STCYCL |
+| 0x12EBE0 (-> 0x12F6C0) | Immediate batch header: STCYCL 4,4; UNPACK V4-32 to VU1 0 / 0x200 (flip at +0x44); {count, 0, 0, count * 0xD0} + GIF tag (NLOOP count, EOP, PRE, PRIM a3, NREG 3, REGS ST / RGBAQ / XYZ2). a1 count, a2 qwords per vertex |
+| 0x12EC00 (-> 0x12F790) | Immediate batch end: MSCNT |
+| 0x12EBA0 (-> 0x12F660) | BASE 0, OFFSET 0x200, MSCAL 0 (start of a draw with the bound program) |
+| 0x12EB50 / 0x12EB60 | Packet begin(flags) / end(cursor) on the packet context [gp-0x6EEC] |
+| 0x461520 + ctx * 0x160 | GS register cache, 22 A+D registers; 0x12F8A0 flushes the set ones as one A+D GIF packet; 0x12FA50 sets one |
+| 0x274C80 / 0x274D90 | Particle state setup / draw: 4-vertex strips through 0x12EBE0, 3 qw per vertex (UV, world position w=1, colour floats) |
+| 0x3CF7B0 (8-byte entries) | Shader table entry {type, code}: type 0 -> 0x12DE60(code \| flags), type 1 -> custom packet 0x12EB90. Measured model shaders: index 0 code 0x0, 10 code 0x30, 20 code 0x10, 40 code 0x10000; 120 / 121 codes 0x80000020 / 0x80000021 (counter run 2026-11-14) |
+| 0x493620 / 0x493624 | Bound shader index / flags word (0x1A78D0 skips the bind when both match) |
+| 0x2B9DF0 (from 0x2BB820) | Batch producer in every scene, 190..240 batches per frame: binds shader 40, draws 4-vertex quads (3 qw per vertex) on a grid of cells around an object, filtered by a bitmask; meaning not read |
+| 0x2DC3F0, 0x1EFEB0, 0x277C70, 0x2CEEC0, 0x2E8960, 0x1C7060, 0x3506C0, 0x351730, 0x2B97B0 | Other measured batch producers (1..57 batches per frame), not read |
+| 0x190C70 | — | ModelSetRoot(model, root): node world = node local (+0x60) x root for every node (stride by kind +0xC) |
+| 0x1E4D80 | — | PBOW projectile update (class 0x3D9630, size 0x160): moves +0x30 by +0x60 in +0x14C substeps, hit tests; mode +0x150 1 = rock model +0xFC | gated |
+| 0x1E4CA0 | — | PBOW: builds the rock model root (look-at x rotation x scale +0x108) and calls 0x190C70 |
+| 0x1E5110 | — | PBOW draw: arrow quads (mode 0) or rock model via 0x1914B0 (pass 1000) |
+| 0x1E73C0 | — | INVS create (class 0x3D96E0, size 0x16F0): 120 sparkles round the caster, time +0x16E4, life +0x16E8 = 30 |
+| 0x1E7AB0 | — | Keyed alpha: table a0 at integer time a1 -> 0..255 |
+| 0x1E77E0 | — | Ice ring arc segment quad (f12 x, f13 y, a0 packet, a1 matrix, a2 colour) |
+| 0x1E8150 | — | Ice ring companion update (class 0x3D9720, size 0x9C0, made by 0x1E80C0) |
+| 0x1E5930 / 0x1E5A80 | — | FIND update / draw (indicator over a unit) |
+| 0x1E5FF0 / 0x1E6050 | — | DMTX damage numbers update / draw (integer timer +0x64) |
+| 0x1EF840 / 0x1EFD10 | — | WHST ribbon trail update / draw (history +0x8C, count +0x90) |
+| 0x2FAA60 / 0x2FAB40 | — | MGNM (class 0x43EB30, size 0x50): dark rays on the ground; update poses model +0x40 (0x196EE0 mode 3) at root +0x30, draw with material time +0x4C |
+| 0x196EE0 | — | ModelPose(model, mode): 1 = evaluate pose at frame +0x18, 2 = advance frame (returns clip end) |
+| 0x2F9940 | — | MDA1 / MDA3 dark ground rays (class 0x43EAF0, size 0xC20) update; ray engine 0x2FBDD0(object + 0x70) |
+| 0x2FBDD0 | — | Ray engine: head moves along the ground, one pillar (0x2FB240 / 0x2FB2D0, draw 0x319DC0) and one streak (0x2FB4D0 / 0x2FB5E0, draw 0x2FB710) per tick |
+| 0x2FC250 | — | Ray draw: pillars ring +0x70, streaks ring +0x670 |
+| 0x1DF390 | — | Screen fade init (block 0x54 bytes): colour 0x80, level +0x44 = 0, rate +0x48 = 1, direction +0x4C = 0 |
+| 0x1DF430 | — | Screen fade update: level +0x44 moves by rate +0x48 toward direction +0x4C (1 = to black), alpha +3 from colour +0x24 |
+| 0x1DF560 | — | Screen fade draw: full-screen quad when level >= rate and alpha != 0 |
+| 0x1DF8C0 / 0x1DF8E0 / 0x1DF8F0 / 0x1DF900 | — | Screen fade 0x495DF0: init / update / draw / build quad |
+| 0x1DFA70 / 0x1DFA90 | — | Screen fade rate (0x495E38) / direction (0x495E3C) setters |
+| 0x214C00 / 0x214C90 | — | Script commands: screen fade with frame count (rate 1 / frames) and colour |
+| 0x1DFAB0 / 0x1DFCB0 / 0x1DFCF0 / 0x1DFD20 | — | Fade manager gp-0x6D08: create / letterbox bars start (+0x28 0 to +0x2C) / set / bars draw |
+| 0x334E80 | — | Screen tint draw: full-screen quad in RGBA bytes gp-0x6AE4 (location fades) |
+| 0x334E60 / 0x334FE0 / 0x335010 | — | Screen tint clear / set from RGBA / get |
+| 0x21AE20 / 0x21AE70 | — | Script commands: set / get screen tint (location fade-in / fade-out per script step) |
+| 0x286EA0 / 0x286F40 | — | Interaction object highlight level +0x164 +-0.1 per update by distance to the player (50) / fade out |

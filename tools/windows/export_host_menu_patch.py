@@ -18,6 +18,13 @@ NEW_FILES = [
     'ps2xRuntime/src/lib/ps2_host_menu.cpp',
     'ps2xRuntime/include/runtime/ps2_post_aa.h',
     'ps2xRuntime/src/lib/ps2_post_aa.cpp',
+    # Display refresh period and vblank times from the compositor, for the 60 Hz frame grid.
+    'ps2xRuntime/src/lib/sfexa_display_timing.h',
+    'ps2xRuntime/src/lib/sfexa_display_timing.cpp',
+    # Host frame output through an own Vulkan swapchain (FIFO + present_wait), bound to the hardware vblank. Its
+    # CMake block and the ps2_runtime.cpp wiring travel in sfexa-native-ee.patch (both files are listed there).
+    'ps2xRuntime/src/lib/sfexa_vk_present.h',
+    'ps2xRuntime/src/lib/sfexa_vk_present.cpp',
     # SMAA 1x for ps2_post_aa.cpp (iryoku/smaa, MIT), vendored by tools/windows/gen_smaa_glsl.py.
     'ps2xRuntime/src/lib/third_party/smaa/AreaTex.h',
     'ps2xRuntime/src/lib/third_party/smaa/SearchTex.h',
@@ -28,7 +35,7 @@ NEW_FILES = [
 EDITS = {
     'ps2xRuntime/CMakeLists.txt': [
         ('    src/lib/ps2_pad.cpp\n',
-         '    src/lib/ps2_host_menu.cpp\n    src/lib/ps2_post_aa.cpp\n    src/lib/ps2_pad.cpp\n'),
+         '    src/lib/ps2_host_menu.cpp\n    src/lib/ps2_post_aa.cpp\n    src/lib/sfexa_display_timing.cpp\n    src/lib/ps2_pad.cpp\n'),
     ],
     'ps2xRuntime/src/lib/ps2_runtime.cpp': [
         ('#include "ps2_runtime.h"\n',
@@ -83,6 +90,31 @@ EDITS = {
         const auto hitchDrawn'''),
         ('        if (WindowShouldClose())\n        {\n            RUNTIME_LOG("[run] window close requested',
          '        if (WindowShouldClose() || menuQuit)\n        {\n            RUNTIME_LOG("[run] window close requested'),
+        # 2026-11-13: the window output filter is the menu's "Output filter" (sharp by default, smooth = area filter).
+        ("""    // weights are a sharp bilinear. PS2X_PRESENT_FILTER=0 draws nearest as before.
+""", """    // weights are a sharp bilinear. Used while the "Output filter" option is "smooth" (ps2_host_menu::presentSmooth,
+    // PS2X_PRESENT_FILTER=1); "sharp", the default, draws nearest.
+"""),
+        ("""            AreaFilter r;
+            const char *v = std::getenv("PS2X_PRESENT_FILTER");
+            if (v && v[0] == '0')
+                return r;
+            r.shader""", """            AreaFilter r;
+            r.shader"""),
+        ("""            std::fprintf(stderr, "[present] area filter %s%c", r.ok ? "on" : "off", 10);""",
+         """            std::fprintf(stderr, "[present] area filter %s, output %s at start%c", r.ok ? "ready" : "unavailable",
+                         ps2_host_menu::presentSmooth().load(std::memory_order_relaxed) ? "smooth" : "sharp", 10);"""),
+        ("""            AreaFilter &af = areaFilter();
+            if (af.ok)
+            {""", """            AreaFilter &af = areaFilter();
+            const bool smooth = af.ok && ps2_host_menu::presentSmooth().load(std::memory_order_relaxed);
+            if (smooth)
+            {"""),
+        ("""            DrawTexturePro(presentationTexture, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+            if (af.ok)
+                EndShaderMode();""", """            DrawTexturePro(presentationTexture, srcRect, dstRect, Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+            if (smooth)
+                EndShaderMode();"""),
     ],
     'ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp': [
         ('#include "runtime/gs/gs_frontend.h"\n',

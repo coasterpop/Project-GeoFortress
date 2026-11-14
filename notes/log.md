@@ -3743,6 +3743,37 @@ Results:
   owner's runtime/ps2EntryRunner.settings.ini kept. ProjectGeoFortress-Win.zip rebuilt from the fresh package
   (170 entries, fresh defaults, no data or saves), .sha256 updated.
 
+## 2026-11-13 — Runtime window title
+
+- The runner window is titled "Project GeoFortress | SLUS_215.67" (was "PS2-Recomp | SLUS_215.67"; the ELF name
+  part is unchanged, the game is not in games_database). ps2xRuntime/src/main.cpp, new section at the end of
+  sfexa-runtime.patch; the build.bat chain still reproduces the tree. Runner rebuilt; release folder exe, sums and
+  ZIP updated.
+
+## 2026-11-13 — Softer picture: the present area filter (cause found)
+
+- The owner's "softer text since recently": the runner draws the frame into the window through an area (box) filter
+  since the 11-12 18:53 build (ps2_runtime.cpp areaFilter, "[present] area filter on"; every run before 18:29 has
+  no such line and drew nearest). PS2X_PRESENT_FILTER=0 restores nearest.
+- The renderer does not blur the HUD: in the 8x frame (035800 latch 2000) 97-98 % of the strong edges of the
+  HP/MP, "Lv. 3" and item-count text are 1 host pixel wide. Sprites are filtered as the game's TEX1 asks.
+- At the owner's window (2434x1369 output from 5472x3328): the 99th percentile edge step falls from 154-170
+  (nearest) to 129-130 (area): hard edges spread over two window pixels. Lanczos3 / bicubic do not get it back
+  (125-129). Nearest keeps the step but drops rows and columns (the crawling stripes the filter was added for).
+  Crops: generated/present_filter/present_compare.png.
+
+## 2026-11-13 — Menu option "Output filter" (sharp by default)
+
+- Host menu (R1+Select / F1): "Output filter" = sharp (default; nearest, as before 11-12) / smooth (the area filter).
+  Live option: ps2_host_menu::presentSmooth() atomic, read by the present every host frame; PS2X_PRESENT_FILTER=1
+  starts smooth. The area shader is always compiled; the log says "[present] area filter ready, output sharp at start".
+- Two hidden ee_test runs from slot 1 (shot at 25 s): 99th percentile edge step 136/127 (sharp) vs 116/105 (smooth).
+  The live toggle itself was not exercised in a test run.
+- Patches: sfexa-host-menu.patch (menu files + 5 EDITS for ps2_runtime.cpp's present). Chain applies on a clean
+  eb8688b worktree; touched files match the tree except ps2_runtime.cpp's IOP host-clock lines, which are the
+  audio session's unfinished IOP-slice / VBlank work and stay out of these patches (it exports them itself).
+- Release folder not refreshed: the runner exe in out\build-clang carries that unfinished IOP work.
+
 ## 2026-11-13 — IOP on a host thread, VBlank from a VI thread
 
 - Design and code: notes/native_iop_time.md. Switches `PS2X_IOP_THREAD=0`, `PS2X_VI_THREAD=0` (both default on).
@@ -3756,6 +3787,46 @@ Results:
     at 60, missed 46 over 80 s.
 - Seen in both paths, not from this change: 8 ms `host.swap` hitch lines (also in sndnative2 before it), the
   `vsync5=3.7e18` stat glitch on a state load.
+
+## 2026-11-13 — Savestates remade from a cold start (native sound)
+
+- The old slot 1 (generated/states, ee_test_states) held the SPU2-model sound state; moved to
+  C:\sfexa\trash\states_spu2_20261113\. Only cold-made states are used from now on.
+- Cold run, no state, private dirs, PS2X_PAD_SCRIPT="10=start;14=start;18=start;22=start": logos, title (cursor
+  already on Load), Load list (save 20, Fortress Control Room, Cyrille Lv 40) and the field at ~46 s. Saved at
+  60 s ([state] state saved, slot 2, 68 ms) -> generated/states/slot1.state (46 253 221 bytes) and
+  ee_test_states/slot1.state. Loads in 71-92 ms, "3 modules stay recompiled".
+
+## 2026-11-13 — Anti-aliasing "SMAA Extreme"; where the remaining stairs come from
+
+- Menu "Anti-aliasing" gains "SMAA Extreme" (PS2X_POST_AA=smaa_extreme / 3): SMAA 1x with colour edges,
+  threshold 0.05, 112 / 20 search steps, corner rounding 25 (HIGH: luma, 0.1, 16 / 8). ps2_post_aa.cpp builds
+  a second pass set; sfexa-host-menu.patch re-exported, chain applies, files match the tree.
+- Debug: PS2X_CONTROL/frame.req saves the frame after anti-aliasing at its own size (frame.png; the shot.req
+  image is the window). Test runs must use a renamed exe copy (ps2EntryRunner_aatest.exe): the owner's
+  ps2EntryRunner.settings.ini overrides PS2X_POST_AA / PS2X_PRESENT_FILTER otherwise.
+- Field from the new slot 1, S=8 (output 2736x1664), three runs: off / SMAA / SMAA Extreme all 60 fps after the
+  load window (0 late of 300 tick frames; Extreme 1 late of 300 in one window). Full frames: SMAA and Extreme
+  change almost nothing visible (p99.9 edge step 102 / 94 / 95). The visible stairs are ~8 output pixels wide
+  (2 GS pixels): the soft glow halo around bright objects comes from the game's reduced-size buffer (the
+  downsample into page 504 reading frame 0), not from geometry edges, so no 1-pixel edge filter reaches them.
+  Crops: generated/present_filter/aa_compare.png. Next: how the downsample / halo upscale is drawn.
+
+## 2026-11-13 — Why the 60 fps picture judders: the frame grid never locks
+
+- The owner's last live run (run_manual_20261112_194325) and a hidden run from the new slot 1 both print
+  `frame 0.000 ms` in every [run:pace] line: g_sfexaFrameNs = 0, so the present takes a new picture whenever one
+  is ready instead of on the 60 Hz grid. Pictures stay on screen 8-27 ms (only ~45 % in 14-18.5 ms) although
+  the game makes 60 per second with 0 late frames.
+- New always-on line `[present:swap]` (ps2_runtime.cpp, swap-to-swap histogram every 5 s): monitor 240 Hz,
+  swap interval 2, but swaps return after ~4.2 ms (one refresh) about 25-35 % of the time and after ~8.3 ms the
+  rest (e.g. <=5:221 <=9.5:466). The EWMA "refresh" of those returns is 5.9-7.5 ms, so 16.667 / refresh rounds
+  to 2 refreshes = 14.4 ms, more than 1 ms from 16.667, and the grid stays off.
+- So the refresh estimate taken from SwapBuffers return times is the broken part: the GL driver returns from a
+  swap when its queue has room, not at a display refresh. Fix direction: take the refresh period and the
+  vblank phase from the display itself (DWM composition timing: refresh period and last vblank QPC), drive the
+  VI thread and the present grid from that; later the own Vulkan swapchain (FIFO + present_wait / present_id)
+  gives exact present times.
 
 ## 2026-11-13 — IOP and VBlank to the ultramodern model: no instruction counting, OS-timer waits
 
@@ -3777,6 +3848,196 @@ Results:
 - EE timers seen with a temporary log: T0 0x82, T1 0x82, T2 0x382 compare 0xffff (EE cycle count = host time).
 - Patches: sfexa-iop-native.patch (+ host_wait.h/.cpp), sfexa-native-ee.patch re-exported; the six-patch chain
   on eb8688b reproduces the tree (203 files, 0 differ).
+- Fix (built, hidden runs; not yet watched live): the frame grid runs on the display clock (first version below,
+  phase-locked version after the regression further down).
+  - src/lib/sfexa_display_timing.{h,cpp} (host-menu patch, CMake source line in the same patch): refresh period
+    and last vblank from DwmGetCompositionTimingInfo, dwmapi loaded at run time. The period is the nominal
+    rateRefresh: qpcRefreshPeriod jumped between 2.08 and 4.167 ms at 240 Hz (a first try with it gave a 17.475 ms
+    grid). QPC is converted to steady_clock ns (same epoch under MSVC).
+  - ps2_runtime.cpp: the grid is absolute 60 Hz slots whose boundaries sit on real vblanks; the origin is realigned
+    to the latest vblank on every call. A new picture is taken at the first present of each slot, and the VI
+    thread's anchor (g_sfexaSwapAnchorNs) is the slot boundary itself. g_sfexaRefreshNs = one display refresh.
+    Without DWM timing the old CPU-time rule and the swap EWMA stay as the fallback.
+  - A first attempt (new picture every N counted swaps) failed: ~84 pictures/s, lock swinging +-8 ms, because the
+    driver does not hold every swap to two refreshes (~170 swaps/s at interval 2).
+  - `[present:swap]` now also prints `refresh X ms (display|swap estimate, measured a..b)` and `pictures held
+    1 frame:N 2:N 3:N 4:N more:N` per 5 s.
+- Result, 60 s hidden runs from slot 1, S=8, 16:9 (vs1 = before, vs4 = after):
+  - before: `frame 0.000 ms` in [run:pace], the grid never locked.
+  - after: refresh 4.167 ms from the display, grid 16.667 ms; pictures held 1 frame 283-299 per 5 s, 2+ frames 0.
+  - `[60fps:frames]` after the load window: 0 late of 300 tick frames, frame 16.7-17.0 ms avg; the first window
+    after the state load has 8 late (the old build had 4-7 there).
+  - `[ee:vi]` OS timer late ~294 us on average, as before.
+  - A hidden window may swap differently from the visible one, so the owner's live run is the real check.
+- Regression found (the IOP session's run, then confirmed in vs4): game5 59.0-59.99, mean ~59.4 (was ~59.9), VI posted
+  1776-1786 VBlanks / 30 s instead of 1800; the owner saw the speed read 58-61 live.
+  - Cause (trap build: per-line vblank-stamp phase error, VI re-aligned periods, steady_clock - QPC offset): 35-65%
+    of DWM's qpcVBlank stamps sit half a refresh off the 240 Hz lattice (the 2.08 ms "measured" period). The grid
+    origin was re-picked from every stamp, so the anchor jumped by up to a refresh; the VI thread re-aligned to it
+    and dropped VBlanks. One sample also reported rateRefresh = 2.978 ms, which turned the grid off for 5 s.
+  - Not a clock mismatch: steady_clock and the QPC time DWM stamps use agree to 0.0-0.5 us.
+  - Fix: the grid origin is chosen once and phase-locked (each new stamp moves it by 1/16 of its error within one
+    refresh; stamps off by more than a quarter refresh are ignored). A new DWM period is taken only after 1 s
+    without a break.
+  - Trap lines kept (always on): `[present:swap]` ... `vblank stamps N taken (err max X ms) N rejected;
+    steady-QPC a..b us`; `[ee:vi]` ... `re-aligned periods N long N short`.
+- Result (pll1, pll2: 60 s hidden from slot 1, S=8, 16:9):
+  - game5 59.94-59.99 in every window after the load;
+  - VI posts 1795-1796 + 4-5 merged = 1800 / 30 s;
+  - 0 long/short VI periods; lock error 0..1-3 ms (was +-8 ms);
+  - pictures held 1 frame 300/300 per 5 s;
+  - 0 late tick frames after the load window.
+- Overlay (F3): game and vblank rates are now averaged over 2 s (four 0.5 s windows), and the vblank rate is shown.
+  One frame more or less in a lone 0.5 s window read as 58-61 at a steady 60.
+- Owner's live run (run_manual_20261113_113426): the host rate jumped. 776-888 swaps / 5 s (155-178/s) at 240 Hz with
+  swap interval 2: the windowed GL swap returned after 4.2 or 8.3 ms, as the driver queue had room, never a steady
+  120. The 60 Hz picture grid stayed exact (300/300), but which swap reached the screen was the driver's choice.
+- Fix: host present pacer (ps2_runtime.cpp, before EndDrawing; sfexa_display::sleepUntil = high-resolution
+  waitable timer). Exactly one swap per host slot (2 refreshes at 240 Hz) on the phase-locked vblank grid,
+  submitted 0.5 ms after the slot's vblank with GL swap interval 1, so it flips at the next vblank and the driver
+  queue holds at most one. Two swaps never go into one slot; a swap more than 2 ms late goes to the next slot
+  (counted). `PS2X_HOST_PACE=0` = the driver's interval as before. `[present:swap]` gained `host pacer N on time
+  N late N slots skipped`.
+- Result (hp1, 60 s hidden from slot 1, S=8): 600-601 swaps / 5 s, every swap-to-swap interval 7.5-9.5 ms, 0 late,
+  0 skipped after the load window; pictures held 1 frame 300/300; VBlanks 1800 / 30 s; 0 late tick frames.
+- Patches: sfexa-host-menu.patch and sfexa-native-ee.patch re-exported; the six-patch chain on eb8688b
+  reproduces the tree (205 files, 0 differ, line endings aside).
+
+## 2026-11-13 — Vulkan swapchain output, bound to the monitor's hardware vblank
+
+**What.** The host frame goes out through our own Vulkan swapchain instead of the GL window swap
+(ps2xRuntime/src/lib/sfexa_vk_present.{h,cpp}, built into gs_native; `SFEXA_VK_PRESENT`).
+- Own device, own function table (vulkan-1.dll via LoadLibrary), VK 1.1, swapchain + external memory/semaphore
+  (Win32), present_id/present_wait optional.
+- Child HWND over raylib's window (click-through). GL draws the whole host frame into a shared R8G8B8A8 image
+  (OPAQUE_WIN32 memory object, glDone/vkDone semaphores); Vulkan blits it flipped into a 3-image B8G8R8A8 swapchain.
+- Present mode FIFO by default (`PS2X_VK_PRESENT_MODE=fifo|mailbox|immediate|fifo_relaxed`). `PS2X_VK_PRESENT=0` =
+  old GL swap. Any init failure falls back to GL with a `[present:vk] off, ...: why` line.
+- Picture checked: the screen grab of the window matches the FBO frame (orientation, colour).
+
+**Hardware vblank (sfexa_display_timing: startVBlankThread / lastVBlank / waitVBlank / keepDisplayOn).**
+- A TIME_CRITICAL thread waits on D3DKMTWaitForVerticalBlankEvent for the window's monitor (gdi32 entry points,
+  structs declared locally) and stamps every vblank (steady ns).
+- Raw dump (`PS2X_HW_VBLANK_DUMP=<file>`): the event fires again 30-80 us after a real vblank for most refreshes
+  (2812 of 6000 intervals < 0.25 ms); real ones every 4.13 +- 0.05 ms. Repeats sooner than half a refresh are dropped.
+- Period fitted over the last 512 kept stamps (~2 s): 4.16737-4.16752 ms. Started from the DWM nominal period
+  (bootstrapping from the shortest interval once locked onto 1.389 ms = a third, then confirmed itself); a fit more
+  than 1% off nominal is thrown away.
+- The grid uses these stamps and this period. Its origin is moved forward by whole slots: from a fixed start-up
+  origin a 0.1 us period error became 1 ms after 10000 refreshes (err max 0.36 -> 1.04 ms, then all stamps rejected).
+  After 30 stamps in a row off the grid it re-locks in one step.
+- A failed wait (seen once, 25 s into a run) or failed first open no longer stops it: the adapter is reopened every
+  100 ms (`[display] hardware vblank ...` lines with the NTSTATUS); callers use the compositor path meanwhile.
+- Monitor powered down (owner away): open fails with 0xC01E0006 every time, no vblank events at all. The runner now
+  calls SetThreadExecutionState(display required) while it runs, as games do; it cannot wake a monitor already off.
+
+**Present timing (vkPresentOnGrid).** Target vblank V = slot boundary + lead refreshes (`PS2X_VK_LEAD`, default 3).
+- With hardware stamps: wait for the hardware vblank V - p, present half a refresh later
+  (`PS2X_VK_AFTER_VBLANK_US`).
+- Found on the exact grid: a present made 0.3 ms after a vblank sits on the compositor's pass and goes up one or two
+  refreshes later (3/5 pairs, 6-12%); one made mid-refresh goes up at a fixed vblank every time.
+- Without hardware stamps: present at V - p - 1.5 ms (`PS2X_VK_SUBMIT_US`), grid phase from present_wait minima.
+- Shown refresh counts snap present_wait returns (wake-up jitter ~2.5 ms) to the grid vblank before them.
+- Diagnostic: `PS2X_VK_SHOWN_DUMP=<file>` writes 900 presents (return, snapped, target, origin, period, previous,
+  present call, waited vblank).
+
+**Results (32-60 s hidden runs from slot 1, S=8, 240 Hz monitor, 60 fps game).**
+
+| run | output | vblank source | pictures held 4 refreshes | grid err max | [run:long] |
+|---|---|---|---|---|---|
+| hw_vk (monitor on) | Vulkan | hardware | 900/900 | 0.04-0.08 ms | 0 |
+| hw_gl (monitor on) | GL + host pacer | hardware | 300/300 per 5 s, 600 swaps / 5 s | 0.11-0.18 ms | 2 |
+| r_vk1-3, hwmove (monitor off) | Vulkan | compositor fallback | 98-100% (rest 3/5 pairs) | - | 0-1 |
+| before, DWM grid + present_wait phase | Vulkan | compositor | 97-100% | - | - |
+
+- The one 95 ms host frame per 60 s run is the test harness's FBO screenshot.
+- Patches: sfexa_vk_present.{h,cpp} in sfexa-host-menu.patch (NEW_FILES); the CMake block and the ps2_runtime.cpp wiring in
+  sfexa-native-ee.patch. The VK frame setup sits a few lines below BeginDrawing so the host-menu edit keeps its own
+  context. The six-patch chain on eb8688b reproduces ps2_runtime.cpp, sfexa_display_timing.*, sfexa_vk_present.*
+  and CMakeLists.txt exactly.
+- Open: the hardware path was measured only while the monitor was on (before the owner left); recheck live.
+
+## 2026-11-13 — Render at 8x: dead depth-move bands, battle cost map, single-source blending
+
+**Dead depth-move bands** (`PS2X_GSN_DEADDEPTH`, default on). A frame target sharing its Z with another frame target
+(fb0 at 0,0 and fb2 at 0,416, both 704x416, z=1) moves the D32S8 pair twice per present. When the batch that needs
+the move is a depth-writing sprite without depth test or DATE whose fragments are never discarded (stateEarly), the
+rectangle it covers is overwritten anyway: hwMoveDepth copies only the bands outside it (inset by one pixel per side
+that is not at the target edge; host-scale rounding). Trap `PS2X_GSN_MOVETRAP=N` prints the move sites.
+- Battle window of stream 035800 (latches 2000-3000), S=8, interleaved: depthMove 0.517 -> 0.084 ms per present;
+  steady windows 7.19/7.66/7.84/7.72 -> 6.78/7.25/7.43/7.31 ms.
+- Host-resolution shots 1500-2700 every 150 (9 frames, 5472x3328): identical bit for bit on/off. Picture gate equals
+  the baseline (78 compares, within_budget 24, worst 3.27 % @1550, max_delta 109). Live 40 s from slot 1:
+  depthMoves 600 (dead 600) per 300 presents, 0 [run:long], 0 late swaps, frame avg 16.7 ms.
+- Stats: `depthMoves=N(dead M)`; `dateFull(a/b/c/d)` = full DATE setups by reason (none live / other frame / other
+  DATM / dirty area too large). In the battle window all full setups are needed work (600 dirty-too-large or list
+  overflow, 300 DATM flips): a merged-rectangle experiment gave nothing and was reverted.
+- Glow LUT (`PS2X_GSN_GLOWTRAP=N`): ~12 conversions per present at 5472x3328, duplicates because the glow sprites
+  write into the frame the LUT reads (dirtyGeneration moves between sprites). Gain at most ~0.12 ms; validity
+  tracking per rectangle is risky. Not taken.
+
+**Battle cost map (035800 latches 2000-3000, S=8, 4070 Ti SUPER; ms per present).** Base 7.44:
+51b (T8 memory texture through the cache tap, blend, Z test+write) 1.99, 73b (glow) 0.98, bb (render-target post
+sprites) 0.62 + 0.31, 7 (untextured sprites) 0.54 + 0.36, dateSetup 0.43.
+- Floor (EXP bit 30, constant colour): 6.08 (51b 1.75); no colour write on top (bit 24): 3.95 (51b 0.98);
+  floor without depth (bit 25): 51b 1.99 (the Z test culls overdraw); no blend (bit 27): 51b 1.94.
+  51b = raster + depth ~1.0, colour write ~0.77, shader ~0.25: fill of the game's overdraw at 64 samples per GS pixel.
+- AF 16 -> 1 changes only set 2 (the 1x exact lane): 51b set 2 0.32 -> 0.18.
+- Separate RGBA8 attachment (PS2X_GSN_HWCOLOR=1) again no gain on the draws, and 10.5 ms total from per-scope
+  resolves (compression ruled out before too).
+- Dual-source blending is the one waste found: timing bit EXP 31 (factors One / OneMinusSrcAlpha) took
+  7 0.543 -> 0.346 and bb 0.626 -> 0.550 (total 7.40 -> 7.09).
+- GPU time draw tags now carry hwtex / cache / early (path of the batch).
+- Heavy window of 191404 (latches 4019-4700): last blocks ~8.9 ms per present; bb 0.70 + 0.59, 73b 0.44, 52b 0.42.
+
+**From the IOP session (queued, present side):** in run_eetest_hwmove one 5 s window (log line ~400) had missed=5
+with presents=295 while the game kept 59.989 fps: 5 game frames not presented, game side intact. Their runs before
+the VK present had 0 after the load window. To check in the VK present path (monitor was off: compositor fallback).
+
+**Single-source blending (`PS2X_GSN_SINGLESRC`, default on; hw key bits 25 kHwSrcOne, 26 kHwSrcA).**
+- kHwSrcOne: destination factor Zero / One (dKc = 0): the shader's source coefficient is 1 at every fragment (the
+  D-only branch, PABE), so the source factor is One instead of Src1Color.
+- kHwSrcA: source term Cs (A = Cs, B != Cs, D != Cs), C = As or FIX, alpha not written, no PABE: the coefficient is
+  min(C / 128, 1) = output 1's alpha; the shader writes it to output 0's alpha (push.blocks bit 25) and the factors
+  are SrcAlpha / OneMinusSrcAlpha (Src1Alpha -> SrcAlpha).
+- Host-resolution shots: 035800 1500-2700 every 150 (9) and 191404 4019-4619 every 100 (7): identical bit for bit
+  on/off.
+- Timing (interleaved, 2 rounds): battle 7.32/7.26 (off) vs 7.26/7.37 (on), within noise; 7 0.542 -> 0.516, 51b
+  1.76 -> 1.70; heavy 5.77 -> 5.65 (7 0.384 -> 0.351, bb 0.698 -> 0.657).
+- What stays dual-source (GPU time tags dual/dst/op/aw): only the standard form with alpha written
+  (OneMinusSrc1Alpha, Add, aw=1): 7 0.44 ms in the battle window. Not convertible exactly: the written alpha
+  (As / 255) and the factor (min(As / 128, 1)) are two values per pixel and output 0 has one alpha; a constant
+  alpha scale breaks above As = 128.
+- Clears (tag fff, 0.21 ms) are already vkCmdClearAttachments.
+- Timing bit EXP 31 (factors One / OneMinusSrcAlpha everywhere, picture wrong) kept for triage.
+- Runner rebuilt. Live 40 s from slot 1 (ps2EntryRunner_aatest): first run after the shader change read 0 bytes of
+  pipeline cache, compiled 866 pipelines in the background (57.9 s of thread time, pending 0 after ~15 s) and had 34
+  [run:long] (41-54 ms) only in the first three 5 s windows; presents went up after 3/4/5 refreshes (47/206/47).
+  Second run, warm cache: 0 [run:long], 300/300 pictures held 4 refreshes in every window, depthMoves 600 (dead 600).
+  The cold-cache stutter after every shader change also hits the owner's first launch after an update.
+- Unattended recording of a crowded fight: slot 3 load = Chapter 2 story start (Start skips the intro, the hub
+  dialogue needs ~25 s of Cross); in the hub the hero stands on the central device and walking did not move him off it
+  nor open the warp menu. Stopped; retake when the owner drives a fight.
+- sfexa-gs-workload.patch re-exported (dead depth bands, dateFull / glow traps, single-source blending, GPU time tag
+  bits); reverse check OK.
+
+## 2026-11-13 — 5 missed presents in one 5 s window: the control-folder screenshot
+
+- Seen by the IOP session in run_eetest_hwmove (line 400: presents 295 in one window, host draw 148 ms instead of
+  ~55 ms per window). The same window logs "shot_tmp.png File saved": a PS2X_CONTROL screenshot request.
+- Cause: the shot (read-back, resize, PNG encode, rename) ran on the render thread; the PNG encode alone took ~95 ms,
+  i.e. ~5 host frames, so 5 presents were missed. Only runs that take control-folder shots are affected.
+- Fix (ps2_runtime.cpp, sfexa-runtime.patch): the read-back (LoadImageFromScreen) stays on the render thread; resize,
+  ExportImage and the rename run on a detached worker. One shot at a time (atomic busy flag; the request file stays
+  until the worker is free and is removed as soon as it is taken).
+- Live 45 s from slot 1 (ps2EntryRunner_aatest, run_eetest_shotasync, 2 shots via ctl.sh): presents 300 in both shot
+  windows, 0 [run:long], both shots valid.
+- sfexa-runtime.patch re-exported (only this hunk changed); the full chain (PR set, runtime, gs-workload, iop-native,
+  host-menu, native-ee) applied in a scratch worktree reproduces ps2_runtime.cpp exactly (CRLF aside).
+- Separate, queued: run-to-run present phase on the same exe. hwmove and sslive2: target vblank -4.3..0.6 / 4.2..6.8 ms,
+  294-300 of 300 pictures held 4 refreshes. sslive, shotasync, shotasync2: target 4.2..10.5 ms, the host frame ready
+  up to ~6.7 ms into the slot, and pictures went up after 3/4/5 refreshes (~65/170/65 per 300). Reproduces without
+  any shot (shotasync2), so it is not this change.
 
 ## 2026-11-13 — Movies on a host MPEG decoder (libmpeg HLE), IPU out of the default path
 
@@ -3854,3 +4115,300 @@ Runtime side (`ps2_memory.h/.cpp`, in sfexa-runtime.patch): `setIpuHostDecoder(t
   (sfexa_vk_present.cpp), sfexa-native-ee (vkPresentOnGrid); the full chain on eb8688b reproduces the tree.
 - Not solved: which vblank a windowed present lands on is up to the compositor; a residual 0-12% of pairs can come
   back in a bad stretch. Screen truth needs PresentMon run as admin.
+
+## 2026-11-14 — Pipeline cache warmed right after the build (no cold first start)
+
+- Where the frames went in the owner-style run of the intro (cold cache, the build had changed the shader hash):
+  the end of the movie (40-45 s: 296 presents, one picture held >5 refreshes, a pause up to 113 ms) and the scene
+  change after it (45-50 s: 7 long pictures, ~8 game frames lost, memory card syncs there too). A 133 ms game pause
+  near 60 s is there on cold and warm runs alike: not the cache (queued). The missed=1 values elsewhere are the
+  Monitor-pacing missed counter, not lost pictures (queued).
+- Cold vs warm start, 30 s from boot, 8x (sum of background compile jobs / max one job / draws on generic pipelines):
+  cold 46.8-57 s / up to 223 ms / 3600-4800, 3/5-refresh pairs 26-34 per 5 s window in the first ~10 s; warm
+  0.26 s / 9 ms / 33, pairs 1-7.
+- Two caches have to be warm, measured on fresh driver-cache folders (pipe_ab/run_flow.ps1):
+  - the driver's own shader disk cache, filled only by a game process that compiles the pipelines: with it and a
+    cache file holding only the start's generic pipelines, 2.2 s / 47 ms / 54;
+  - gsn_pipeline_cache_<hash>.bin with every pipeline: with both, 0.26 s / 9 ms / 33. With the full file and a cold
+    driver cache it stays cold (47.8 s).
+- Bug fixed (gs_native_backend.cpp): the cache file was written only when a new pipeline key appeared or at a clean
+  shutdown, so the listed pipelines compiled by the background workers after the start never reached it unless the
+  window was closed normally. `pipeCacheDirty` now also triggers the 10 s save after background compiles.
+- Pitfall that hid this for a while: ee_test.ps1 (and the drawdump/clutmiss scripts) set `__GL_SHADER_DISK_CACHE_PATH`
+  to their own folder, so a test run never sees the driver cache an ordinary start filled and vice versa. The owner's
+  launchers do not set it. The earlier conclusion "pipelines compiled by a separate tool process are not reused" was
+  measured across these two folders and is not proven; the in-game prewarm below avoids the question.
+- New tools/windows/prewarm_pipelines.ps1, run by build.bat after a successful build (both build paths): boots the
+  new runner hidden and muted on private state, control and memory card folders (TEMP\geofortress_prewarm), waits
+  until the `[gsn:stats]` line says pending=0, lets it run 15 s more so the cache file is written, then stops it
+  (always, also on an error). Skipped when that exe is already running. Cold: done in 33 s; warm: 21 s.
+- Verified in the owner's flow on a fresh exe name and empty driver cache folder: prewarm 33 s (702 pipelines,
+  49.7 s of compiles), the next start 0.26 s / max 9.3 ms / 33 generic draws. The current runner was prewarmed
+  (already warm: 0.3 s).
+
+## 2026-11-14 — Crowded-fight drop at 8x: dead T8H texture cache entries
+
+- Owner's live run (run_manual_20261114_010749, slot play into a fight, recording rec_battle/gs_20261114_010750,
+  5303 latches): one 5 s window at 275 of 300 presents, 26 pictures held >5 refreshes, 41-47 ms frames. The EE
+  slept (thread 0 at 102348); the GS thread waited on the GPU (gs:waits fence 31-90 ms/s, arenaWait 616 ms). GS
+  pixels 8.55 M per present against ~4.4 M in calm fight windows.
+- Replay at S=8 with PS2X_GSN_GPUTIME (prof_battle_20261114.log): the peak window cost 10.8 ms per present against
+  5.5 calm; variant 71b (T8H memory texture, blend, Z test, no Z write) alone went 0.20 -> 5.07 ms. texWhy class 32
+  (3.95 GS Mpx, 3565 primitives per present): memTexPos reason 2, the entry is "dead" (redecoded three times with
+  fewer than two uses between), so every host sample decodes the index and the CLUT from GS memory.
+- Fix (gs_native_backend.cpp memTexPos): no dead entries; a changed texture is redecoded on its next use.
+  PS2X_GSN_TEXCACHE_EXP bit 128 brings the old rule back (timing).
+- Timing (S=8, 4070 Ti SUPER, ms per present per 300 presents): this fight peak 10.85 -> 8.03 (71b 5.10 -> 2.19),
+  worst replay window 66 -> 98 fps; memTex redecodes ~12 per present. Older streams not worse: 035800 to latch 3100
+  9.86/7.92/8.29 -> 9.64/7.86/8.25; 191404 to 4800 8.58/8.81/9.08 -> 8.51/8.62/8.94.
+- Picture: latches 3550/3600/3650 native dumps on/off: identical regions, single edge pixels of sprites differ
+  (cache-tap bilinear vs per-sample decode, the path most textures already take); against the 1x reference the
+  mismatch moves by -138..+612 of 284544 pixels per compared latch in either direction.
+- Wrong first guess, reverted: 71b was read as PSMT4HH; PSM 0x1B is T8H, which the cache already covered.
+- Live check by the owner, same fight with the new runner: the result is "excellent" (no measured run log).
+
+## 2026-11-14 — Engine draw path mapped (static, no run)
+
+Full Ghidra decompile of SLUS_215.67 (10814 functions, `tools/ghidra/DecompileAll.java`, output `C:\sfexa\decomp`)
+and the direct-call graph. Result in notes/engine_draw_map.md, addresses in notes/functions.md ("Engine draw path").
+- Three draw interfaces above the packet library:
+  - models (0x1914B0: parts compiled to "PXVB" VIF packets at load by 0x19DD30, chained by DMA ref per frame);
+  - immediate vertex batches (0x12EBE0 / 0x12EC00, ~200 effect / UI functions);
+  - raw GS state / uploads.
+- Shaders are VU1 programs per material: 0x1A50E0 -> table 0x3CF7B0 (122 entries) -> 0x12DE60 -> 12 tables,
+  ~200 program packets at 0x357F00..0x3A7000.
+- VU1 data layout: matrix 0x1FC, bones 0x180 + 4 * slot, light 0x3F8, double buffer 0 / 0x200.
+- View matrix lives in VU0 vf15..vf18.
+- No code change, no build, no run.
+
+## 2026-11-14 — Draw counter by interface and shader (PS2X_DRAWSTATS=1)
+
+`overrides/sfexa_draw_stats.cpp`, opt-in: wraps 10 entries (model draw, part, batch, custom, raw copy, GS flush,
+frame end) and prints `[draw:stats]` per-frame averages every 10 s. Results in notes/engine_draw_map.md
+("Measured").
+- Cold ee_test runs:
+  - A: New Game route, 300 s;
+  - B: memory-card route to the field, 90 s;
+  - C: B without the variable.
+- Part packets carry 10..70 times the qwords of immediate batches. Peak 758 parts / 266k qw per frame (B #9);
+  batches 200..750 per frame, ~14 qw each.
+- Only shader indices 0 / 10 / 20 / 40 (codes 0x0 / 0x30 / 0x10 / 0x10000) draw models; 120 / 121 only small
+  batches.
+- Biggest batch producers:
+  - 0x2B9DF0 (grid quads around an object, shader 40), 190..240 per frame in every scene;
+  - 0x274D90 particles, 284 per frame in the field.
+- Overhead: B and C both 60 fps, 0 late swaps; C prints nothing.
+- Scenes of the late windows (layer draws 36..105 per frame) not identified.
+
+## 2026-11-14 — 60 fps cosmetics: HUD blink, FX30 trap, charge bar colour
+
+Owner's list: (1) the cannon gauge ("can't use") blinks twice as fast; (2) the ice ring spell runs at 30; (3) rock
+throws at 30 (later); (4) the charge bar of Toma / Cyrille is plain white instead of a bluish glow. Fixes must be
+universal.
+
+- **HUD (1).** The field HUD update 0x2A7590 (draw 0x2A7630 runs separately) counts updates in every part: eases
+  (0x2743D0), fades, message timers, blinks, halo pulses, the fortress gauge 0x33F6E0. At 60 fps all of them ran at
+  double speed. Now it is gated to the game's own tick like the effect updates, and between ticks its state
+  (`kHudRanges`: 0x4D3E90..0x4D4280, 0x4D9240..0x4D9250, 0x4D9988..0x4D9994) takes half of the last tick's change
+  (`hudHalfStep` / `hudHalfTick` in overrides/sfexa_60fps.cpp), so eases and pulses still move every update while
+  counters and blinks keep their 30 fps length. The old per-halo pulse fix (kPulseUpdates for 0x2AB7D0 / 0x2ADB90 /
+  0x2AFB90) is covered by it. Built; live check by the owner pending.
+- **FX30 trap (2, 3).** `PS2X_60FPS_FX30=1`: per field update, hashes the drawn data per key (immediate batch
+  return address 0x12EBE0..0x12EC00 or model draw 0x1914B0 world matrices, plus the next return address up the
+  stack). Every 300 updates `[fx30]` lists keys whose data changes on ticks only, `[fxblink]` keys that appear and
+  vanish (shortest / longest on / off runs); `[fxhalf]` says per gated update why objectHalfStep did or did not half
+  step. The ice ring is class 0x3D96E0 (update 0x1E7710, draw 0x1E7BC0); live run with the trap still to do.
+- **Charge bar (4), root cause.** Stream rec_fx, latches 7649..7650. The bar is drawn into the scene buffer
+  (TBP 96, CT24, bw 8) as ~9 untextured flat triangle strips, ABE, ALPHA_1 0x44 = (Cs - Cd) As + Cd with vertex
+  alpha 0xFF, so As / 128 ~ 2: the GS overshoot gives the glow and the contrasting rim. The native hardware blend
+  clamps the destination factor (1 - 2) at 0 and gives Cs * 2 = white. First divergence record 50314225: paraLLEl
+  80000001, native 7f7f7f.
+- **Fix (`PS2X_GSN_ASEXACT=0` = old clamped blend, timing only).** Hardware states with C = As from the vertex
+  (no texture or TCC 0) and a form that scales the destination get ropflags bit 8 (`stateAs`). Their primitives
+  with a vertex alpha above 0x80 take the existing exact path of C = Ad > 128: draw.hlsl reads Cd from the atlas
+  and computes floor((A - B) C / 128) + D; the CPU ends the scope and takes a barrier when hardware writes since
+  the last barrier lie under the primitive (`asHazard`, counted in adBreaks), and such primitives never join runs.
+  Replay 7649..7650: native = paraLLEl at the bar pixel (record 50314225 both 80000001, present both 80ff8180).
+- **Replay tool.** `--dump-records lo:hi file`: raw record headers + payloads (helpers C:\sfexa\fx_tools\gifstate.py
+  for the GS register state before a record, ct32png.py for a CT32 sheet).
+- **What else takes the exact path.** Trap `PS2X_GSN_ASTRAP=1` (`[gsn:astrap]` per stats window: ALPHA, PRIM,
+  FBP, TBP0, max vertex alpha, prims, barriers, rect pixels). All are untextured ALPHA 0x44 primitives: per
+  present 8 large ones (A 0xFF, ~36.7k GS pixels each) and 4 small ones (A 0xC0) in every scene, plus ~75 small ones
+  (A 0xFF, ~480 pixels) in the effect scene of rec_fx (most of the new barriers: adBreaks ~11 -> ~91 per present
+  there). Primitives that cannot take the path (textured with TCC 1) no longer stop runs.
+- **Picture, native vs paraLLEl, every 5th latch, ASEXACT 0 vs 1:**
+
+  | stream | latches | closer | further | same |
+  |---|---|---|---|---|
+  | rec_fx (effects, charge bar) | 1516 | 145 (up to -1078 px) | 0 | 1371 |
+  | rec_battle | 1022 | 41 (up to -991 px) | 2 (+7, +1 px display; VRAM bytes closer there) | 979 |
+  | field gs_20261112_191404 | 901 | 0 | 0 | 901 |
+
+  Gate (gate_runs.ps1, S=8): 24/78, worst 3.2726 % @1550, max delta 109 = baseline.
+- **GPU, S=8, ms per present per 300-present window (on / off, two runs each, first run of fx is cold):** fx sum of
+  26 windows 161.8 vs 158.4..159.9; the heaviest effect windows +0.3..0.4 ms (6.7 -> 7.1); battle late windows
+  +0.1 ms; field unchanged. Worst window 9.5 ms, far inside 16.7: not reduced further.
+
+## 2026-11-14 — Charge bar flicker at double speed (owner: colour confirmed, flicker too fast)
+
+- The bar is class 0x3D7E40 (descriptor 0x3D7E50: init 0x1CC710, update 0x1CC720, draw 0x1CC780 -> 0x1CC550: three
+  layers through 0x1CC1E0, blue 40 80 FF, dark 40 40 40, grey 80 80 80 fill = ratio). 0x1CC650 creates it with a life
+  (+0x40); 0x1CC800 (screen position of the charging character - 50) creates one with life 2 for 0x1CCCD0.
+- 0x1CCCD0 runs every update at 60 (its charge limit is doubled by chargeTime60), so a bar was created every update,
+  while its life counted ticks (0x1CC720 is gated). rec_fx latches 1..23: identical bars stacked 3 / 2 / 3 / 2 per
+  latch (barpos.py: 60 / 40 vertices per colour, same rectangle), and with the GS overshoot blend each extra copy
+  changes the brightness: a 60 Hz flicker.
+- Fix (universal mechanism, overrides/sfexa_60fps.cpp `kTickSpawners`): spawners of gated classes called from
+  per-update code run only on ticks (as particle spawning 0x274A90). First entry 0x1CC800. Debug: with
+  `PS2X_60FPS_FX30=1`, 0x1A8860 ObjectCreate is wrapped and `[fxspawn]` prints every gated class created between
+  ticks, with its caller, so the other such spawners can be listed from one live run.
+- The first build of this fix did not contain it: overrides reach the runner only through the copy into
+  PS2Recomp/ps2xRuntime/src/runner (build.bat robocopy); a bare `cmake --build` saw no change. Copied, rebuilt
+  (03:3x); cold 60 s run with FX30 on: boots, 0 late presents. Live check of the bar by the owner pending.
+- Tools: C:\sfexa\fx_tools\barcolors.py / barcount.py / barpos.py (vertex colours / positions of ALPHA 0x44 untextured
+  primitives per latch from `--dump-records`).
+
+## 2026-11-14 — Rock throws and ice ring at native 60 (owner: rocks fixed)
+
+Owner's FX30 runs: `run_manual_20261114_033409` (rocks, no ice ring), `run_manual_20261114_015540` (ice ring).
+- Rocks = PBOW projectiles (class 0x3D9630, update 0x1E4D80, draw 0x1E5110). Mode +0x150 == 1 is the rock model
+  (+0xFC), drawn by 0x1914B0 at ra 0x1E5210. Its root is set only by the update: 0x1E4CA0 -> 0x190C70(model, root).
+  The model lives outside the object, so objectHalfStep moved the object (words stepped) but the drawn nodes stayed
+  at the tick: `[fx30] model ra 0x1e5210 ... between 0`.
+  Fix (universal, any gated update): 0x190C70 called from a gated update on a tick keeps the root of the last two
+  ticks per model (`s_rootPoses`). Between ticks the model draw 0x1914B0 first re-runs 0x190C70 with the root
+  extrapolated by half the last tick's change: translation linear; axes linear, then rescaled to the extrapolated
+  length. No step on a jump (> 400 units) or a turn > 60 degrees. Excluded:
+  - world objects and warps (their own model half steps);
+  - effect-model poses (0x2C3610);
+  - roots set by any non-gated code (the record is dropped).
+  `PS2X_60FPS_ROOTHALF=0` turns it off; `[fxroot]` (FX30) counts the half placements.
+  Test from a copy of the owner's slot 1: 24..133 root half steps per 300 updates, key 0x1E5210 gone from `[fx30]`.
+  Owner confirmed live: fixed.
+- Ice ring = class 0x3D96E0 (size 0x16F0, made by 0x1E73C0, update 0x1E7710, draw 0x1E7BC0, 30 ticks).
+  - Its look is a function of the integer time +0x16E4.
+  - Sparkle and glow alpha: 0x1E7AB0(table, time).
+  - Arc of 10 segments (0x1E77E0 at ra 0x1E8048): segment i shows while 0 <= time - i < 5, fade (time - i) / 5.
+  - Sparkle motion is only 0.25 units per tick.
+  - Both keys were tick-only (`batch ra 0x1e7dd4`, `ra 0x1e782c caller 0x1e8048`).
+  Fix: between ticks (the ring's gated update ran on the last tick) the draw runs at time + 0.5.
+  - Alphas: the mean of 0x1E7AB0 at time and time + 1.
+  - Segments: the same set; alpha recomputed at (time - i + 0.5) / 5, same curve, 0.2 / 0.5 factor by mode +0x16E0.
+  `PS2X_60FPS_ICEHALF=0` turns it off. Not yet checked live (the last run had no ice ring).
+- WHST (class 0x3D9CD0, update 0x1EF840, draw 0x1EFD10): a ribbon trail.
+  - History of 0xE0 entries at +0x8C, shifted per tick, so the trail moves at 30 (`batch ra 0x1f0864`).
+  - Not fixed yet.
+- 0x27EBA0 world-object model (ra 0x27EF48 via 0x285D60): still tick-only in some windows; not identified yet.
+- ee_test fault at pc 0x102348 after unresolved sceCdRead (no CD image in the harness): seen in many earlier
+  ee_test runs. Owner: it comes from loading the state blind right at boot (`PS2X_STATE_LOAD` before the game
+  has started), not from this change; the owner's live run did not crash.
+
+## 2026-11-14 — Owner trap run 034942: ring confirmed, dark spell trail, trap fixes
+
+- Owner confirmed the ring. In this run the ring is MFZ1 (class 0x43EB80, update 0x2FC430, draw 0x2FC790), not
+  class 0x3D96E0 (never created here). The model root half step ran exactly while MFZ1 / MGCC / CEFC lived
+  (8 roots, 1200 half placements per 300 updates), so the ring was fixed by the root half step. The 0x3D96E0
+  half-time draw stays (class tag INVS, seen in run 015540); it is not the ice ring.
+- `[fx30] batch ra 0x2fe5a4 caller 0x2feb4c` (MFZ1 shards: 0x2FEAB0 -> 0x2FE4A0) was a false positive. The batch is a
+  constant unit quad placed by its draw matrix, and only the number of live shards changed on ticks.
+  The batch hash now mixes in the draw matrix last set by 0x1A7F80.
+- `[fxblink] batch ra 0x281f44 / 0x2820dc` "on 1 off 1" (orb glow 0x281DE0): false positive. Between ticks
+  orbDraw60 calls through a framed call, so the stack caller differs (0x282c78 on ticks, 0 / 0x274168 between);
+  the two keys alternate.
+- Dark spell trail = WHST ribbon (owner). Native 60:
+  - between ticks the strip builder 0x1EFEB0 draws the history at tick time + 0.5;
+  - head = node now, then the last ticks' samples, tail halfway between this tick's and the next tick's tail;
+  - the history and +0x98 are put back after the strip;
+  - `PS2X_60FPS_TRAILHALF=0` = off; `[fxroot] ... trail half draws` counts it.
+- `[fxspawn]` tallies: HITE 255 of 946 created between ticks, DMTX 80 of 334. These are event spawns, not
+  per-update spawners (the charge bar pattern would be about half).
+- Next: dying mob animations (owner request); trap run 040506.
+
+## 2026-11-14 — Dying mobs at native 60
+
+- Trap run 040506 (owner killed mobs): no `[fx30]` hit on characters, because the trap does not hash model alpha.
+- Death timer +0x4A4 (0x1D05D0 returns -timer): counted down by 0x1C6EA0, which kHeld already holds between ticks,
+  so the corpse time and fade length were right. The draw 0x1C48E0 fades alpha +0x814 by 1 - (t - 0x5A) / 15 over
+  t = 0x5A..0x68 and stops drawing above 0x68, so the fade stepped at 30.
+- First guess was wrong: 0x1D1430 also decrements the timer for a dead character with +0x811 set, every update, but
+  trap run 041058 showed 0 such decrements between ticks. That hook was dropped.
+- Fix (all characters): between ticks the draw scales +0x814 so the fade is at t + 0.5.
+  `PS2X_60FPS_DEATHHALF=0` = off; FX30 prints `[fxdeath] ... half step fade draws` (46..106 per 300 updates in 041058).
+- Run 041058 also flagged `[fx30] model ra 0x282e2c caller 0x282ed0`: world object kind 0x54 (draw 0x282DC0: material
+  animation 0x1A5560 with times +0x104 / +0x10C, model +0x128) changes on ticks only, drawn every update. Next candidate.
+- `[fxspawn]`: MDA3 3 of 6 and MGNM 6 of 24 created between ticks (event spawns).
+
+## 2026-11-14 — Dark rays on the ground (MGNM) at native 60
+
+- Owner: dark rays (1 or 3, magic) running along the ground stay at 30. In run 041058 WHST was not created; the
+  matching class is MGNM (0x43EB30, update 0x2FAA60, draw 0x2FAB40, 16..24 per 300 updates).
+- MGNM update: 0x196EE0(model +0x40, 3) evaluates the skeletal pose at frame +0x18 and advances the frame, then
+  0x190C70 places the model at a fixed root (+0x30). The material time +0x4C was already half stepped
+  (materialAnim60); the root half step moves only the root, so the bones moved at 30.
+- Fix (universal for models placed by gated updates through 0x190C70):
+  - 0x196EE0 hooked: on a tick, inside a gated update, a call with mode 3 records the frame before and the step;
+  - between ticks, before the model draw, the pose is evaluated at frame + step / 2 (0x196EE0 mode 1, locals 0x190B00);
+  - then the root is placed (half root if it moves, else the current root);
+  - FX30 `[fxroot]` counts it as "poses half stepped"; `PS2X_60FPS_ROOTHALF=0` turns off both.
+
+## 2026-11-14 — Dark ground rays are MDA1 / MDA3 (run 041901)
+
+- Owner: the MGNM pose half step (run 041901: 266..532 poses per 300 updates) did not fix the rays. The rays are
+  MDA1 / MDA3 (class 0x43EAF0, size 0xC20, update 0x2F9940): one ray or three. MGNM pose, MGNS and MGCC half steps
+  stay in the build (owner).
+- Ray engine 0x2FBDD0(ray = object + 0x70), one call per tick: the head (+0x00, previous +0x10, direction +0x20,
+  speed +0xB70) moves along the ground (height 0x288B60), then leaves one pillar (0x2FB240: ring of 16 at
+  ray + 0x70, stride 0x30, base +0x10, life +0x2C = 15, animated by 0x2FB2D0, drawn by 0x319DC0) and one streak
+  (0x2FB4D0: ring of 16 at ray + 0x670, stride 0x50, position +0x30, life +0x4C = 15, animated by 0x2FB5E0, drawn by
+  0x2FB710 from the draw 0x2FC250). One element per tick, so the trail front jumped at 30.
+- Fix: emission as at 60 Hz.
+  - Each element is drawn with a copy half a tick older, halfway to the element of the tick before.
+  - Between ticks the newest one also gets a copy half a step ahead.
+  - Copies take half the alpha.
+  - Between ticks the newest elements are drawn from the tick snapshot (objectHalfStep would extrapolate the respawn).
+  - `PS2X_60FPS_RAYHALF=0` = off; FX30 `[fxroot] ... ray copies`.
+
+- Run 042539: owner confirmed the dark ground rays at 60. Owner reports a new bug on transitions between locations
+  inside the fortress (scene 2 states 17..23 -> 28); details pending.
+
+## Location transitions: one lit frame after the load (recording 043050)
+- Replay of `C:\sfexa\rec_transition\gs_20261114_043050.gwl.zst` (`--continue-state`, paraLLEl dumps): at every
+  transition inside the fortress (latches 1681-1683, 1778-1780, 1901-1903, 2028-2030, 2161-2163, 2290-2292,
+  2426-2428) the sequence is black -> one fully lit frame of the new location with "Now Loading" and the player
+  only -> black -> fade-in. Game side, not the renderer.
+- Scene machine 0x1B6DF0: state 0x17 (0x1B) loads the location and sets 0x1C; 0x1C runs the location every update,
+  with the gated script 0x1B9B30 before the draws. Interval stays 2 through 17..23 -> 28, so the phase is not reset.
+  Hypothesis: the first 0x1C update falls between ticks, the script (which sets the screen fade) is skipped, the new
+  location is drawn unfaded.
+- Screen fade is 0x495DF0 (update 0x1DF430 per update, draw 0x1DF560 only when level +0x44 >= rate +0x48);
+  gp-0x6D08 (0x1DFB90) is the letterbox bar manager, not the fade.
+- Also seen: the fade-in after the load changes brightness every other frame (30 Hz steps: 15,15,29,29,48 ...),
+  while the fade-out before the load is smooth. Source not yet known; trap below.
+- Build: the first update after a 0x17/0x1B -> 0x1C change is made a tick (`PS2X_60FPS_LOADTICK=0` = off).
+  Trap (always on, transitions only): `[load] state a -> b update u tick t`, then 40 `[load] u ... fade a lvl rate
+  dir bars light` lines after a load; `PS2X_60FPS_LOADDUMP=<dir>` saves 16 EE RAM dumps after the first load.
+
+## Black line on the dialog box border (Toma dialog, same recording)
+- Owner's report: a thin dark vertical line on the top border of the dialog window near the speech tail.
+- Recording 043050 frame 1100 (paraLLEl, accurate GS): the line is there too, at the same spot. The game draws it;
+  the owner also sees it on another emulator. Not a renderer bug; left as is unless a game-side patch is wanted.
+- Run 044133: owner confirmed the lit frame is gone ("переход исправлен"). Trap: the first 0x1C update was a tick
+  after the rephase; the screen fade 0x495DF0 stays at alpha 0 through transitions (not the transition fade).
+- Fade-in at 30 Hz (recording 044134, paraLLEl dumps): brightness 1,5,5,9,9,15,16,23,23,... in pairs.
+  `--trace-pixel 1282:0:8:0:256:300` -> the darkening record is a full-screen quad, black, alpha 0x53, drawn by
+  0x334E80 from the RGBA bytes gp-0x6AE4. They are set by 0x334FE0, called by script command 0x21AE20: the location
+  script writes the tint on each script step (ticks only). Cleared by 0x334E60 in scene state 0x17.
+- Build: screenTint60 on 0x334E80. A tick draws the tint halfway between the previous tick's and its own, the
+  next update the tick's own (half a tick later, never past the script's value); jumps over 0x20 per channel as they
+  are. `PS2X_60FPS_TINTHALF=0` = off. `[load]` lines now also show `tint` and `half draws`.
+- Run 044853 (recording 044854): the tint hook never fired (gp-0x6AE4 stayed 0, 0 half draws) and the fade-in still
+  moved in pairs. Correction: the darkening quad has ST 0 / Z 0xFFFFFF, it is 0x1E03E0, the colour fade of the
+  manager gp-0x6D08 (= *0x451268): colour +0..3 lerped from +8 to +0xC by step counter +0x10 / limit +0x14
+  (0x1E01F0, ease curve 0x1E42B0), drawn while +0x18 is set (0x1E0090). fadeUpdate60 already held the counter
+  between ticks, so the colour changed on ticks only.
+- Build: between ticks fadeUpdate60 evaluates the colour at step + 0.5 (one 0x1E01F0 call with counter 2c + 1 of
+  limit 2l). `PS2X_60FPS_FADEHALF=0` = off. `[load]` lines show `colour`, `on`, `step c/l`, `half` steps.
+  screenTint60 (0x334E80) stays: correct for script tints, but not the transition fade.
+- Run 050024 (recording rec_transition4, gs_20261114_050025): `[load]` watch lines show the colour alpha changing
+  every update (0x78, 0x72, 0x6C, 0x64, 0x5C, 0x53, ...) with the half counter rising; the paraLLEl replay of the
+  recording steps fade-in brightness 1, 3, 5, 7, 9, 12, 15, 20, 23 (was 1, 1, 5, 5, 9, 9). Verified.

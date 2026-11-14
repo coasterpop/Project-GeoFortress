@@ -14726,7 +14726,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  
      uint64_t tick = 0;
      while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
-@@ -2621,31 +3193,816 @@
+@@ -2621,31 +3193,824 @@
  
              }
          });
@@ -15199,9 +15199,14 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
 +            if (controlDir && *controlDir && (++controlFrame % 6) == 0)
 +            {
 +                const std::string request = std::string(controlDir) + "/shot.req";
-+                if (FILE *file = std::fopen(request.c_str(), "rb"))
++                // The read-back stays here; resize, PNG encode and the rename run on a worker (the encode took
++                // ~95 ms of the render thread: 5 missed presents per shot). One shot at a time.
++                static std::atomic<bool> shotBusy{false};
++                FILE *file = shotBusy.load(std::memory_order_acquire) ? nullptr : std::fopen(request.c_str(), "rb");
++                if (file)
 +                {
 +                    std::fclose(file);
++                    std::remove(request.c_str());
 +                    rlDrawRenderBatchActive();
 +                    Image shot = LoadImageFromScreen();
 +                    // Full output size by default; an explicit PS2X_CONTROL_SHOT_WIDTH may limit diagnostic size.
@@ -15211,15 +15216,18 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
 +                        const int width = value ? std::atoi(value) : 0;
 +                        return width > 0 ? width : 0;
 +                    }();
-+                    if (shotWidth > 0 && shot.width > shotWidth)
-+                        ImageResize(&shot, shotWidth, shot.height * shotWidth / shot.width);
-+                    const std::string temp = std::string(controlDir) + "/shot_tmp.png";
-+                    const std::string path = std::string(controlDir) + "/shot.png";
-+                    ExportImage(shot, temp.c_str());
-+                    UnloadImage(shot);
-+                    std::remove(path.c_str());
-+                    std::rename(temp.c_str(), path.c_str());
-+                    std::remove(request.c_str());
++                    shotBusy.store(true, std::memory_order_release);
++                    std::thread([shot]() mutable {
++                        if (shotWidth > 0 && shot.width > shotWidth)
++                            ImageResize(&shot, shotWidth, shot.height * shotWidth / shot.width);
++                        const std::string temp = std::string(controlDir) + "/shot_tmp.png";
++                        const std::string path = std::string(controlDir) + "/shot.png";
++                        ExportImage(shot, temp.c_str());
++                        UnloadImage(shot);
++                        std::remove(path.c_str());
++                        std::rename(temp.c_str(), path.c_str());
++                        shotBusy.store(false, std::memory_order_release);
++                    }).detach();
 +                }
 +                // <folder>/ram.req writes the 32 MiB of EE RAM to <folder>/ram.bin (RAM searches, e.g. for HP).
 +                const std::string ramRequest = std::string(controlDir) + "/ram.req";
@@ -15551,7 +15559,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  
          if (WindowShouldClose())
          {
-@@ -2656,6 +4013,7 @@
+@@ -2656,6 +4021,7 @@
      }
  
      requestStop();
@@ -15559,7 +15567,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
      if (gameThread.joinable())
      {
          gameThread.join();
-@@ -2666,7 +4024,11 @@
+@@ -2666,7 +4032,11 @@
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }
@@ -17514,3 +17522,15 @@ index fcc1369..a314cbf 100644
              std::memset(env.rdram.data() + iopAddress, 0x5Au, payload.size());
  
              Ps2SifDmaTransfer desc{
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -179,7 +179,7 @@
+         std::string elfName = pathObj.filename().string();
+         std::string normalizedId = normalizeGameId(elfName);
+ 
+-        std::string windowTitle = "PS2-Recomp | ";
++        std::string windowTitle = "Project GeoFortress | "; // sfexa: the project's name, then the ELF as before
+         const char *gameName = getGameName(normalizedId);
+ 
+ #if !defined(PLATFORM_VITA)

@@ -231,7 +231,19 @@ diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
  option(PS2X_SHOW_WINDOWS_CONSOLE "Show a console window for ps2EntryRunner on Windows release builds" ON)
  option(PS2X_ENABLE_DEBUG_UI "Build the desktop runtime debug UI" ON)
  
-@@ -471,7 +472,9 @@
+@@ -448,6 +449,11 @@
+     message(STATUS "Using ParallelGS backend for PS2 graphics")
+     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ParallelGS.cmake")
+ endif()
++# sfexa: the host frame's Vulkan swapchain output builds with the native renderer's Vulkan headers.
++if(TARGET gs_native)
++    target_sources(gs_native PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/lib/sfexa_vk_present.cpp")
++    target_compile_definitions(ps2_runtime PRIVATE SFEXA_VK_PRESENT=1)
++endif()
+ 
+ if(PS2X_ENABLE_RUNTIME_LOGS)
+     target_compile_definitions(ps2_runtime PUBLIC
+@@ -472,7 +478,9 @@
      )
  endif()
  
@@ -381,15 +393,17 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  #include "ps2_runtime_macros.h"
  
  #include <algorithm>
-@@ -23,6 +25,7 @@
+@@ -23,6 +25,9 @@
  extern std::atomic<int64_t> g_sfexaFrameNs;
  extern std::atomic<int64_t> g_sfexaLatchDoneNs;
  extern std::atomic<int64_t> g_sfexaLockErrorNs, g_sfexaLockMinNs, g_sfexaLockMaxNs;
 +std::chrono::nanoseconds sfexaVBlankPeriodAfter(std::chrono::steady_clock::time_point paced);
++// sfexa: VI periods off the frame by more than a quarter frame (the VI thread re-aligning to a moved anchor).
++static std::atomic<uint32_t> s_viLongPeriods{0}, s_viShortPeriods{0};
  
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
  // Win32 fiber API, declared here instead of including windows.h (its macros collide with kernel names).
-@@ -55,6 +58,9 @@
+@@ -55,6 +60,9 @@
      uint32_t savedPc = 0;
      uint64_t unitUnwinds = 0; // m_unitUnwindCount while switched out
      uint32_t tailDepth = 0; // g_sfexaTailDepth of this stack while switched out
@@ -399,7 +413,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  };
  
  extern thread_local uint32_t g_sfexaTailDepth; // ps2_runtime.cpp
-@@ -88,6 +94,12 @@
+@@ -88,6 +96,12 @@
  
  namespace
  {
@@ -412,7 +426,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      void pushInvocation(GuestThread &owner, GuestInvocation invocation)
      {
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
-@@ -287,6 +299,20 @@
+@@ -287,6 +301,20 @@
  EeScheduler::~EeScheduler()
  {
      requestStop();
@@ -433,7 +447,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
-@@ -362,9 +388,14 @@
+@@ -362,9 +390,14 @@
      main.status = EeThreadStatus::Ready;
      m_threads.emplace(main.id, std::move(main));
      m_readyQueues[0].push_back(kMainThreadId);
@@ -451,7 +465,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      publishSnapshot();
  }
  
-@@ -447,9 +478,6 @@
+@@ -447,9 +480,6 @@
  
  const char *EeScheduler::stateBlocker() const
  {
@@ -461,7 +475,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      if (!m_pendingInvocations.empty())
          return "pending invocation";
      for (const auto &[id, item] : m_threads)
-@@ -460,7 +488,6 @@
+@@ -460,7 +490,6 @@
              return "wait with a host completion";
      }
      return nullptr;
@@ -469,7 +483,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::stateIo(ps2x::StateIo &s)
-@@ -531,6 +558,14 @@
+@@ -531,6 +560,14 @@
      }
      if (s.loading())
      {
@@ -484,7 +498,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
          m_checkpointPending.store(false, std::memory_order_release);
          updateNextDeadline();
          publishSnapshot();
-@@ -550,16 +585,24 @@
+@@ -550,16 +587,24 @@
      m_running.store(true, std::memory_order_release);
      sfexaStartHostProfiler();
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -519,7 +533,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  #endif
  
      while (!m_stopRequested.load(std::memory_order_acquire))
-@@ -603,7 +646,7 @@
+@@ -603,7 +648,7 @@
                      {
                          lastStateReport = now;
                          std::string line = "[ee:state] threads:";
@@ -528,7 +542,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                          for (const auto &[id, t] : m_threads)
                          {
                              if (t.status == EeThreadStatus::Dormant && t.invocations.empty())
-@@ -635,17 +678,27 @@
+@@ -635,17 +680,27 @@
                                  line += item;
                              }
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -562,7 +576,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                          line += item;
                          std::fprintf(stderr, "%s\n", line.c_str());
                      }
-@@ -728,6 +781,9 @@
+@@ -728,6 +783,9 @@
                  }
                  continue;
              }
@@ -572,7 +586,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
              {
                  // sfexa debug: a thread that branches to 0 outside an interrupt invocation
                  // (null function pointer, clobbered $ra) ends silently; say where it came from.
-@@ -815,20 +871,25 @@
+@@ -815,20 +873,25 @@
              continue;
          }
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -612,7 +626,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
          PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
  
          if (checkpointDue(kGuestDispatchCycles))
-@@ -862,8 +923,7 @@
+@@ -862,8 +925,7 @@
              publishSnapshot();
              throw;
          }
@@ -622,7 +636,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  
          processPendingEvents();
          if (m_rescheduleRequested && m_currentThreadId != 0 && !inHandlerContext(*currentThread()))
-@@ -884,17 +944,114 @@
+@@ -884,17 +946,115 @@
      copyMainContextToRuntime();
      publishSnapshot();
  #if defined(PS2X_EE_FIBERS) && PS2X_EE_FIBERS
@@ -724,10 +738,11 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
 +        if (now >= reportAt)
 +        {
 +            std::fprintf(stderr, "[ee:vi] 30 s: %llu VBlanks posted, %llu merged with an undelivered one; "
-+                                 "OS timer wake-up late by %.0f us on average, %.0f us at most\n",
++                                 "OS timer wake-up late by %.0f us on average, %.0f us at most; re-aligned periods %u long %u short\n",
 +                         static_cast<unsigned long long>(posted), static_cast<unsigned long long>(merged),
 +                         posted + merged ? static_cast<double>(lateSumNs) / 1000.0 / static_cast<double>(posted + merged) : 0.0,
-+                         static_cast<double>(lateMaxNs) / 1000.0);
++                         static_cast<double>(lateMaxNs) / 1000.0, s_viLongPeriods.exchange(0u, std::memory_order_relaxed),
++                         s_viShortPeriods.exchange(0u, std::memory_order_relaxed));
 +            posted = merged = 0;
 +            lateMaxNs = lateSumNs = 0;
 +            reportAt = now + std::chrono::seconds(30);
@@ -738,7 +753,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  void EeScheduler::postEvent(EeEvent event)
  {
      if (event.type == EeEventType::Stop)
-@@ -913,10 +1070,8 @@
+@@ -913,10 +1073,8 @@
  
  bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
  {
@@ -749,7 +764,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      accountCycles(cycles);
  
      if (m_checkpointPending.load(std::memory_order_acquire) ||
-@@ -949,11 +1104,10 @@
+@@ -949,11 +1107,10 @@
  
      renewTimeSlice();
      return false;
@@ -764,7 +779,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::accountCycles(uint32_t cycles) noexcept
-@@ -1023,7 +1177,9 @@
+@@ -1023,7 +1180,9 @@
      const uint64_t batch = m_unflushedSubsystemCycles;
      m_unflushedSubsystemCycles = 0u;
      m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(batch);
@@ -775,7 +790,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      if (m_pendingEeTimerInterrupts != 0u)
      {
          m_checkpointPending.store(true, std::memory_order_release);
-@@ -1165,6 +1321,7 @@
+@@ -1165,6 +1324,7 @@
          m_runtime.guestFree(ownedStack);
      }
      publishSnapshot();
@@ -783,7 +798,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1454,6 +1611,12 @@
+@@ -1454,6 +1614,12 @@
      m_rescheduleRequested = false;
      m_timeSliceExpired = false;
      publishSnapshot();
@@ -796,7 +811,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1746,7 +1909,7 @@
+@@ -1746,7 +1912,7 @@
      m_checkpointPending.store(true, std::memory_order_release);
  }
  
@@ -805,7 +820,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  {
      assertExecutor();
      GuestThread *owner = currentThread();
-@@ -1759,6 +1922,12 @@
+@@ -1759,6 +1925,12 @@
      invocation.sequence = ++m_invocationSequence;
      pushInvocation(*owner, std::move(invocation));
      publishSnapshot();
@@ -818,7 +833,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1779,6 +1948,7 @@
+@@ -1779,6 +1951,7 @@
          pushInvocation(*owner, std::move(*it));
      }
      publishSnapshot();
@@ -826,7 +841,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -1972,10 +2142,15 @@
+@@ -1972,10 +2145,15 @@
  
  [[noreturn]] void EeScheduler::waitVSync(uint64_t afterTick, int fixedResult, std::function<void(R5900Context &)> completion)
  {
@@ -843,7 +858,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  void EeScheduler::completeVSync(uint64_t tick)
-@@ -2039,7 +2214,7 @@
+@@ -2039,7 +2217,7 @@
                                              std::function<void(R5900Context &)> completion)
  {
      EeWaitState wait{reason, EeExternalWait{type, token}, std::move(completion)};
@@ -852,7 +867,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  }
  
  GuestThread *EeScheduler::thread(int id)
-@@ -2341,7 +2516,7 @@
+@@ -2341,7 +2519,7 @@
      item.wait = {};
  }
  
@@ -861,7 +876,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  {
      GuestThread *self = currentThread();
      assert(self != nullptr);
-@@ -2349,6 +2524,26 @@
+@@ -2349,6 +2527,26 @@
      self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
      m_currentThreadId = 0;
      publishSnapshot();
@@ -888,7 +903,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      throw EeDispatcherTransfer{};
  }
  
-@@ -2461,6 +2656,34 @@
+@@ -2461,6 +2659,38 @@
          m_checkpointPending.store(pendingWork, std::memory_order_release);
      }
      applyPendingPreemption();
@@ -918,12 +933,16 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
 +        const auto nominal = paced + kVBlankPeriod;
 +        const int64_t nominalNs = std::chrono::duration_cast<std::chrono::nanoseconds>(nominal.time_since_epoch()).count();
 +        period -= std::chrono::nanoseconds(wrapToFrame(nominalNs - anchorNs - frameNs / 2));
++        if (period.count() > frameNs + frameNs / 4)
++            s_viLongPeriods.fetch_add(1u, std::memory_order_relaxed);
++        else if (period.count() < frameNs - frameNs / 4)
++            s_viShortPeriods.fetch_add(1u, std::memory_order_relaxed);
 +    }
 +    return period;
  }
  
  void EeScheduler::processDueDeadlines()
-@@ -2560,28 +2783,7 @@
+@@ -2560,28 +2790,7 @@
                  scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                                paced + kVBlankDuration,
                                EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
@@ -953,7 +972,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                  // The EE clock follows the host, so its deadline moves with the host one.
                  const uint64_t periodCycles = kVBlankPeriodCycles * static_cast<uint64_t>(period.count()) /
                                                static_cast<uint64_t>(std::chrono::nanoseconds(kVBlankPeriod).count());
-@@ -2602,6 +2804,11 @@
+@@ -2602,6 +2811,11 @@
          requestStop();
          break;
      case EeEventType::VBlankStart:
@@ -965,7 +984,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
          // Safety net for interrupts queued by DMA/VIF work outside a guest
          // store (e.g. from a stub) while the guest spins on loads only.
          m_runtime.drainCompletedDmacHandlers(m_rdram);
-@@ -2645,6 +2852,17 @@
+@@ -2645,6 +2859,17 @@
      case EeEventType::ExternalWake:
          completeExternalWait(event.id, event.value, KE_OK);
          break;
@@ -983,7 +1002,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      case EeEventType::VBlankEnd:
          dispatchIrq(false, 3u);
          break;
-@@ -2908,6 +3126,7 @@
+@@ -2908,6 +3133,7 @@
              if (context.pc != 0u && m_runtime.hasFunction(context.pc))
              {
                  PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);
@@ -991,7 +1010,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                  m_insideInterrupt = !running->invocations.empty() &&
                                      running->invocations.back().kind == GuestInvocationKind::Interrupt;
                  m_guestExecuting.store(true, std::memory_order_release);
-@@ -2931,7 +3150,9 @@
+@@ -2931,7 +3157,9 @@
              }
          }
          fiber.state = EeFiber::State::Parked;
@@ -1002,7 +1021,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      }
  }
  
-@@ -2965,6 +3186,7 @@
+@@ -2965,6 +3193,7 @@
      }
      fiber->unit = unit;
      fiber->state = EeFiber::State::Running;
@@ -1010,7 +1029,7 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
      fibers.current = fiber;
      g_sfexaTailDepth = fiber->tailDepth;
      m_unitUnwindCount = fiber->unitUnwinds;
-@@ -2983,54 +3205,137 @@
+@@ -2983,54 +3212,137 @@
      }
  }
  
@@ -1232,7 +1251,248 @@ diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Thread.cpp b/ps2xRuntime/src/li
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -770,9 +770,17 @@
+@@ -29,7 +29,12 @@
+ #include "ps2x/iop/iop_subsystem.h"
+ #include "rlgl.h"
+ #include "sfexa_present_capture.h"
++#include "sfexa_display_timing.h"
++#ifdef SFEXA_VK_PRESENT
++#include "sfexa_vk_present.h"
++#endif
+ #include "sfexa_present_size.h"
++#include "runtime/sfexa_pic_trace.h"
+ 
+ #include <cstdio>
+ #include <iostream>
+@@ -128,6 +133,16 @@
+     // picture several times (240 Hz: 60 pictures + 180 repeats), each repeat a full present. PS2X_HOST_HZ_MAX
+     // (default 120, 0 = every refresh) keeps the highest whole multiple of 60 Hz at or under it: 240 Hz swaps every
+     // 2nd refresh (60 + 60 repeats), 120 and 60 Hz every refresh; a rate with no such multiple stays at 1.
++    // sfexa: host presents timed on the display's vblank grid (PS2X_HOST_PACE, default on).
++    bool hostPaced()
++    {
++        static const bool on = [] {
++            const char *v = std::getenv("PS2X_HOST_PACE");
++            return !(v && v[0] == '0');
++        }();
++        return on;
++    }
++
+     int hostSwapInterval(int refreshHz)
+     {
+         const char *v = std::getenv("PS2X_HOST_HZ_MAX");
+@@ -209,6 +224,210 @@
+ std::atomic<int64_t> g_sfexaFrameNs{0};      // refreshes per guest frame * refresh, 0 = no whole number of refreshes near 60 Hz
+ std::atomic<int64_t> g_sfexaLatchDoneNs{0};  // gs_frontend.cpp: end of the last GS latch
+ std::atomic<int64_t> g_sfexaLockErrorNs{0}, g_sfexaLockMinNs{0}, g_sfexaLockMaxNs{0};
++// sfexa: the frame grid runs on the display's own clock: refresh period and vblank times from the compositor
++// (sfexa_display_timing.cpp); the swap EWMA only when it gives none. SwapBuffers return times are no clock: at 240 Hz /
++// interval 2 they come after 4.2 or 8.3 ms, and the driver does not hold every swap to two refreshes.
++int g_sfexaSwapInterval = 1;
++uint32_t g_sfexaPictureSwaps[5] = {}; // 60 Hz slots each picture stayed: 1, 2, 3, 4, more (reset every [present:swap] line)
++// Grid phase lock, per [present:swap] line: new vblank stamps taken / rejected (off the grid by more than a quarter
++// refresh), and the largest phase error of a taken one.
++uint32_t g_sfexaGridStampsTaken = 0, g_sfexaGridStampsRejected = 0;
++// Grid re-locks onto the hardware vblank (30 stamps in a row off it) and the hardware-measured refresh (0 = none).
++uint32_t g_sfexaGridRelocks = 0;
++int64_t g_sfexaHwPeriodNs = 0;
++// sfexa: the phase-locked grid origin (a vblank, steady_clock ns; 0 = none yet) and one display refresh, for the host
++// present pacer. Host presents: on time / submitted late / host slots skipped, per [present:swap] line.
++int64_t g_sfexaGridOriginNs = 0, g_sfexaGridPeriodNs = 0;
++uint32_t g_sfexaHostOnTime = 0, g_sfexaHostLate = 0, g_sfexaHostSkipped = 0;
++int64_t g_sfexaGridStampMaxErrNs = 0;
++int64_t g_sfexaClockOffsetMinNs = INT64_MAX, g_sfexaClockOffsetMaxNs = INT64_MIN; // steady_clock - QPC, per line
++#ifdef SFEXA_VK_PRESENT
++// sfexa: Vulkan swapchain output, per [present:vk] line: presents; refreshes between the times consecutive pictures went
++// up (present_wait); when each went up against its target vblank; presents submitted past their refresh; presents with
++// no shown time; how far into its slot the host frame was ready to go.
++uint32_t g_sfexaVkPresents = 0, g_sfexaVkLate = 0, g_sfexaVkNoTime = 0, g_sfexaVkShownRefreshes[6] = {};
++int64_t g_sfexaVkWaitedVBlankNs = 0; // diagnostic: the hardware vblank the last present waited for
++int64_t g_sfexaVkErrMinNs = INT64_MAX, g_sfexaVkErrMaxNs = INT64_MIN, g_sfexaVkReadyMaxNs = 0;
++// Phase correction for the grid while the Vulkan output runs (ns to add to the origin, taken by the grid block). The
++// compositor's vblank stamps stop matching once the GL window no longer swaps (all rejected), and a present_wait return
++// is no vblank stamp either: it jitters by ~2.5 ms of thread wake-up (locking to each one swung the grid and the VI
++// thread with it: missed VBlanks, 40 ms game frames). The earliest return in a second is the flip plus the least
++// wake-up latency: once a second the origin moves by a quarter of that error (at most 0.25 ms), so real flips sit on
++// the grid and the mid-refresh submit keeps half a refresh of margin.
++int64_t g_sfexaVkPhaseFixNs = 0;
++uint32_t g_sfexaVkPhaseFixes = 0;
++int64_t g_sfexaVkPhaseMinErrNs = INT64_MAX;
++namespace
++{
++    // PS2X_VK_PRESENT (default on): host frames go out through the runner's own Vulkan swapchain (sfexa_vk_present.cpp)
++    // instead of the OpenGL window swap; 0 = the GL swap and its pacer.
++    bool vkPresentWanted()
++    {
++        const char *v = std::getenv("PS2X_VK_PRESENT");
++        return !(v && v[0] == '0');
++    }
++    // PS2X_VK_LEAD: refreshes from a slot's vblank to the vblank its picture goes up on. Default 3, as with the GL pacer
++    // at 240 Hz (picture taken at the slot start, swapped 2 refreshes + 0.5 ms later, up at the 3rd); fewer = less
++    // latency while the host frame is ready before the refresh ahead of it ([present:vk] "ready").
++    int64_t vkLeadRefreshes()
++    {
++        static const int64_t lead = [] {
++            const char *v = std::getenv("PS2X_VK_LEAD");
++            const int n = v ? std::atoi(v) : 3;
++            return static_cast<int64_t>(std::clamp(n, 1, 8));
++        }();
++        return lead;
++    }
++    int64_t steadyNowNs()
++    {
++        return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    }
++    // One present per picture on the vblank grid: the picture of the slot that starts at `boundaryNs` goes up at
++    // boundary + lead refreshes. The present is submitted 0.5 ms into the refresh before that vblank, so FIFO flips it
++    // there and every picture stays a whole slot; present_wait gives the time it went up. Then the loop sleeps to the
++    // next slot, where it takes the next picture. Without the grid (no compositor timing yet) the present goes at once.
++    void vkPresentOnGrid(int64_t boundaryNs, int64_t slotNs, bool newPicture)
++    {
++        const int64_t period = g_sfexaGridPeriodNs;
++        if (boundaryNs == 0 || slotNs <= 0 || period <= 0)
++        {
++            if (sfexa_vk_present::present())
++                sfexa_vk_present::waitShown(50000000);
++            return;
++        }
++        if (!newPicture)
++        {
++            // Woke before the slot boundary moved (the phase lock nudged the origin): show the frame at once and wait
++            // for the next slot; the next picture's target vblank is still ahead, so the cadence holds.
++            sfexa_vk_present::present();
++            sfexa_display::sleepUntil(boundaryNs + slotNs + 1000000);
++            return;
++        }
++        g_sfexaVkReadyMaxNs = std::max(g_sfexaVkReadyMaxNs, steadyNowNs() - boundaryNs);
++        const int64_t showNs = boundaryNs + vkLeadRefreshes() * period;
++        // A windowed present goes up at the vblank after the compositor's next pass, which runs about a millisecond
++        // after each vblank: for target V the submit window is the refresh before V up to that pass. Submitted half a
++        // refresh before V every picture went up one refresh late (and 3/5 pairs where it jittered across the pass);
++        // 0.5 ms after V - p was on time but tight. Default: V - p - 1.5 ms, mid-window. PS2X_VK_SUBMIT_US = how long
++        // before V. The time it goes up is set by the target vblank, so submitting earlier adds no latency.
++        // From the current period on every call (the grid period is refitted while the game runs).
++        static const int64_t submitAheadEnvNs = [] {
++            const char *v = std::getenv("PS2X_VK_SUBMIT_US");
++            return v ? static_cast<int64_t>(std::atoll(v)) * 1000 : int64_t(-1);
++        }();
++        const int64_t submitAheadNs = submitAheadEnvNs >= 0 ? submitAheadEnvNs : period + 1500000;
++        int64_t dummyNs = 0;
++        uint64_t dummyCount = 0;
++        if (sfexa_display::lastVBlank(dummyNs, dummyCount))
++        {
++            // Bound to the monitor's refresh: wait for the hardware vblank one refresh before the target and present
++            // PS2X_VK_AFTER_VBLANK_US later (default a quarter of a refresh; negative = that long before R's vblank).
++            // Where the compositor picks a windowed present up drifts over minutes: a present that lands next to its
++            // pass goes up a refresh early or late (3/5 pairs). Measured at 240 Hz, interleaved, 3 runs x 840 presents
++            // each: a quarter refresh after R held 4 refreshes for 100/100/99.5% of pictures; half a refresh (the old
++            // default) 82/99.5/99.5%; 0.5 ms after R ~91%; 1.5 ms before R 81-90%. In an earlier, worse stretch half a
++            // refresh had 24-30% 3/5 pairs and a quarter 11-12%.
++            static const int64_t afterEnvNs = [] {
++                const char *v = std::getenv("PS2X_VK_AFTER_VBLANK_US");
++                return v ? static_cast<int64_t>(std::atoll(v)) * 1000 : INT64_MIN;
++            }();
++            const int64_t afterNs = afterEnvNs != INT64_MIN ? afterEnvNs : period / 4;
++            if (steadyNowNs() > showNs - period / 4)
++                ++g_sfexaVkLate;
++            // A negative offset presents before R's vblank: wait for the one a refresh earlier.
++            else if (const int64_t vblank = sfexa_display::waitVBlank(showNs - (afterNs < 0 ? 2 : 1) * period, period / 2))
++            {
++                g_sfexaVkWaitedVBlankNs = vblank;
++                sfexa_display::sleepUntil(vblank + (afterNs < 0 ? period + afterNs : afterNs));
++            }
++            else
++                ++g_sfexaVkNoTime;
++        }
++        else if (steadyNowNs() > showNs - submitAheadNs + period / 2)
++            ++g_sfexaVkLate;
++        else
++            sfexa_display::sleepUntil(showNs - submitAheadNs);
++        const int64_t presentCallNs = steadyNowNs();
++        if (sfexa_vk_present::present())
++        {
++            ++g_sfexaVkPresents;
++            static int64_t lastShownNs = 0;
++            int64_t shownNs = sfexa_vk_present::waitShown(100000000);
++            if (shownNs)
++            {
++                // With hardware vblank stamps the grid is the monitor's refresh: the flip is the grid vblank at or just
++                // before the return (present_wait wakes 0-2.5 ms after it), so the refresh counts lose the wake-up
++                // jitter. The error range below stays the raw return time.
++                int64_t snappedNs = 0;
++                int64_t hwNs = 0;
++                uint64_t hwCount = 0;
++                if (sfexa_display::lastVBlank(hwNs, hwCount) && g_sfexaGridOriginNs != 0)
++                {
++                    const int64_t rel = shownNs - g_sfexaGridOriginNs + 300000;
++                    snappedNs = g_sfexaGridOriginNs + (rel >= 0 ? rel / period : -((-rel + period - 1) / period)) * period;
++                }
++                g_sfexaVkErrMinNs = std::min(g_sfexaVkErrMinNs, shownNs - showNs);
++                g_sfexaVkErrMaxNs = std::max(g_sfexaVkErrMaxNs, shownNs - showNs);
++                {
++                    // Diagnostic: PS2X_VK_SHOWN_DUMP=<file> writes 900 presents (raw return, snapped, target, grid
++                    // origin, period, last shown, present call, waited vblank; the picture's GS submit, its GPU done,
++                    // the swapchain copy done, the scanout acquire; ns) once.
++                    static const char *dumpPath = std::getenv("PS2X_VK_SHOWN_DUMP");
++                    static int64_t dump[900][12];
++                    static int dumpCount = 0;
++                    if (dumpPath && dumpCount < 900)
++                    {
++                        const sfexa_pic_trace::Entry &pic = sfexa_pic_trace::gsFrames[sfexa_pic_trace::acquired.load() & 255u];
++                        const int64_t row[12] = {shownNs, snappedNs, showNs, g_sfexaGridOriginNs, period, lastShownNs,
++                                                 presentCallNs, g_sfexaVkWaitedVBlankNs, pic.submitNs.load(), pic.doneNs.load(),
++                                                 sfexa_pic_trace::copyDoneNs[0].load(), sfexa_pic_trace::acquiredNs.load()};
++                        std::copy(row, row + 12, dump[dumpCount]);
++                        if (++dumpCount == 900)
++                            if (FILE *f = std::fopen(dumpPath, "w"))
++                            {
++                                for (int i = 0; i < 900; ++i)
++                                {
++                                    for (int k = 0; k < 12; ++k)
++                                        std::fprintf(f, "%lld%c", static_cast<long long>(dump[i][k]), k == 11 ? 10 : 32);
++                                }
++                                std::fclose(f);
++                            }
++                    }
++                }
++                if (snappedNs)
++                    shownNs = snappedNs;
++                if (lastShownNs)
++                {
++                    const int64_t refreshes = (shownNs - lastShownNs + period / 2) / period;
++                    ++g_sfexaVkShownRefreshes[std::clamp<int64_t>(refreshes, 1, 6) - 1];
++                }
++                lastShownNs = shownNs;
++                // A picture a refresh late wraps to the same phase. The window is [-1/4, 3/4) of a refresh, not
++                // [-1/2, 1/2): a return is never much before its flip but often 2+ ms after it (wake-up), and a
++                // symmetric window turned those late returns into early ones that pulled the grid the wrong way.
++                int64_t phase = ((shownNs - showNs + period / 4) % period + period) % period - period / 4;
++                static int64_t windowMinNs = INT64_MAX;
++                static uint32_t windowCount = 0;
++                windowMinNs = std::min(windowMinNs, phase);
++                if (++windowCount >= 60)
++                {
++                    g_sfexaVkPhaseMinErrNs = std::min(g_sfexaVkPhaseMinErrNs, windowMinNs);
++                    g_sfexaVkPhaseFixNs += std::clamp<int64_t>(windowMinNs / 4, -250000, 250000);
++                    ++g_sfexaVkPhaseFixes;
++                    windowMinNs = INT64_MAX;
++                    windowCount = 0;
++                }
++            }
++            else
++            {
++                ++g_sfexaVkNoTime;
++                lastShownNs = 0;
++            }
++        }
++        sfexa_display::sleepUntil(boundaryNs + slotNs + 1000000);
++    }
++}
++#endif
+ void sfexaNotifyVBlank()
+ {
+     {
+@@ -770,9 +989,17 @@
  PS2Runtime::PS2Runtime()
  {
      m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
@@ -1250,7 +1510,17 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  
      // Assign rather than memset: R5900Context's constructor zeroes itself and
      // then applies the COP0 reset values, which a memset here would discard.
-@@ -912,7 +920,16 @@
+@@ -842,6 +1069,9 @@
+ 
+         if (IsWindowReady())
+         {
++#ifdef SFEXA_VK_PRESENT
++            sfexa_vk_present::shutdown();
++#endif
+             m_gs.shutdownBackend();
+             CloseWindow();
+         }
+@@ -912,7 +1142,16 @@
  
  void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
  {
@@ -1267,7 +1537,43 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  }
  
  void PS2Runtime::resetIop()
-@@ -1405,6 +1422,7 @@
+@@ -1120,9 +1359,34 @@
+             const int hz = GetMonitorRefreshRate(GetCurrentMonitor());
+             const int interval = hostSwapInterval(hz);
+             if (interval > 1)
+-                glfwSwapInterval(interval);
++                glfwSwapInterval(hostPaced() ? 1 : interval); // the pacer times each swap itself
++            g_sfexaSwapInterval = std::max(1, interval);
+             std::fprintf(stderr, "[present] monitor %d Hz, swap interval %d (%d Hz)%c", hz, interval, hz / std::max(1, interval), 10);
+         }
++        sfexa_display::keepDisplayOn();
++        if (presentPacing() == PresentPacing::Monitor)
++            std::fprintf(stderr, "[present] monitor vblank: %s%c",
++                         sfexa_display::startVBlankThread(GetWindowHandle()) ? "hardware event thread"
++                                                                             : "compositor stamps (hardware events off, or [display] lines say why)", 10);
++#ifdef SFEXA_VK_PRESENT
++        if (presentPacing() == PresentPacing::Monitor && vkPresentWanted())
++        {
++            std::string why;
++            if (sfexa_vk_present::init(GetWindowHandle(), why))
++            {
++                glfwSwapInterval(0);
++                // raylib sets its frame time (rlImGui's delta time) in EndDrawing, which the Vulkan path does not call:
++                // one GL frame here leaves it positive.
++                BeginDrawing();
++                ClearBackground(BLACK);
++                EndDrawing();
++                std::fprintf(stderr, "[present:vk] on: %s, lead %lld refreshes%c", sfexa_vk_present::describe().c_str(),
++                             static_cast<long long>(vkLeadRefreshes()), 10);
++            }
++            else
++                std::fprintf(stderr, "[present:vk] off, OpenGL window swap: %s%c", why.c_str(), 10);
++        }
++#endif
+         if (m_debugUiInitCallback)
+         {
+             m_debugUiInitCallback(*this, m_debugUiUserData);
+@@ -1405,6 +1669,7 @@
      }
  
      m_iopSubsystem->reset();
@@ -1275,7 +1581,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  
      ps2_game_overrides::applyMatching(*this,
                                        elfPath,
-@@ -1995,8 +2013,32 @@
+@@ -1995,8 +2260,32 @@
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
      const uint64_t unwindCountBefore = m_eeScheduler ? m_eeScheduler->unitUnwindCount() : 0u;
@@ -1309,7 +1615,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
      if (isStopRequested() || ctx->pc == 0u)
      {
          return false;
-@@ -2014,6 +2056,32 @@
+@@ -2014,6 +2303,32 @@
      if (ctx->pc == entryPc)
      {
          ctx->pc = fallthroughPc;
@@ -1342,10 +1648,263 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
      }
  
      if (ctx->pc != fallthroughPc)
-@@ -3923,6 +3991,24 @@
+@@ -3494,16 +3809,102 @@
+         sfexa_hitch::lapStart();
+         // sfexa: with a whole number of refreshes per frame a new picture is taken only on the grid, so a latch that
+         // ends close to a swap cannot make one picture 3 refreshes long and the next 5.
++        // The grid is absolute display time: 60 Hz slots whose boundaries sit on real vblanks (compositor timing). The
++        // origin is chosen once and then phase-locked: each new vblank stamp nudges it by 1/16 of its error within one
++        // refresh, so the slot never jumps by a refresh (re-picking it from every stamp made the VI thread chase a
++        // moving anchor and lose VBlanks); stamps off by more than a quarter refresh are ignored. A new picture is
++        // taken at the first present of each slot and the VI thread's anchor is the slot boundary itself.
++        // Without compositor timing: the previous rule (a frame of CPU time since the last pick).
++        static uint64_t shownDistinct = 0;
++        static int64_t lastBoundaryNs = 0;
+         static auto gridSwap = hitchStart;
+-        static uint64_t shownDistinct = 0;
+         const int64_t gridFrameNs = presentPacing() == PresentPacing::Monitor ? g_sfexaFrameNs.load(std::memory_order_relaxed) : 0;
+-        const bool newPicture = gridFrameNs <= 0 ||
+-                                hitchStart - gridSwap >= std::chrono::nanoseconds(gridFrameNs - g_sfexaRefreshNs.load(std::memory_order_relaxed) / 2);
++        const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(hitchStart.time_since_epoch()).count();
++        int64_t boundaryNs = 0, gridSlotNs = 0;
++        bool newPicture = true;
++        if (gridFrameNs > 0)
++        {
++            sfexa_display::Timing display;
++            if (sfexa_display::timing(display))
++            {
++                // The monitor's own vblank (hardware event thread) when it runs, else the compositor's stamp.
++                int64_t hwVBlankNs = 0;
++                uint64_t hwVBlankCount = 0;
++                int64_t hwPeriodNs = 0;
++                const bool hwVBlank = sfexa_display::lastVBlank(hwVBlankNs, hwVBlankCount, &hwPeriodNs);
++                const int64_t stampNs = hwVBlank ? hwVBlankNs : display.vblankNs;
++                static int64_t originNs = stampNs, lastStampNs = stampNs;
++                // The hardware stamps' own period once measured (see sfexa_display::lastVBlank).
++                const int64_t period = hwVBlank && hwPeriodNs > 0 ? hwPeriodNs : display.periodNs;
++                g_sfexaHwPeriodNs = hwVBlank ? hwPeriodNs : 0;
++                g_sfexaClockOffsetMinNs = std::min(g_sfexaClockOffsetMinNs, display.clockOffsetNs);
++                g_sfexaClockOffsetMaxNs = std::max(g_sfexaClockOffsetMaxNs, display.clockOffsetNs);
++#ifdef SFEXA_VK_PRESENT
++                // With the Vulkan output the grid follows the present_wait phase fixes (see g_sfexaVkPhaseFixNs).
++                static const bool vkPhase = [] {
++                    const char *v = std::getenv("PS2X_VK_PHASE"); // 0 = the compositor's vblank stamps, as with GL
++                    return !(v && v[0] == '0');
++                }();
++                if (sfexa_vk_present::active() && vkPhase && !hwVBlank)
++                {
++                    originNs += g_sfexaVkPhaseFixNs;
++                    g_sfexaVkPhaseFixNs = 0;
++                }
++                else
++#endif
++                if (stampNs != lastStampNs)
++                {
++                    lastStampNs = stampNs;
++                    int64_t err = ((stampNs - originNs) % period + period) % period;
++                    if (err > period / 2)
++                        err -= period;
++                    static uint32_t rejectedRun = 0;
++                    if (err >= -period / 4 && err <= period / 4)
++                    {
++                        originNs += err / 16;
++                        rejectedRun = 0;
++                        ++g_sfexaGridStampsTaken;
++                        g_sfexaGridStampMaxErrNs = std::max<int64_t>(g_sfexaGridStampMaxErrNs, err < 0 ? -err : err);
++                    }
++                    else if (hwVBlank && ++rejectedRun >= 30)
++                    {
++                        // Hardware stamps are exact: 30 in a row off the grid means the grid is off (a period change,
++                        // a mode switch). Re-lock onto them once, in one step.
++                        originNs += err;
++                        rejectedRun = 0;
++                        ++g_sfexaGridRelocks;
++                        ++g_sfexaGridStampsRejected;
++                    }
++                    else
++                        ++g_sfexaGridStampsRejected;
++                }
++                const int64_t perFrame = std::max<int64_t>(1, (gridFrameNs + period / 2) / period);
++                const int64_t frameNs = perFrame * period;
++                // Keep the origin near now, moved by whole slots (the boundaries stay where they are): from an origin
++                // fixed at start-up a 0.1 us error of the measured period grows to 1 ms after 10000 refreshes, and the
++                // grid drifted off the hardware stamps (err max 0.36 -> 1.04 ms in 30 s, then stamps rejected).
++                if (stampNs - originNs > 64 * frameNs)
++                    originNs += ((stampNs - originNs) / frameNs - 1) * frameNs;
++                g_sfexaGridOriginNs = originNs;
++                g_sfexaGridPeriodNs = period;
++                gridSlotNs = frameNs;
++                const int64_t rel = nowNs - originNs;
++                boundaryNs = originNs + (rel >= 0 ? rel / frameNs : -((-rel + frameNs - 1) / frameNs)) * frameNs;
++                newPicture = boundaryNs > lastBoundaryNs + frameNs / 2;
++                if (newPicture && lastBoundaryNs != 0)
++                    ++g_sfexaPictureSwaps[std::min<int64_t>(std::max<int64_t>(0, (boundaryNs - lastBoundaryNs + frameNs / 2) / frameNs - 1), 4)];
++            }
++            else
++            {
++                newPicture = hitchStart - gridSwap >= std::chrono::nanoseconds(gridFrameNs - g_sfexaRefreshNs.load(std::memory_order_relaxed) / 2);
++                boundaryNs = nowNs;
++            }
++        }
+         if (newPicture)
+         {
+             gridSwap = hitchStart;
+-            g_sfexaSwapAnchorNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(hitchStart.time_since_epoch()).count(),
+-                                      std::memory_order_relaxed);
++            lastBoundaryNs = boundaryNs;
++            g_sfexaSwapAnchorNs.store(gridFrameNs > 0 ? boundaryNs : nowNs, std::memory_order_relaxed);
+             shownDistinct = m_gs.distinctFrameCount();
+             UploadFrame(frameTexRing, frameTex, this, presentWidth, presentHeight);
+             gridScale = m_gs.latchedOutputScale();
+@@ -3551,6 +3952,26 @@
+         float srcWidth = static_cast<float>(std::max<uint32_t>(1u, presentWidth));
+         float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
+         float sourceX = 0.0f, sourceY = 0.0f;
++#ifdef SFEXA_VK_PRESENT
++        // sfexa: with the Vulkan swapchain output the whole host frame is drawn into the shared image's framebuffer
++        // (set up a few lines after BeginDrawing, so the host menu patch's edit just above keeps its own context).
++        bool vkFrame = false;
++        if (sfexa_vk_present::active())
++        {
++            sfexa_vk_present::Target target;
++            if (sfexa_vk_present::beginFrame(GetRenderWidth(), GetRenderHeight(), target))
++            {
++                RenderTexture2D shared{};
++                shared.id = target.fbo;
++                shared.texture = Texture2D{target.texture, target.width, target.height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
++                BeginTextureMode(shared);
++                ClearBackground(BLACK);
++                vkFrame = true;
++            }
++        }
++#else
++        constexpr bool vkFrame = false;
++#endif
+         bool moviePlaying = false;
+         if (sideAspect) for (unsigned movie = 0; movie < 8; ++movie) {
+             const uint8_t *slot = m_memory.getRDRAM() + 0x494F60u + movie * 0xF0u;
+@@ -3788,7 +4209,7 @@
+         // PS2X_SHOW_FPS=0 starts it hidden; "[run:fps]" goes to the log every 5 s either way.
+         //   game  - presented frames per second whose picture changed (a game that draws off screen and
+         //           copies into one display buffer never flips DISPFB)
+-        //   vsync - emulated vertical blanks per second (log only)
++        //   vblank - emulated vertical blanks per second
+         //   host  - window refreshes per second
+         {
+             static bool showFps = []
+@@ -3829,9 +4250,24 @@
+             {
+                 const uint64_t vsync = m_eeScheduler->currentVSyncTick();
+                 const uint64_t distinct = m_gs.distinctFrameCount();
+-                gameFps = static_cast<float>(static_cast<double>(distinct - lastDistinct) / elapsed);
++                // Rates over the last 2 s (four 0.5 s windows): one frame more or less in a single 0.5 s window
++                // reads as +-2 fps (58..61 at a steady 60).
++                static double ringSeconds[4] = {}, ringGame[4] = {}, ringVsync[4] = {};
++                static unsigned ringAt = 0;
++                ringSeconds[ringAt] = elapsed;
++                ringGame[ringAt] = static_cast<double>(distinct - lastDistinct);
++                ringVsync[ringAt] = static_cast<double>(vsync - lastVsync);
++                ringAt = (ringAt + 1u) % 4u;
++                double sumSeconds = 0.0, sumGame = 0.0, sumVsync = 0.0;
++                for (unsigned i = 0; i < 4u; ++i)
++                {
++                    sumSeconds += ringSeconds[i];
++                    sumGame += ringGame[i];
++                    sumVsync += ringVsync[i];
++                }
++                gameFps = static_cast<float>(sumGame / sumSeconds);
+                 lastDistinct = distinct;
+-                vsyncRate = static_cast<float>(static_cast<double>(vsync - lastVsync) / elapsed);
++                vsyncRate = static_cast<float>(sumVsync / sumSeconds);
+                 lastVsync = vsync;
+                 hostRate = static_cast<float>(static_cast<double>(hostFrames) / elapsed);
+                 hostFrames = 0;
+@@ -3884,8 +4320,8 @@
+                 const unsigned videoHeight = unsigned(((display >> 44) & 0x7FFu) + 1u) /
+                     unsigned(((display >> 27) & 3u) + 1u);
+                 char text[160];
+-                std::snprintf(text, sizeof(text), "game %.1f  host %.0f  GS %ux%u %s",
+-                    gameFps, hostRate, videoWidth, videoHeight,
++                std::snprintf(text, sizeof(text), "game %.1f  vblank %.1f  host %.0f  GS %ux%u %s",
++                    gameFps, vsyncRate, hostRate, videoWidth, videoHeight,
+                     (video.smode2 & 1u) ? "interlace" : "progressive");
+                 DrawRectangle(4, 4, MeasureText(text, 20) + 12, 28, Fade(BLACK, 0.6f));
+                 DrawText(text, 10, 8, 20, LIME);
+@@ -3904,7 +4340,49 @@
+         }
+         const auto hitchDrawn = std::chrono::steady_clock::now();
+         sfexa_hitch::lap("host.overlays");
+-        EndDrawing();
++        if (vkFrame)
++        {
++#ifdef SFEXA_VK_PRESENT
++            // sfexa: Vulkan swapchain output: GL hands the frame over, Vulkan copies it into a swapchain image and the
++            // present is timed on the grid (no GL swap; raylib's EndDrawing would swap the covered GL window).
++            EndTextureMode();
++            sfexa_vk_present::endFrame();
++            vkPresentOnGrid(boundaryNs, gridSlotNs, newPicture);
++            PollInputEvents();
++#endif
++        }
++        else
++        {
++            // sfexa: host present pacer. The driver's swap interval does not hold a windowed GL swap to its refreshes
++            // (at 240 Hz / interval 2 the loop ran 155-178 swaps/s, the driver queue deciding which reached the screen),
++            // so the swap itself is timed: exactly one per host slot (g_sfexaSwapInterval refreshes) on the phase-locked
++            // vblank grid, submitted 0.5 ms after the slot's vblank with a swap interval of 1, so it flips at the next
++            // vblank and the driver queue never holds more than one. PS2X_HOST_PACE=0 = the driver's interval.
++            if (presentPacing() == PresentPacing::Monitor && hostPaced() && g_sfexaGridOriginNs != 0 && g_sfexaGridPeriodNs > 0)
++            {
++                static int64_t lastTargetNs = 0;
++                const int64_t slotNs = g_sfexaGridPeriodNs * g_sfexaSwapInterval;
++                const int64_t offsetNs = 500000, lateNs = 2000000;
++                const int64_t base = g_sfexaGridOriginNs + offsetNs;
++                const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++                // The first slot whose submit time is not past the late limit, and never two swaps in one slot.
++                const int64_t rel = nowNs - lateNs - base;
++                int64_t targetNs = base + (rel >= 0 ? (rel + slotNs - 1) / slotNs : -((-rel) / slotNs)) * slotNs;
++                if (lastTargetNs != 0 && targetNs < lastTargetNs + slotNs / 2)
++                    targetNs = lastTargetNs + slotNs;
++                if (lastTargetNs != 0 && targetNs > lastTargetNs + slotNs + slotNs / 2)
++                    g_sfexaHostSkipped += static_cast<uint32_t>((targetNs - lastTargetNs - slotNs / 2) / slotNs);
++                lastTargetNs = targetNs;
++                if (nowNs > targetNs)
++                    ++g_sfexaHostLate;
++                else
++                {
++                    ++g_sfexaHostOnTime;
++                    sfexa_display::sleepUntil(targetNs);
++                }
++            }
++            EndDrawing();
++        }
+         sfexa_hitch::lap("host.swap");
+         // sfexa: a host frame that takes more than 50 ms (a hitch on screen) is logged by step.
+         {
+@@ -3931,15 +4409,84 @@
                  if (swapMs > 2.0 && swapMs < 40.0)
                      refreshMs = refreshMs > 0.0 ? refreshMs + (swapMs - refreshMs) * 0.02 : swapMs;
                  ++swaps;
+-                if (refreshMs > 0.0)
++                // The display's own refresh period when the compositor gives one (the swap EWMA above is one swap interval
++                // and jitters with the driver queue, so it stays the fallback).
++                bool refreshFromDisplay = false;
++                double oneRefreshMs = refreshMs / static_cast<double>(g_sfexaSwapInterval);
++                static double measuredMinMs = 0.0, measuredMaxMs = 0.0; // compositor's measured period per log line
+                 {
+-                    const long refreshes = std::max(1l, std::lround(16.667 / refreshMs));
+-                    const double frameMs = refreshMs * static_cast<double>(refreshes);
+-                    if (std::fabs(frameMs - 16.667) >= 1.0 || swaps < 240u)
++                    sfexa_display::Timing display;
++                    if (sfexa_display::timing(display))
++                    {
++                        oneRefreshMs = static_cast<double>(display.periodNs) / 1e6;
++                        refreshFromDisplay = true;
++                        const double measured = static_cast<double>(display.measuredNs) / 1e6;
++                        measuredMinMs = measuredMinMs > 0.0 ? std::min(measuredMinMs, measured) : measured;
++                        measuredMaxMs = std::max(measuredMaxMs, measured);
++                    }
++                }
 +                // sfexa debug: swap-to-swap intervals every 5 s (what the frame grid's refresh estimate is built from).
 +                {
 +                    static uint32_t swapBuckets[8] = {};
@@ -1358,15 +1917,70 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
 +                    if (hitchEnd - swapLog >= std::chrono::seconds(5))
 +                    {
 +                        swapLog = hitchEnd;
-+                        std::fprintf(stderr, "[present:swap] <=2:%u <=5:%u <=7.5:%u <=9.5:%u <=12.5:%u <=17.5:%u <=26:%u more:%u refresh %.3f ms swaps %llu%c",
++                        std::fprintf(stderr, "[present:swap] <=2:%u <=5:%u <=7.5:%u <=9.5:%u <=12.5:%u <=17.5:%u <=26:%u more:%u refresh %.4f ms (%s, measured %.3f..%.3f) swaps %llu; pictures held 1 frame:%u 2:%u 3:%u 4:%u more:%u; vblank stamps %u taken (err max %.3f ms) %u rejected, %u re-locks; hardware vblank period %.5f ms; steady-QPC %.3f..%.3f us; host pacer %u on time %u late %u slots skipped%c",
 +                                     swapBuckets[0], swapBuckets[1], swapBuckets[2], swapBuckets[3], swapBuckets[4], swapBuckets[5],
-+                                     swapBuckets[6], swapBuckets[7], refreshMs, static_cast<unsigned long long>(swaps), 10);
++                                     swapBuckets[6], swapBuckets[7], oneRefreshMs, refreshFromDisplay ? "display" : "swap estimate", measuredMinMs, measuredMaxMs,
++                                     static_cast<unsigned long long>(swaps), g_sfexaPictureSwaps[0], g_sfexaPictureSwaps[1],
++                                     g_sfexaPictureSwaps[2], g_sfexaPictureSwaps[3], g_sfexaPictureSwaps[4], g_sfexaGridStampsTaken,
++                                     static_cast<double>(g_sfexaGridStampMaxErrNs) / 1e6, g_sfexaGridStampsRejected,
++                                     g_sfexaGridRelocks, static_cast<double>(g_sfexaHwPeriodNs) / 1e6,
++                                     g_sfexaClockOffsetMinNs == INT64_MAX ? 0.0 : static_cast<double>(g_sfexaClockOffsetMinNs) / 1e3,
++                                     g_sfexaClockOffsetMaxNs == INT64_MIN ? 0.0 : static_cast<double>(g_sfexaClockOffsetMaxNs) / 1e3,
++                                     g_sfexaHostOnTime, g_sfexaHostLate, g_sfexaHostSkipped, 10);
++                        g_sfexaHostOnTime = g_sfexaHostLate = g_sfexaHostSkipped = 0;
++#ifdef SFEXA_VK_PRESENT
++                        if (sfexa_vk_present::active())
++                        {
++                            std::fprintf(stderr, "[present:vk] presents %u; went up after 1:%u 2:%u 3:%u 4:%u 5:%u more:%u refreshes; vs target vblank %.3f..%.3f ms; late %u; no shown time %u; host frame ready %.2f ms into the slot at most (lead %lld); phase fixes %u (earliest return %.3f ms after the grid vblank)%c",
++                                         g_sfexaVkPresents, g_sfexaVkShownRefreshes[0], g_sfexaVkShownRefreshes[1], g_sfexaVkShownRefreshes[2],
++                                         g_sfexaVkShownRefreshes[3], g_sfexaVkShownRefreshes[4], g_sfexaVkShownRefreshes[5],
++                                         g_sfexaVkErrMinNs == INT64_MAX ? 0.0 : static_cast<double>(g_sfexaVkErrMinNs) / 1e6,
++                                         g_sfexaVkErrMaxNs == INT64_MIN ? 0.0 : static_cast<double>(g_sfexaVkErrMaxNs) / 1e6, g_sfexaVkLate,
++                                         g_sfexaVkNoTime, static_cast<double>(g_sfexaVkReadyMaxNs) / 1e6,
++                                         static_cast<long long>(vkLeadRefreshes()), g_sfexaVkPhaseFixes,
++                                         g_sfexaVkPhaseMinErrNs == INT64_MAX ? 0.0 : static_cast<double>(g_sfexaVkPhaseMinErrNs) / 1e6, 10);
++                            g_sfexaVkPresents = g_sfexaVkLate = g_sfexaVkNoTime = g_sfexaVkPhaseFixes = 0;
++                            g_sfexaVkPhaseMinErrNs = INT64_MAX;
++                            std::fill(std::begin(g_sfexaVkShownRefreshes), std::end(g_sfexaVkShownRefreshes), 0u);
++                            g_sfexaVkErrMinNs = INT64_MAX;
++                            g_sfexaVkErrMaxNs = INT64_MIN;
++                            g_sfexaVkReadyMaxNs = 0;
++                        }
++#endif
 +                        std::fill(std::begin(swapBuckets), std::end(swapBuckets), 0u);
++                        std::fill(std::begin(g_sfexaPictureSwaps), std::end(g_sfexaPictureSwaps), 0u);
++                        g_sfexaGridStampsTaken = g_sfexaGridStampsRejected = g_sfexaGridRelocks = 0;
++                        g_sfexaGridStampMaxErrNs = 0;
++                        g_sfexaClockOffsetMinNs = INT64_MAX;
++                        g_sfexaClockOffsetMaxNs = INT64_MIN;
++                        measuredMinMs = measuredMaxMs = 0.0;
 +                    }
 +                }
-                 if (refreshMs > 0.0)
-                 {
-                     const long refreshes = std::max(1l, std::lround(16.667 / refreshMs));
++                if (oneRefreshMs > 0.0)
++                {
++                    const long refreshes = std::max(1l, std::lround(16.667 / oneRefreshMs));
++                    const double frameMs = oneRefreshMs * static_cast<double>(refreshes);
++                    // A grid needs a whole number of swaps per frame, and (estimated) refresh times need samples first.
++                    if (std::fabs(frameMs - 16.667) >= 1.0 || refreshes % g_sfexaSwapInterval != 0 ||
++                        (!refreshFromDisplay && swaps < 240u))
+                         g_sfexaFrameNs.store(0, std::memory_order_relaxed);
+                     else
+                     {
+-                        g_sfexaRefreshNs.store(static_cast<int64_t>(refreshMs * 1e6), std::memory_order_relaxed);
++                        g_sfexaRefreshNs.store(static_cast<int64_t>(oneRefreshMs * 1e6), std::memory_order_relaxed); // one display refresh
+                         g_sfexaFrameNs.store(static_cast<int64_t>(frameMs * 1e6), std::memory_order_relaxed);
+                     }
+                 }
+@@ -4058,6 +4605,9 @@
+         UnloadTexture(texture);
+     gridGpuFrame.reset(); // a shared GL texture goes while the GL context is still current
+     m_memory.stopVif1Thread();
++#ifdef SFEXA_VK_PRESENT
++    sfexa_vk_present::shutdown();
++#endif
+     m_gs.shutdownBackend();
+     CloseWindow();
+ 
 diff --git a/ps2xRuntime/src/lib/ps2_savestate.cpp b/ps2xRuntime/src/lib/ps2_savestate.cpp
 --- a/ps2xRuntime/src/lib/ps2_savestate.cpp
 +++ b/ps2xRuntime/src/lib/ps2_savestate.cpp

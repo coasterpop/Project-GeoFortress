@@ -545,6 +545,7 @@ namespace
         0x1FB1E0u,
         0x1FEB60u, // history ring of chara+0x520 values, one entry per update
         0x2B3940u, // character effect manager 0x4D4280: state update, phase +4, step +2; drawn elsewhere
+        0x2A7590u, // field HUD update (draw 0x2A7630 runs every update); its state half steps between ticks (hudHalfStep)
         0x2788F0u, // interaction target 0x4C79A0: scans the object grid 0x4D17D0, which gated objects fill on ticks only
     };
     // Update functions of the effect object classes (descriptors 0x43AA40..0x43B890: {size, init, update, message,
@@ -728,14 +729,38 @@ namespace
 
     bool worldObject(uint8_t *rdram, uint32_t object);
 
+    // Debug (PS2X_60FPS_FX30): per gated update function, why objectHalfStep did or did not half step between ticks.
+    struct HalfStepWhy
+    {
+        uint32_t calls = 0u, noEntry = 0u, notNext = 0u, written = 0u, size = 0u, stepped = 0u, words = 0u;
+    };
+    std::map<uint32_t, HalfStepWhy> s_halfWhy;
+
     void objectHalfStep(uint8_t *rdram, uint64_t key, uint32_t object, uint32_t update)
     {
+        HalfStepWhy &why = s_halfWhy[update];
+        ++why.calls;
         const auto found = s_objectHalf.find(key);
         if (found == s_objectHalf.end() || s_update - found->second.tickUpdate != 1u)
+        {
+            ++(found == s_objectHalf.end() ? why.noEntry : why.notNext);
             return;
+        }
         ObjectHalf &entry = found->second;
         if (!entry.written.empty() || effectObjectSize(rdram, object, update) != entry.size)
+        {
+            ++(!entry.written.empty() ? why.written : why.size);
             return;
+        }
+        ++why.stepped;
+        const size_t writtenBefore = entry.written.size();
+        struct CountWords
+        {
+            HalfStepWhy &why;
+            ObjectHalf &entry;
+            size_t before;
+            ~CountWords() { why.words += static_cast<uint32_t>((entry.written.size() - before) / 3u); }
+        } countWords{why, entry, writtenBefore};
         // A pickup (0x2811A0) changing state +0x120 jumps: 0x280E20 puts x and z back on the rest position, 0x280F10 lands it.
         // At rest 0x280DB0 puts it on the rest position, so the tick after landing jumps too. Half of that step is not a motion.
         if (FAST_READ32(object) == 0x437220u)
@@ -903,16 +928,560 @@ namespace
         ctx->pc = GPR_U32(ctx, 31);
     }
 
+    // Model roots placed by gated updates: 0x190C70(model, root) sets every node's world matrix to its local matrix times
+    // the root (PBOW rock projectiles: 0x1E4CA0 from update 0x1E4D80). The model lives outside the object, so
+    // objectHalfStep moves the object but not what is drawn. The roots of the last two ticks are kept; between ticks the
+    // model draw (0x1914B0) first places the nodes at the root extrapolated by half of the last tick's change.
+    struct RootPose
+    {
+        uint32_t update = 0xFFFFFFFFu, prevUpdate = 0xFFFFFFFFu, halfUpdate = 0xFFFFFFFFu;
+        std::array<float, 16> cur{}, prev{};
+    };
+    std::unordered_map<uint32_t, RootPose> s_rootPoses;
+    bool s_rootHalfOn = true;
+    bool s_rootReplay = false;
+    uint32_t s_rootHalfDraws = 0u, s_poseHalfDraws = 0u;
+    PS2Runtime::RecompiledFunction s_rootModelDraw = nullptr;
+    // The skeletal pose of such a model advances in the same gated update: 0x196EE0(model, 3) evaluates the pose at
+    // frame +0x18, then advances the frame (MGNM dark rays running along the ground: 0x2FAA60). Between ticks the
+    // pose is evaluated at the frame half a tick on (0x196EE0(model, 1), locals 0x190B00) before the root is placed.
+    struct PoseFrame
+    {
+        uint32_t update = 0xFFFFFFFFu;
+        float before = 0.0f, step = 0.0f;
+    };
+    std::unordered_map<uint32_t, PoseFrame> s_poseFrames;
+
+    bool rootGateAllowed(uint8_t *rdram)
+    {
+        if (s_outerGate < 0)
+            return false;
+        const uint32_t address = s_gatedAddress[s_outerGate];
+        // World objects and warps have their own model half steps (modelHalfStep, warpHalfStep).
+        if (address == 0x27EBA0u || address == 0x282990u)
+            return false;
+        return !worldObject(rdram, static_cast<uint32_t>(s_gateKey));
+    }
+
     void effectModelMatrix60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        const auto found = s_effectModelPoses.find(GPR_U32(ctx, 4));
-        if (s_requested == 2u && s_tick && found != s_effectModelPoses.end() && found->second.update == s_update)
+        const uint32_t model = GPR_U32(ctx, 4);
+        const auto found = s_effectModelPoses.find(model);
+        const bool effectPose = found != s_effectModelPoses.end() && found->second.update == s_update;
+        if (s_requested == 2u && s_tick && effectPose)
         {
             EffectModelPose &pose = found->second;
             std::memcpy(pose.matrix.data(), rdram + (GPR_U32(ctx, 5) & 0x1FFFFFFu), 0x40u);
             pose.matrixUpdate = s_update;
         }
+        if (s_rootHalfOn && !s_rootReplay && s_requested == 2u)
+        {
+            const uint32_t root = GPR_U32(ctx, 5);
+            if (s_tick && s_gatedDepth > 0 && !effectPose && (root >> 28) != 7u && (root & 0x1FFFFFFu) <= 0x1FFFFC0u &&
+                rootGateAllowed(rdram))
+            {
+                RootPose &pose = s_rootPoses[model];
+                if (pose.update != s_update)
+                {
+                    if (pose.update == s_update - 2u)
+                    {
+                        pose.prev = pose.cur;
+                        pose.prevUpdate = pose.update;
+                    }
+                    else
+                        pose.prevUpdate = 0xFFFFFFFFu;
+                }
+                std::memcpy(pose.cur.data(), rdram + (root & 0x1FFFFFFu), 0x40u);
+                pose.update = s_update;
+            }
+            else
+                s_rootPoses.erase(model); // placed by other code: not a gated motion
+        }
         s_effectModelMatrix(rdram, ctx, runtime);
+    }
+
+    bool rootHalfMatrix(const RootPose &pose, std::array<float, 16> &half)
+    {
+        half = pose.cur;
+        // Translation (row 3); a jump is not a motion.
+        float jump = 0.0f;
+        for (int c = 0; c < 3; ++c)
+        {
+            const float step = pose.cur[12 + c] - pose.prev[12 + c];
+            jump += step * step;
+            half[12 + c] = pose.cur[12 + c] + step * 0.5f;
+        }
+        if (!(jump <= 400.0f * 400.0f))
+            return false;
+        // Axes (rows 0..2): extrapolated, then given the extrapolated length so the half step does not shrink them.
+        for (int r = 0; r < 3; ++r)
+        {
+            float lc = 0.0f, lp = 0.0f, dot = 0.0f, lh = 0.0f;
+            for (int c = 0; c < 3; ++c)
+            {
+                const float a = pose.prev[r * 4 + c], b = pose.cur[r * 4 + c];
+                lc += b * b;
+                lp += a * a;
+                dot += a * b;
+                half[r * 4 + c] = b + (b - a) * 0.5f;
+                lh += half[r * 4 + c] * half[r * 4 + c];
+            }
+            lc = std::sqrt(lc);
+            lp = std::sqrt(lp);
+            lh = std::sqrt(lh);
+            if (!(lc > 1e-6f && lp > 1e-6f && lh > 1e-6f) || dot < 0.5f * lc * lp)
+                return false; // turned by more than 60 degrees in a tick: not a smooth motion
+            const float scale = (lc + (lc - lp) * 0.5f) / lh;
+            for (int c = 0; c < 3; ++c)
+                half[r * 4 + c] *= scale;
+        }
+        return true;
+    }
+
+    void modelPose60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t model = GPR_U32(ctx, 4);
+        const bool record = s_rootHalfOn && !s_rootReplay && s_requested == 2u && s_tick && s_gatedDepth > 0 &&
+                            (GPR_U32(ctx, 5) & 3u) == 3u && model >= 0x100000u && model < 0x2000000u && rootGateAllowed(rdram);
+        const float before = record ? readFloat(rdram, model + 0x18u) : 0.0f;
+        s_modelPose(rdram, ctx, runtime);
+        if (record)
+        {
+            const float step = readFloat(rdram, model + 0x18u) - before;
+            PoseFrame &frame = s_poseFrames[model];
+            frame.update = s_update;
+            frame.before = before;
+            frame.step = step > 0.0f && step <= 4.0f ? step : 0.0f; // a wrap of the clip is not motion
+        }
+    }
+
+    void rootHalfPlace(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_requested == 2u && !s_tick && !s_rootPoses.empty())
+        {
+            const uint32_t model = GPR_U32(ctx, 4);
+            const auto found = s_rootPoses.find(model);
+            if (found != s_rootPoses.end() && found->second.halfUpdate != s_update && s_update - found->second.update == 1u)
+            {
+                RootPose &pose = found->second;
+                pose.halfUpdate = s_update;
+                bool posed = false;
+                const auto frame = s_poseFrames.find(model);
+                if (frame != s_poseFrames.end() && frame->second.update == pose.update && frame->second.step > 0.0f)
+                {
+                    const R5900Context saved = *ctx;
+                    const uint32_t exact = FAST_READ32(model + 0x18u);
+                    writeFloat(rdram, model + 0x18u, frame->second.before + frame->second.step * 0.5f);
+                    SET_GPR_U32(ctx, 4, model);
+                    SET_GPR_U32(ctx, 5, 1u);
+                    callToReturn(s_modelPose, 0x196EE0u, rdram, ctx, runtime);
+                    FAST_WRITE32(model + 0x18u, exact);
+                    SET_GPR_U32(ctx, 4, model);
+                    callToReturn(s_modelLocals, 0x190B00u, rdram, ctx, runtime);
+                    *ctx = saved;
+                    posed = true;
+                    ++s_poseHalfDraws;
+                }
+                std::array<float, 16> half;
+                const bool moved = pose.update - pose.prevUpdate == 2u && rootHalfMatrix(pose, half);
+                if (!moved)
+                    half = pose.cur;
+                if (moved || posed)
+                {
+                    const R5900Context saved = *ctx;
+                    const uint32_t scratch = (GPR_U32(ctx, 29) - 0x40u) & ~0xFu;
+                    const uint32_t scratchPhysical = scratch & 0x1FFFFFFu;
+                    std::array<uint32_t, 16> previous{};
+                    std::memcpy(previous.data(), rdram + scratchPhysical, 0x40u);
+                    std::memcpy(rdram + scratchPhysical, half.data(), 0x40u);
+                    SET_GPR_U32(ctx, 29, scratch - 0x10u);
+                    SET_GPR_U32(ctx, 4, model);
+                    SET_GPR_U32(ctx, 5, scratch);
+                    s_rootReplay = true;
+                    callToReturn(s_effectModelMatrix, 0x190C70u, rdram, ctx, runtime);
+                    s_rootReplay = false;
+                    std::memcpy(rdram + scratchPhysical, previous.data(), 0x40u);
+                    *ctx = saved;
+                    if (moved)
+                        ++s_rootHalfDraws;
+                }
+            }
+        }
+    }
+
+    void rootModelDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        rootHalfPlace(rdram, ctx, runtime);
+        s_rootModelDraw(rdram, ctx, runtime);
+    }
+
+    void rootPosesTick()
+    {
+        for (auto it = s_rootPoses.begin(); it != s_rootPoses.end();)
+            it = s_update - it->second.update > 4u ? s_rootPoses.erase(it) : std::next(it);
+        for (auto it = s_poseFrames.begin(); it != s_poseFrames.end();)
+            it = s_update - it->second.update > 4u ? s_poseFrames.erase(it) : std::next(it);
+    }
+
+    // Ice ring of Cyrille (class 0x3D96E0, size 0x16F0, made by 0x1E73C0; update 0x1E7710, draw 0x1E7BC0). Its look is
+    // a function of the integer tick time +0x16E4 (30 ticks): the sparkles and the centre glow take their alpha from
+    // 0x1E7AB0(table, time), and the arc of 10 segments (0x1E77E0, called at 0x1E8048) shows segment i while 0 <= time - i < 5
+    // with a fade of (time - i) / 5. Between ticks the draw runs at time + 0.5: the alphas are the mean of time and time + 1
+    // and the segments (the same set) fade at (time - i + 0.5) / 5.
+    constexpr uint32_t kIceUpdate = 0x1E7710u, kIceDraw = 0x1E7BC0u, kIceDrawEnd = 0x1E80C0u;
+    constexpr uint32_t kIceAlpha = 0x1E7AB0u, kIceSegment = 0x1E77E0u, kIceSegmentRa = 0x1E8048u;
+    bool s_iceHalfOn = true;
+    std::unordered_map<uint32_t, uint32_t> s_iceTicked; // object -> update of its last gated tick
+    uint32_t s_iceObject = 0u, s_iceUpdate = 0xFFFFFFFFu, s_iceSegments = 0u, s_iceHalfDraws = 0u;
+    PS2Runtime::RecompiledFunction s_iceUpdateOrig = nullptr, s_iceDrawOrig = nullptr, s_iceAlphaOrig = nullptr,
+                                   s_iceSegmentOrig = nullptr;
+
+    void iceUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_tick)
+            s_iceTicked[GPR_U32(ctx, 4)] = s_update;
+        s_iceUpdateOrig(rdram, ctx, runtime);
+    }
+
+    void iceDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        s_iceObject = 0u;
+        const uint32_t object = GPR_U32(ctx, 4);
+        if (s_iceHalfOn && s_requested == 2u && !s_tick && GPR_U32(ctx, 5) == 0x3EAu && object >= 0x100000u &&
+            object < 0x2000000u && FAST_READ32(FAST_READ32(object + 0x24u)) == 0x16F0u)
+        {
+            const auto ticked = s_iceTicked.find(object);
+            if (ticked != s_iceTicked.end() && s_update - ticked->second == 1u)
+            {
+                s_iceObject = object;
+                s_iceUpdate = s_update;
+                s_iceSegments = 0u;
+                ++s_iceHalfDraws;
+            }
+        }
+        s_iceDrawOrig(rdram, ctx, runtime);
+    }
+
+    bool iceActive(R5900Context *ctx)
+    {
+        const uint32_t ra = GPR_U32(ctx, 31);
+        return s_iceObject != 0u && s_iceUpdate == s_update && ra >= kIceDraw && ra < kIceDrawEnd;
+    }
+
+    void iceAlpha60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (!iceActive(ctx))
+        {
+            s_iceAlphaOrig(rdram, ctx, runtime);
+            return;
+        }
+        const R5900Context saved = *ctx;
+        const uint32_t time = GPR_U32(ctx, 5);
+        callToReturn(s_iceAlphaOrig, kIceAlpha, rdram, ctx, runtime);
+        const uint32_t now = GPR_U32(ctx, 2);
+        *ctx = saved;
+        SET_GPR_U32(ctx, 5, time + 1u);
+        callToReturn(s_iceAlphaOrig, kIceAlpha, rdram, ctx, runtime);
+        const uint32_t next = GPR_U32(ctx, 2);
+        *ctx = saved;
+        SET_GPR_U32(ctx, 2, (now + next + 1u) / 2u);
+        ctx->pc = GPR_U32(ctx, 31);
+    }
+
+    void iceSegment60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (iceActive(ctx) && GPR_U32(ctx, 31) == kIceSegmentRa)
+        {
+            const int32_t time = static_cast<int32_t>(FAST_READ32(s_iceObject + 0x16E4u));
+            const int32_t segment = std::max(0, time - 4) + static_cast<int32_t>(s_iceSegments++);
+            const float x = (static_cast<float>(time - segment) + 0.5f) / 5.0f;
+            if (segment <= 9 && x > 0.0f && x < 1.0f)
+            {
+                const float y = 1.0f - x;
+                const float fade = x * y * y * 3.0f + x * y * x * 3.0f * 0.75f;
+                const float k = FAST_READ32(s_iceObject + 0x16E0u) == 1u ? 0.2f : 0.5f;
+                const int alpha = std::min(255, std::max(0, static_cast<int>(fade * k * 255.0f)));
+                SET_GPR_U32(ctx, 6, (GPR_U32(ctx, 6) & 0xFFFFFFu) | (static_cast<uint32_t>(alpha) << 24));
+            }
+        }
+        s_iceSegmentOrig(rdram, ctx, runtime);
+    }
+
+    // Ribbon trails WHST (class 0x3D9CD0, size 0xB0, made by 0x1EF4B0; update 0x1EF840, draw 0x1EFD10 -> strip 0x1EFEB0),
+    // e.g. the dark spell's trail. +0x88 is a model node (node 0x15 of the caster); +0x8C a history of +0x90 (10) samples
+    // of 0xE0, newest first. A sample is the node's origin (+0xC0 = world row 3) and its normalized y axis (+0xD0 = row 1,
+    // +0xDC = 1). Every tick the update shifts the history by one and samples the head; +0x98 samples are drawn (it grows
+    // by one up to +0x90 - 1, shrinks by one while +0x9C fades). The strip is rebuilt from the samples at every draw.
+    // Between ticks the strip is drawn at tick time + 0.5: head = the node now, then the samples of the last ticks, and the
+    // tail halfway between this tick's tail and the next tick's. The history is put back after the strip is built.
+    constexpr uint32_t kTrailUpdate = 0x1EF840u, kTrailStrip = 0x1EFEB0u;
+    bool s_trailHalfOn = true;
+    std::unordered_map<uint32_t, uint32_t> s_trailTicked;
+    uint32_t s_trailHalfDraws = 0u;
+    PS2Runtime::RecompiledFunction s_trailUpdateOrig = nullptr, s_trailStripOrig = nullptr;
+
+    void trailUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_tick)
+            s_trailTicked[GPR_U32(ctx, 4)] = s_update;
+        s_trailUpdateOrig(rdram, ctx, runtime);
+    }
+
+    void trailStrip60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t object = GPR_U32(ctx, 4);
+        const auto ticked = s_trailTicked.find(object);
+        if (!s_trailHalfOn || s_requested != 2u || s_tick || ticked == s_trailTicked.end() || s_update - ticked->second != 1u ||
+            object < 0x100000u || object >= 0x2000000u || FAST_READ32(FAST_READ32(object + 0x24u)) != 0xB0u)
+        {
+            s_trailStripOrig(rdram, ctx, runtime);
+            return;
+        }
+        const uint32_t history = FAST_READ32(object + 0x8Cu);
+        const uint32_t node = FAST_READ32(object + 0x88u);
+        const int32_t capacity = static_cast<int32_t>(FAST_READ32(object + 0x90u));
+        const int32_t drawn = static_cast<int32_t>(FAST_READ32(object + 0x98u));
+        if (history < 0x100000u || history >= 0x2000000u || node < 0x100000u || node >= 0x2000000u || capacity < 3 ||
+            capacity > 64 || drawn < 2 || drawn >= capacity)
+        {
+            s_trailStripOrig(rdram, ctx, runtime);
+            return;
+        }
+        // The next tick's drawn count, as the update moves it (a fade starting on that tick is not known yet).
+        const int32_t next = FAST_READ32(object + 0x9Cu) == 0u ? std::min(drawn + 1, capacity - 1) : drawn - 1;
+        // Tail time in samples back from the newest one: now drawn - 1, next tick (next - 2) in today's indices.
+        const int32_t twice = (drawn - 1) + (next - 2); // twice the tail index at half time
+        const int32_t whole = twice >> 1;
+        const bool mid = (twice & 1) != 0;
+        const int32_t count = 1 + whole + 1 + (mid ? 1 : 0); // head now + samples 0..whole (+ midpoint)
+        if (whole < 0 || count < 2 || count > capacity)
+        {
+            s_trailStripOrig(rdram, ctx, runtime);
+            return;
+        }
+        constexpr uint32_t kSample = 0xE0u;
+        std::vector<uint8_t> saved(static_cast<size_t>(capacity) * kSample);
+        const uint32_t physical = history & 0x1FFFFFFu;
+        std::memcpy(saved.data(), rdram + physical, saved.size());
+        const uint32_t savedDrawn = FAST_READ32(object + 0x98u);
+        std::vector<uint8_t> work(saved);
+        // Samples 0..whole move one slot back.
+        std::memmove(work.data() + kSample, saved.data(), static_cast<size_t>(whole + 1) * kSample);
+        if (mid)
+        {
+            float a[8], b[8], m[8];
+            std::memcpy(a, saved.data() + static_cast<size_t>(whole) * kSample + 0xC0u, sizeof(a));
+            std::memcpy(b, saved.data() + static_cast<size_t>(whole + 1) * kSample + 0xC0u, sizeof(b));
+            for (int i = 0; i < 8; ++i)
+                m[i] = (a[i] + b[i]) * 0.5f;
+            float len = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+            if (len > 1e-6f)
+                for (int i = 4; i < 7; ++i)
+                    m[i] /= len;
+            m[3] = a[3];
+            m[7] = 1.0f;
+            std::memcpy(work.data() + static_cast<size_t>(whole + 2) * kSample + 0xC0u, m, sizeof(m));
+        }
+        // Head: the node now (world matrix at node + 0), as the update samples it.
+        float world[16];
+        std::memcpy(world, rdram + (node & 0x1FFFFFFu), sizeof(world));
+        float head[8] = {world[12], world[13], world[14], world[15], world[4], world[5], world[6], 1.0f};
+        const float axis = std::sqrt(head[4] * head[4] + head[5] * head[5] + head[6] * head[6]);
+        if (!(axis > 1e-6f))
+        {
+            s_trailStripOrig(rdram, ctx, runtime);
+            return;
+        }
+        for (int i = 4; i < 7; ++i)
+            head[i] /= axis;
+        std::memcpy(work.data() + 0xC0u, head, sizeof(head));
+        std::memcpy(rdram + physical, work.data(), work.size());
+        FAST_WRITE32(object + 0x98u, static_cast<uint32_t>(count));
+        callToReturn(s_trailStripOrig, kTrailStrip, rdram, ctx, runtime);
+        std::memcpy(rdram + physical, saved.data(), saved.size());
+        FAST_WRITE32(object + 0x98u, savedDrawn);
+        ++s_trailHalfDraws;
+        ctx->pc = GPR_U32(ctx, 31);
+    }
+
+    // Dark ground rays (MDA1 / MDA3, class 0x43EAF0, update 0x2F9940; the ray engine 0x2FBDD0(ray = object + 0x70)).
+    // On each tick the head moves along the ground and leaves one pillar sprite (ring of 16 at ray + 0x70, stride 0x30,
+    // made by 0x2FB240: base +0x10, life +0x2C of 15, drawn by 0x319DC0) and one streak (ring of 16 at ray + 0x670,
+    // stride 0x50, made by 0x2FB4D0: position +0x30, life +0x4C, drawn by 0x2FB710). One element per tick: the trail
+    // front jumped 30 times a second. At native 60 the trail is emitted as at 60 Hz: every element is drawn together
+    // with one half a tick older, halfway to the element of the tick before, and between ticks the newest one also
+    // with one half a tick younger, half a step ahead. Each copy takes half the alpha, so the trail keeps its brightness.
+    // Between ticks the newest elements are drawn as the tick left them (objectHalfStep takes a respawn for motion).
+    constexpr uint32_t kRayEngine = 0x2FBDD0u, kRayPillarDraw = 0x319DC0u, kRayStreakDraw = 0x2FB710u;
+    constexpr uint32_t kRayPillars = 0x70u, kRayPillarSize = 0x30u, kRayStreaks = 0x670u, kRayStreakSize = 0x50u;
+    constexpr int kRaySlots = 16;
+    struct RayState
+    {
+        uint32_t update = 0xFFFFFFFFu, seq = 0u;
+        uint32_t pillarSeq[kRaySlots] = {}, streakSeq[kRaySlots] = {};
+        std::array<uint8_t, kRaySlots * kRayPillarSize> pillars{};
+        std::array<uint8_t, kRaySlots * kRayStreakSize> streaks{};
+    };
+    std::unordered_map<uint32_t, RayState> s_rays;
+    bool s_rayHalfOn = true;
+    uint32_t s_rayCopies = 0u;
+    PS2Runtime::RecompiledFunction s_rayEngineOrig = nullptr, s_rayPillarOrig = nullptr, s_rayStreakOrig = nullptr;
+
+    void rayEngine60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t ray = GPR_U32(ctx, 4);
+        if (!s_rayHalfOn || s_requested != 2u || s_gatedDepth == 0 || !s_tick || ray < 0x100000u || ray >= 0x1FFF000u)
+        {
+            s_rayEngineOrig(rdram, ctx, runtime);
+            return;
+        }
+        int16_t pillarLife[kRaySlots];
+        int32_t streakLife[kRaySlots];
+        for (int i = 0; i < kRaySlots; ++i)
+        {
+            pillarLife[i] = static_cast<int16_t>(FAST_READ16(ray + kRayPillars + i * kRayPillarSize + 0x2Cu));
+            streakLife[i] = static_cast<int32_t>(FAST_READ32(ray + kRayStreaks + i * kRayStreakSize + 0x4Cu));
+        }
+        s_rayEngineOrig(rdram, ctx, runtime);
+        RayState &state = s_rays[ray];
+        if (s_update - state.update != 2u)
+        {
+            state = RayState{};
+            state.seq = 1u;
+        }
+        else
+            ++state.seq;
+        state.update = s_update;
+        for (int i = 0; i < kRaySlots; ++i)
+        {
+            if (static_cast<int16_t>(FAST_READ16(ray + kRayPillars + i * kRayPillarSize + 0x2Cu)) == 15 && pillarLife[i] != 15)
+                state.pillarSeq[i] = state.seq;
+            if (static_cast<int32_t>(FAST_READ32(ray + kRayStreaks + i * kRayStreakSize + 0x4Cu)) == 15 && streakLife[i] != 15)
+                state.streakSeq[i] = state.seq;
+        }
+        std::memcpy(state.pillars.data(), rdram + ((ray + kRayPillars) & 0x1FFFFFFu), state.pillars.size());
+        std::memcpy(state.streaks.data(), rdram + ((ray + kRayStreaks) & 0x1FFFFFFu), state.streaks.size());
+    }
+
+    template <bool Pillar>
+    void rayElement60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        PS2Runtime::RecompiledFunction orig = Pillar ? s_rayPillarOrig : s_rayStreakOrig;
+        const uint32_t entry = Pillar ? kRayPillarDraw : kRayStreakDraw;
+        const uint32_t element = GPR_U32(ctx, 4);
+        constexpr uint32_t ring = Pillar ? kRayPillars : kRayStreaks;
+        constexpr uint32_t size = Pillar ? kRayPillarSize : kRayStreakSize;
+        constexpr uint32_t alpha = Pillar ? 0x23u : 0x43u; // colour alpha byte
+        constexpr uint32_t base = Pillar ? 0x10u : 0x30u;  // where the element was left
+        RayState *state = nullptr;
+        int index = -1;
+        if (s_rayHalfOn && s_requested == 2u && !s_rays.empty())
+            for (auto &[ray, st] : s_rays)
+            {
+                const uint32_t offset = element - (ray + ring);
+                if (offset < kRaySlots * size && offset % size == 0u && s_update - st.update <= 1u)
+                {
+                    state = &st;
+                    index = static_cast<int>(offset / size);
+                    break;
+                }
+            }
+        if (!state)
+        {
+            orig(rdram, ctx, runtime);
+            return;
+        }
+        const uint32_t *seqs = Pillar ? state->pillarSeq : state->streakSeq;
+        const uint8_t *snap = Pillar ? state->pillars.data() : state->streaks.data();
+        const uint32_t seq = seqs[index];
+        const bool between = s_update - state->update == 1u;
+        const bool newest = seq != 0u && seq == state->seq;
+        int prev = -1;
+        if (seq > 1u)
+            for (int j = 0; j < kRaySlots; ++j)
+                if (seqs[j] == seq - 1u)
+                {
+                    const uint8_t *e = snap + j * size;
+                    int32_t life = 0;
+                    if (Pillar)
+                    {
+                        int16_t l16;
+                        std::memcpy(&l16, e + 0x2C, 2u);
+                        life = l16;
+                    }
+                    else
+                        std::memcpy(&life, e + 0x4C, 4u);
+                    if (life >= 0)
+                        prev = j;
+                    break;
+                }
+        std::array<uint8_t, size> main{};
+        if (between && newest)
+            std::memcpy(main.data(), snap + index * size, size);
+        else
+            std::memcpy(main.data(), rdram + (element & 0x1FFFFFFu), size);
+        float delta[3] = {};
+        if (prev >= 0)
+        {
+            float a[3], b[3];
+            std::memcpy(a, snap + index * size + base, sizeof(a));
+            std::memcpy(b, snap + prev * size + base, sizeof(b));
+            for (int c = 0; c < 3; ++c)
+                delta[c] = (b[c] - a[c]) * 0.5f;
+            if (!(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2] <= 200.0f * 200.0f))
+                prev = -1; // not a step of the head
+        }
+        // Copy moved by k half steps toward the element of the tick before (pillar: position +0 and base +0x10).
+        const auto shifted = [&](float k)
+        {
+            std::array<uint8_t, size> copy = main;
+            const uint32_t fields[2] = {Pillar ? 0u : 0x30u, Pillar ? 0x10u : 0x30u};
+            for (int f = 0; f < (Pillar ? 2 : 1); ++f)
+            {
+                float v[3];
+                std::memcpy(v, copy.data() + fields[f], sizeof(v));
+                for (int c = 0; c < 3; ++c)
+                    v[c] += delta[c] * k;
+                std::memcpy(copy.data() + fields[f], v, sizeof(v));
+            }
+            return copy;
+        };
+        if (prev >= 0)
+            main[alpha] = static_cast<uint8_t>((main[alpha] + 1u) >> 1);
+        std::vector<std::array<uint8_t, size>> copies{main};
+        if (prev >= 0)
+        {
+            copies.push_back(shifted(1.0f)); // half a tick older, halfway back
+            if (between && newest)
+                copies.push_back(shifted(-1.0f)); // half a tick younger, half a step ahead
+        }
+        const R5900Context saved = *ctx;
+        const uint32_t ra = GPR_U32(ctx, 31);
+        const uint32_t scratch = (GPR_U32(ctx, 29) - 0x100u) & ~0xFu;
+        std::array<uint8_t, size> previous{};
+        std::memcpy(previous.data(), rdram + (scratch & 0x1FFFFFFu), size);
+        for (const auto &copy : copies)
+        {
+            std::memcpy(rdram + (scratch & 0x1FFFFFFu), copy.data(), size);
+            *ctx = saved;
+            SET_GPR_U32(ctx, 29, scratch - 0x10u);
+            SET_GPR_U32(ctx, 4, scratch);
+            callToReturn(orig, entry, rdram, ctx, runtime);
+        }
+        std::memcpy(rdram + (scratch & 0x1FFFFFFu), previous.data(), size);
+        s_rayCopies += static_cast<uint32_t>(copies.size() - 1u);
+        *ctx = saved;
+        ctx->pc = ra;
+    }
+
+    void iceTick()
+    {
+        for (auto it = s_rays.begin(); it != s_rays.end();)
+            it = s_update - it->second.update > 4u ? s_rays.erase(it) : std::next(it);
+        for (auto it = s_iceTicked.begin(); it != s_iceTicked.end();)
+            it = s_update - it->second > 4u ? s_iceTicked.erase(it) : std::next(it);
+        for (auto it = s_trailTicked.begin(); it != s_trailTicked.end();)
+            it = s_update - it->second > 4u ? s_trailTicked.erase(it) : std::next(it);
     }
 
     void effectModelDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1048,6 +1617,88 @@ namespace
         SET_GPR_U32(ctx, 4, object);
     }
 
+    // Field HUD update 0x2A7590 (its draw is 0x2A7630, called separately) counts updates in all its parts: eases toward a
+    // target by a fixed rate (0x2743D0), fades, message timers, blinks, halo pulses. Run every update at 60 fps, all of
+    // them ran at double speed. It is gated like the effect updates (the game's own tick, so every timer and blink has
+    // its 30 fps length); between ticks its state takes half of the last tick's change, as objectHalfStep does for effect
+    // objects, so eases, fades and pulses still move at every update. Counters and jumps stay at the tick's values.
+    struct HudRange
+    {
+        uint32_t start, end;
+    };
+    constexpr HudRange kHudRanges[] = {
+        {0x4D3E90u, 0x4D4280u}, // part states 0x4D3E90 (8 fades), 0x4D3ED0 (11 slots), 0x4D4090.., 0x4D40C0, 0x4D4160, 0x4D4250, 0x4D4270
+        {0x4D9240u, 0x4D9250u}, // 0x2E3360
+        {0x4D9988u, 0x4D9994u}, // fortress gauge 0x33F6E0: slide, flash colour
+    };
+    struct HudHalf
+    {
+        uint32_t tickUpdate = 0xFFFFFFFFu;
+        bool hasPrevious = false;
+        std::vector<uint32_t> before, previous;
+        std::vector<uint32_t> written; // (address, exact value, half stepped value)
+    };
+    HudHalf s_hudHalf;
+
+    uint32_t hudWords()
+    {
+        uint32_t words = 0u;
+        for (const HudRange &r : kHudRanges)
+            words += (r.end - r.start) / 4u;
+        return words;
+    }
+
+    template <typename F>
+    void hudForEach(F &&f)
+    {
+        uint32_t i = 0u;
+        for (const HudRange &r : kHudRanges)
+            for (uint32_t a = r.start; a < r.end; a += 4u)
+                f(i++, a);
+    }
+
+    void hudHalfTick(uint8_t *rdram)
+    {
+        HudHalf &h = s_hudHalf;
+        for (size_t i = 0u; i + 2u < h.written.size(); i += 3u)
+            if (FAST_READ32(h.written[i]) == h.written[i + 2u])
+                FAST_WRITE32(h.written[i], h.written[i + 1u]);
+        h.written.clear();
+        h.hasPrevious = s_update - h.tickUpdate == 2u;
+        h.previous.swap(h.before);
+        h.before.resize(hudWords());
+        hudForEach([&](uint32_t i, uint32_t a) { h.before[i] = FAST_READ32(a); });
+        h.tickUpdate = s_update;
+    }
+
+    void hudHalfStep(uint8_t *rdram)
+    {
+        HudHalf &h = s_hudHalf;
+        if (s_update - h.tickUpdate != 1u || !h.written.empty() || h.before.size() != hudWords())
+            return;
+        hudForEach([&](uint32_t i, uint32_t a) {
+            const uint32_t now = FAST_READ32(a);
+            if (now == h.before[i])
+                return;
+            uint32_t half = 0u;
+            float value;
+            if (!h.hasPrevious || !angleMotion(h.previous[i], h.before[i], now, half))
+            {
+                if (!floatMotion(h.before[i], now, value))
+                    return;
+                // Fades and scales ease into 0..1 and stop there: the half step past the last one must not overshoot.
+                float from, to;
+                std::memcpy(&from, &h.before[i], 4u);
+                std::memcpy(&to, &now, 4u);
+                if (from >= 0.0f && from <= 1.0f && to >= 0.0f && to <= 1.0f)
+                    value = std::min(1.0f, std::max(0.0f, value));
+                std::memcpy(&half, &value, 4u);
+            }
+            h.written.insert(h.written.end(), {a, now, half});
+            FAST_WRITE32(a, half);
+        });
+    }
+
     template <int I>
     void gated(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
@@ -1068,6 +1719,8 @@ namespace
                 return;
             }
             particleHalfStepGated(rdram, key);
+            if (s_requested == 2u && s_gatedAddress[I] == 0x2A7590u)
+                hudHalfStep(rdram);
             if (s_requested == 2u)
                 objectHalfStep(rdram, key, GPR_U32(ctx, 4), s_gatedAddress[I]);
             if (s_requested == 2u && s_gatedAddress[I] == 0x282990u)
@@ -1085,6 +1738,8 @@ namespace
         }
         if (s_requested == 2u)
             objectHalfTick(rdram, key, GPR_U32(ctx, 4), s_gatedAddress[I]);
+        if (s_requested == 2u && s_gatedAddress[I] == 0x2A7590u)
+            hudHalfTick(rdram);
         softBodyTick(rdram, key);
         s_gateKey = key;
         s_outerGate = I;
@@ -1214,6 +1869,65 @@ namespace
         ctx->pc = GPR_U32(ctx, 31);
     }
 
+    // Spawners of gated object classes called by per-update code (void, nothing but the new object): the game re-creates
+    // the object every frame with a life of a few frames, counted by its gated update in ticks. Spawned at every
+    // update, twice as many copies live and their number changes between updates (3 / 2 / 3 / 2), so stacked glow
+    // flickers at 60 Hz. Spawning stays at the game's tick, as for particles (0x274A90). Find more with
+    // PS2X_60FPS_FX30=1: "[fxspawn]" lists gated classes created between ticks and by whom.
+    constexpr uint32_t kTickSpawners[] = {
+        0x1CC800u, // charge gauge of 0x1CCCD0 (class 0x3D7E40: draw 0x1CC550, life 2 in 0x1CC720)
+    };
+    constexpr int kMaxTickSpawners = 4;
+    PS2Runtime::RecompiledFunction s_tickSpawnerOrig[kMaxTickSpawners] = {};
+
+    template <int I>
+    void tickSpawner(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_requested != 2u || s_tick || s_gatedDepth > 0)
+        {
+            s_tickSpawnerOrig[I](rdram, ctx, runtime);
+            return;
+        }
+        ctx->pc = GPR_U32(ctx, 31);
+    }
+    constexpr PS2Runtime::RecompiledFunction kTickSpawnerTrampolines[kMaxTickSpawners] = {
+        &tickSpawner<0>, &tickSpawner<1>, &tickSpawner<2>, &tickSpawner<3>};
+    static_assert(sizeof(kTickSpawners) / sizeof(kTickSpawners[0]) <= kMaxTickSpawners, "raise kMaxTickSpawners");
+
+    // Debug (PS2X_60FPS_FX30): 0x1A8860 ObjectCreate(list, tag, descriptor {size, init, update, message, draw}, ...).
+    PS2Runtime::RecompiledFunction s_fxObjectCreate = nullptr;
+    std::unordered_map<uint64_t, uint32_t> s_fxSpawns;
+    // Every creation per report window: descriptor -> {tag, count, created between ticks}.
+    struct FxObj
+    {
+        uint32_t tag = 0u, count = 0u, between = 0u;
+    };
+    std::map<uint32_t, FxObj> s_fxObjs;
+    void fxObjectCreate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        {
+            FxObj &o = s_fxObjs[GPR_U32(ctx, 6)];
+            o.tag = GPR_U32(ctx, 5);
+            ++o.count;
+            o.between += (s_requested == 2u && !s_tick) ? 1u : 0u;
+        }
+        if (s_requested == 2u && !s_tick && s_gatedDepth == 0)
+        {
+            const uint32_t desc = GPR_U32(ctx, 6), update = FAST_READ32(desc + 8u), ra = GPR_U32(ctx, 31);
+            bool gatedClass = false;
+            for (int i = 0; i < kMaxGated && s_gatedAddress[i]; ++i)
+                gatedClass |= s_gatedAddress[i] == update;
+            if (gatedClass)
+            {
+                uint32_t &n = s_fxSpawns[(static_cast<uint64_t>(desc) << 32) | ra];
+                if (n++ == 0u)
+                    std::fprintf(stderr, "[fxspawn] gated class 0x%x (update 0x%x) created between ticks, ra 0x%x, update %u\n",
+                                 desc, update, ra, s_update);
+            }
+        }
+        s_fxObjectCreate(rdram, ctx, runtime);
+    }
+
     // 0x1D9B00 charge time for a skill: 0x1CCCD0 counts block +0x34 up to it per update and the fire / HUD code compare
     // with it, so the limit doubles at 60 updates per second; the equality check that starts the charged effect
     // still fires once.
@@ -1314,6 +2028,44 @@ namespace
         writeFloat(rdram, p + 0x34u, frame.value[4]);
         writeFloat(rdram, p + 0x14u, frame.value[5]);
         callFramed(s_charaPhysics, frame, rdram, ctx, runtime);
+    }
+
+    // Dying characters. The death timer +0x4A4 (halfword, 0 down to -0x74; 0x1D05D0 returns -timer) counts down in
+    // 0x1C6EA0, held between ticks (kHeld), so it steps once per tick. The character draw 0x1C48E0 fades with
+    // 1 - (t - 0x5A) / 15 for t in 0x5A..0x68 (times alpha +0x814) and stops drawing above 0x68: the fade stepped
+    // at 30. Between ticks the draw now uses t + 0.5. (0x1D1430 also decrements it for a dead character with +0x811
+    // set; never between ticks in trap run 041058.)
+    PS2Runtime::RecompiledFunction s_charaDraw = nullptr;
+    bool s_deathHalfOn = true;
+    uint32_t s_deathHalfDraws = 0u;
+    bool charaDead(uint8_t *rdram, uint32_t chara)
+    {
+        return static_cast<int32_t>(FAST_READ32(chara + 0x494u)) < 1;
+    }
+    float deathFade(float t)
+    {
+        return t > 89.0f ? 1.0f - (t - 90.0f) / 15.0f : 1.0f;
+    }
+    void charaDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t chara = GPR_U32(ctx, 4);
+        if (s_requested != 2u || s_tick || !s_deathHalfOn || !FAST_READ32(chara + 0x20u) || !charaDead(rdram, chara))
+        {
+            s_charaDraw(rdram, ctx, runtime);
+            return;
+        }
+        const int t = -static_cast<int>(static_cast<int16_t>(FAST_READ16(chara + 0x4A4u)));
+        if (t < 0x5A || t > 0x68)
+        {
+            s_charaDraw(rdram, ctx, runtime);
+            return;
+        }
+        const float alpha = readFloat(rdram, chara + 0x814u);
+        const float scale = deathFade(static_cast<float>(t) + 0.5f) / deathFade(static_cast<float>(t));
+        writeFloat(rdram, chara + 0x814u, alpha * scale);
+        ++s_deathHalfDraws;
+        s_charaDraw(rdram, ctx, runtime);
+        writeFloat(rdram, chara + 0x814u, alpha);
     }
 
     // 0x274AF0 ParticlePoolUpdate(pool): for each live element (+0xE & 1; stride pool+0x8C, count +0x90, base +0x88):
@@ -1929,8 +2681,9 @@ namespace
         FAST_WRITE16(kRingAngle, static_cast<uint16_t>(FAST_READ16(kRingAngle) - kHalfPulse));
     }
 
-    // Pulse angles added per update by screens that run at every update. Half of the step is taken back. HUD parts called
-    // from 0x2A7590 (selection halos, states 0x4D40C0, 0x4D4160, 0x4D4270) and the map screen (state 0x4D4D00).
+    // Pulse angles added per update by screens that run at every update. Half of the step is taken back: the map screen
+    // (state 0x4D4D00). The HUD halos of 0x2A7590 (0x2AB7D0, 0x2ADB90, 0x2AFB90) were here too; the whole HUD update is
+    // gated now and its pulses half step with the rest of its state (hudHalfStep).
     struct PulseUpdate
     {
         uint32_t update;
@@ -1938,9 +2691,6 @@ namespace
         uint16_t half;
     };
     constexpr PulseUpdate kPulseUpdates[] = {
-        {0x2AB7D0u, 0x4D40C2u, 0x222u},
-        {0x2ADB90u, 0x4D4162u, 0x222u},
-        {0x2AFB90u, 0x4D4272u, 0x222u},
         {0x2BC990u, 0x4D4E16u, 0x2D8u},
     };
     constexpr int kPulseCount = static_cast<int>(sizeof(kPulseUpdates) / sizeof(kPulseUpdates[0]));
@@ -2002,8 +2752,13 @@ namespace
     // calls 0x1E01F0), level +0x1C += / -= rate +0x20 within [0, 1], counter +0x28 toward +0x2C / 0. Scripts wait
     // on it. At 60 updates the level moves by half the rate (smooth fade, same duration); the two counters
     // advance on ticks only (between ticks the step counter is held at its limit and the level counter is
-    // put back).
-    PS2Runtime::RecompiledFunction s_fadeUpdate = nullptr;
+    // put back). The step lerps the colour +8 -> +0xC into +0..3 (0x1E01F0, drawn full-screen by 0x1E03E0 while
+    // +0x18 is set): the location fade-in and fade-out. Between ticks the colour is evaluated at step + 0.5
+    // (counter 2c + 1 of limit 2l for one call of 0x1E01F0), so the fade moves 60 times a second
+    // (PS2X_60FPS_FADEHALF=0 = off).
+    PS2Runtime::RecompiledFunction s_fadeUpdate = nullptr, s_fadeColour = nullptr;
+    bool s_fadeHalfOn = true;
+    uint32_t s_fadeHalfSteps = 0u;
     void fadeUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t m = FAST_READ32(ADD32(GPR_U32(ctx, 28), 0xFFFF92F8u));
@@ -2022,7 +2777,21 @@ namespace
         frame.extra[1] = FAST_READ32(m + 0x14u);
         frame.extra[2] = FAST_READ32(m + 0x28u);
         if (!s_tick)
+        {
+            const int32_t count = static_cast<int32_t>(frame.extra[0]), limit = static_cast<int32_t>(frame.extra[1]);
+            if (s_fadeHalfOn && s_fadeColour && FAST_READ32(m + 0x18u) != 0u && count >= 0 && count < limit &&
+                limit < 0x10000000)
+            {
+                FAST_WRITE32(m + 0x10u, static_cast<uint32_t>(2 * count + 1));
+                FAST_WRITE32(m + 0x14u, static_cast<uint32_t>(2 * limit));
+                const R5900Context saved = *ctx;
+                callToReturn(s_fadeColour, 0x1E01F0u, rdram, ctx, runtime);
+                *ctx = saved;
+                FAST_WRITE32(m + 0x14u, frame.extra[1]);
+                ++s_fadeHalfSteps;
+            }
             FAST_WRITE32(m + 0x10u, frame.extra[1]);
+        }
         callFramed(s_fadeUpdate, frame, rdram, ctx, runtime);
     }
 
@@ -2517,6 +3286,339 @@ namespace
                      want ? "on" : "off", requested, unsigned(s_frameCount), 10);
     }
 
+    // Debug: PS2X_60FPS_FX30=1 finds what is drawn at 60 but changes at 30, and what blinks, at the draw level (every
+    // effect, model and UI element alike). Keys: the return address of an immediate batch (0x12EBE0 .. 0x12EC00, the
+    // vertex data the caller wrote) or of a model draw (0x1914B0, the world matrices of its nodes), plus the first
+    // return address further up the guest stack. Per field update the drawn data of a key is hashed; every 300 updates:
+    //  [fx30] a key whose data changed on ticks only (changes between ticks: 0) while drawn on both;
+    //  [fxblink] a key that appeared and vanished, with its shortest and longest on / off runs in updates.
+    struct FxStat
+    {
+        uint64_t lastHash = 0u;
+        uint32_t lastSeen = 0xFFFFFFFFu, onTick = 0u, offTick = 0u, drawn = 0u, toggles = 0u;
+        uint32_t runStart = 0u, onMin = 0xFFFFFFFFu, onMax = 0u, offMin = 0xFFFFFFFFu, offMax = 0u;
+        bool visible = false;
+    };
+    bool s_fxOn = false;
+    uint32_t s_fxUpdate = 0u;
+    std::unordered_map<uint64_t, FxStat> s_fxStats;
+    std::unordered_map<uint64_t, uint64_t> s_fxCurrent;
+    std::unordered_map<uint64_t, bool> s_fxModelKeys;
+    uint64_t s_fxBatchKey = 0u;
+    uint32_t s_fxBatchStart = 0u;
+    PS2Runtime::RecompiledFunction s_fxBatchBegin = nullptr, s_fxBatchEnd = nullptr, s_fxModelDraw = nullptr;
+
+    uint64_t fxKey(uint8_t *rdram, R5900Context *ctx)
+    {
+        const uint32_t ra = GPR_U32(ctx, 31);
+        uint32_t caller = 0u;
+        const uint32_t sp = GPR_U32(ctx, 29);
+        for (uint32_t off = 0u; off < 0x100u; off += 4u)
+        {
+            const uint32_t word = FAST_READ32(sp + off);
+            if (word == ra || word < 0x100010u || word >= 0x3D9000u || (word & 3u) != 0u)
+                continue;
+            const uint32_t call = FAST_READ32(word - 8u);
+            if ((call >> 26) == 3u || (call & 0xFC00003Fu) == 9u)
+            {
+                caller = word;
+                break;
+            }
+        }
+        return (static_cast<uint64_t>(ra) << 32) | caller;
+    }
+
+    uint64_t fxMix(uint64_t h, uint32_t word)
+    {
+        h ^= word;
+        h *= 0x100000001B3ull;
+        return h ^ (h >> 29);
+    }
+
+    void fxAdd(uint64_t key, uint64_t hash)
+    {
+        uint64_t &slot = s_fxCurrent[key];
+        slot = slot * 31u + hash + 1u; // the order of calls under one key is stable between updates
+    }
+
+    // The draw matrix (0x1A7F80(matrix, slot)) last set before a batch: local-space batches (a unit quad placed by its
+    // matrix) change only through it.
+    uint64_t s_fxMatrixHash = 0u;
+    PS2Runtime::RecompiledFunction s_fxSetMatrix = nullptr;
+    void fxSetMatrix60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t matrix = GPR_U32(ctx, 4);
+        uint64_t h = 0xCBF29CE484222325ull;
+        if (matrix >= 0x100000u && (matrix & 0x1FFFFFFu) <= 0x1FFFFC0u && (matrix >> 28) != 7u)
+            for (uint32_t w = 0u; w < 0x40u; w += 4u)
+                h = fxMix(h, FAST_READ32(matrix + w));
+        s_fxMatrixHash = h;
+        s_fxSetMatrix(rdram, ctx, runtime);
+    }
+
+    void fxBatchBegin60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint64_t key = s_fxOn && s_requested == 2u ? fxKey(rdram, ctx) : 0u;
+        s_fxBatchBegin(rdram, ctx, runtime);
+        s_fxBatchKey = key;
+        s_fxBatchStart = GPR_U32(ctx, 2);
+    }
+
+    void fxBatchEnd60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t end = GPR_U32(ctx, 4);
+        if (s_fxBatchKey && end > s_fxBatchStart && end - s_fxBatchStart <= 0x10000u)
+        {
+            uint64_t h = 0xCBF29CE484222325ull;
+            for (uint32_t a = s_fxBatchStart; a < end; a += 4u)
+                h = fxMix(h, FAST_READ32(a));
+            fxAdd(s_fxBatchKey, h ^ s_fxMatrixHash); // vertices in local space move with the draw matrix
+        }
+        s_fxBatchKey = 0u;
+        s_fxBatchEnd(rdram, ctx, runtime);
+    }
+
+    void fxModelDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_fxOn && s_requested == 2u)
+        {
+            rootHalfPlace(rdram, ctx, runtime); // the drawn nodes, as the model draw hook below places them
+            const uint32_t model = GPR_U32(ctx, 4);
+            const uint32_t count = std::min<uint32_t>(FAST_READ16(model + 0xEu), 256u);
+            const uint32_t nodes = FAST_READ32(model + 0x14u);
+            uint64_t h = 0xCBF29CE484222325ull;
+            if (nodes && (nodes & 0x1FFFFFFu) < 0x1FFF000u)
+                for (uint32_t i = 0u; i < count; ++i)
+                {
+                    const uint32_t node = FAST_READ32(nodes + i * 4u);
+                    if (!node || (node & 0x1FFFFFFu) >= 0x1FFFF00u)
+                        continue;
+                    for (uint32_t w = 0u; w < 0x40u; w += 4u)
+                        h = fxMix(h, FAST_READ32(node + w));
+                }
+            const uint64_t key = fxKey(rdram, ctx);
+            fxAdd(key, h ^ model);
+            s_fxModelKeys[key] = true;
+        }
+        s_fxModelDraw(rdram, ctx, runtime);
+    }
+
+    void fxEvaluate(uint8_t *rdram, bool tick)
+    {
+        if (!s_fxOn)
+            return;
+        if (s_requested != 2u)
+        {
+            s_fxCurrent.clear();
+            return;
+        }
+        const uint32_t u = ++s_fxUpdate;
+        for (const auto &[key, hash] : s_fxCurrent)
+        {
+            FxStat &st = s_fxStats[key];
+            if (st.lastSeen == u - 1u && st.visible)
+            {
+                ++st.drawn;
+                if (hash != st.lastHash)
+                    ++(tick ? st.onTick : st.offTick);
+            }
+            if (!st.visible)
+            {
+                if (st.lastSeen != 0xFFFFFFFFu)
+                {
+                    const uint32_t run = u - st.runStart;
+                    st.offMin = std::min(st.offMin, run);
+                    st.offMax = std::max(st.offMax, run);
+                    ++st.toggles;
+                }
+                st.visible = true;
+                st.runStart = u;
+            }
+            st.lastHash = hash;
+            st.lastSeen = u;
+        }
+        for (auto &[key, st] : s_fxStats)
+            if (st.visible && st.lastSeen != u)
+            {
+                const uint32_t run = u - st.runStart;
+                st.onMin = std::min(st.onMin, run);
+                st.onMax = std::max(st.onMax, run);
+                st.visible = false;
+                st.runStart = u;
+                ++st.toggles;
+            }
+        s_fxCurrent.clear();
+        if (u % 300u != 0u)
+            return;
+        const uint32_t scene = FAST_READ32(0x451234u);
+        const uint32_t state = scene ? FAST_READ32(scene + 0x14u) : 0u;
+        if (s_rootHalfDraws || s_poseHalfDraws || s_iceHalfDraws || s_trailHalfDraws || s_rayCopies)
+            std::fprintf(stderr, "[fxroot] u %u model roots half stepped %u, poses half stepped %u, arc 0x3D96E0 half time draws %u, trail half draws %u, ray copies %u, roots kept %zu%c",
+                         u, s_rootHalfDraws, s_poseHalfDraws, s_iceHalfDraws, s_trailHalfDraws, s_rayCopies, s_rootPoses.size(), 10);
+        s_rootHalfDraws = s_poseHalfDraws = s_iceHalfDraws = s_trailHalfDraws = s_rayCopies = 0u;
+        if (s_deathHalfDraws)
+            std::fprintf(stderr, "[fxdeath] u %u half step fade draws %u%c", u, s_deathHalfDraws, 10);
+        s_deathHalfDraws = 0u;
+        for (const auto &[update, why] : s_halfWhy)
+            if (why.calls)
+                std::fprintf(stderr, "[fxhalf] u %u update 0x%x calls %u no-tick-entry %u not-next %u written %u size %u stepped %u words %u\n",
+                             u, update, why.calls, why.noEntry, why.notNext, why.written, why.size, why.stepped, why.words);
+        s_halfWhy.clear();
+        for (const auto &[desc, o] : s_fxObjs)
+        {
+            const uint32_t update = FAST_READ32(desc + 8u), draw = FAST_READ32(desc + 16u);
+            bool gatedClass = false;
+            for (int i = 0; i < kMaxGated && s_gatedAddress[i]; ++i)
+                gatedClass |= s_gatedAddress[i] == update;
+            char tag[5] = {char(o.tag), char(o.tag >> 8), char(o.tag >> 16), char(o.tag >> 24), 0};
+            for (char &c : tag)
+                if (c && (c < 0x20 || c > 0x7E))
+                    c = '?';
+            std::fprintf(stderr, "[fxobj] u %u class 0x%x tag %s update 0x%x%s draw 0x%x created %u (between ticks %u)%c", u, desc,
+                         tag, update, gatedClass ? " gated" : "", draw, o.count, o.between, 10);
+        }
+        s_fxObjs.clear();
+        for (auto it = s_fxStats.begin(); it != s_fxStats.end();)
+        {
+            FxStat &st = it->second;
+            const uint32_t ra = static_cast<uint32_t>(it->first >> 32), caller = static_cast<uint32_t>(it->first);
+            const char *kind = s_fxModelKeys.count(it->first) ? "model" : "batch";
+            if (st.onTick >= 6u && st.offTick == 0u && st.drawn >= 20u)
+                std::fprintf(stderr, "[fx30] u %u state %u %s ra 0x%x caller 0x%x changes on ticks %u between 0 drawn %u\n", u,
+                             state, kind, ra, caller, st.onTick, st.drawn);
+            else if (st.onTick >= 6u && st.offTick > 0u && st.offTick * 3u < st.onTick && st.drawn >= 20u)
+                std::fprintf(stderr, "[fx30mix] u %u state %u %s ra 0x%x caller 0x%x changes on ticks %u between %u drawn %u%c", u,
+                             state, kind, ra, caller, st.onTick, st.offTick, st.drawn, 10);
+            if (st.toggles >= 4u && st.onMax && st.offMax)
+                std::fprintf(stderr, "[fxblink] u %u state %u %s ra 0x%x caller 0x%x toggles %u on %u..%u off %u..%u\n", u,
+                             state, kind, ra, caller, st.toggles, st.onMin, st.onMax, st.offMin, st.offMax);
+            if (st.lastSeen + 600u < u)
+            {
+                it = s_fxStats.erase(it);
+                continue;
+            }
+            st.onTick = st.offTick = st.drawn = st.toggles = 0u;
+            st.onMin = st.offMin = 0xFFFFFFFFu;
+            st.onMax = st.offMax = 0u;
+            ++it;
+        }
+    }
+
+    // 0x334E80 ScreenTintDraw(): full-screen quad in the colour at gp-0x6AE4 (RGBA bytes; set by 0x334FE0, which
+    // script command 0x21AE20 calls; cleared by 0x334E60 on a location load). A script that fades it sets it on
+    // every script step, and scripts run on ticks: such a fade would move 30 times a second. (The location fade-in is
+    // the colour fade of 0x1DFB90, see fadeUpdate60; this tint stayed 0 through transitions.) At native 60
+    // a tick draws the tint halfway between the previous tick's and its own, the update after it the tick's own
+    // (half a tick later, never past the script's value). Jumps (more than 0x20 in a channel) are drawn as they are.
+    // PS2X_60FPS_TINTHALF=0 = off.
+    PS2Runtime::RecompiledFunction s_screenTint = nullptr;
+    bool s_tintHalfOn = true;
+    uint32_t s_tintUpdate = 0xFFFFFFFFu, s_tintCur = 0u, s_tintPrev = 0u, s_tintHalfDraws = 0u;
+
+    void screenTint60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t address = ADD32(GPR_U32(ctx, 28), 0xFFFF951Cu);
+        const uint32_t now = FAST_READ32(address);
+        if (!s_tintHalfOn || s_requested != 2u || !s_tick)
+        {
+            s_screenTint(rdram, ctx, runtime);
+            return;
+        }
+        if (s_tintUpdate != s_update)
+        {
+            s_tintPrev = s_update - s_tintUpdate == 2u ? s_tintCur : now;
+            s_tintCur = now;
+            s_tintUpdate = s_update;
+        }
+        uint32_t mid = 0u;
+        for (int c = 0; c < 4; ++c)
+        {
+            const int a = static_cast<int>((s_tintPrev >> (c * 8)) & 0xFFu), b = static_cast<int>((now >> (c * 8)) & 0xFFu);
+            if (a - b > 0x20 || b - a > 0x20)
+            {
+                s_screenTint(rdram, ctx, runtime);
+                return;
+            }
+            mid |= static_cast<uint32_t>((a + b + 1) / 2) << (c * 8);
+        }
+        if (mid == now)
+        {
+            s_screenTint(rdram, ctx, runtime);
+            return;
+        }
+        ++s_tintHalfDraws;
+        Frame frame{};
+        frame.fix = Fix::Restore;
+        frame.addr[0] = address;
+        frame.bits[0] = now;
+        FAST_WRITE32(address, mid);
+        callFramed(s_screenTint, frame, rdram, ctx, runtime);
+    }
+
+    // Scene loads. The scene state machine 0x1B6DF0 loads a location in state 0x17 (0x1B from the menu) and runs it
+    // in state 0x1C from the next update on. The location script (0x1B9B30, gated) sets the screen fade on its first
+    // run; when the first 0x1C update fell between ticks the new location was drawn once unfaded (one lit frame with
+    // "Now Loading" between black frames). The first update after a load is made a tick (PS2X_60FPS_LOADTICK=0 off).
+    // Trap (always on, transitions only): "[load]" lines for state changes and the updates after a load (tick, scene
+    // timer, script tint gp-0x6AE4, screen fade 0x495DF0, colour fade of the manager gp-0x6D08: colour, on, step);
+    // PS2X_60FPS_LOADDUMP=<dir> also saves EE RAM at the end of the first 16 updates after the first load.
+    bool s_loadTickOn = true;
+    uint32_t s_loadLastState = 0xFFFFFFFFu, s_loadRephases = 0u;
+    int s_loadWatch = 0, s_loadDumped = 0, s_loadDumpLeft = 0;
+
+    bool loadTrap(uint8_t *rdram, R5900Context *ctx, bool tick)
+    {
+        const uint32_t scene = FAST_READ32(0x451234u);
+        if (scene == 0u || scene >= 0x1FFFF00u)
+            return false;
+        const uint32_t state = FAST_READ32(scene + 0x14u);
+        const uint32_t last = s_loadLastState;
+        s_loadLastState = state;
+        const bool loaded = (last == 0x17u || last == 0x1Bu) && state == 0x1Cu;
+        static const char *dumpDir = std::getenv("PS2X_60FPS_LOADDUMP");
+        if (state != last && last != 0xFFFFFFFFu)
+        {
+            std::fprintf(stderr, "[load] state %u -> %u update %u tick %d interval %u%s%c", last, state, s_update,
+                         tick ? 1 : 0, s_requested, loaded ? " (load done)" : "", 10);
+            if (loaded)
+            {
+                s_loadWatch = 40;
+                if (dumpDir && s_loadDumped == 0)
+                {
+                    s_loadDumped = 1;
+                    s_loadDumpLeft = 16;
+                }
+            }
+            else if (s_loadWatch < 4)
+                s_loadWatch = 4;
+        }
+        if (s_loadWatch > 0)
+        {
+            --s_loadWatch;
+            const uint32_t fade = 0x495DF0u;
+            const uint32_t manager = FAST_READ32(ADD32(GPR_U32(ctx, 28), 0xFFFF92F8u));
+            std::fprintf(stderr, "[load] u %u tick %d state %u t %u tint %08x half draws %u fade a %u lvl %.3f rate %.3f dir %u colour %08x on %u step %d/%d half %u%c",
+                         s_update, tick ? 1 : 0, state, FAST_READ32(scene + 0x1Cu),
+                         FAST_READ32(ADD32(GPR_U32(ctx, 28), 0xFFFF951Cu)), s_tintHalfDraws, FAST_READ8(fade + 3u),
+                         readFloat(rdram, fade + 0x44u), readFloat(rdram, fade + 0x48u), FAST_READ32(fade + 0x4Cu),
+                         manager ? FAST_READ32(manager) : 0u, manager ? FAST_READ32(manager + 0x18u) : 0u,
+                         manager ? static_cast<int32_t>(FAST_READ32(manager + 0x10u)) : -1,
+                         manager ? static_cast<int32_t>(FAST_READ32(manager + 0x14u)) : -1, s_fadeHalfSteps, 10);
+        }
+        if (s_loadDumpLeft > 0)
+        {
+            const std::string path = std::string(dumpDir) + "/load_" + std::to_string(16 - s_loadDumpLeft) + "_u" +
+                                     std::to_string(s_update) + (tick ? "_tick" : "_half") + ".bin";
+            if (FILE *out = std::fopen(path.c_str(), "wb"))
+            {
+                std::fwrite(rdram, 1, 32u * 1024u * 1024u, out);
+                std::fclose(out);
+            }
+            --s_loadDumpLeft;
+        }
+        return loaded;
+    }
+
     void frameEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         if (!s_enabled && !s_frameEndFull)
@@ -2536,6 +3638,7 @@ namespace
         cameraRestore(rdram);
         cameraZonesRestore(rdram);
         counterSample(rdram);
+        fxEvaluate(rdram, s_tick);
         {
             const uint32_t scene = FAST_READ32(0x451234u);
             sfexa_rate::sample(rdram, scene != 0u && FAST_READ32(scene + 0x14u) == 28u);
@@ -2543,12 +3646,15 @@ namespace
         // Advances before the original: a thread switch in the frame wait unwinds through this function, and code
         // after the call is then skipped (ticks stuck for dozens of frames, dialogs drawn in bursts).
         const bool tick = s_tick;
+        const bool loaded = loadTrap(rdram, ctx, tick);
         if (s_enabled)
         {
             if (tick)
             {
                 s_padEdges = s_padRepeats = 0u;
                 s_particleHalf.clear(); // a pool still here was not updated on this tick: its owner is gone
+                rootPosesTick();
+                iceTick();
             }
             else if (const uint32_t pad = padPressedAddress(rdram))
             {
@@ -2557,6 +3663,13 @@ namespace
             }
             ++s_update;
             s_tick = s_requested <= 1u || (s_update % s_requested) == 0u;
+            if (loaded && s_loadTickOn && !s_tick)
+            {
+                s_update += s_requested - s_update % s_requested;
+                s_tick = true;
+                ++s_loadRephases;
+                std::fprintf(stderr, "[load] first update after the load made a tick (%u)%c", s_loadRephases, 10);
+            }
             if (s_tick)
                 s_gatePools.clear();
         }
@@ -2657,6 +3770,7 @@ namespace
         if (s.loading())
         {
             s_effectModelPoses.clear();
+            s_hudHalf = {};
             s_zonesHalfEval = false;
             s_zonesHalfSourceUpdate = 0xFFFFFFFFu;
         }
@@ -2721,6 +3835,12 @@ namespace
             runtime.registerFunction(0x1A2360u, &frameEnd);
         runtime.registerFunction(kReturnPad, &returnPad);
         install(runtime, 0x1A2660u, &setFrameInterval60);
+        if (const char *load = std::getenv("PS2X_60FPS_LOADTICK"); load && load[0] == '0')
+            s_loadTickOn = false;
+        if (const char *tint = std::getenv("PS2X_60FPS_TINTHALF"); tint && tint[0] == '0')
+            s_tintHalfOn = false;
+        if ((s_screenTint = runtime.lookupFunction(0x334E80u)))
+            install(runtime, 0x334E80u, &screenTint60);
         install(runtime, 0x1A2650u, &getFrameStep60);
         if (const char *late = std::getenv("PS2X_60FPS_LATE_SWAP"))
             s_lateSwap = late[0] != '0';
@@ -2774,6 +3894,9 @@ namespace
         s_tickOnly[2] = runtime.lookupFunction(kTickOnly[2]);
         install(runtime, kTickOnly[2], &tickOnly<2>);
         s_fadeUpdate = runtime.lookupFunction(0x1DFB90u);
+        s_fadeColour = runtime.lookupFunction(0x1E01F0u);
+        if (const char *fade = std::getenv("PS2X_60FPS_FADEHALF"); fade && fade[0] == '0')
+            s_fadeHalfOn = false;
         install(runtime, 0x1DFB90u, &fadeUpdate60);
         s_attackMove = runtime.lookupFunction(0x1F7060u);
         install(runtime, 0x1F7060u, &attackMove60);
@@ -2781,6 +3904,7 @@ namespace
         install(runtime, 0x274AF0u, &particlePool60);
         s_softBodyMatrices = runtime.lookupFunction(0x289E20u);
         s_modelPose = runtime.lookupFunction(0x196EE0u);
+        install(runtime, 0x196EE0u, &modelPose60);
         s_orbDraw = runtime.lookupFunction(0x281DE0u);
         install(runtime, 0x281DE0u, &orbDraw60);
         s_warpActive = runtime.lookupFunction(0x2832F0u);
@@ -2793,6 +3917,38 @@ namespace
         install(runtime, 0x2C3660u, &effectModelDraw60);
         s_effectModelMatrix = runtime.lookupFunction(0x190C70u);
         install(runtime, 0x190C70u, &effectModelMatrix60);
+        if (const char *root = std::getenv("PS2X_60FPS_ROOTHALF"); root && root[0] == '0')
+            s_rootHalfOn = false;
+        s_rootModelDraw = runtime.lookupFunction(0x1914B0u);
+        install(runtime, 0x1914B0u, &rootModelDraw60);
+        if (const char *death = std::getenv("PS2X_60FPS_DEATHHALF"); death && death[0] == '0')
+            s_deathHalfOn = false;
+        s_charaDraw = runtime.lookupFunction(0x1C48E0u);
+        install(runtime, 0x1C48E0u, &charaDraw60);
+        if (const char *ice = std::getenv("PS2X_60FPS_ICEHALF"); ice && ice[0] == '0')
+            s_iceHalfOn = false;
+        s_iceUpdateOrig = runtime.lookupFunction(kIceUpdate);
+        install(runtime, kIceUpdate, &iceUpdate60);
+        s_iceDrawOrig = runtime.lookupFunction(kIceDraw);
+        install(runtime, kIceDraw, &iceDraw60);
+        s_iceAlphaOrig = runtime.lookupFunction(kIceAlpha);
+        install(runtime, kIceAlpha, &iceAlpha60);
+        s_iceSegmentOrig = runtime.lookupFunction(kIceSegment);
+        install(runtime, kIceSegment, &iceSegment60);
+        if (const char *trail = std::getenv("PS2X_60FPS_TRAILHALF"); trail && trail[0] == '0')
+            s_trailHalfOn = false;
+        s_trailUpdateOrig = runtime.lookupFunction(kTrailUpdate);
+        install(runtime, kTrailUpdate, &trailUpdate60);
+        s_trailStripOrig = runtime.lookupFunction(kTrailStrip);
+        install(runtime, kTrailStrip, &trailStrip60);
+        if (const char *ray = std::getenv("PS2X_60FPS_RAYHALF"); ray && ray[0] == '0')
+            s_rayHalfOn = false;
+        s_rayEngineOrig = runtime.lookupFunction(kRayEngine);
+        install(runtime, kRayEngine, &rayEngine60);
+        s_rayPillarOrig = runtime.lookupFunction(kRayPillarDraw);
+        install(runtime, kRayPillarDraw, &rayElement60<true>);
+        s_rayStreakOrig = runtime.lookupFunction(kRayStreakDraw);
+        install(runtime, kRayStreakDraw, &rayElement60<false>);
         s_particleDraw = runtime.lookupFunction(0x274D90u);
         install(runtime, 0x274D90u, &particleDraw60);
         s_particleSpawn = runtime.lookupFunction(0x274A90u);
@@ -2827,12 +3983,33 @@ namespace
             s_heldSpec[heldUsed] = spec;
             install(runtime, spec.address, kHeldTrampolines[heldUsed++]);
         }
+        int spawnerUsed = 0;
+        for (const uint32_t address : kTickSpawners)
+        {
+            s_tickSpawnerOrig[spawnerUsed] = runtime.lookupFunction(address);
+            install(runtime, address, kTickSpawnerTrampolines[spawnerUsed++]);
+        }
         int stepUsed = 0;
         for (const StepCounted &spec : kStepCounted)
         {
             s_stepOrig[stepUsed] = runtime.lookupFunction(spec.address);
             s_stepSpec[stepUsed] = spec;
             install(runtime, spec.address, kStepTrampolines[stepUsed++]);
+        }
+        if (const char *fx = std::getenv("PS2X_60FPS_FX30"); fx && fx[0] == '1')
+        {
+            s_fxOn = true;
+            s_fxBatchBegin = runtime.lookupFunction(0x12EBE0u);
+            s_fxBatchEnd = runtime.lookupFunction(0x12EC00u);
+            s_fxModelDraw = runtime.lookupFunction(0x1914B0u);
+            install(runtime, 0x12EBE0u, &fxBatchBegin60);
+            install(runtime, 0x12EC00u, &fxBatchEnd60);
+            install(runtime, 0x1914B0u, &fxModelDraw60);
+            s_fxSetMatrix = runtime.lookupFunction(0x1A7F80u);
+            install(runtime, 0x1A7F80u, &fxSetMatrix60);
+            s_fxObjectCreate = runtime.lookupFunction(0x1A8860u);
+            install(runtime, 0x1A8860u, &fxObjectCreate60);
+            std::fprintf(stderr, "[fx30] on: batches 0x12EBE0, models 0x1914B0, report every 300 field updates\n");
         }
         if (std::getenv("PS2X_60FPS_OBJECTS"))
         {

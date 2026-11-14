@@ -1212,3 +1212,18 @@ Next: glow through a CLUT pre-pass (one hardware tap instead of four CLUT reads,
 - GPU S=8 (per 300-present window, mean / heavy): glow 73b 1.772 -> 1.390 / 2.34 -> 1.83 ms; conversion (compute
   other) +0.17 / +0.2..0.4 ms; total 9.52 -> 9.10 / 14.06 -> 13.55 ms. Worst window 65.0 -> 66.9 fps @5159.
 - What is left of glow over its ceiling (0.72 / 0.95): DATE stencil, blend, the per-fragment GS maths.
+
+## C = As above 128 from the vertex (charge bar glow) — 2026-11-14 (`PS2X_GSN_ASEXACT=0` off)
+
+- Same overshoot as C = Ad > 128, with the vertex alpha: (Cs - Cd) As + Cd with As 0xFF is Cs * 2 - Cd on the GS;
+  the hardware blend clamps the destination factor and gave Cs * 2 (the Toma / Cyrille charge bar turned white).
+- States: hardware, ABE, C = As (`cm == 0`), alpha from the vertex (no texture or TCC 0), a form scaling the
+  destination (`dKc != 0`, not Cd (1 + C), no reverse subtract) -> ropflags bit 8, `stateAs`. hwKeyOf2 keeps
+  Cs - Cd forms off kHwSrcA for them.
+- Per primitive: any vertex alpha above 0x80 (`asOver`) -> no run; `asHazard` = hardware writes since the last
+  barrier under the primitive's rectangle (`hwWrittenUnder`) -> scope end + barrier (counted in adBreaks). draw.hlsl
+  reads Cd from `atlas[atlasPixel]` and uses the exact branch of C = Ad (floor((A - B) C / 128) + D, factor 0 or 1).
+- Debug: `PS2X_GSN_ASTRAP=1` prints `[gsn:astrap]` groups (ALPHA, PRIM, FBP, TBP0, max alpha, prims, barriers, px).
+- Results (log.md 2026-11-14): closer to paraLLEl on 186 compared latches, further on none beyond +7 display pixels,
+  gate unchanged, GPU +0.3..0.4 ms per present in the heaviest effect window at S=8.
+- Replay tool: `--dump-records lo:hi file` writes raw records (header + payload) for offline GIF / register reads.

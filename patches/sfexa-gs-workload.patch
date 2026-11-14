@@ -591,7 +591,7 @@ diff --git a/ps2xRuntime/src/tools/gs_workload_replay.cpp b/ps2xRuntime/src/tool
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/tools/gs_workload_replay.cpp
-@@ -0,0 +1,1056 @@
+@@ -0,0 +1,1072 @@
 +// sfexa: offline replay of a recorded GS workload stream (runtime/gs/gs_workload.h) through paraLLEl-GS.
 +// Feeds every record to a fresh backend in recorded order and checks each presented frame against the
 +// hash the live run produced; optionally writes frames as PNG (the reference images for other renderers).
@@ -960,6 +960,8 @@ new file mode 100644
 +    size_t probeLo = 0, probeHi = SIZE_MAX;
 +    // --trace-pixel L:bp:bw:psm:x:y prints every record of latch L that changes that pixel in either backend.
 +    uint64_t traceLatch = UINT64_MAX;
++    uint64_t dumpRecordsLo = 0, dumpRecordsHi = 0; // --dump-records lo:hi file: raw headers + payloads
++    FILE *dumpRecordsFile = nullptr;
 +    uint32_t traceBp = 0, traceBw = 0, tracePsm = 0, traceX = 0, traceY = 0, traceRef = 0, traceNat = 0;
 +    for (int i = 2; i < argc; ++i)
 +    {
@@ -1024,6 +1026,13 @@ new file mode 100644
 +            unsigned long long l = 0;
 +            if (std::sscanf(argv[++i], "%llu:%u:%u:%u:%u:%u", &l, &traceBp, &traceBw, &tracePsm, &traceX, &traceY) == 6)
 +                traceLatch = l;
++        }
++        else if (a == "--dump-records" && i + 2 < argc)
++        {
++            unsigned long long lo = 0, hi = 0;
++            if (std::sscanf(argv[++i], "%llu:%llu", &lo, &hi) == 2)
++                dumpRecordsLo = lo, dumpRecordsHi = hi;
++            dumpRecordsFile = std::fopen(argv[++i], "wb");
 +        }
 +        else if (a == "--quiet")
 +            quiet = true;
@@ -1239,6 +1248,13 @@ new file mode 100644
 +            break;
 +        }
 +        ++records;
++        if (dumpRecordsFile && records >= dumpRecordsLo && records <= dumpRecordsHi)
++        {
++            std::fwrite(&h, sizeof(h), 1, dumpRecordsFile);
++            std::fwrite(buf.data(), 1, buf.size(), dumpRecordsFile);
++            if (records == dumpRecordsHi)
++                std::fclose(dumpRecordsFile), dumpRecordsFile = nullptr;
++        }
 +        g_replayRecord = records;
 +        g_replayType = uint32_t(h.type);
 +        g_replayLatch = latches;
@@ -2327,7 +2343,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/rhi_vulkan.cpp b/ps2xRuntime/src/lib/
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/rhi_vulkan.cpp
-@@ -0,0 +1,1741 @@
+@@ -0,0 +1,1776 @@
 +// Vulkan 1.3 backend of the native GS renderer RHI (volk loader, VMA allocator).
 +// Push descriptors give the slot-based binding model; draws use dynamic rendering without attachments.
 +
@@ -2342,6 +2358,7 @@ new file mode 100644
 +#include <vk_mem_alloc.h>
 +
 +#include <algorithm>
++#include <chrono>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
@@ -3886,7 +3903,41 @@ new file mode 100644
 +                gpi.layout = p->layout;
 +                if (pipeStats)
 +                    gpi.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
++                // PS2X_GSN_PIPE_LOG=1 (diagnostic): one line per draw pipeline: whether the pipeline cache file had
++                // it (creation feedback), the time, and a hash of everything the description sets, to see which
++                // pipelines a run compiles that the cache file was not filled with.
++                static const bool pipeLog = [] { const char *e = std::getenv("PS2X_GSN_PIPE_LOG"); return e && *e == '1'; }();
++                VkPipelineCreationFeedback feedback{};
++                VkPipelineCreationFeedbackCreateInfo feedbackInfo{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
++                if (pipeLog)
++                {
++                    feedbackInfo.pPipelineCreationFeedback = &feedback;
++                    feedbackInfo.pNext = gpi.pNext;
++                    gpi.pNext = &feedbackInfo;
++                }
++                const auto createStart = std::chrono::steady_clock::now();
 +                const VkResult r = vkCreateGraphicsPipelines(device, pcache, 1, &gpi, nullptr, &p->pipeline);
++                if (pipeLog)
++                {
++                    uint64_t h = 1469598103934665603ull;
++                    auto mix = [&](const void *data, size_t bytes) {
++                        for (size_t i = 0; i < bytes; ++i)
++                            h = (h ^ static_cast<const uint8_t *>(data)[i]) * 1099511628211ull;
++                    };
++                    mix(d.vsCode, d.vsBytes), mix(d.psCode, d.psBytes);
++                    const uint32_t f[] = {uint32_t(d.topology), d.vertexStride, d.attributeCount, d.bufferSlots, d.imageSlot, d.sampledSlot,
++                                          d.pushBytes, d.bresenhamLines, d.fragmentSpec, d.fragmentSpec1, d.colorAttachment, d.depthAttachment,
++                                          d.stencilAttachment, d.samples, d.textureSlots, d.dynamicRop,
++                                          d.depth.test, uint32_t(d.depth.compare), d.depth.write, d.depth.stencilTest, uint32_t(d.depth.stencilCompare),
++                                          d.depth.stencilReplace, d.depth.stencilZero, d.depth.stencilReadMask, d.depth.stencilWriteMask,
++                                          d.blend.enable, uint32_t(d.blend.srcColor), uint32_t(d.blend.dstColor), uint32_t(d.blend.colorOp),
++                                          uint32_t(d.blend.srcAlpha), uint32_t(d.blend.dstAlpha), uint32_t(d.blend.alphaOp), d.blend.writeMask};
++                    mix(f, sizeof(f)), mix(&d.lineWidth, sizeof(d.lineWidth));
++                    std::fprintf(stderr, "[gsn:pipe] %s desc %016llx vs %zu ps %zu line %.0f samples %u cache %s %.2f ms%c", d.name,
++                                 (unsigned long long)h, d.vsBytes, d.psBytes, d.lineWidth, d.samples,
++                                 (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? "hit" : "miss",
++                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - createStart).count(), 10);
++                }
 +                vkDestroyShaderModule(device, vs, nullptr);
 +                vkDestroyShaderModule(device, ps, nullptr);
 +                if (!check(r, d.name))
@@ -4090,7 +4141,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
-@@ -0,0 +1,8355 @@
+@@ -0,0 +1,8547 @@
 +// sfexa: project-owned hardware GS renderer (notes/native_hw_renderer.md, phase 2).
 +//
 +// Input is the raw GS command stream (GIF packets, register writes, image data) exactly like the
@@ -4115,6 +4166,7 @@ new file mode 100644
 +
 +#include "gs_native_backend.h"
 +#include "sfexa_circuit_scanout.h"
++#include "runtime/sfexa_pic_trace.h"
 +#include "sfexa_side_clear.h"
 +#include "sfexa_side_copy.h"
 +#include "sfexa_side_light.h"
@@ -4699,6 +4751,16 @@ new file mode 100644
 +        // Hardware states blending with C = Ad on a 32-bit frame: the shader reads the frame's alpha from the atlas
 +        // storage view, so alpha written through the attachment since the last barrier needs one first.
 +        std::vector<uint8_t> stateAd = std::vector<uint8_t>(kStateArena / sizeof(DrawState));
++        // Hardware states with ropflags bit 8 (C = As from the vertex alone, a form scaling the destination): a
++        // primitive whose vertex alpha is above 0x80 is blended exactly in the shader from the colour under it.
++        std::vector<uint8_t> stateAs = std::vector<uint8_t>(kStateArena / sizeof(DrawState));
++        // PS2X_GSN_ASTRAP=1: per stats window, the exact C = As primitives by (ALPHA, PRIM, FBP, TBP0, max vertex
++        // alpha): count, barriers, bounding-rect pixels.
++        struct AsTrap
++        {
++            uint64_t prims, breaks, px;
++        };
++        std::unordered_map<uint64_t, AsTrap> asTrap;
 +        // (variant | hw << 16, ROP key): the ROP key is a whole 32-bit word (bit 31 CT24), so it is not packed in.
 +        std::map<std::pair<uint64_t, uint32_t>, std::array<std::unique_ptr<rhi::Pipeline>, 3>> hwPipes;
 +        // ROP key (draw.hlsl kRop): the state's pixel pipeline registers, normalized (fields that cannot matter are 0)
@@ -4767,6 +4829,14 @@ new file mode 100644
 +            kHwEarly = 1u << 23,
 +            // The exact-lane draw of a batch (mirror(): the GS-exact pass on the 1x mirror of the atlas, line width 1).
 +            kHwMirror = 1u << 24,
++            // Single-source blending (dual-source halves the ROP rate on fill-bound draws: 7 0.54 -> 0.35 ms per
++            // present at S = 8). kHwSrcOne: the destination factor is Zero or One, so the shader's source
++            // coefficient is 1 at every fragment and the source factor is One. kHwSrcA: C = As or FIX with source
++            // term Cs (A = Cs, B != Cs, D != Cs), alpha not written, no PABE: the source coefficient equals the
++            // destination factor min(C / 128, 1), which the shader puts in output 0's alpha (push.blocks bit 25);
++            // the factors are SrcAlpha / OneMinusSrcAlpha. PS2X_GSN_SINGLESRC=0: always dual-source.
++            kHwSrcOne = 1u << 25,
++            kHwSrcA = 1u << 26,
 +        };
 +        mutable uint64_t hwWhy[16] = {}; // states not eligible, by reason (stats)
 +        uint64_t hwLoadWhy[8] = {};       // depth loads by the pair's state: 0 none, 1 compute, 2 dead, 3 colour, 4 other pair, 5 other Z, 6 shader Z
@@ -4952,6 +5022,15 @@ new file mode 100644
 +                const uint32_t dstCode = dst == rhi::BlendFactor::Zero ? 0u : dst == rhi::BlendFactor::One ? 1u : dst == rhi::BlendFactor::Src1Alpha ? 2u : 3u;
 +                const uint32_t opCode = op == rhi::BlendOp::Add ? 0u : op == rhi::BlendOp::Subtract ? 1u : 2u;
 +                key |= kHwBlend | (dstCode << 2) | (opCode << 5);
++                static const bool singleSrc = [] {
++                    const char *e = std::getenv("PS2X_GSN_SINGLESRC");
++                    return !(e && *e == '0');
++                }();
++                if (singleSrc && dKc == 0)
++                    key |= kHwSrcOne;
++                else if (singleSrc && sK1 == 0 && sKc == 1 && cm != 1u && !(s.ropflags & 2u) && !(mask & 8u) &&
++                         !((s.ropflags & 256u) && dKc == -1 && !dK1))
++                    key |= kHwSrcA;
 +            }
 +            return key;
 +#undef HWNO
@@ -5016,6 +5095,7 @@ new file mode 100644
 +        bool dateDirtyAll = false;
 +        uint32_t dateDatm = 0, dateGen = 0;
 +        uint64_t dateSetups = 0;
++        uint64_t dateFullWhy[4] = {};
 +        uint64_t dateResetWhy[6] = {}; // stats: 0 compute write, 1 target end, 2 hw alpha write, 3 shader draw, 4 partial setups
 +        bool renderingHw = false, lastScopeHw = false, hwScopeBarrier = false;
 +        uint64_t hwWritten = 0; // targets hardware draws wrote since the last scope barrier (bit per slot)
@@ -5621,7 +5701,12 @@ new file mode 100644
 +                memWhyPos = 1;
 +                return ~0u;
 +            }
-+            if (e.strikes >= 3)
++            // An entry redecoded three times with fewer than two uses in between was once sent to the memory path for
++            // good ("dead"). One decode feeds every host sample of a large sprite, and the memory path decodes the
++            // index and CLUT per sample: in a crowded fight at 8x the dead T8H effect textures (3.95 GS Mpx per
++            // present) cost 5.1 of 10.9 ms per present; redecoding them took 2.2 (2026-11-14, notes/log.md).
++            // PS2X_GSN_TEXCACHE_EXP bit 128: the old dead entries (timing).
++            if (e.strikes >= 3 && (texCacheExp() & 128u))
 +            {
 +                memWhyPos = 2;
 +                return ~0u;
@@ -5657,7 +5742,7 @@ new file mode 100644
 +            ++memTexRedecodes;
 +            e.strikes = e.hits < 2 ? e.strikes + 1 : 0;
 +            e.hits = 0;
-+            if (e.strikes >= 3)
++            if (e.strikes >= 3 && (texCacheExp() & 128u))
 +            {
 +                ++memTexDead;
 +                memWhyPos = 5;
@@ -5715,6 +5800,15 @@ new file mode 100644
 +            const uint32_t w = (u1 - u0 + 1u) * scale, h = (v1 - v0 + 1u) * scale;
 +            const uint32_t src = texOrigin + ((u0 * scale) | ((v0 * scale) << 16));
 +            const uint32_t size = w | (h << 16);
++            {
++                // PS2X_GSN_GLOWTRAP=N (triage): the first N calls against the memo.
++                static const long glowTrap = [] { const char *e = std::getenv("PS2X_GSN_GLOWTRAP"); return e ? std::atol(e) : 0L; }();
++                static long glowTrapped = 0;
++                if (glowTrapped < glowTrap)
++                    ++glowTrapped, std::fprintf(stderr, "[gsn:glowtrap] latch=%llu src=%x size=%ux%u table=%u hash=%016llx gen=%u | memo src=%x size=%ux%u hash=%016llx gen=%u%c",
++                                                (unsigned long long)stats.presents, src, w, h, table, (unsigned long long)tableHash, unsigned(dirtyGeneration), glowMemo.src,
++                                                glowMemo.size & 0xffffu, glowMemo.size >> 16, (unsigned long long)glowMemo.hash, glowMemo.gen, 10);
++            }
 +            if (glowMemo.src == src && glowMemo.size == size && glowMemo.hash == tableHash && glowMemo.gen == dirtyGeneration)
 +                return true;
 +            if (w > 8192u || h > 8192u || !glowPipe)
@@ -6251,8 +6345,9 @@ new file mode 100644
 +                if (t == ~0u)
 +                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms end-of-submit%c", v[i].first / 300.0, 10);
 +                else if ((t & 0x80000000u) && (t & 15u) == 11u)
-+                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms hwDraw variant=%x set=%u zw=%u blend=%u ztest=%u%c", v[i].first / 300.0, (t >> 4) & 0xfffu,
-+                                 (t >> 16) & 3u, (t >> 18) & 1u, (t >> 19) & 1u, (t >> 20) & 1u, 10);
++                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms hwDraw variant=%x set=%u zw=%u blend=%u ztest=%u hwtex=%u dual=%u dst=%u op=%u aw=%u%c", v[i].first / 300.0,
++                                 (t >> 4) & 0xfffu, (t >> 16) & 3u, (t >> 18) & 1u, (t >> 19) & 1u, (t >> 20) & 1u, (t >> 21) & 1u, (t >> 22) & 1u, (t >> 23) & 3u,
++                                 (t >> 25) & 3u, (t >> 27) & 1u, 10);
 +                else if (t & 0x80000000u)
 +                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms compute %s%s%c", v[i].first / 300.0,
 +                                 kComputeNames[t & 15u], (t & 15u) == 10u ? ((t >> 4) & 15u) == 1u ? ".texDecode" : ((t >> 4) & 15u) == 2u ? ".glow" : ((t >> 4) & 15u) == 3u ? ".depthMove" : ".rest" : "", 10);
@@ -6361,10 +6456,24 @@ new file mode 100644
 +                             (unsigned long long)hwShaderPrimWhy[6], (unsigned long long)hwShaderPrimWhy[7], (unsigned long long)hwShaderPrimWhy[8],
 +                             (unsigned long long)hwShaderPrimWhy[12], (unsigned long long)hwShaderPrimWhy[13], (unsigned long long)hwShaderPrimWhy[14], 10);
 +            if (hwRop)
-+                std::fprintf(stderr, "[gsn:stats] hwRop prims=%llu shaderPrims=%llu drawCalls=%llu scopes=%llu breaks=%llu depthLoads=%llu depthStores=%llu depthMoves=%llu partialStores=%llu clears=%llu dateSetups=%llu(why %llu/%llu/%llu/%llu/%llu/%llu) adBreaks=%llu msLoads=%llu msResolves=%llu msPixels=%llu%c",
++                std::fprintf(stderr, "[gsn:stats] hwRop prims=%llu shaderPrims=%llu drawCalls=%llu scopes=%llu breaks=%llu depthLoads=%llu depthStores=%llu depthMoves=%llu(dead %llu) partialStores=%llu clears=%llu dateSetups=%llu(why %llu/%llu/%llu/%llu/%llu/%llu) dateFull(%llu/%llu/%llu/%llu) adBreaks=%llu msLoads=%llu msResolves=%llu msPixels=%llu%c",
 +                             (unsigned long long)hwStats.prims, (unsigned long long)hwStats.shaderPrims, (unsigned long long)hwStats.drawCalls,
-+                             (unsigned long long)hwStats.scopes, (unsigned long long)hwStats.breaks, (unsigned long long)hwStats.loads, (unsigned long long)hwStats.stores, (unsigned long long)hwStats.moves, (unsigned long long)hwStats.partialStores, (unsigned long long)hwStats.clears, (unsigned long long)dateSetups, (unsigned long long)dateResetWhy[0], (unsigned long long)dateResetWhy[1], (unsigned long long)dateResetWhy[2], (unsigned long long)dateResetWhy[3], (unsigned long long)dateResetWhy[4], (unsigned long long)dateResetWhy[5], (unsigned long long)hwStats.adBreaks, (unsigned long long)msStats[0], (unsigned long long)msStats[1], (unsigned long long)msStats[2], 10),
++                             (unsigned long long)hwStats.scopes, (unsigned long long)hwStats.breaks, (unsigned long long)hwStats.loads, (unsigned long long)hwStats.stores, (unsigned long long)hwStats.moves, (unsigned long long)hwStats.deadMoves, (unsigned long long)hwStats.partialStores, (unsigned long long)hwStats.clears, (unsigned long long)dateSetups, (unsigned long long)dateResetWhy[0], (unsigned long long)dateResetWhy[1], (unsigned long long)dateResetWhy[2], (unsigned long long)dateResetWhy[3], (unsigned long long)dateResetWhy[4], (unsigned long long)dateResetWhy[5], (unsigned long long)dateFullWhy[0], (unsigned long long)dateFullWhy[1], (unsigned long long)dateFullWhy[2], (unsigned long long)dateFullWhy[3], (unsigned long long)hwStats.adBreaks, (unsigned long long)msStats[0], (unsigned long long)msStats[1], (unsigned long long)msStats[2], 10),
 +                    hwStats = HwStats{};
++            if (!asTrap.empty())
++            {
++                std::vector<std::pair<uint64_t, AsTrap>> v(asTrap.begin(), asTrap.end());
++                std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.second.prims > b.second.prims; });
++                for (size_t i = 0; i < v.size() && i < 24u; ++i)
++                {
++                    const uint64_t k = v[i].first;
++                    std::fprintf(stderr, "[gsn:astrap] alpha=%02llx prim=%03llx fbp=%llu tbp0=%llu maxA=%02llx prims=%llu breaks=%llu px=%llu%c",
++                                 k & 0xffull, (k >> 8) & 0x7ffull, (k >> 19) & 0x1ffull, (k >> 28) & 0x3fffull, (k >> 42) & 0xffull,
++                                 (unsigned long long)v[i].second.prims, (unsigned long long)v[i].second.breaks,
++                                 (unsigned long long)v[i].second.px, 10);
++                }
++                asTrap.clear();
++            }
 +            if (hwRop)
 +            {
 +                std::fprintf(stderr, "[gsn:stats] hwNo frame=%llu aa1dthe=%llu date=%llu afail=%llu partmask=%llu z=%llu clamp=%llu ad=%llu blendform=%llu | stores colour=%llu tex=%llu shaderZ=%llu load=%llu other=%llu resolve=%llu drop=%llu compute=%llu | loads none=%llu compute=%llu dead=%llu colour=%llu otherPair=%llu otherZ=%llu shaderZ=%llu (aa1dthe %llu date %llu ad %llu partmask %llu aaLine %llu fbz %llu feedback %llu)%c",
@@ -6613,6 +6722,13 @@ new file mode 100644
 +                blend.srcAlpha = rhi::BlendFactor::One;
 +                blend.dstAlpha = rhi::BlendFactor::Zero;
 +                blend.alphaOp = rhi::BlendOp::Add;
++                if (hw & kHwSrcOne)
++                    blend.srcColor = rhi::BlendFactor::One;
++                else if (hw & kHwSrcA)
++                    blend.srcColor = rhi::BlendFactor::SrcAlpha,
++                    blend.dstColor = blend.dstColor == rhi::BlendFactor::Src1Alpha ? rhi::BlendFactor::SrcAlpha : rhi::BlendFactor::OneMinusSrcAlpha;
++                if (exp() & (1u << 31)) // PS2X_GSN_EXP bit 31, timing: single-source factors (One, OneMinusSrcAlpha)
++                    blend.srcColor = rhi::BlendFactor::One, blend.dstColor = rhi::BlendFactor::OneMinusSrcAlpha;
 +            }
 +        }
 +        // One draw of a hardware batch: every host sample in one pass (no GS-exact sample-0 pass), into the atlas.
@@ -6660,7 +6776,7 @@ new file mode 100644
 +            auto &c = cmd();
 +            const uint32_t push[4] = {atlasW * scale, scale,
 +                                      (batch.topology != rhi::Topology::Triangles ? 1u : 0u) | (aniso << 8) | (datePass << 16) |
-+                                          (msaa > 1u ? 1u << 20 : 0u) | (set << 21) | (mir ? 1u << 24 : 0u), exp()};
++                                          (msaa > 1u ? 1u << 20 : 0u) | (set << 21) | (mir ? 1u << 24 : 0u) | ((hwFull & kHwSrcA) ? 1u << 25 : 0u), exp()};
 +            if (dyn && bound == p && boundDynHw != hwFull)
 +            {
 +                // The generic pipeline stays bound for another key: its state and the push constants (date pass,
@@ -6712,7 +6828,9 @@ new file mode 100644
 +            if (gpuTimeOn())
 +                c.timestamp(0x80000000u | 11u | ((batch.variant & 0xfffu) << 4) |
 +                            (gpuTimeDetail() ? (set << 16) | ((batch.hw & kHwDepthWrite) ? 1u << 18 : 0u) | ((batch.hw & kHwBlend) ? 1u << 19 : 0u) |
-+                                                   ((batch.hw & kHwDepthTest) ? 1u << 20 : 0u)
++                                                   ((batch.hw & kHwDepthTest) ? 1u << 20 : 0u) | ((variant & kVariantHwTex) ? 1u << 21 : 0u) |
++                                                   (((batch.hw & kHwBlend) && !(batch.hw & (kHwSrcOne | kHwSrcA))) ? 1u << 22 : 0u) |
++                                                   (((batch.hw >> 2) & 3u) << 23) | (((batch.hw >> 5) & 3u) << 25) | (((batch.hw >> 10) & 1u) << 27)
 +                                             : 0u));
 +            if (!(exp() & 8) && batch.bounds.x1 >= batch.bounds.x0)
 +                c.draw(arena().vertices.get(), batch.first * sizeof(Vertex), batch.count);
@@ -6728,7 +6846,8 @@ new file mode 100644
 +        HwPair hwPair[64]; // kMaxTargets (declared below; static_assert there)
 +        struct HwStats
 +        {
-+            uint64_t drawCalls = 0, prims = 0, shaderPrims = 0, loads = 0, stores = 0, scopes = 0, breaks = 0, moves = 0, partialStores = 0, adBreaks = 0, clears = 0;
++            uint64_t drawCalls = 0, prims = 0, shaderPrims = 0, loads = 0, stores = 0, scopes = 0, breaks = 0, moves = 0, partialStores = 0, adBreaks = 0, clears = 0,
++                     deadMoves = 0;
 +        } hwStats;
 +        // Flat untextured hardware sprites that write every channel of each pixel they cover, with nothing that reads
 +        // the destination or tests (no blend, alpha / depth / destination alpha test, fog, mask) and edges on whole GS
@@ -6856,24 +6975,58 @@ new file mode 100644
 +            return on;
 +        }
 +        // Outside a rendering scope: pair (from, z) holds newer depth; it moves to pair (fb, z) by a D32 copy.
-+        void hwMoveDepth(int from, int fb, int z)
++        // dead: GS pixels of the pair (pair-relative) the next draw overwrites in depth before any read (empty: none);
++        // only the rest of the rectangle is copied (at most four bands).
++        void hwMoveDepth(int from, int fb, int z, IRect dead = IRect{0, 0, -1, -1})
 +        {
-+            const uint32_t size = hwPairSize(fb, z), dst = atlasOrigin(targets[fb]), src = atlasOrigin(targets[from]);
-+            auto &c = cmd();
-+            c.barrier();
-+            if (gpuTimeOn())
-+                c.timestamp(0x80000000u | 10u | (3u << 4));
-+            c.copyImage(depthAtlas.get(), dst & 0xffffu, dst >> 16, depthAtlas.get(), src & 0xffffu, src >> 16, size & 0xffffu, size >> 16);
-+            if (mirror())
++            const uint32_t ms = hwPairSizeExact(fb, z), dst = atlasOrigin(targets[fb]), src = atlasOrigin(targets[from]);
++            const int32_t W = int32_t(ms & 0xffffu), H = int32_t(ms >> 16);
++            IRect bands[4];
++            uint32_t nb = 0;
++            if (dead.x1 < dead.x0 || dead.y1 < dead.y0)
++                bands[nb++] = IRect{0, 0, W - 1, H - 1};
++            else
 +            {
-+                const uint32_t ms = hwPairSizeExact(fb, z), md = exactOrigin(targets[fb]), mss = exactOrigin(targets[from]);
-+                c.copyImage(depthAtlas.get(), md & 0xffffu, md >> 16, depthAtlas.get(), mss & 0xffffu, mss >> 16, ms & 0xffffu, ms >> 16);
++                if (dead.y0 > 0)
++                    bands[nb++] = IRect{0, 0, W - 1, dead.y0 - 1};
++                if (dead.y1 < H - 1)
++                    bands[nb++] = IRect{0, dead.y1 + 1, W - 1, H - 1};
++                if (dead.x0 > 0)
++                    bands[nb++] = IRect{0, dead.y0, dead.x0 - 1, dead.y1};
++                if (dead.x1 < W - 1)
++                    bands[nb++] = IRect{dead.x1 + 1, dead.y0, W - 1, dead.y1};
 +            }
-+            pendingComputeWrite = true; // a barrier before the next scope
++            auto &c = cmd();
++            if (nb)
++            {
++                c.barrier();
++                if (gpuTimeOn())
++                    c.timestamp(0x80000000u | 10u | (3u << 4));
++            }
++            const uint32_t md = exactOrigin(targets[fb]), mss = exactOrigin(targets[from]);
++            for (uint32_t i = 0; i < nb; ++i)
++            {
++                const IRect &b = bands[i];
++                const uint32_t S = scale, bx = uint32_t(b.x0), by = uint32_t(b.y0), bw = uint32_t(b.x1 - b.x0 + 1), bh = uint32_t(b.y1 - b.y0 + 1);
++                c.copyImage(depthAtlas.get(), (dst & 0xffffu) + bx * S, (dst >> 16) + by * S, depthAtlas.get(), (src & 0xffffu) + bx * S, (src >> 16) + by * S,
++                            bw * S, bh * S);
++                if (mirror())
++                    c.copyImage(depthAtlas.get(), (md & 0xffffu) + bx, (md >> 16) + by, depthAtlas.get(), (mss & 0xffffu) + bx, (mss >> 16) + by, bw, bh);
++            }
++            if (nb)
++                pendingComputeWrite = true; // a barrier before the next scope
 +            hwPair[from].valid = false, hwPair[from].newer = false, hwPair[from].why = 4;
 +            hwPair[fb] = HwPair{z, true, true};
 +            hwPairZ |= 1ull << z;
 +            ++hwStats.moves;
++        }
++        static bool deadDepthOn()
++        {
++            static const bool on = [] {
++                const char *e = std::getenv("PS2X_GSN_DEADDEPTH");
++                return !(e && *e == '0');
++            }();
++            return on;
 +        }
 +        static bool depthMoveOn()
 +        {
@@ -7009,6 +7162,8 @@ new file mode 100644
 +                c.setScissor({int32_t(t.ax), int32_t(mirrorY() + t.ay), t.w, t.h});
 +                c.draw(arena().vertices.get(), 0, 3);
 +            }
++            // stats: why a whole setup (0 no setup live, 1 other frame, 2 other DATM, 3 dirty too large or list full)
++            ++dateFullWhy[dateFb < 0 ? 0 : dateFb != fb ? 1 : dateDatm != datm ? 2 : 3];
 +            dateFb = fb, dateDatm = datm;
 +            ++dateSetups;
 +        }
@@ -7549,6 +7704,22 @@ new file mode 100644
 +            }
 +            s.ropflags = uint32_t(abe) | (uint32_t(regs.pabe & 1) << 1) | (uint32_t(regs.colclamp & 1) << 2) |
 +                         (uint32_t(regs.dthe & 1) << 3) | (uint32_t(c.fba & 1) << 4) | (uint32_t(aa1) << 5);
++            {
++                // Bit 8: C = As where As is the vertex alpha (no texture, or TCC 0) and the form scales the destination
++                // by C (A or B = Cd, not Cd (1 + C), not a reverse subtract). An As above 0x80 makes that factor
++                // 1 - As / 128 negative or above 1, which no blend factor holds (the game's charge gauges draw with
++                // As 0xFF over (Cs - Cd) As + Cd): draw.hlsl GSN_HW blends those fragments from the atlas word.
++                const uint32_t am = bits(c.alpha, 0, 2), bm = bits(c.alpha, 2, 2), cm = bits(c.alpha, 4, 2), dm = bits(c.alpha, 6, 2);
++                const int dK1 = dm == 1u, dKc = int(am == 1u) - int(bm == 1u), sKc = int(am == 0u) - int(bm == 0u);
++                const bool revSub = dm != 0u && (sKc == -1 || (sKc == 0 && dKc != 0 && !(dKc == -1 && dK1 == 0)));
++                const bool vertexAlpha = !((attr >> 4) & 1) || !bits(c.tex0, 34, 1);
++                static const bool asExact = [] { // PS2X_GSN_ASEXACT=0: the clamped hardware factor as before (timing)
++                    const char *e = std::getenv("PS2X_GSN_ASEXACT");
++                    return !(e && *e == '0');
++                }();
++                if (asExact && abe && cm == 0u && vertexAlpha && dKc != 0 && !(dKc == 1 && dK1 == 1) && !revSub)
++                    s.ropflags |= 256u;
++            }
 +            const uint32_t mmin = bits(c.tex1, 6, 3);
 +            s.maxMip = mmin >= 2 ? bits(c.tex1, 2, 3) : 0;
 +            s.texBase = SfexaSideCopy::baseOffset();
@@ -7675,6 +7846,7 @@ new file mode 100644
 +                const bool cAd = (s.ropflags & 1u) && ((s.alpha[0] >> 4) & 3u) == 1u;
 +                const bool rd = stateHw[slot.index] && s.fpsm != GS_PSM_CT24 && (cAd || ((s.fbmsk >> 24) != 0u && (s.fbmsk >> 24) != 255u));
 +                stateAd[slot.index] = uint8_t((rd ? 1u : 0u) | (rd && cAd ? 2u : 0u));
++                stateAs[slot.index] = uint8_t(stateHw[slot.index] && (s.ropflags & 256u) ? 1u : 0u);
 +            }
 +            stateZ[slot.index] = uint8_t(((s.zflags & 1u) && ((s.zflags >> 1) & 3u) >= 2u ? 1u : 0u) | ((s.zflags & 8u) ? 2u : 0u));
 +            if (classStatsOn())
@@ -9199,9 +9371,15 @@ new file mode 100644
 +                count = 6;
 +            }
 +
++            // A vertex alpha above 0x80 on a C = As blend: the state may blend it exactly from the colour under it
++            // (stateAs), which needs the full path's hazard check, not a run.
++            bool asOver = false;
++            if (((attr >> 6) & 1) && bits(c.alpha, 4, 2) == 0u && (!((attr >> 4) & 1) || !bits(c.tex0, 34, 1)))
++                for (uint32_t i = 0; i < n; ++i)
++                    asOver |= (gv[i].rgba >> 24) > 0x80u;
 +            if (run.valid)
 +            {
-+                if (!aa1 && runAppend(c, attr, gv, n, topology, sprite, out, count, rect, scissor, minX, minY, maxX, maxY))
++                if (!aa1 && !asOver && runAppend(c, attr, gv, n, topology, sprite, out, count, rect, scissor, minX, minY, maxX, maxY))
 +                    return;
 +                run.valid = false;
 +            }
@@ -9546,6 +9724,35 @@ new file mode 100644
 +            uint64_t words = (fbTarget >= 0 ? 1ull << fbTarget : 0u) | texHit | ((needLoad && moveFrom < 0) || zWords ? 1ull << zTarget : 0u);
 +            if (moveFrom >= 0 && (hwNewerZ & words) != 0u) // a store happens anyway: the words are current, load them
 +                moveFrom = -1, words |= 1ull << zTarget;
++            // Dead depth: the primitive that wants the pair is a sprite writing Z with no depth test and nothing that
++            // can drop a fragment (the game's Z clear, the post copy into the other buffer of a pair sharing one Z).
++            // The depth under it is overwritten before any read, so only the rest of the pair is copied. Its GS-pixel
++            // rectangle shrinks by one pixel at inner edges (copying more is always safe). PS2X_GSN_DEADDEPTH=0: all.
++            IRect moveDead{0, 0, -1, -1};
++            if (moveFrom >= 0 && deadDepthOn() && sprite && (hw & kHwDepthWrite) && !(hw & (kHwDepthTest | kHwDate)) && stateEarly[state])
++            {
++                const int32_t pw = int32_t(std::min(targets[fbTarget].w, targets[zTarget].w)), ph = int32_t(std::min(targets[fbTarget].h, targets[zTarget].h));
++                IRect d{std::max({int32_t(std::ceil(minX)), scissor.x0, 0}), std::max({int32_t(std::ceil(minY)), scissor.y0, 0}),
++                        std::min({int32_t(scale > 1u ? std::ceil(maxX) : std::floor(maxX)) - 1, scissor.x1, pw - 1}),
++                        std::min({int32_t(scale > 1u ? std::ceil(maxY) : std::floor(maxY)) - 1, scissor.y1, ph - 1})};
++                d.x0 += d.x0 > 0, d.y0 += d.y0 > 0, d.x1 -= d.x1 < pw - 1, d.y1 -= d.y1 < ph - 1;
++                if (d.x0 <= d.x1 && d.y0 <= d.y1)
++                    moveDead = d, ++hwStats.deadMoves;
++            }
++            {
++                // PS2X_GSN_MOVETRAP=N (triage): the first N primitives that move a pair's depth.
++                static const long moveTrap = [] { const char *e = std::getenv("PS2X_GSN_MOVETRAP"); return e ? std::atol(e) : 0L; }();
++                static long moveTrapped = 0;
++                if (moveFrom >= 0 && moveTrapped < moveTrap)
++                {
++                    ++moveTrapped;
++                    const Target &ft = targets[fbTarget], &zt = targets[zTarget], &st = targets[moveFrom];
++                    std::fprintf(stderr, "[gsn:movetrap] latch=%llu fb=%d(%ux%u @%u,%u) z=%d(%ux%u) from=%d(%ux%u @%u,%u) sprite=%d tme=%d n=%u hw=%x early=%d xy=%.2f,%.2f-%.2f,%.2f scissor=%d,%d-%d,%d dead=%d,%d-%d,%d%c",
++                                 (unsigned long long)stats.presents, fbTarget, ft.w, ft.h, ft.ax, ft.ay, zTarget, zt.w, zt.h, moveFrom, st.w, st.h, st.ax, st.ay, int(sprite),
++                                 int(tme), unsigned(n), hw, int(stateEarly[state]), minX, minY, maxX, maxY, scissor.x0, scissor.y0, scissor.x1, scissor.y1,
++                                 moveDead.x0, moveDead.y0, moveDead.x1, moveDead.y1, 10);
++                }
++            }
 +            const bool store = (hwNewerZ & words) != 0u || (needLoad && hwPair[fbTarget].newer);
 +            if (store)
 +            {
@@ -9563,8 +9770,30 @@ new file mode 100644
 +            const bool adHazard = hw && stateAd[state] && fbTarget >= 0 && ((hwWritten >> fbTarget) & 1u) &&
 +                                  ((exp() & 134217728u) || ((hwWrittenBits[fbTarget] & 0xff000000u) && hwAlphaState[fbTarget] != state) ||
 +                                   ((stateAd[state] & 2u) && hwWrittenUnder(fbTarget, rect)));
-+            const bool hwBreak = adHazard || (hw && (hwTexRisk(texHit, primTbits) | (hwWritten & ((needLoad ? 1ull << zTarget : 0u) | (needSetup ? 1ull << fbTarget : 0u)))) != 0u);
-+            hwStats.adBreaks += adHazard;
++            // C = As above 0x80 (stateAs): the shader reads the colour under the primitive, so hardware writes there
++            // since the last barrier need one first.
++            const bool asHazard = hw && stateAs[state] && asOver && fbTarget >= 0 && ((hwWritten >> fbTarget) & 1u) &&
++                                  hwWrittenUnder(fbTarget, rect);
++            const bool hwBreak = adHazard || asHazard || (hw && (hwTexRisk(texHit, primTbits) | (hwWritten & ((needLoad ? 1ull << zTarget : 0u) | (needSetup ? 1ull << fbTarget : 0u)))) != 0u);
++            hwStats.adBreaks += adHazard || asHazard;
++            {
++                static const bool trapOn = [] {
++                    const char *e = std::getenv("PS2X_GSN_ASTRAP");
++                    return e && *e == '1';
++                }();
++                if (trapOn && hw && stateAs[state] && asOver)
++                {
++                    uint32_t maxA = 0;
++                    for (uint32_t i = 0; i < n; ++i)
++                        maxA = std::max(maxA, gv[i].rgba >> 24);
++                    const uint64_t key = (c.alpha & 0xffull) | uint64_t(attr & 0x7ffu) << 8 | uint64_t(bits(c.frame, 0, 9)) << 19 |
++                                         uint64_t(bits(c.tex0, 0, 14)) << 28 | uint64_t(maxA & 0xffu) << 42;
++                    AsTrap &t = asTrap[key];
++                    ++t.prims;
++                    t.breaks += asHazard;
++                    t.px += uint64_t(rect.x1 - rect.x0 + 1) * uint64_t(rect.y1 - rect.y0 + 1);
++                }
++            }
 +            if (hwBreak && !rendering)
 +                hwScopeBarrier = true;
 +            if (batch.count && (batch.topology != topo || batch.variant != variant || batch.rop != rop || batch.hw != hw))
@@ -9578,7 +9807,7 @@ new file mode 100644
 +            if (store)
 +                hwStoreDepth();
 +            if (moveFrom >= 0)
-+                hwMoveDepth(moveFrom, fbTarget, zTarget);
++                hwMoveDepth(moveFrom, fbTarget, zTarget, moveDead);
 +            // The DATE setup reads the frame's alpha words in a scope of its own: the draws after it write them.
 +            for (uint32_t pass = needSetup ? 0u : 1u; pass < 2u && !rendering; ++pass)
 +            {
@@ -9855,7 +10084,7 @@ new file mode 100644
 +            // through runAppend.
 +            if (runsOn() && !aa1 && targetOnly && fbTarget >= 0 && hw && targetMemoHitLast && primTt < 0 && texTargetOrigin == ~0u &&
 +                !needLoad && moveFrom < 0 && !store && !needSetup && !hwBreak && !(fbTarget == dateFb && ((hw >> 7) & 8u) && !(hw & kHwDateWrite)) &&
-+                !stateAd[state] && !feedback && !needBarrier && rov && !cleared && !(sprite && !tme) && memTexByRect == memTexCur.valid &&
++                !stateAd[state] && !(stateAs[state] && asOver) && !feedback && !needBarrier && rov && !cleared && !(sprite && !tme) && memTexByRect == memTexCur.valid &&
 +                !hostTexCur.valid &&
 +                pendingUploads.empty() && rendering && renderingHw && !hwScopeBarrier && batch.count && batch.hw == hw && batch.topology == topo &&
 +                !surveyOn())
@@ -11093,6 +11322,9 @@ new file mode 100644
 +        using PipeKey = std::array<uint32_t, 5>; // kind (0 draw, 1 hardware ROP), variant, topology, rop, hw
 +        std::set<PipeKey> pipeKeys;
 +        bool pipeKeysDirty = false;
++        // Pipelines the workers made since the last save: listed ones add no key, but the cache file must take
++        // them, or a start that ends without a clean shutdown (the post-build prewarm) leaves the next start cold.
++        bool pipeCacheDirty = false;
 +        std::string pipeDir;
 +        std::chrono::steady_clock::time_point pipeSaved{};
 +        void notePipeline(const PipeKey &k)
@@ -11107,7 +11339,7 @@ new file mode 100644
 +        std::atomic<bool> pipeSaving{false};
 +        void savePipelines(bool force)
 +        {
-+            if (pipeDir.empty() || !pipeKeysDirty)
++            if (pipeDir.empty() || !(pipeKeysDirty || pipeCacheDirty))
 +                return;
 +            const auto now = std::chrono::steady_clock::now();
 +            if (!force && (now - pipeSaved < std::chrono::seconds(10) || pipeSaving.load(std::memory_order_acquire)))
@@ -11115,7 +11347,7 @@ new file mode 100644
 +            if (pipeSaver.joinable())
 +                pipeSaver.join();
 +            pipeSaved = now;
-+            pipeKeysDirty = false;
++            pipeKeysDirty = pipeCacheDirty = false;
 +            std::vector<PipeKey> keys(pipeKeys.begin(), pipeKeys.end());
 +            auto work = [this, keys = std::move(keys)] {
 +                dev->savePipelineCache();
@@ -11336,6 +11568,7 @@ new file mode 100644
 +                    slot = std::move(job->made);
 +                    ++pipelineCreates, ++pipeAsyncCreates;
 +                    notePipeline(job->key);
++                    pipeCacheDirty = !pipeDir.empty();
 +                }
 +            }
 +        }
@@ -12068,7 +12301,7 @@ new file mode 100644
 +            ++presents;
 +            if (pipeDoneN.load(std::memory_order_relaxed) != 0u)
 +                pipeCollect();
-+            if (pipeKeysDirty)
++            if (pipeKeysDirty || pipeCacheDirty)
 +                savePipelines(false);
 +            int32_t minX = INT32_MAX, minY = INT32_MAX, maxX = INT32_MIN, maxY = INT32_MIN;
 +            for (uint32_t i = 0; i < 2; ++i)
@@ -12275,6 +12508,16 @@ new file mode 100644
 +            c.releaseShared(target->image());
 +            rhi::Semaphore *signal = target->ready();
 +            auto fence = submitWork(waits, waitCount, &signal, 1);
++            if (sfexa_pic_trace::on())
++            {
++                // Diagnostic (PS2X_VK_SHOWN_DUMP): when this scanout was submitted and when its GPU work finished.
++                const uint32_t sn = sfexa_pic_trace::gsSerial.fetch_add(1) + 1;
++                sfexa_pic_trace::Entry &e = sfexa_pic_trace::gsFrames[sn & 255u];
++                e.doneNs.store(0);
++                e.submitNs.store(sfexa_pic_trace::nowNs());
++                sfexa_pic_trace::watch(0, [fence, &e] { fence->wait(); e.doneNs.store(sfexa_pic_trace::nowNs()); });
++                target->traceSerial = sn;
++            }
 +            target->endWrite();
 +            // No wait for the GPU: the frame carries the newest hash whose present has finished (the frontend
 +            // counts distinct frames with it). The OpenGL side waits on the frame's semaphore, not on this thread.
@@ -12450,7 +12693,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_gl.h b/ps2xRuntime/src/lib/
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/gs_native_gl.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,65 @@
 +#pragma once
 +
 +// GPU handoff of the native renderer's scanout to the frontend's OpenGL (notes/native_hw_renderer.md):
@@ -12497,6 +12740,7 @@ new file mode 100644
 +
 +        // Consumer (GL thread). 0 when the import failed (reported once).
 +        uint32_t AcquireTexture() override;
++        uint32_t traceSerial = 0; // sfexa_pic_trace serial of the last write (diagnostic)
 +        void ReleaseTexture() override;
 +
 +    private:
@@ -12515,12 +12759,94 @@ new file mode 100644
 +        unsigned texture_ = 0, memory_ = 0, glReady_ = 0, glReleased_ = 0;
 +    };
 +}
+diff --git a/ps2xRuntime/include/runtime/sfexa_pic_trace.h b/ps2xRuntime/include/runtime/sfexa_pic_trace.h
+new file mode 100644
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/sfexa_pic_trace.h
+@@ -0,0 +1,76 @@
++#pragma once
++
++// sfexa: per-picture GPU timing for the PS2X_VK_SHOWN_DUMP diagnostic. For each scanout frame the native GS hands to
++// the window thread: when the GS thread submitted it, and when its GPU work finished; for the Vulkan output, when the
++// swapchain copy finished. Fences are waited on two watcher threads (one per source), so neither the GS thread nor the
++// window thread blocks. Off (no threads, no work) unless PS2X_VK_SHOWN_DUMP is set.
++
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <cstdlib>
++#include <deque>
++#include <functional>
++#include <mutex>
++#include <thread>
++
++namespace sfexa_pic_trace
++{
++    inline bool on()
++    {
++        static const bool v = std::getenv("PS2X_VK_SHOWN_DUMP") != nullptr;
++        return v;
++    }
++    inline int64_t nowNs()
++    {
++        return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    }
++
++    struct Entry
++    {
++        std::atomic<int64_t> submitNs{0}, doneNs{0};
++    };
++    inline Entry gsFrames[256];              // by scanout serial & 255
++    inline std::atomic<uint32_t> gsSerial{0}; // last serial handed out
++    inline std::atomic<uint32_t> acquired{0}; // serial of the scanout the window thread acquired last
++    inline std::atomic<int64_t> acquiredNs{0};
++    inline std::atomic<int64_t> copyDoneNs[4]; // Vulkan output: swapchain copy finished, by its frame slot
++
++    // Runs wait() on watcher thread `channel` (0 = GS fences, 1 = Vulkan output fences), in submit order.
++    inline void watch(int channel, std::function<void()> wait)
++    {
++        struct Queue
++        {
++            std::mutex m;
++            std::condition_variable cv;
++            std::deque<std::function<void()>> q;
++        };
++        static Queue queues[2];
++        static const bool started = [] {
++            for (int i = 0; i < 2; ++i)
++                std::thread([i] {
++                    Queue &w = queues[i];
++                    for (;;)
++                    {
++                        std::function<void()> f;
++                        {
++                            std::unique_lock<std::mutex> lock(w.m);
++                            w.cv.wait(lock, [&] { return !w.q.empty(); });
++                            f = std::move(w.q.front());
++                            w.q.pop_front();
++                        }
++                        f();
++                    }
++                }).detach();
++            return true;
++        }();
++        (void)started;
++        Queue &w = queues[channel & 1];
++        {
++            std::lock_guard<std::mutex> lock(w.m);
++            w.q.push_back(std::move(wait));
++        }
++        w.cv.notify_one();
++    }
++}
 diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_gl.cpp b/ps2xRuntime/src/lib/gs/native/gs_native_gl.cpp
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/gs_native_gl.cpp
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,328 @@
 +#include "gs_native_gl.h"
++#include "runtime/sfexa_pic_trace.h"
 +
 +#define GLFW_INCLUDE_NONE
 +#include <GLFW/glfw3.h>
@@ -12825,6 +13151,11 @@ new file mode 100644
 +            releaseSignaled_ = false;
 +        }
 +        acquired_ = true;
++        if (sfexa_pic_trace::on() && traceSerial)
++        {
++            sfexa_pic_trace::acquired.store(traceSerial);
++            sfexa_pic_trace::acquiredNs.store(sfexa_pic_trace::nowNs());
++        }
 +        return texture_;
 +    }
 +
@@ -12984,7 +13315,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/shaders/draw.hlsl b/ps2xRuntime/src/l
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/shaders/draw.hlsl
-@@ -0,0 +1,1385 @@
+@@ -0,0 +1,1392 @@
 +// Native GS renderer: primitive drawing. The hardware rasterizes; the fragment shader does the
 +// whole GS pixel pipeline (texture, TFX, fog, alpha/destination-alpha/depth tests, blending, dither,
 +// clamp, masks) on GS local memory directly. GSN_ROV=1 orders it per pixel (fragment shader
@@ -14013,9 +14344,12 @@ new file mode 100644
 +        // (reverse subtract) or adding Cd (1 + C) keep the clamped factor.
 +        const int dK1 = int(dm == 1u), dKc = int(am == 1u) - int(bm == 1u), sKc = int(am == 0u) - int(bm == 0u);
 +        const bool revSub = dm != 0u && (sKc == -1 || (sKc == 0 && dKc != 0 && !(dKc == -1 && dK1 == 0)));
-+        if (cm == 1u && C > 128.0 && dKc != 0 && !(dKc == 1 && dK1 == 1) && !revSub)
++        // The same for C = As above 0x80 from the vertex (ropflags bit 8, gs_native_backend.cpp stateAs: the CPU
++        // orders the read after hardware writes under the primitive; the single-source form keeps SrcAlpha 1).
++        const bool asExact = cm == 0u && (s.ropflags & 256u) != 0u;
++        if ((cm == 1u || asExact) && C > 128.0 && dKc != 0 && !(dKc == 1 && dK1 == 1) && !revSub)
 +        {
-+            const float3 cd = float3(unpack8(dword).rgb);
++            const float3 cd = float3(unpack8(asExact ? atlas[atlasPixel(s.origin.x)] : dword).rgb);
 +            const float3 A = am == 0u ? color.rgb : (am == 1u ? cd : 0.0.xxx);
 +            const float3 B = bm == 0u ? color.rgb : (bm == 1u ? cd : 0.0.xxx);
 +            const float3 D = dm == 0u ? color.rgb : (dm == 1u ? cd : 0.0.xxx);
@@ -14050,6 +14384,10 @@ new file mode 100644
 +    HwOut o;
 +    o.c0 = float4(rgb, a) * (1.0 / 255.0);
 +    o.c1 = float4(srcK, srcK, srcK, min(factor, 1.0));
++    // Single-source form (gs_native_backend.cpp kHwSrcA; alpha not written): the factors SrcAlpha / OneMinusSrcAlpha
++    // read the coefficient from output 0 (srcK equals min(factor, 1) for these states).
++    if ((push.blocks & 0x2000000u) != 0u)
++        o.c0.a = min(factor, 1.0);
 +#if !GSN_HW_NODEPTH
 +    o.depth = float(min(f.z, 0xffffffu)) * (1.0 / 16777216.0);
 +#endif
@@ -15294,7 +15632,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  #endif
  #include "runtime/ee_scheduler.h"
  #include "runtime/sfexa_hitch.h"
-@@ -1090,6 +1093,14 @@
+@@ -1323,6 +1326,14 @@
              {
                  try
                  {

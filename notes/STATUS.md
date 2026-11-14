@@ -1,3 +1,48 @@
+# 60 fps cosmetics (2026-11-14)
+
+Owner's list: cannon gauge blink, ice ring at 30, rock throws at 30, white charge bar.
+- Cannon gauge / HUD: the whole field HUD update 0x2A7590 gated to the tick, its state half steps between ticks
+  (overrides/sfexa_60fps.cpp `hudHalfStep`). Built; live check by the owner pending.
+- Charge bar: GS overshoot (C = As 0xFF) now blended exactly on the native renderer (`PS2X_GSN_ASEXACT=0` = old).
+  Bar matches paraLLEl; 186 replay latches closer to the reference, none worse; gate = baseline; GPU +0.3..0.4 ms in
+  the heaviest effect window at S=8. Colour confirmed live by the owner.
+- Charge bar flicker at double speed: the bar object was spawned every update but lived 2 ticks (3 / 2 stacked
+  copies alternating). Its spawner 0x1CC800 now runs on ticks only (`kTickSpawners`); `[fxspawn]` (FX30 trap) lists
+  other gated classes spawned between ticks. Built; live check by the owner pending.
+- Rock throws: model roots placed by gated updates (0x190C70) half step between ticks at the model draw.
+  Confirmed live by the owner.
+- Ice ring = MFZ1, fixed by the model root half step. Confirmed live by the owner. (Class 0x3D96E0 is INVS, also
+  drawn at tick time + 0.5 between ticks.)
+- Dark spell trail (WHST ribbon): strip at tick time + 0.5 between ticks. Built; live check pending.
+- Dying mobs: death timer speed was right, the fade stepped at 30; the fade is now drawn at + 0.5 between ticks.
+  Built; live check pending.
+- Dark ground rays = MDA1 / MDA3: pillars and streaks now emitted as at 60 Hz (copies half a tick apart). Confirmed
+  live by the owner (run 042539). Gated root models also half step their skeletal pose (MGNM), kept.
+- Location transitions: one lit frame after a load (first 0x1C update between ticks); the first update after a
+  load is now a tick. Confirmed live by the owner (run 044133).
+- Location fade-in / fade-out at 30 Hz: colour fade of the manager gp-0x6D08 (0x1E01F0, draw 0x1E03E0) stepped on
+  ticks only; between ticks it is now evaluated at step + 0.5 (fadeUpdate60). Verified: trap of run 050024
+  shows the fade alpha changing every update; the replay of its recording has fade-ins stepping 1, 3, 5, 7, 9
+  instead of 1, 1, 5, 5, 9. Script tint gp-0x6AE4 (0x334E80) also half steps (screenTint60), not the transition.
+- Black line on the dialog box top border (Toma dialog): in the accurate paraLLEl dump too; game data, not ours.
+- Left: world object kind 0x54 (draw 0x282DC0) tick-only; one 0x27EBA0 model key; batch 0x3505B4 (caller 0x350108).
+  Details: notes/log.md.
+
+# Engine draw path mapped (2026-11-14)
+
+Static map for an engine-level HLE (draw meshes / materials on the native renderer instead of VU1 programs + GS
+packets): notes/engine_draw_map.md.
+- Three draw interfaces: models through prebuilt per-part packets (0x1914B0), immediate vertex batches (0x12EBE0,
+  ~200 effect / UI functions), raw GS state.
+- Shaders = ~200 VU1 programs picked per material (0x3CF7B0 -> 0x12DE60).
+- Measured with the opt-in counter (`PS2X_DRAWSTATS=1`):
+  - model parts carry 10..70 times the GIF qwords of immediate batches;
+  - only four shader indices draw models (codes 0x0, 0x10, 0x30, 0x10000).
+- Next steps:
+  1. done: per-frame counters;
+  2. read the VU1 programs of those four families;
+  3. prototype one model family on the native renderer.
+
 # Movies on a host MPEG decoder (2026-11-13)
 
 The Sofdec movies no longer go through IPU emulation. The eight libmpeg entry points CRI calls are served by FFmpeg in
@@ -12,6 +57,53 @@ Results against the IPU path:
 
 `PS2X_MOVIE_HLE=0` = old IPU path; `PS2X_MOVIE_DUMP=<dir>` + `C:\sfexa\movie_tools\movie_cmp.py` = per-picture
 compare. Not yet watched live by the owner with sound. Details: notes/log.md.
+
+# Render at 8x in battles: depth moves and single-source blending (2026-11-13)
+
+The battle window of the field stream costs 7.3 ms of GPU per present at 8x (4070 Ti SUPER), the heaviest recorded
+scene ~8.8 ms: both well inside 16.7 ms. Two exact cuts, both bit-identical in host-resolution frames:
+- When a sprite overwrites the target anyway, depth moves between frame targets that share one Z copy only the bands
+  outside it (`PS2X_GSN_DEADDEPTH`): 0.52 -> 0.08 ms.
+- Blend forms that do not need the shader's second output skip dual-source blending (`PS2X_GSN_SINGLESRC`): a small
+  gain (0.03-0.12 ms).
+The rest of the alpha and post-effect passes (51b world/characters, 73b glow, bb post sprites) is fill of the game's
+overdraw at 64 samples per GS pixel: colour write ~45%, raster/depth ~45%, shader ~10-15%. Blending itself is free,
+colour compression is not the problem, and AF only costs on the 1x lane. The one form that remains dual-source (alpha
+written, 0.44 ms) cannot be single-source exactly. Live from slot 1: 0 long frames and every picture held 4
+refreshes, once the pipeline cache is warm. A shader change used to leave the owner's first start cold
+(~48 s of background compiles, stalls up to ~220 ms, 3/5 pairs in the first ~10 s): build.bat now runs
+tools/windows/prewarm_pipelines.ps1, a hidden muted start of the new runner on private folders that fills the driver
+cache and the pipeline cache file (which now also takes the background-compiled pipelines); the next start then
+compiles for 0.26 s, max 9 ms (2026-11-14).
+Crowded fight recorded live 2026-11-14 (rec_battle/gs_20261114_010750): the drop there was GPU time on T8H
+effect textures whose cache entries had been marked dead and fell to the per-sample memory path; without dead
+entries the peak is 8.0 ms instead of 10.9 per present at 8x (worst replay window 98 fps, was 66). Owner live check
+of the same fight 2026-11-14: "excellent". A crowded fight could not be recorded unattended (navigation from the saves is too slow): retake when the owner can
+drive one. The 5 missed presents the IOP session saw in one 5 s window were the control-folder screenshot (PNG
+encode ~95 ms on the render thread): the encode now runs on a worker, 0 missed with shots. The 3/5-refresh pairs some
+runs showed are not the GPU (frames are copied ~8 ms before the present): they come from where the present lands
+against the compositor's pickup, which drifts. The present now goes a quarter refresh after the vblank before the
+target (was half): 99.5-100% of pictures held 4 refreshes in a clean interleaved sweep (half: 82-99.5%). A residual
+of pairs can return in a bad stretch; screen truth needs PresentMon as admin.
+Details: notes/log.md.
+
+# Vulkan swapchain output on the monitor's hardware vblank (2026-11-13)
+
+The host frame goes out through our own Vulkan swapchain (FIFO + present_wait) instead of the GL window swap.
+The 60 Hz grid is bound to the monitor's own vblank: a D3DKMT vblank-event thread, repeat events dropped, period
+fitted from the stamps. Grid error is now 0.04-0.08 ms (was up to 0.5 ms with DWM stamps). With the monitor on, 900 of
+900 pictures held exactly 4 refreshes at 240 Hz and there were 0 long frames; GL output on the same grid is clean too.
+When there are no hardware events (monitor off: 0xC01E0006), it falls back to the compositor path (98-100%) and
+retries every 100 ms. `PS2X_VK_PRESENT=0` = GL swap, `PS2X_HW_VBLANK=0` = compositor stamps. Not yet watched live by
+the owner. Next: alpha and post-effect cost at 8x in crowded battles, without VRS. Details: notes/log.md.
+
+# Frame grid on the display clock (2026-11-13)
+
+The 60 Hz picture grid now uses the compositor's refresh period and vblank times (DWM) instead of SwapBuffers return
+times, which never let it lock at 240 Hz. Hidden 60 s runs from slot 1 at S=8: every picture held exactly one 60 Hz
+frame, 0 late tick frames after the load window, game speed 59.99 and 1800 VBlanks / 30 s (the grid origin is
+phase-locked; re-picking it from every DWM stamp had cost ~0.5 fps). Host presents are
+timed on the same grid: exactly 120 swaps/s at 240 Hz (was 155-178, driver-queue dependent). Not yet watched live by the owner. Details: notes/log.md.
 
 # IOP and VBlank on the host clock, ultramodern model (2026-11-13)
 

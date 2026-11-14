@@ -142,6 +142,10 @@ if errorlevel 1 (
   cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2EntryRunner -- /m /nodeReuse:false >>"%LOG%" 2>&1 || goto :fail
 )
 
+rem A build with other GS shaders starts with a cold driver shader cache: one hidden, muted background start of
+rem the game fills it, so the owner's first start does not compile every pipeline while it runs.
+echo     Prewarming GS pipelines ^(hidden background start, up to 3 min^)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\prewarm_pipelines.ps1" -Runner "%RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe" -Elf "%WS%\disc\SLUS_215.67"
 echo.
 echo [OK] Built: %RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe
 echo     Now run run.bat
@@ -168,6 +172,9 @@ set "LLVM=%VSDIR%\VC\Tools\Llvm\x64\bin"
 if "%GEN%"=="clang" set COMPILERS=-DCMAKE_C_COMPILER="%LLVM:\=/%/clang-cl.exe" -DCMAKE_CXX_COMPILER="%LLVM:\=/%/clang-cl.exe" -DCMAKE_LINKER="%LLVM:\=/%/lld-link.exe"
 cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% -DPS2X_ENABLE_LTO=OFF %COMPILERS% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\ninja_progress.ps1" -BuildDir "%BDIR%" -Log "%LOG%" -Jobs %SFEXA_JOBS% || goto :fail
+rem A build with other GS shaders starts with a cold driver shader cache: fill it now (see above).
+echo     Prewarming GS pipelines ^(hidden background start, up to 3 min^)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\prewarm_pipelines.ps1" -Runner "%BDIR%\ps2xRuntime\ps2EntryRunner.exe" -Elf "%WS%\disc\SLUS_215.67"
 echo.
 echo [OK] Built: %BDIR%\ps2xRuntime\ps2EntryRunner.exe
 pause
