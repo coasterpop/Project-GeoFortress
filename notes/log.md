@@ -4564,3 +4564,19 @@ Findings in the order they were ruled in/out:
   clock err max 0.1 ms. Captures correct (gpu=true). AA modes fxaa / smaa_extreme build and draw.
 - Patches: export_native_ee_patch.py carries the whole rewrite (53 files, deletions included); the full patch set
   reproduces the tree (checked by applying all six on the pinned commit).
+
+## 2026-11-14 — Release folder refresh (VK output build), workspace cleanup
+
+- releases/ProjectGeoFortress-Win refreshed from package-release.ps1 (staged as -stage, copied over): runner
+  11-14 19:07 (one Vulkan output path, commit ec11020), launcher, patches; data/, saves/, generated/ and the
+  owner's runtime/ps2EntryRunner.settings.ini kept. ZIP rebuilt from the fresh package (170 entries), .sha256
+  updated; the old ZIP and the stage folder are in C:/sfexa/trash/vk_output_2026-11-14.
+- Cleanup to C:/sfexa/trash/workspace_20261114b (MANIFEST.txt lists all 2178 files, 8.4 GB): C:/sfexa root run
+  logs (run_manual_*, run_eetest_*, present traces), camlog/clocks/gputime/replay/reasons dumps, old build logs,
+  rec_dialog/rec_dialog2 recordings, ee_test_ctl captures; 38 old runner exes from out/build-clang/ps2xRuntime
+  (ps2EntryRunner.previous.*, pre-*, running_*, _1119, _aatest) and gs_workload_replay_scale.exe; stray
+  gwl_replay_pipeline_cache.bin files (PS2Recomp root and source folders, project root, notes/); generated/
+  heap_first_* dumps, vu_auto/hang/manual logs, generated/ctl_blockers/*.bin dumps.
+- Kept: PS2Recomp, Project-GeoFortress, disc, rec_slot1 (today's replay gate recording), generated/gs_streams (perf
+  gate streams), states and memory cards, ee_test harness and its dirs, tool dirs, build_clang.log, run.log.
+- A leftover nvidia-smi clock logger from run 175717 was still writing; stopped.
