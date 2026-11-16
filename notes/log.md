@@ -5052,3 +5052,9 @@ Two mismatches in run_manual_20261115_220735 at 0xE8, hashes 4f5d5d63238e2a68 an
 
 - Replaced the VU1 pipeline scan on MSCNT with the already-maintained earliest commit cycle and separate XGKICK check. This applies to all images. The dedicated PS2VU1 suite passed 41/41 in synchronous VIF1/GS mode. Two tests that inspect MSCAL immediately after enqueue fail in asynchronous mode. The ordinary test target separately has an unresolved runner-only g_sfexaShotBurst symbol; the isolated test executable supplied a zero definition.
 - Cold run manual_20261116_223057 in the owner-confirmed fortress view measured 58.8–60.0 FPS and 0–6 VBlank crossings per measured five seconds, versus about 57 FPS and 11–19 crossings in the preceding run. In-game AOT comparison reached 34800 checks with no output or state mismatches, and the reported AOT cycle differences persist. Heavy-fight replay remains pending.
+
+## 2026-11-16 — Local Windows release refresh
+
+- Main commit 7a11055 includes the verified MSCNT/UNPACK work and the other pending source changes. No transition fade experiment code was present in the commit.
+- Refreshed releases/ProjectGeoFortress-Win in place from a clean staging package. Verified all 173 inventory entries, verified runner SHA-256 19DA63303C21639180CDA024748EA0825FEFB03039A7E7E316F9622EE1FA245F against the clang build, and launcher --check exited 0. Local settings and installed data were preserved. No playable portable cold run was done in this refresh.
+- Moved 32 temporary diagnostic entries to C:/sfexa/trash/geofortress_release_7a11055 and removed the duplicate release staging folder. Run logs and the VU1 corpus remain available for the ongoing performance analysis.

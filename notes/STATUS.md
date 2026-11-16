@@ -1657,3 +1657,7 @@ Reverted the separate boar and rider translation at the owner's request. Restore
 - Generic V4-32 span copies, fixed-lane UNPACK decoding and cheaper VU1 run accounting are built in manual_20261116_222322. Mixed memory and ROW comparisons passed.
 - The fortress scene remains around 57 FPS versus 55.47 FPS in the baseline sample, with recurring missed VBlank boundaries. Dominant continuation is image 1da87757b80357b4 at 0x328. Consistent 60 FPS and a separate heavy-combat verification remain open.
 - MSCNT pipeline check now uses the scheduler's commit deadline plus XGKICK. 41 synchronous VU1 tests passed. Cold build manual_20261116_223057 reached 59–60 FPS in the same 8x fortress view, with 0–6 VBlank crossings per five seconds. Heavy-fight retest remains pending.
+
+## 2026-11-16 — Local release
+
+- Committed pending changes as 7a11055, refreshed ProjectGeoFortress-Win, verified 173 checksums and launcher --check, and archived temporary diagnostics. The fixed view reaches up to 60 FPS, but the latest live session still has windows around 49–50 FPS. Heavy combat performance remains open.
