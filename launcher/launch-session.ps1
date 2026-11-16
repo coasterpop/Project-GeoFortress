@@ -41,6 +41,7 @@ try {
     }
     $info.EnvironmentVariables['PS2X_60FPS'] = if ($FrameRate -eq 60) { '1' } else { '0' }
     $info.EnvironmentVariables['SFEXA_LAUNCHER_RUNNER'] = $preparedRunner
+    $info.EnvironmentVariables['SFEXA_LAUNCHER_HANDOFF'] = "$StatusFile.runner-pid"
     if ($preferences.PS2X_PRESENT_PACING -in 'vsync','0') { $info.EnvironmentVariables['PS2X_PRESENT_PACING'] = $preferences.PS2X_PRESENT_PACING }
     # Never inherit a pad script / savestate loader from a diagnostic shell.
     $info.EnvironmentVariables.Remove('PS2X_PAD_SCRIPT')
@@ -73,6 +74,29 @@ try {
     Publish-State
     # Observe only. The owner closes the game; closing the launcher never stops it.
     $runner.WaitForExit()
+    while (!$ObserveRunnerId -and $runner.ExitCode -eq 75) {
+        $state.state = 'starting'
+        $state.message = 'Restarting game'
+        Publish-State
+        $deadline = (Get-Date).AddMinutes(15)
+        $next = $null
+        do {
+            $candidate = 0
+            $handoff = Get-Content -LiteralPath "$StatusFile.runner-pid" -ErrorAction SilentlyContinue
+            if ([int]::TryParse($handoff, [ref]$candidate) -and $candidate -ne $runner.Id) {
+                $next = Get-Process -Id $candidate -ErrorAction SilentlyContinue
+            }
+            if (!$next) { Start-Sleep -Milliseconds 250 }
+        } until ($next -or (Get-Date) -ge $deadline)
+        if (!$next -or $next.ProcessName -ne 'ps2EntryRunner') { throw 'The game did not restart.' }
+        $runner = $next
+        Set-GameDisplayMode $runner $preferences.windowMode
+        $state.state = 'running'
+        $state.message = 'Game is running'
+        $state.runnerPid = $runner.Id
+        Publish-State
+        $runner.WaitForExit()
+    }
     $state.state = 'finished'
     $state.message = 'Ready to play'
     $state.exitCode = $runner.ExitCode

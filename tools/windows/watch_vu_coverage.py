@@ -9,6 +9,9 @@ import sys
 import time
 
 from expand_vu_overlays import ROOT, image_hash
+from vu1_coverage_report import update_report
+
+RESTART_EXIT_CODE = 75
 
 
 def retain(source):
@@ -47,7 +50,9 @@ def main():
     kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     kernel.WaitForSingleObject.restype = ctypes.c_uint32
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-    handle = kernel.OpenProcess(0x100000, False, args.pid)  # SYNCHRONIZE only
+    kernel.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    kernel.GetExitCodeProcess.restype = ctypes.c_int
+    handle = kernel.OpenProcess(0x101000, False, args.pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         raise ctypes.WinError(ctypes.get_last_error())
     print(f'[vu-auto] watching runner pid={args.pid}', flush=True)
@@ -81,6 +86,10 @@ def main():
                                            subprocess.BELOW_NORMAL_PRIORITY_CLASS)
                     failed |= bool(code)
             if exited == 0:
+                exit_code = ctypes.c_uint32()
+                if not kernel.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                restart = exit_code.value == RESTART_EXIT_CODE
                 break
             time.sleep(2)
     finally:
@@ -88,17 +97,24 @@ def main():
     if failed:
         raise RuntimeError('VU generation failed; runner rebuild withheld, see log')
     if not dirty:
+        update_report()
         print('[vu-auto] no new coverage; rebuild unnecessary', flush=True)
-        return
-    print('[vu-auto] runner exited; building retained exact coverage', flush=True)
-    result = subprocess.call(['cmd', '/c', str(ROOT / 'tools/windows/build_blockers_local.cmd')],
-                             cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW |
-                             subprocess.BELOW_NORMAL_PRIORITY_CLASS)
-    print(f'[vu-auto] build exit={result}', flush=True)
-    if result:
-        sys.exit(result)
+        if not restart:
+            return
+    else:
+        print('[vu-auto] runner exited; building retained exact coverage', flush=True)
+        result = subprocess.call(['cmd', '/c', str(ROOT / 'tools/windows/build_blockers_local.cmd')],
+                                 cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE |
+                                 subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        print(f'[vu-auto] build exit={result}', flush=True)
+        if result:
+            sys.exit(result)
     # Release queue ownership before the new launch starts its own watcher.
     lock.close()
+    if restart:
+        print('[vu-auto] restarting runner at the title screen', flush=True)
+        sys.exit(subprocess.call(['cmd', '/d', '/c', str(ROOT / 'tools/windows/run_current.bat')],
+                                 cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW))
     tag = time.strftime('vu_auto_%Y%m%d_%H%M%S')
     print(f'[vu-auto] starting rebuilt runner tag={tag}', flush=True)
     result = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',

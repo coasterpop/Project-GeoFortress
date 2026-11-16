@@ -1,4 +1,139 @@
+# In-game performance overlay and settings (2026-11-15)
+
+Automatic VU1 rebuilds now open a visible GeoFortress build console with the Ninja progress bar.
+
+VU1 playthrough coverage is tracked per full hash in generated/vu1_coverage.csv.
+The initial report has 410 observed images and 4702 candidates awaiting observation.
+Candidate generation and the run watcher refresh the report.
+
+Local and automatic VU1 validation now samples every 2048th compiled dispatch and reports
+checked, mismatches and cycleDiffs on the first comparison and every 100 thereafter.
+The 4680-image build cold-started at 17:42:47. All ten previous fallback hashes appeared
+without fallback, and the live verification log reached 9800 comparisons with zero state or
+output mismatches. Timing differences are reported independently.
+
+The next shared-chunk runner links all 4500 current VU1 images, including the six recent fallback
+hashes. The EXE is 173.9 MB and cold-started at 17:29:10.
+
+Identical emitted VU1 chunks now share link-once symbols across image registrations. The rebuilt EXE
+is 159.8 MB versus 396.2 MB, with all 3852 previous registrations and 12 additional ones verified.
+It cold-started at 17:17:11. The candidate cap is now 8192, and the generator verified a complete
+4284-image expansion for the next build.
+
+The full VU1 build linked 3852 images (357 captures and 3495 candidates), including the five
+fallback hashes from the 16:38 run. The rebuilt runner cold-started at 16:54:16, and the release
+runner and SHA-256 entry were updated and verified.
+
+Raised the VU1 overlay combination limit to 4096. The generator produced the complete
+3672-image expansion (352 captures and 3320 candidates) with no deferral. The 16:35 run
+logged eight interpreter fallbacks, and the watcher retained all eight exact dumps.
+
+Two subsequent VU1 rebuilds covered 14 and 6 interpreter fallbacks. All 20 hashes are present in
+the latest executable. The manifest lists 1680 images (344 captures and 1336 retained candidates).
+The next cold start through run_current.bat began at 16:35:09.
+
+The latest VU1 build generated 1660 images and linked all 38 newly retained hashes into the runner.
+The rebuilt runner cold-started at 15:06:42 and reached 60 fps with active VU1 execution and no missing-program
+lines at the time of verification. The Windows release runner and its SHA-256 entry were refreshed.
+Windows reported 0.960 GiB process working set, 0.876 GiB private resident RAM and 4.537 GiB private commit.
+The RAM overlay uses the process working set and total occupied physical RAM.
+
+F3 cycles the Clear overlay in the upper-right corner through detailed, hidden and compact views.
+The panel shows the latest game frame time, its recent peak and history, and names the active GS backend.
+It shows the selected 30/60 fps mode and GS scale beside the internal scene dimensions. Windows CPU/RAM
+and optional NVML GPU sensors are sampled off the render thread. R1+Select retains its input and
+settings behavior with the matching Clear design. The final clang build and cold boot passed.
+The cold-start load screen showed Native GS 8x, 5472 x 3328 px and a 16.6 ms game frame time.
+Alt+Enter toggles fullscreen. The owner verified both directions.
+
+CPU and GPU histories now sample every 350 ms. CPU clock is the effective average reported through Windows processor performance,
+game and system RAM use, and game and adapter VRAM use. The cold boot verified both memory
+breakdowns and the GPU power reading. CPU package power reads the Windows EMI RAPL package channel.
+In gameplay the built-in overlay showed 42 W CPU package power and 2700 MHz GPU graphics clock,
+while the external overlay showed 42.1 W and 2700 MHz on the same screen.
+The Windows counter build cold-started with MSI Afterburner closed and displayed about 1478 MHz.
+The CPU clock label now shows MHz without a tilde. The incremental rebuild and cold start passed.
+
+# Dialogue zoom at 60 fps (2026-11-15)
+
+The dialogue camera stays in mode 0. The second capture retained -228/0 FOV steps in the close-up
+and showed a 12.6-unit position step at a zoom-walk switch. The new candidate uses the native
+close-up clamp and pairs the position steps while smoothing the FOV. It built and cold started.
+The owner confirmed smooth zoom in the live dialogue retest. The trace contains 19 maximum-rate
+zoom-in ticks split into -114/-114 and 24 zoom-out ticks split into +91/+91.
+The verified runtime was copied to the Windows release folder and its SHA-256 entry was updated.
+
+# Foliage flicker at 60 fps (2026-11-15)
+
+Owner sees grass flicker at 60 fps and reports that it clears at 30 fps. Grass and flower clip
+clocks were verified at the correct rate. Holding the same integer pose for two frames worked
+in the EE dumps but did not fix the appearance, so the experiment was removed and rebuilt.
+The scene still flickers at 1x and with the hardware ROP disabled. Grass triangles remain present
+in the GIF captures. No confirmed correction or other doubled scenery animation in this dump.
+
+# VU1 coverage and Windows release folder (2026-11-15)
+
+The 03:16:59 automatic build links 1328 images (266 exact captures and 1062 candidates),
+including all four fallbacks from the 02:50:50 run. The release EXE SHA-256 matches the build.
+The finished run observed 73 VU1 images with zero missing-program messages, including three of the
+latest four captures. The watcher found no new images to build.
+
+The current runner links the full 1264-image set (258 exact captures and 1006 candidates), including
+all six fallbacks from the 01:12:36 run. The expansion budget is 2048. The release EXE matches the
+build by SHA-256. Cold start through `run_current.bat` at 01:45:33 passed.
+
+The next automatic build succeeded at 01:12:36. The current runner links 1009 images (245 captures,
+764 retained candidates) and is copied to the release folder with a verified SHA-256. All four
+additions from the preceding build were observed without fallback. Four of the latest nine are
+observed so far in the new run, with five confirmed by linking only.
+
+The automatic build after the 00:47 run succeeded with the capped overlay manifest. The current
+runner links 1000 images (236 exact captures, 764 retained candidates), including the latest four
+fallbacks. The release executable matches by SHA-256. Automatic cold boot at 00:50:46 passed.
+
+The generator now retains existing candidates when overlay expansion exceeds the 1024 limit and
+continues building exact captures. The current runner links 996 images (232 captures, 764 candidates),
+including all nine fallbacks from the 00:42 run. The release executable matches the build by SHA-256.
+Cold start passed at 00:47:00. All nine VU1 images appeared in the live log without fallback.
+
+Follow-up: the same session produced seven more interpreter fallbacks. All seven are linked in the
+987-image runner, copied to the release folder and cold started at 00:42:36. Five of the seven appeared
+in the live log without falling back. Nine different hashes then fell back, with a subsequent 9.38 fps
+window. All nine are retained and generated pending link. Full overlay expansion remains at 1152
+combinations, above its 1024-image limit.
+
+The clang Release runner includes six newly captured VU1 images and the expanded overlay candidates,
+980 linked images in total (206 captures, 774 candidates). After cold start via `run_current.bat`,
+all six appeared in `run_manual_20261115_003644.log` with no missing-program messages. The Windows
+release folder contains the rebuilt executable and its verified SHA-256 entry.
+
+# SDL3 gamepad restored (2026-11-14)
+
+The Vulkan output rewrite dropped the compile definition for the SDL3 gamepad implementation, so the runner
+reported no controller. `sfexa-native-ee.patch` restores it on `ps2_pad_sdl.cpp`. Cold start through
+`run_current.bat` opened the Bluetooth PS4 Controller. Port 0 logged START and R1 press and release.
+
 # Periodic stutter (2026-11-14)
+- Isolated 8x timing replay without full image readback reproduced the clock split: paced at 60 Hz,
+  1319 MHz / 80%; uncapped, 2661 MHz / 97%. The renderer replay has no window or compositor. This
+  explains the low clocks under paced load and corroborates the live clock-ramp capture. Heavy live
+  transitions and occasional SDL stalls remain open.
+- In the 19:57 log, 16 EE delays of at least 9 ms shared two phases modulo 300, immediately after the
+  synchronous idle or thread-state report. These reports now require `PS2X_EE_IDLE_LOG=1`. Cold start
+  at 20:04 and manual slot 1 load: no recurring EE delivery delays in the measured gameplay interval.
+  Full 5 s gameplay windows held ~60 fps, missed=0. Some host picture intervals still reached 26–29 ms.
+- Live GPU telemetry at 19:59 captured clock ramp-up around a heavy burst: 780 MHz in the preceding light
+  interval, then 855 MHz at 100% with GS fence waits reaching 31 ms, followed by 1605 MHz. NVML reported
+  no software power cap, thermal slowdown or hardware slowdown in that capture.
+- Follow-up: the 60 Hz slot 1 replay without a window averaged 1354 MHz / 81% at 8x and 788 MHz / 46% at
+  4x. The window loop now takes hardware VBlank directly when its period is valid, with separate SDL and clock
+  hitch markers. Live at 8x still reproduces the post-load EE hitch and GS fence bursts (up to 34 ms waiting).
+  The intermittent window delay still needs a capture that identifies the blocking call.
+- VI timer delivery stayed within 1.29 ms of its deadline in the live run. The new `[ee:vi-late]` probe
+  measures deadline-to-EE-dispatch and DMA drain durations. `ps2_runtime.lib` built with the probe and
+  split host hitch report. The runner was relinked and cold started at 19:57. SDL polls pads on the pad
+  worker only. PS4 input passed, but a 74 ms SDL stall still occurred and a zero-fence GS gap matched
+  a late EE dispatch (11.11 ms, DMA drain 0.00 ms).
 - Visible periodic shift: 60 fps camera zoom walk switched on/off while running (0 / double steps); fixed in
   overrides/sfexa_60fps.cpp, camera log clean, owner: "definitely better".
 - Output (2026-11-14 evening): one Vulkan path, no knobs (notes/vk_output.md). SDL3 window, the GS frame straight to
@@ -1470,3 +1605,55 @@ Restored the illustration placement and translated only the boar and rider 18 so
 
 Reverted the separate boar and rider translation at the owner's request. Restored the prior whole-illustration placement and verified cold render and release ZIP.
 
+
+- 2026-11-15 18:29: cold run vu_auto_20261115_182250 froze at EE PC 0x265a60 / RA 0x264b94. Hang RAM captured; cause open. Watcher started rebuild for seven new VU1 dumps.
+
+- Hang root cause confirmed: missing EE indirect dispatch entry 0x265A60 from JALR 0x264B8C. Expose the inner entry through its return at 0x265AA8 and cold-retest the same scene.
+
+- EE map split at 0x265A60. Staged recompilation confirms the separate registration and correct return. Dedicated runner build in progress after VU1 completed.
+
+- EE fix built and cold-launched at 18:39 (run_manual_20261115_183950). Original scene replay pending.
+
+- paraLLEl-GS startup fixed with instance-local Vulkan presentation entry points, tested at 60 FPS. Black environment visible in the live 1x GS source, investigation ongoing.
+
+- Black scenery after slot 1 traced to GS state restore being skipped (4 MiB vs. 8 MiB). Verify paraLLEl-GS with a normal memory-card load before changes to state compatibility.
+
+- Cross-renderer offline probe: Native VRAM to paraLLEl restored the scenery, 5/5 matched within 0.5% at tolerance 4. The game runner has no cross-renderer state import yet. Register/GIF/CLUT conversion and paraLLEl-to-Native remain open.
+
+- Reverse offline VRAM probe passed at 1x: paraLLEl-GS to Native, <=0.182% pixels over four RGB levels after transfer on five latches. Cross-backend full savestate loading still pending.
+
+- Applied cross-renderer GS import and Esc menu toggle. VU1/runner build started with 5580 images; cold and cross-renderer verification pending.
+
+- 20:09 build retry successful, 5580 VU1 images. Cold boot paraLLEl-GS successful. Offline probe sources isolated from runner build. Runtime checks of Esc and cross-renderer slot load pending.
+
+- Restart game menu action built, cold boot successful. Restart supervisor and launcher handoff are implemented. Manual restart verification pending.
+
+- Dark-character/ground report: darkening already present in native GS source. Nearby GIF capture has a black blended primitive on the ground patch. Same-frame comparison with paraLLEl-GS pending.
+
+- Extended VU1 mismatch log with image hash, ACC.xyzw reference/AOT bits, independent data and XGKICK comparisons. Rebuild in progress. Reproduction pending.
+
+- Extended VU1 diagnostic build linked and cold-started successfully on Native, run_manual_20261115_220735. Waiting for mismatch reproduction.
+
+- VU1 ACC signed zero generator fix implemented and tested with actual helper and both affected emitted sources. Existing auto coverage build predates change; post-fix runtime verification pending.
+
+- Signed-zero build started at 22:42. Local helper will cold-start via run_current.bat after a successful build with PS2X_VU1_VERIFY=2048. In-game recurrence still pending.
+
+- Reverted the transition experiments and rebuilt the runner. Cold boot reached gameplay. A host exception in IOP event flag cleanup remains reproducible after closing the window. Removed default external GPU/hang probes and kept the VU1 capture, verification and automatic rebuild path.
+
+## 2026-11-16 — Portrait allocation crash
+
+- Gameplay stop in vu_auto_20261116_053613 was an exhausted IBUF allocation, followed by the known IOP teardown exception.
+- The runner now routes overflow IBUF requests through the original guest general allocator and returns their memory through its free routine. Build succeeded and cold launch manual_20261116_105523 passed startup. Offline EE replay passed 141 simultaneous image allocations and full coalescing.
+- Pending gameplay verification at the original failure point after the owner manually loads slot 1.
+- The actual C++ override also passed a forced-exhaustion harness covering suspended allocation, resumed guest return, tagged free and legacy spill free.
+- Live reproduction continued past IBUF and stopped on CBUF. The fallback now covers image, palette and slot buffers and both resource-heap allocation directions. Targeted harness passed and the rebuilt runner launched cold as manual_20261116_110256. Repeat of the failing sequence is pending.
+
+## 2026-11-16 — CPU clock overlay
+
+- CPU Peak / Power now shows the highest effective active clock among logical processors in the current sample interval, using Windows PDH and the CPU nominal reference. Tested on i9-12900 under a pinned workload. Final runner built and cold-started, and the label and live MHz readout were verified in-game.
+
+## 2026-11-16 — VIF1/CPU optimization in dense scenes
+
+- Generic V4-32 span copies, fixed-lane UNPACK decoding and cheaper VU1 run accounting are built in manual_20261116_222322. Mixed memory and ROW comparisons passed.
+- The fortress scene remains around 57 FPS versus 55.47 FPS in the baseline sample, with recurring missed VBlank boundaries. Dominant continuation is image 1da87757b80357b4 at 0x328. Consistent 60 FPS and a separate heavy-combat verification remain open.
+- MSCNT pipeline check now uses the scheduler's commit deadline plus XGKICK. 41 synchronous VU1 tests passed. Cold build manual_20261116_223057 reached 59–60 FPS in the same 8x fortress view, with 0–6 VBlank crossings per five seconds. Heavy-fight retest remains pending.

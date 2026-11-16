@@ -25,7 +25,7 @@ $env:PS2X_GS_DETAIL='0'
 if ($Original43) { $SideExpansion = $false }
 $env:PS2X_SIDE_EXPANSION = if ($SideExpansion) { '1' } else { '0' }
 $env:PS2X_SIDE_GS_READY = if ($SideExpansion) { '1' } else { '0' }
-if ($SideExpansion) { $env:PS2X_GIF_VIEWPORT_QWORD='0x2DA'; $env:PS2X_SIDE_PACKET_TRACE='1' }
+if ($SideExpansion) { $env:PS2X_GIF_VIEWPORT_QWORD='0x2DA' }
 else { Remove-Item Env:PS2X_GIF_VIEWPORT_QWORD,Env:PS2X_SIDE_PACKET_TRACE -ErrorAction SilentlyContinue }
 $env:PS2X_WIDESCREEN='0'
 $env:PS2X_ORIGINAL_43=if ($SideExpansion) { '0' } else { '1' }
@@ -43,11 +43,12 @@ if (!$KeepCards -or !$env:PS2X_MC_ROOT) {
     }
 }
 Remove-Item Env:PS2X_PAD_SCRIPT -ErrorAction SilentlyContinue
-if ($env:PS2X_RUN_TICK -eq '0') { Remove-Item Env:PS2X_RUN_TICK } else { $env:PS2X_RUN_TICK = '1' }
-# Preserve an invalid split before corruption; this optional override never changes guest logic.
-$env:PS2X_BUFFER_HEAP_CAPTURE = "C:/sfexa/Project-GeoFortress/generated/heap_first_$Tag.bin"
+Remove-Item Env:PS2X_RUN_TICK,Env:PS2X_BUFFER_HEAP_CAPTURE -ErrorAction SilentlyContinue
 if ($VerifyVu) {
     $env:PS2X_VU1_VERIFY = '1'
+} elseif (!$env:PS2X_VU1_VERIFY) {
+    # Sample compiled slices in local and automatic cold starts.
+    $env:PS2X_VU1_VERIFY = '2048'
 }
 if ($Profile) {
     # Separate performance diagnosis from hardware-write-watch overhead.
@@ -74,18 +75,16 @@ if ($LoadReference) {
 if ($DialogTrace) {
     $env:PS2X_DIALOG_TRACE = '1'
 }
-$control = Join-Path $PSScriptRoot '../../generated/ctl_blockers'
-New-Item -ItemType Directory -Force $control | Out-Null
 if ($Profile) {
+    $control = Join-Path $PSScriptRoot '../../generated/ctl_blockers'
+    New-Item -ItemType Directory -Force $control | Out-Null
     Remove-Item -LiteralPath (Join-Path $control 'watch.req') -ErrorAction SilentlyContinue
+    $env:PS2X_CONTROL = (Resolve-Path $control).Path
 }
-$env:PS2X_CONTROL = (Resolve-Path $control).Path
 $p = Start-Process -FilePath $Runner -ArgumentList 'C:/sfexa/disc/SLUS_215.67' -WorkingDirectory 'C:/sfexa/Project-GeoFortress/generated' -WindowStyle Hidden -RedirectStandardOutput "C:/sfexa/run_$Tag.log" -RedirectStandardError "C:/sfexa/run_$Tag.err" -PassThru
 "runner pid $($p.Id)"
+if ($env:SFEXA_LAUNCHER_HANDOFF) { Set-Content -LiteralPath $env:SFEXA_LAUNCHER_HANDOFF -Value $p.Id }
 $watchPython = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
-$watchScript = Join-Path $PSScriptRoot 'watch_runner_hang.py'
-$watchPrefix = "C:/sfexa/Project-GeoFortress/generated/hang_$Tag"
-Start-Process -FilePath $watchPython -ArgumentList @('-u', $watchScript, "C:/sfexa/run_$Tag.log", $env:PS2X_CONTROL, $watchPrefix) -WindowStyle Hidden -RedirectStandardOutput "$watchPrefix.log" -RedirectStandardError "$watchPrefix.err" | Out-Null
 $vuWatchScript = Join-Path $PSScriptRoot 'watch_vu_coverage.py'
 $vuWatchLog = "C:/sfexa/Project-GeoFortress/generated/vu_auto_$Tag"
 Start-Process -FilePath $watchPython -ArgumentList @('-u', $vuWatchScript, "$($p.Id)") -WindowStyle Hidden -RedirectStandardOutput "$vuWatchLog.log" -RedirectStandardError "$vuWatchLog.err" | Out-Null

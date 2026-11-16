@@ -60,6 +60,8 @@ rem + patches\sfexa-gs-workload.patch (native renderer: GS workload recorder/rep
 rem + patches\sfexa-iop-native.patch (recompiled IOP sound drivers, FIFO IOP thread order)
 rem + patches\sfexa-host-menu.patch (in-game settings menu, R1+Select / F1)
 rem + patches\sfexa-native-ee.patch (native EE threads: own host stack per guest thread, notes/native_ee.md).
+rem + patches\sfexa-perf-overlay.patch (in-game performance overlay).
+rem + patches\sfexa-gs-cross-state.patch (experimental cross-renderer GS import and Esc menu).
 rem Re-applied only when either patch changes, so unchanged builds stay incremental.
 set "PS2RECOMP_COMMIT=eb8688b2fd191129f103a39543002c005b33409c"
 set "PATCH=%PROJ%\patches\ps2recomp-upstream-prs.patch"
@@ -68,10 +70,14 @@ set "PATCH3=%PROJ%\patches\sfexa-gs-workload.patch"
 set "PATCH4=%PROJ%\patches\sfexa-iop-native.patch"
 set "PATCH5=%PROJ%\patches\sfexa-host-menu.patch"
 set "PATCH6=%PROJ%\patches\sfexa-native-ee.patch"
+set "PATCH7=%PROJ%\patches\sfexa-perf-overlay.patch"
+set "PATCH8=%PROJ%\patches\sfexa-gs-cross-state.patch"
+set "PATCH9=%PROJ%\patches\sfexa-menu-restart.patch"
+set "PATCH10=%PROJ%\patches\sfexa-vu-verify-details.patch"
 set "MARK=%RECOMP%\.sfexa-applied.patch"
 set "COMBINED=%WS%\.sfexa-patches.tmp"
 set "REBUILD_TOOLS="
-copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%"+"%PATCH6%" "%COMBINED%" >nul
+copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%"+"%PATCH6%"+"%PATCH7%"+"%PATCH8%"+"%PATCH9%"+"%PATCH10%" "%COMBINED%" >nul
 fc /b "%COMBINED%" "%MARK%" >nul 2>&1
 if errorlevel 1 (
   echo [2/5] Applying upstream PR patch set to PS2Recomp...
@@ -86,6 +92,10 @@ if errorlevel 1 (
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH4%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH5%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH6%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH7%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH8%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH9%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH10%" >>"%LOG%" 2>&1 || goto :fail
   copy /y "%COMBINED%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"
 ) else (

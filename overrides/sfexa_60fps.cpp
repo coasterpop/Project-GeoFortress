@@ -2385,13 +2385,14 @@ namespace
         float camTrue[6] = {};
         const bool camMovedBefore = s_cameraMoved;
         const uint32_t camRa = GPR_U32(ctx, 31);
+        const uint32_t mode = camera ? FAST_READ32(camera + 0x140u) : 0u;
+        const int16_t fov = camera ? static_cast<int16_t>(FAST_READ16(camera + 0xA2u)) : 0;
         if (camera)
             for (int i = 0; i < 6; ++i)
                 camTrue[i] = readFloat(rdram, camera + kCameraFields[i]);
         if (s_requested == 2u && camera && s_cameraHalf == 0u)
         {
             float now[6];
-            const int16_t fov = static_cast<int16_t>(FAST_READ16(camera + 0xA2u));
             bool moved = fov != s_cameraFovTrue;
             float position = 0.0f, target = 0.0f;
             for (int i = 0; i < 6; ++i)
@@ -2405,6 +2406,17 @@ namespace
             // new pitch, so both kinds of update move and the test below never passes. Between two ticks that changed fov or
             // height the view walks tick to tick: the midpoint on the tick, the values of that tick on the update after it.
             const float height = readFloat(rdram, camera + 0x158u);
+            // The follow camera can move every update while the dialogue zoom still advances on ticks.
+            // Smooth its FOV independently, once a tick-only step is established. Larger changes are cuts.
+            const int fovDelta = fov - s_cameraTickFov;
+            // 0x295CF0 clamps the normal zoom to one degree per tick. A dialogue close-up
+            // scales that clamp by its configured gain (e.g. 1.25 degrees on zoom-in).
+            const float maxFovStep = std::max(1.0f, readFloat(rdram, 0x4D2AE8u)) * 182.04445f + 1.0f;
+            const bool halfFollowFov = mode == 0u && s_tick && s_cameraValid &&
+                                       s_cameraFovTrue == s_cameraTickFov && fovDelta != 0 &&
+                                       static_cast<float>(std::abs(fovDelta)) <= maxFovStep &&
+                                       position < kCameraCut * kCameraCut && target < kCameraCut * kCameraCut;
+            const int16_t followFov = halfFollowFov ? static_cast<int16_t>((s_cameraTickFov + fov) / 2) : fov;
             if (s_tick)
             {
                 float tickPosition = 0.0f, tickTarget = 0.0f;
@@ -2418,7 +2430,8 @@ namespace
                 // showed as a 0 or double step (height +0x158 changes on ticks while running, about every 5 s).
                 const float tickStep2 = position + target;
                 const bool evenAlready = tickStep2 > 1e-4f && s_cameraNonTickStep2 >= 0.64f * tickStep2; // within 0.8 of the tick step
-                s_cameraZoom = s_cameraValid && !evenAlready && (fov != s_cameraTickFov || height != s_cameraTickHeight) &&
+                s_cameraZoom = s_cameraValid &&
+                               (halfFollowFov || (!evenAlready && (fov != s_cameraTickFov || height != s_cameraTickHeight))) &&
                                tickPosition < kCameraCut * kCameraCut && tickTarget < kCameraCut * kCameraCut;
             }
             if (!s_tick)
@@ -2430,7 +2443,8 @@ namespace
                     s_cameraShown[i] = s_tick ? (s_cameraTick[i] + now[i]) * 0.5f : s_cameraTick[i];
                     writeFloat(rdram, camera + kCameraFields[i], s_cameraShown[i]);
                 }
-                s_cameraFovShown = static_cast<int16_t>(s_tick ? (s_cameraTickFov + fov) / 2 : s_cameraTickFov);
+                s_cameraFovShown = mode == 0u ? followFov :
+                    static_cast<int16_t>(s_tick ? (s_cameraTickFov + fov) / 2 : s_cameraTickFov);
                 FAST_WRITE16(camera + 0xA2u, static_cast<uint16_t>(s_cameraFovShown));
                 s_cameraHalf = camera;
             }
@@ -2448,8 +2462,15 @@ namespace
                     s_cameraShown[i] = (s_cameraTrue[i] + now[i]) * 0.5f;
                     writeFloat(rdram, camera + kCameraFields[i], s_cameraShown[i]);
                 }
-                s_cameraFovShown = static_cast<int16_t>((s_cameraFovTrue + fov) / 2);
+                s_cameraFovShown = mode == 0u ? followFov : static_cast<int16_t>((s_cameraFovTrue + fov) / 2);
                 FAST_WRITE16(camera + 0xA2u, static_cast<uint16_t>(s_cameraFovShown));
+                s_cameraHalf = camera;
+            }
+            if (halfFollowFov && s_cameraHalf == 0u)
+            {
+                std::memcpy(s_cameraShown, now, sizeof(now));
+                s_cameraFovShown = followFov;
+                FAST_WRITE16(camera + 0xA2u, static_cast<uint16_t>(followFov));
                 s_cameraHalf = camera;
             }
             s_cameraFovTrue = fov;
@@ -2463,7 +2484,7 @@ namespace
             const char *v = std::getenv("PS2X_60FPS_CAMLOG");
             FILE *f = v && v[0] && v[0] != '0' ? std::fopen(v, "w") : nullptr;
             if (f)
-                std::fprintf(f, "frame tick update x y z tx ty tz fov half requested truex truey truez truetx truety truetz movedbefore mode ra%c", 10);
+                std::fprintf(f, "frame tick update x y z tx ty tz fov half requested truex truey truez truetx truety truetz movedbefore mode ra truefov%c", 10);
             return f;
         }();
         if (camLog && camera)
@@ -2473,8 +2494,8 @@ namespace
                          readFloat(rdram, camera + 0x8u), readFloat(rdram, camera + 0x10u), readFloat(rdram, camera + 0x14u),
                          readFloat(rdram, camera + 0x18u), int(static_cast<int16_t>(FAST_READ16(camera + 0xA2u))),
                          s_cameraHalf != 0u ? 1 : 0, s_requested, 32);
-            std::fprintf(camLog, "%.4f %.4f %.4f %.4f %.4f %.4f %d %x %x%c", camTrue[0], camTrue[1], camTrue[2], camTrue[3],
-                         camTrue[4], camTrue[5], camMovedBefore ? 1 : 0, FAST_READ32(camera + 0x140u), camRa, 10);
+            std::fprintf(camLog, "%.4f %.4f %.4f %.4f %.4f %.4f %d %x %x %d%c", camTrue[0], camTrue[1], camTrue[2], camTrue[3],
+                         camTrue[4], camTrue[5], camMovedBefore ? 1 : 0, mode, camRa, int(fov), 10);
             static uint32_t camLines = 0;
             if (++camLines % 120u == 0u)
                 std::fflush(camLog);

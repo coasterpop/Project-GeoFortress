@@ -20,6 +20,7 @@ the generated code against the interpreter run by run.
 Usage: vu1recomp.py <out_dir> <image.bin> [<image.bin> ...]
 """
 import glob
+import hashlib
 import os
 import re
 import sys
@@ -40,6 +41,19 @@ def lanes_of(dest):
 
 class Unsupported(Exception):
     pass
+
+
+def share_chunk(lines, start, chunks):
+    """Give an identical emitted chunk the same link-once symbol in every image."""
+    parameters = lines[start]
+    definition = "\n".join([parameters, *lines[start + 1:]])
+    symbol = "chunk_" + hashlib.sha256(definition.encode("ascii")).hexdigest()
+    if symbol in chunks:
+        del lines[start:]
+    else:
+        lines[start] = "inline uint32_t " + symbol + parameters
+        chunks.add(symbol)
+    return symbol
 
 
 # ---------------------------------------------------------------- instruction fields
@@ -441,7 +455,11 @@ def emit_upper(w, out):
 
     def fmac(kind, rhs, target, sticky_rhs=None, cross=False):
         # kind: add sub mul madd msub; rhs(c) -> expression of the right operand for lane c
-        if (not FLAGS["mac_status"] or CURRENT["lean"]) and len(L) > 1 and VECTOR:
+        skip_flags = not FLAGS["mac_status"] or CURRENT["lean"]
+        # A rounded product can flush to zero before adding to ACC. Use the interpreter's
+        # exact-result fixup for accumulator MADD/MSUB even when their flags are unused.
+        exact_acc = target == "acc" and kind in ("madd", "msub")
+        if skip_flags and not exact_acc and len(L) > 1 and VECTOR:
             # all four lanes in one go (the unused ones are computed and dropped: no flags to disturb)
             out.append("float t[4];")
             vec = {"add": "Vu1Exec::add4(a, b)", "sub": "Vu1Exec::sub4(a, b)", "mul": "Vu1Exec::mul4(a, b)",
@@ -457,7 +475,7 @@ def emit_upper(w, out):
                 elif target != 0:
                     commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
             return
-        if not FLAGS["mac_status"] or CURRENT["lean"]:
+        if skip_flags and not exact_acc:
             out.append("float t[4];")
             for c in L:
                 expr = arith(plain(kind, nv(fs, c), rhs(c), nacc(c)))
@@ -469,16 +487,17 @@ def emit_upper(w, out):
                     commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
             return
         if len(L) > 1 and VECTOR:
-            # four lanes with flags: Vu1Exec::fmacExact4 (exact result in double precision, flag masks)
+            # Exact-result fixup in double precision, with flag masks when needed.
             out.append("float t[4];")
-            out.append("uint32_t mac = 0, st = 0, ex = 0;")
+            out.append("uint32_t mac = 0, st = 0;" if skip_flags else "uint32_t mac = 0, st = 0, ex = 0;")
             out.append("{ const Vu1Exec::V4 a = %s, b = %s;" % (nv4(fs), rhs.vec))
             acc_v = nacc4() if kind in ("madd", "msub") else "a"
             lanes = sum(1 << c for c in L)
-            ex_arg = "&ex" if sticky_rhs is not None else "nullptr"
+            ex_arg = "&ex" if not skip_flags and sticky_rhs is not None else "nullptr"
             out.append("  Vu1Exec::fmacExact4<Vu1Exec::k%s>(t, a, b, %s, 0x%xu, mac, st, %s); }"
                        % (kind.capitalize(), acc_v, lanes, ex_arg))
-            out.append("x.fmacFlags(mac, st, ex);")
+            if not skip_flags:
+                out.append("x.fmacFlags(mac, st, ex);")
             for c in L:
                 if target == "acc":
                     commit.append("s.acc[%d] = t[%d];" % (c, c))
@@ -486,7 +505,8 @@ def emit_upper(w, out):
                     commit.append("s.vf[%d][%d] = t[%d];" % (target, c, c))
             return
         out.append("float t[4];")
-        out.append("uint32_t mac = 0, st = 0, ex = 0;")
+        if not skip_flags:
+            out.append("uint32_t mac = 0, st = 0, ex = 0;")
         for c in L:
             a = nv(fs, c)
             acc = nacc(c)
@@ -494,10 +514,13 @@ def emit_upper(w, out):
                 expr = "Vu1Exec::%s(%s, %s, t[%d])" % (kind, a, rhs(c), c)
             else:
                 expr = "Vu1Exec::%s(%s, %s, %s, t[%d])" % (kind, acc, a, rhs(c), c)
+            if skip_flags:
+                out.append("(void)%s;" % expr)
+                continue
             out.append("{ const uint8_t f = %s; mac |= Vu1Exec::macBits(f, %du); st |= f; }" % (expr, lane_bit(c)))
             if sticky_rhs is not None:
                 out.append("ex |= Vu1Exec::productSticky(%s, %s);" % (a, sticky_rhs(c)))
-        if L:
+        if L and not skip_flags:
             out.append("x.fmacFlags(mac, st, ex);")
         for c in L:
             if target == "acc":
@@ -1517,10 +1540,13 @@ def compile_image_static(code, name, pairs, pcs, starts, entries, dynamic_target
                 if chunk_of[t] != chunk_of[lid]:
                     entered.add(t)
     out = []
+    shared_chunks = set()
+    chunk_names = []
     nchunks = max(chunk_of.values()) + 1
     for c in range(nchunks):
         members = [lid for lid in ids if chunk_of[lid] == c]
-        out.append("uint32_t %s_c%d(Vu1Exec &x, uint32_t label)" % (name, c))
+        start = len(out)
+        out.append("(Vu1Exec &x, uint32_t label)")
         out.append("{")
         out.append("VU1State &s = x.s;")
         out.append("const uint64_t cyc = x.cyc;")
@@ -1552,10 +1578,11 @@ def compile_image_static(code, name, pairs, pcs, starts, entries, dynamic_target
                 out.append(re.sub(r"@GO(\d+)@", rep, line))
         out.append("}")
         out.append("")
-    out.append("void %s(Vu1Exec &x)" % name)
+        chunk_names.append(share_chunk(out, start, shared_chunks))
+    out.append("static void %s(Vu1Exec &x)" % name)
     out.append("{")
     out.append("static const ChunkFn kChunks[%d] = {" % len(order))
-    table = ["%s_c%d" % (name, chunk_of[i]) for i in range(len(order))]
+    table = [chunk_names[chunk_of[i]] for i in range(len(order))]
     for k in range(0, len(table), 8):
         out.append("    " + ", ".join(table[k:k + 8]) + ",")
     out.append("};")
@@ -1755,11 +1782,14 @@ def compile_image(code, name):
         return [l.replace("return;", "return kStop;") for l in o]
 
     o = []
+    shared_chunks = set()
+    chunk_names = {}
     chunks = sorted(set(chunk_of.values()))
     for c in chunks:
         current[0] = c
         members = [pc for pc in pcs if chunk_of[pc] == c]
-        o.append("uint32_t %s_c%d(Vu1Exec &x, uint32_t pc)" % (name, c))
+        start = len(o)
+        o.append("(Vu1Exec &x, uint32_t pc)")
         o.append("{")
         o.append("VU1State &s = x.s;")
         # Locals instead of members: clang-cl does not use type-based alias analysis, so every store into
@@ -1794,10 +1824,11 @@ def compile_image(code, name):
         o.extend(body)
         o.append("}")
         o.append("")
-    o.append("void %s(Vu1Exec &x)" % name)
+        chunk_names[c] = share_chunk(o, start, shared_chunks)
+    o.append("static void %s(Vu1Exec &x)" % name)
     o.append("{")
     o.append("static const ChunkFn kChunks[%d] = {" % (0x4000 // 8))
-    table = ["%s_c%d" % (name, chunk_of[pc]) if pc in chunk_of else "nullptr" for pc in range(0, 0x4000, 8)]
+    table = [chunk_names[chunk_of[pc]] if pc in chunk_of else "nullptr" for pc in range(0, 0x4000, 8)]
     for k in range(0, len(table), 8):
         o.append("    " + ", ".join(table[k:k + 8]) + ",")
     o.append("};")
@@ -1840,9 +1871,9 @@ HEADER = """// Generated by tools/vu1recomp/vu1recomp.py from a VU1 code image o
 #include <limits>
 
 // Built with the runtime's floating-point model (/fp:precise, no contraction), like the interpreter.
-namespace
+namespace vu1_aot
 {
-    constexpr uint32_t kStop = 0xFFFFFFFFu; // the program ended or exported its state
+    inline constexpr uint32_t kStop = 0xFFFFFFFFu; // the program ended or exported its state
     using ChunkFn = uint32_t (*)(Vu1Exec &, uint32_t);
 
     // The lanes in Mask (bit c = lane c) of src into dst, as one 16-byte store (see merge_lane_writes).
@@ -1859,7 +1890,7 @@ namespace
     }
 
     // Every lane in the mask (bit reg * 4 + lane, then 128 + ACC lane) is already what Vu1Exec::N makes of it.
-    [[maybe_unused]] bool normEntryOk(const VU1State &s, const uint32_t (&words)[5])
+    [[maybe_unused]] inline bool normEntryOk(const VU1State &s, const uint32_t (&words)[5])
     {
         for (uint32_t k = 0; k < 5u; ++k)
         {
@@ -1897,7 +1928,7 @@ def main():
             continue
         lines = [HEADER] + ["    " + l for l in body] + [
             "}", "",
-            "static Vu1ProgramRegistrar g_register_%s(0x%sull, %s);" % (h, h, name), ""]
+            "static Vu1ProgramRegistrar g_register_%s(0x%sull, vu1_aot::%s);" % (h, h, name), ""]
         output_path = os.path.join(out_dir, "%s.cpp" % name)
         content = "\n".join(lines)
         previous = None

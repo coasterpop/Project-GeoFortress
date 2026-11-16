@@ -59,6 +59,13 @@ recompiled game code, native renderer, native sound and native 60 fps — not an
 ### Settings menu
 - In-game host menu over the picture: **R1+Select** (or F1): resolution, filtering, post AA, aspect,
   anti-blur, audio mute, 60 fps, reset to defaults, quit. Choices are saved next to the exe.
+- **Alt+Enter** toggles fullscreen.
+- **F3** cycles the translucent performance overlay in the upper-right corner through detailed,
+  hidden and compact views. It shows the active GS renderer, the selected 30/60 fps mode and
+  GS scale alongside the internal scene dimensions. The detailed view shows the latest game frame time,
+  its recent peak and history. Window FPS counts successful presents. Windows CPU and RAM readings are sampled in the background.
+  On a matching NVIDIA adapter, NVML adds GPU load, clock, temperature, power and VRAM.
+  CPU clock shows the highest effective frequency among logical processors over the current sampling interval.
 
 ## Work in progress
 

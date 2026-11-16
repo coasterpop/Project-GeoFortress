@@ -1,0 +1,151 @@
+diff --git a/ps2xRuntime/src/lib/ps2_host_menu.cpp b/ps2xRuntime/src/lib/ps2_host_menu.cpp
+--- a/ps2xRuntime/src/lib/ps2_host_menu.cpp
++++ b/ps2xRuntime/src/lib/ps2_host_menu.cpp
+@@ -79,14 +79,16 @@
+     {
+         kActionReset,
+         kActionClose,
++        kActionRestart,
+         kActionQuit,
+         kActionCount,
+     };
+-    const char *const kActionLabels[kActionCount] = {"Reset to defaults", "Close menu", "Quit game"};
++    const char *const kActionLabels[kActionCount] = {"Reset to defaults", "Close menu", "Restart game", "Quit game"};
+ 
+     int s_selected = 0;
+-    bool s_quitArmed = false;
++    bool s_exitArmed = false;
+     bool s_quitRequested = false;
++    bool s_restartRequested = false;
+     uint16_t s_previous = 0;    // menu buttons last host frame, active-high
+     bool s_comboWasDown = false; // closed: R1+Select seen held last host frame
+     std::chrono::steady_clock::time_point s_repeatAt{};
+@@ -321,7 +323,7 @@
+     {
+         s_open.store(false, std::memory_order_relaxed);
+         s_holdUntilRelease.store(true, std::memory_order_relaxed);
+-        s_quitArmed = false;
++        s_exitArmed = false;
+         std::fprintf(stderr, "[menu] closed\n");
+     }
+ 
+@@ -362,16 +364,16 @@
+         }
+         if ((edge & kPadCircle) || ps2_host_window::keyPressed(ps2_host_window::Key::Backspace))
+         {
+-            if (s_quitArmed)
+-                s_quitArmed = false;
++            if (s_exitArmed)
++                s_exitArmed = false;
+             else
+                 close();
+             return;
+         }
+         if (act & kPadUp)
+-            s_selected = (s_selected + lines - 1) % lines, s_quitArmed = false;
++            s_selected = (s_selected + lines - 1) % lines, s_exitArmed = false;
+         if (act & kPadDown)
+-            s_selected = (s_selected + 1) % lines, s_quitArmed = false;
++            s_selected = (s_selected + 1) % lines, s_exitArmed = false;
+ 
+         const bool confirm = (edge & (kPadCross | kPadStart)) != 0;
+         if (s_selected < static_cast<int>(s_options.size()))
+@@ -393,10 +395,14 @@
+         case kActionClose:
+             close();
+             break;
++        case kActionRestart:
+         case kActionQuit:
+-            if (s_quitArmed)
+-                s_quitRequested = true; // second press: frame() returns true, the runner stops
+-            s_quitArmed = true;
++            if (s_exitArmed)
++            {
++                s_restartRequested = s_selected - static_cast<int>(s_options.size()) == kActionRestart;
++                s_quitRequested = true;
++            }
++            s_exitArmed = true;
+             break;
+         }
+     }
+@@ -490,8 +496,8 @@
+         {
+             if (s_selected == static_cast<int>(s_options.size()) + action)
+                 select(y);
+-            text(24, y + 4, 17, action == kActionQuit ? amber : white, kActionLabels[action]);
+-            if (action == kActionQuit && s_quitArmed)
++            text(24, y + 4, 17, action >= kActionRestart ? amber : white, kActionLabels[action]);
++            if (action >= kActionRestart && s_exitArmed && s_selected == static_cast<int>(s_options.size()) + action)
+                 right(width - 24, y + 6, 14, amber, "Press X again");
+             y += rowHeight;
+         }
+@@ -579,7 +585,7 @@
+             if (option.apply == Apply::Live)
+                 applyLive(option);
+         }
+-        std::fprintf(stderr, "[menu] settings file %s (%s); R1+Select Esc or F1 opens the menu\n", s_path.string().c_str(),
++        std::fprintf(stderr, "[menu] settings file %s (%s); R1+Select, Esc or F1 opens the menu\n", s_path.string().c_str(),
+                      s_saved.empty() ? "no saved keys" : "loaded");
+     }
+ 
+@@ -606,6 +612,8 @@
+         }
+         return false;
+     }
++
++    bool restartRequested() noexcept { return s_restartRequested; }
+ 
+     bool frame()
+     {
+@@ -623,7 +631,7 @@
+                 loadSettings();
+             s_open.store(true, std::memory_order_relaxed);
+             s_previous = menuButtons(); // the held combination is not a first press
+-            s_quitArmed = false;
++            s_exitArmed = false;
+             std::fprintf(stderr, "[menu] opened\n");
+         }
+         else
+@@ -634,7 +642,7 @@
+                 option.current = g_ps2AudioMuted.load(std::memory_order_relaxed) ? 1 : 0;
+         if (s_quitRequested)
+         {
+-            std::fprintf(stderr, "[menu] quit\n");
++            std::fprintf(stderr, "[menu] %s\n", s_restartRequested ? "restart requested" : "quit");
+             return true;
+         }
+         if (!s_open.load(std::memory_order_relaxed))
+diff --git a/ps2xRuntime/include/runtime/ps2_host_menu.h b/ps2xRuntime/include/runtime/ps2_host_menu.h
+--- a/ps2xRuntime/include/runtime/ps2_host_menu.h
++++ b/ps2xRuntime/include/runtime/ps2_host_menu.h
+@@ -26,9 +26,10 @@
+     bool filterGameInput(int port, uint16_t buttons, uint16_t injected) noexcept;
+ 
+     // Window thread, once per host frame inside its ImGui frame (after the overlays). Reads its keys and
+-    // draws the menu when it is open; when closed it only checks the open combination. Returns true when Quit was
+-    // chosen.
++    // draws the menu when it is open; when closed it only checks the open combination. Returns true when Quit or Restart was chosen.
+     bool frame();
++    bool restartRequested() noexcept;
++    inline constexpr int RestartExitCode = 75;
+ 
+     // Options the menu switches while the game runs, for the game overrides (they cannot see the GS headers).
+     // 16:9 side expansion now (SfexaSideRaster::enabled(): the environment at start, then the menu, native
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -1,4 +1,5 @@
+ #include "ps2_runtime.h"
++#include "runtime/ps2_host_menu.h"
+ #include "games_database.h"
+ #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
+ #include "ps2_debug_panel.h"
+@@ -331,7 +332,7 @@
+ #endif
+         std::cout.flush();
+         std::cerr.flush();
+-        std::_Exit(0);
++        std::_Exit(ps2_host_menu::restartRequested() ? ps2_host_menu::RestartExitCode : 0);
+     }
+     catch (const std::exception &e)
+     {

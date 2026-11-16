@@ -1,4 +1,12 @@
+param([int]$RestartFrom = 0)
 $ErrorActionPreference='Stop'
+if ($RestartFrom) {
+ $previous = Get-Process -Id $RestartFrom -ErrorAction SilentlyContinue
+ if (!$previous -or $previous.ProcessName -ne 'ps2EntryRunner') { return }
+ $null = $previous.Handle
+ $previous.WaitForExit()
+ if ($previous.ExitCode -ne 75) { return }
+}
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $elf=Join-Path $root 'data\game\SLUS_215.67'
 if(!(Test-Path -LiteralPath $elf)){throw 'Game data is not installed. Select your NTSC-U game disc backup in the launcher.'}
@@ -36,3 +44,5 @@ $launchEnvironment | ConvertTo-Json | Set-Content -LiteralPath ($log+'.launch.js
 $runner=Join-Path $root 'runtime\ps2EntryRunner.exe'
 $process=Start-Process -FilePath $runner -ArgumentList ('"'+$elf+'"') -WorkingDirectory $run -WindowStyle Hidden -RedirectStandardOutput ($log+'.log') -RedirectStandardError ($log+'.err') -PassThru
 "runner pid $($process.Id)"
+if ($env:SFEXA_LAUNCHER_HANDOFF) { Set-Content -LiteralPath $env:SFEXA_LAUNCHER_HANDOFF -Value $process.Id }
+Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$PSCommandPath+'"'),'-RestartFrom',$process.Id -WindowStyle Hidden

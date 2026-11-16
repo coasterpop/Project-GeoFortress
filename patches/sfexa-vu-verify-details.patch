@@ -1,0 +1,69 @@
+diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
+--- a/ps2xRuntime/include/runtime/ps2_vu1.h
++++ b/ps2xRuntime/include/runtime/ps2_vu1.h
+@@ -67,11 +67,16 @@
+ 
+     // sfexa: a microprogram recompiled ahead of time for the current VU1 code image (or null).
+     using CompiledProgram = void (*)(Vu1Exec &);
+-    void setCompiledProgram(CompiledProgram program) { m_compiled = program; }
++    void setCompiledProgram(CompiledProgram program, uint64_t imageHash)
++    {
++        m_compiled = program;
++        m_compiledImageHash = imageHash;
++    }
+ 
+ private:
+     friend struct Vu1Exec;
+     CompiledProgram m_compiled = nullptr;
++    uint64_t m_compiledImageHash = 0;
+     // PS2X_VU1_VERIFY: XGKICK packets are recorded here (and not sent when m_captureOnly is set).
+     std::vector<std::vector<uint8_t>> *m_packetCapture = nullptr;
+     bool m_captureOnly = false;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -184,7 +184,7 @@
+             std::memcpy(recent.front().code.data(), code, PS2_VU1_CODE_SIZE);
+             recent.front().hash = hash;
+         }
+-        vu1.setCompiledProgram(compiled ? ps2FindVu1Program(hash) : nullptr);
++        vu1.setCompiledProgram(compiled ? ps2FindVu1Program(hash) : nullptr, hash);
+         static std::unordered_map<uint64_t, bool> reported;
+         if (compiled && !ps2FindVu1Program(hash) && reported.emplace(hash, true).second)
+             std::cout << "[run:vu1] no compiled program for image " << std::hex << hash << std::dec
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -2124,7 +2124,13 @@
+                 std::snprintf(what, sizeof(what), "vi%d ref=%d ours=%d", r, a.vi[r], b.vi[r]);
+     }
+     else if (std::memcmp(a.acc, b.acc, sizeof(a.acc)) != 0)
+-        std::snprintf(what, sizeof(what), "acc");
++    {
++        uint32_t refAcc[4], aotAcc[4];
++        std::memcpy(refAcc, a.acc, sizeof(refAcc));
++        std::memcpy(aotAcc, b.acc, sizeof(aotAcc));
++        std::snprintf(what, sizeof(what), "ACC.xyzw ref=%08x/%08x/%08x/%08x aot=%08x/%08x/%08x/%08x",
++                      refAcc[0], refAcc[1], refAcc[2], refAcc[3], aotAcc[0], aotAcc[1], aotAcc[2], aotAcc[3]);
++    }
+     else if (std::memcmp(&a.q, &b.q, 4) != 0 || std::memcmp(&a.p, &b.p, 4) != 0 || std::memcmp(&a.i, &b.i, 4) != 0 || a.r != b.r)
+         std::snprintf(what, sizeof(what), "q/p/i/r");
+     else if (!t_vu1FlagsUntracked && (a.mac != b.mac || a.status != b.status || a.clip != b.clip))
+@@ -2178,8 +2184,15 @@
+     {
+         ++mismatches;
+         if (mismatches <= 40)
+-            std::fprintf(stderr, "[vu1:verify] MISMATCH run %llu start pc 0x%x: %s crossJr=%x->%x\n",
+-                         static_cast<unsigned long long>(runs), startPc, what, m_lastCrossJr >> 16, m_lastCrossJr & 0xFFFFu);
++        {
++            const bool dataMatch = std::memcmp(referenceData.data(), vuData, dataSize) == 0;
++            const bool packetsMatch = referencePackets == packets;
++            std::fprintf(stderr, "[vu1:verify] MISMATCH run %llu image=%016llx start pc 0x%x: %s crossJr=%x->%x data=%s xgkick=%s (%zu/%zu)\n",
++                         static_cast<unsigned long long>(runs), static_cast<unsigned long long>(m_compiledImageHash),
++                         startPc, what, m_lastCrossJr >> 16, m_lastCrossJr & 0xFFFFu,
++                         dataMatch ? "match" : "differ", packetsMatch ? "match" : "differ",
++                         referencePackets.size(), packets.size());
++        }
+     }
+     m_trace = nullptr;
+     if (runs == 1u || runs % 100u == 0u)

@@ -8,9 +8,12 @@ from pathlib import Path
 import json
 import sys
 
+from vu1_coverage_report import update_report
+
 ROOT = Path(__file__).resolve().parents[2]
 # Observed USA microcode variation boundaries, all aligned to instruction pairs.
 RANGES = ((0x4E0, 0x628), (0x628, 0x6B0))
+MAX_COMBINATIONS = 8192
 
 
 def image_hash(data):
@@ -40,11 +43,24 @@ def main():
     count = len(bases)
     for choices in variants:
         count *= len(choices)
-    if count > 1024:
-        raise ValueError(f'candidate growth requires review: {count}')
     hashes = set(images)
     generated = set()
-    for base, patches in product(bases.values(), product(*variants)):
+    # Preserve existing coverage when a new capture makes the cross product too large.
+    # Exact captures must still make it into the runner.
+    expansion_deferred = count > MAX_COMBINATIONS
+    if expansion_deferred:
+        print(f'VU1 overlay expansion deferred: {count} combinations exceed {MAX_COMBINATIONS}; retaining existing candidates')
+        for path in output.glob('vu1_*.bin'):
+            data = path.read_bytes()
+            digest = image_hash(data)
+            if len(data) != 16384 or path.stem != 'vu1_' + digest:
+                raise ValueError(f'invalid candidate image/hash: {path}')
+            if digest not in images:
+                hashes.add(digest)
+                generated.add(path.name)
+
+    overlays = () if expansion_deferred else product(bases.values(), product(*variants))
+    for base, patches in overlays:
         candidate = bytearray(base)
         for (a, b), patch in zip(RANGES, patches):
             candidate[a:b] = patch
@@ -61,9 +77,11 @@ def main():
         if path.name not in generated:
             path.unlink()
     report = dict(captured=len(images), bases=len(bases), variants=list(map(len, variants)),
-                  candidate_only=len(generated), total=len(hashes), ranges=RANGES)
+                  candidate_only=len(generated), total=len(hashes), ranges=RANGES,
+                  possible_combinations=count, expansion_deferred=expansion_deferred)
     (output / 'manifest.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
+    update_report()
 
 
 if __name__ == '__main__':

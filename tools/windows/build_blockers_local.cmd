@@ -1,4 +1,5 @@
 @echo off
+title GeoFortress - VU1 build
 rem Native EE threads are part of this build (notes\native_ee.md); PS2X_EE_FIBERS=0 at run time = old dispatcher.
 set "BDIR=C:\sfexa\PS2Recomp\out\build-clang"
 set "BLOG=C:\sfexa\build_blockers_runner.log"

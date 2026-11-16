@@ -338,7 +338,7 @@ diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
      target_compile_definitions(ps2_runtime PUBLIC PS2X_EE_FIBERS=1)
  endif()
  
-@@ -564,10 +564,7 @@
+@@ -564,10 +564,8 @@
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
@@ -347,6 +347,7 @@ diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
 -    target_compile_definitions(ps2_runtime PRIVATE PS2X_HAS_SDL_GAMEPAD=1)
 -endif()
 +target_link_libraries(ps2_runtime PRIVATE SDL3::SDL3-static imgui)
++set_property(SOURCE src/lib/ps2_pad_sdl.cpp APPEND PROPERTY COMPILE_DEFINITIONS PS2X_HAS_SDL_GAMEPAD=1)
  target_link_libraries(ps2EntryRunner
      PRIVATE
      ps2_runtime
@@ -654,7 +655,23 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
  #endif
  
      while (!m_stopRequested.load(std::memory_order_acquire))
-@@ -603,7 +651,7 @@
+@@ -592,18 +640,21 @@
+                 }
+                 const auto idleStart = std::chrono::steady_clock::now();
+                 waitForEvent();
+-                noteIdle(key, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - idleStart).count());
+-                reportIdle();
++                // Keep periodic synchronous stderr writes off the EE thread in normal runs.
++                static const bool logIdle = std::getenv("PS2X_EE_IDLE_LOG") != nullptr;
++                if (logIdle)
+                 {
++                    noteIdle(key, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - idleStart).count());
++                    reportIdle();
+                     // sfexa debug: scheduler state every 5 s of idling, taken at the idle point ("[ee:state"):
+                     // id:status/wait reason:object/invocation depth/pc/ra/suspend count.
+                     static auto lastStateReport = std::chrono::steady_clock::now();
+                     const auto now = std::chrono::steady_clock::now();
+                     if (now - lastStateReport >= std::chrono::seconds(5))
                      {
                          lastStateReport = now;
                          std::string line = "[ee:state] threads:";
@@ -1095,10 +1112,14 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
                  // The EE clock follows the host, so its deadline moves with the host one.
                  const uint64_t periodCycles = kVBlankPeriodCycles * static_cast<uint64_t>(period.count()) /
                                                static_cast<uint64_t>(std::chrono::nanoseconds(kVBlankPeriod).count());
-@@ -2602,6 +2816,11 @@
+@@ -2602,10 +2816,32 @@
          requestStop();
          break;
      case EeEventType::VBlankStart:
++    {
++        using Clock = std::chrono::steady_clock;
++        const auto dispatchAt = Clock::now();
++        const auto scheduled = std::chrono::nanoseconds(g_sfexaViPostNs.load(std::memory_order_acquire));
 +        m_viStartPending.store(false, std::memory_order_release);
 +        if (!m_viMode)
 +            m_runtime.noteIopVblank(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1107,6 +1128,23 @@ diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Ke
          // Safety net for interrupts queued by DMA/VIF work outside a guest
          // store (e.g. from a stub) while the guest spins on loads only.
          m_runtime.drainCompletedDmacHandlers(m_rdram);
++        const auto drainDone = Clock::now();
++        const auto dispatchDelay = dispatchAt.time_since_epoch() - scheduled;
++        const auto drainTime = drainDone - dispatchAt;
++        if ((m_viMode && scheduled.count() > 0 && dispatchDelay > std::chrono::milliseconds(4)) ||
++            drainTime > std::chrono::milliseconds(4))
++        {
++            const double dispatchMs = m_viMode && scheduled.count() > 0
++                ? std::chrono::duration<double, std::milli>(dispatchDelay).count() : 0.0;
++            std::fprintf(stderr, "[ee:vi-late] tick=%llu dispatch=%.2f ms dmac=%.2f ms\n",
++                         static_cast<unsigned long long>(m_vsyncTick + 1), dispatchMs,
++                         std::chrono::duration<double, std::milli>(drainTime).count());
++        }
++    }
+         ++m_vsyncTick;
+         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
+         m_runtime.gsNoVif1Wait().requestPresentationLatch();
+         sfexaNotifyVBlank();
 @@ -2645,6 +2864,17 @@
      case EeEventType::ExternalWake:
          completeExternalWait(event.id, event.value, KE_OK);
@@ -1726,17 +1764,17 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
 +
 +static void UpdateDisplayClock()
 +{
++    int64_t hwNs = 0, hwPeriodNs = 0;
++    uint64_t hwCount = 0;
++    const bool hw = sfexa_display::lastVBlank(hwNs, hwCount, &hwPeriodNs) && hwPeriodNs > 0;
 +    sfexa_display::Timing display;
-+    if (!sfexa_display::timing(display))
++    if (!hw && !sfexa_display::timing(display))
 +    {
 +        g_sfexaFrameNs.store(0, std::memory_order_relaxed);
 +        return;
 +    }
-+    int64_t hwNs = 0, hwPeriodNs = 0;
-+    uint64_t hwCount = 0;
-+    const bool hw = sfexa_display::lastVBlank(hwNs, hwCount, &hwPeriodNs);
 +    const int64_t stampNs = hw ? hwNs : display.vblankNs;
-+    const int64_t period = hw && hwPeriodNs > 0 ? hwPeriodNs : display.periodNs;
++    const int64_t period = hw ? hwPeriodNs : display.periodNs;
 +    g_clockStats.hardware = hw;
 +    g_clockStats.periodNs = period;
 +    if (period <= 0)
@@ -2148,7 +2186,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
          // sfexa debug: PS2X_PC_PROFILE=1 samples the running EE pc (generated code updates
          // ctx->pc per instruction) once per host frame; top 30 every 10 s.
          {
-@@ -3471,67 +3532,90 @@
+@@ -3471,67 +3532,94 @@
                  }
              }
          }
@@ -2236,7 +2274,11 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
 -
 -        // Readback has no GPU-frame aspect metadata; preserve original4:3.
 +        ps2_host_window::pump();
++        const auto hitchEvents = std::chrono::steady_clock::now();
++        sfexa_hitch::lap("host.sdl-events");
 +        UpdateDisplayClock();
++        const auto hitchClock = std::chrono::steady_clock::now();
++        sfexa_hitch::lap("host.display-clock");
 +
 +        // The picture: the new latch, else the one on screen again (a wake for the window: menu, resize, a stall).
 +        {
@@ -2913,8 +2955,8 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
 +            const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
 +            // A host frame that takes more than 50 ms (a hitch on screen) is logged by step.
 +            if (hitchEnd - hitchStart > std::chrono::milliseconds(50))
-+                std::fprintf(stderr, "[run:host-hitch] picture=%.1fms ui=%.1fms present=%.1fms%c", ms(hitchPicture - hitchStart),
-+                             ms(hitchDrawn - hitchPicture), ms(hitchEnd - hitchDrawn), 10);
++                std::fprintf(stderr, "[run:host-hitch] sdl=%.1fms clock=%.1fms picture=%.1fms ui=%.1fms present=%.1fms%c",
++                             ms(hitchEvents - hitchStart), ms(hitchClock - hitchEvents), ms(hitchPicture - hitchClock), ms(hitchDrawn - hitchPicture), ms(hitchEnd - hitchDrawn), 10);
 +            static auto lastLog = hitchEnd;
 +            if (hitchEnd - lastLog >= std::chrono::seconds(5))
              {
@@ -4534,7 +4576,8 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
 +        // the 300-frame hitch); the report's own duration is printed with it.
          void reportStats()
          {
-             if (++stats.presents % 300)
+-            if (++stats.presents % 300)
++            if (++stats.presents % (gpuTimeOn() ? gpuTimeInterval() : 300u))
                  return;
 +            static const bool on = [] {
 +                const char *v = std::getenv("PS2X_GSN_STATS");
@@ -7230,7 +7273,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_host_window.cpp b/ps2xRuntime/src/lib/ps2_h
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_host_window.cpp
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,257 @@
 +// sfexa: the runner window on SDL3 (runtime/ps2_host_window.h).
 +#include "runtime/ps2_host_window.h"
 +
@@ -7253,6 +7296,7 @@ new file mode 100644
 +        bool s_imgui = false;
 +        std::atomic<bool> s_close{false};
 +        bool s_escapeCloses = true;
++        bool s_fullscreenShortcutHeld = false;
 +        constexpr size_t kKeys = static_cast<size_t>(Key::Count);
 +        std::array<std::atomic<bool>, kKeys> s_down{};
 +        std::array<bool, kKeys> s_pressedNow{}, s_pressed{};
@@ -7302,6 +7346,8 @@ new file mode 100644
 +            return true;
 +        // Pads are read while the window is not focused (ps2_pad_sdl.cpp samples them on its own thread).
 +        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++        // The pad thread owns polling. Keep driver updates off the window thread.
++        SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
 +        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
 +        {
 +            why = std::string("SDL_Init: ") + SDL_GetError();
@@ -7350,6 +7396,28 @@ new file mode 100644
 +        SDL_Event event;
 +        while (SDL_PollEvent(&event))
 +        {
++            // Consume the shortcut before either ImGui or the game sees Enter.
++            if (s_window && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
++                event.key.windowID == SDL_GetWindowID(s_window) && event.key.scancode == SDL_SCANCODE_RETURN)
++            {
++                const bool down = event.type == SDL_EVENT_KEY_DOWN;
++                if (!down && s_fullscreenShortcutHeld)
++                {
++                    s_fullscreenShortcutHeld = false;
++                    continue;
++                }
++                if (down && (s_fullscreenShortcutHeld || (event.key.mod & SDL_KMOD_ALT)))
++                {
++                    if (!s_fullscreenShortcutHeld && !event.key.repeat)
++                    {
++                        s_fullscreenShortcutHeld = true;
++                        const bool fullscreen = (SDL_GetWindowFlags(s_window) & SDL_WINDOW_FULLSCREEN) != 0;
++                        if (!SDL_SetWindowFullscreen(s_window, !fullscreen))
++                            std::fprintf(stderr, "[window] Alt+Enter: %s\n", SDL_GetError());
++                    }
++                    continue;
++                }
++            }
 +            if (s_imgui)
 +                ImGui_ImplSDL3_ProcessEvent(&event);
 +            switch (event.type)
@@ -7375,6 +7443,7 @@ new file mode 100644
 +                break;
 +            }
 +            case SDL_EVENT_WINDOW_FOCUS_LOST:
++                s_fullscreenShortcutHeld = false;
 +                for (auto &key : s_down)
 +                    key.store(false, std::memory_order_relaxed);
 +                break;
@@ -8341,7 +8410,7 @@ deleted file mode 100644
 diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfexa_vk_present.cpp
 --- a/ps2xRuntime/src/lib/sfexa_vk_present.cpp
 +++ b/ps2xRuntime/src/lib/sfexa_vk_present.cpp
-@@ -1,219 +1,160 @@
+@@ -1,219 +1,161 @@
 -// sfexa: Vulkan swapchain output of the host frame (see sfexa_vk_present.h).
 +// sfexa: the runner window's output on the host Vulkan device (sfexa_vk_present.h).
  //
@@ -8634,6 +8703,7 @@ diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfex
 +            uint32_t family = 0, apiVersion = 0;
 +            bool presentWait = false, lowLatency = false;
 +            std::string name;
++            VolkInstanceTable instanceVk{};
 +            VolkDeviceTable vk{};
 +            VkPhysicalDeviceMemoryProperties memoryProps{};
 +            DestroySurface destroySurface = nullptr;
@@ -8684,7 +8754,7 @@ diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfex
          };
          State s;
  
-@@ -230,374 +171,463 @@
+@@ -230,374 +172,463 @@
              return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
          }
  
@@ -9429,9 +9499,9 @@ diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfex
 +            if (s.format != VK_FORMAT_UNDEFINED)
 +                return true;
 +            uint32_t n = 0;
-+            vkGetPhysicalDeviceSurfaceFormatsKHR(s.physical, s.surface, &n, nullptr);
++            s.instanceVk.vkGetPhysicalDeviceSurfaceFormatsKHR(s.physical, s.surface, &n, nullptr);
 +            std::vector<VkSurfaceFormatKHR> formats(n);
-+            vkGetPhysicalDeviceSurfaceFormatsKHR(s.physical, s.surface, &n, formats.data());
++            s.instanceVk.vkGetPhysicalDeviceSurfaceFormatsKHR(s.physical, s.surface, &n, formats.data());
 +            // UNORM: the picture's values go out unchanged.
 +            for (VkFormat want : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM})
 +                for (const auto &f : formats)
@@ -9449,7 +9519,7 @@ diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfex
 +            s.vk.vkQueueWaitIdle(s.queue);
              VkSurfaceCapabilitiesKHR caps{};
 -            if (!check(vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, s.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"))
-+            if (!check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, s.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") ||
++            if (!check(s.instanceVk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, s.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") ||
 +                !chooseFormat())
                  return false;
              VkExtent2D extent = caps.currentExtent;
@@ -9498,7 +9568,7 @@ diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfex
              uint32_t imageCount = std::max<uint32_t>(caps.minImageCount, 3);
              if (caps.maxImageCount)
                  imageCount = std::min(imageCount, caps.maxImageCount);
-@@ -608,525 +638,615 @@
+@@ -608,525 +639,621 @@
              ci.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
              ci.imageExtent = extent;
              ci.imageArrayLayers = 1;
@@ -10000,14 +10070,20 @@ diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfex
 +        s.lowLatency = h.lowLatency;
 +        s.name = h.name ? h.name : "";
 +        s.destroySurface = destroy;
++        // paraLLEl-GS owns a separate instance that can lack the surface extensions.
++        // Resolve WSI and physical-device queries from the window's instance.
++        volkLoadInstanceTable(&s.instanceVk, s.instance);
 +        volkLoadDeviceTable(&s.vk, s.device);
-+        vkGetPhysicalDeviceMemoryProperties(s.physical, &s.memoryProps);
++        s.instanceVk.vkGetPhysicalDeviceMemoryProperties(s.physical, &s.memoryProps);
 +        const auto bail = [&](const char *what) {
 +            why = what;
              teardown();
              return false;
 -        }
 +        };
++        if (!s.instanceVk.vkGetPhysicalDeviceSurfaceSupportKHR || !s.instanceVk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR ||
++            !s.instanceVk.vkGetPhysicalDeviceSurfaceFormatsKHR)
++            return bail("window instance lacks Vulkan surface functions");
 +        if (!s.vk.vkCmdBeginRendering || !s.vk.vkCmdPipelineBarrier2 || !s.vk.vkQueueSubmit2 || !s.vk.vkCmdPushDescriptorSetKHR ||
 +            !s.vk.vkCreateSwapchainKHR)
 +            return bail("device lacks dynamic rendering, synchronization2, push descriptors or the swapchain");
@@ -10018,7 +10094,7 @@ diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfex
 +        if (!create(s.instance, &s.surface) || !s.surface)
 +            return bail("window surface");
 +        VkBool32 supported = VK_FALSE;
-+        vkGetPhysicalDeviceSurfaceSupportKHR(s.physical, s.family, s.surface, &supported);
++        s.instanceVk.vkGetPhysicalDeviceSurfaceSupportKHR(s.physical, s.family, s.surface, &supported);
 +        if (!supported)
 +            return bail("the output queue cannot present to the window");
 +

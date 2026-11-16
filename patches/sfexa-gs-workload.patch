@@ -4141,7 +4141,7 @@ diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/s
 new file mode 100644
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
-@@ -0,0 +1,8547 @@
+@@ -0,0 +1,8556 @@
 +// sfexa: project-owned hardware GS renderer (notes/native_hw_renderer.md, phase 2).
 +//
 +// Input is the raw GS command stream (GIF packets, register writes, image data) exactly like the
@@ -6330,6 +6330,15 @@ new file mode 100644
 +            return on;
 +        }
 +        std::unordered_map<uint32_t, double> gpuTimeByTag;
++        static unsigned gpuTimeInterval()
++        {
++            static const unsigned interval = [] {
++                const char *value = std::getenv("PS2X_GSN_GPUTIME_INTERVAL");
++                const int parsed = value ? std::atoi(value) : 0;
++                return parsed >= 1 && parsed <= 300 ? unsigned(parsed) : 300u;
++            }();
++            return interval;
++        }
 +        void reportGpuTime()
 +        {
 +            std::vector<std::pair<double, uint32_t>> v;
@@ -6338,21 +6347,21 @@ new file mode 100644
 +                v.push_back({e.second, e.first}), total += e.second;
 +            std::sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.first > b.first; });
 +            static const char *const kComputeNames[16] = {"clut", "copyRead", "copyWrite", "readback", "upload", "fill", "scanout", "resolve", "load", "targetCopy", "other", "hwDraw", "hwDepthLoad", "dateSetup", "dateWrap", "depthStore"};
-+            std::fprintf(stderr, "[gsn:gputime] %.3f ms per present%c", total / 300.0, 10);
++            std::fprintf(stderr, "[gsn:gputime] %.3f ms per present%c", total / gpuTimeInterval(), 10);
 +            for (size_t i = 0; i < v.size() && i < 40; ++i)
 +            {
 +                const uint32_t t = v[i].second;
 +                if (t == ~0u)
-+                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms end-of-submit%c", v[i].first / 300.0, 10);
++                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms end-of-submit%c", v[i].first / gpuTimeInterval(), 10);
 +                else if ((t & 0x80000000u) && (t & 15u) == 11u)
-+                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms hwDraw variant=%x set=%u zw=%u blend=%u ztest=%u hwtex=%u dual=%u dst=%u op=%u aw=%u%c", v[i].first / 300.0,
++                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms hwDraw variant=%x set=%u zw=%u blend=%u ztest=%u hwtex=%u dual=%u dst=%u op=%u aw=%u%c", v[i].first / gpuTimeInterval(),
 +                                 (t >> 4) & 0xfffu, (t >> 16) & 3u, (t >> 18) & 1u, (t >> 19) & 1u, (t >> 20) & 1u, (t >> 21) & 1u, (t >> 22) & 1u, (t >> 23) & 3u,
 +                                 (t >> 25) & 3u, (t >> 27) & 1u, 10);
 +                else if (t & 0x80000000u)
-+                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms compute %s%s%c", v[i].first / 300.0,
++                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms compute %s%s%c", v[i].first / gpuTimeInterval(),
 +                                 kComputeNames[t & 15u], (t & 15u) == 10u ? ((t >> 4) & 15u) == 1u ? ".texDecode" : ((t >> 4) & 15u) == 2u ? ".glow" : ((t >> 4) & 15u) == 3u ? ".depthMove" : ".rest" : "", 10);
 +                else
-+                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms variant=%x fbpage=%u why=%u topo=%u tpsm=%u pass=%u%c", v[i].first / 300.0, t & 0xfffu,
++                    std::fprintf(stderr, "[gsn:gputime] %6.3f ms variant=%x fbpage=%u why=%u topo=%u tpsm=%u pass=%u%c", v[i].first / gpuTimeInterval(), t & 0xfffu,
 +                                 (t >> 12) & 63u, (t >> 18) & 15u, (t >> 22) & 3u, (t >> 24) & 63u, (t >> 30) & 1u ? 2u : 1u, 10);
 +            }
 +            gpuTimeByTag.clear();

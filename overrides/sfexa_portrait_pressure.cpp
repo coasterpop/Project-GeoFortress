@@ -15,11 +15,23 @@
 namespace SfexaPortraitPressure {
 constexpr uint32_t heapAddress = 0x493640u;
 constexpr uint32_t allocAddress = 0x1A15F0u;
+constexpr uint32_t allocBackAddress = 0x1A1660u;
 // Unreachable NOP after the JR at 1A95D0, before the next function at 1A95E0.
 constexpr uint32_t returnPad = 0x1A95D8u;
 constexpr uint32_t freeAddress = 0x1A16C0u;
-PS2Runtime::RecompiledFunction allocateOriginal{}, freeOriginal{}, destroyPortrait{};
-struct Pending { R5900Context *owner; R5900Context saved; uint32_t portrait; };
+constexpr uint32_t generalHeapPointer = 0x4511E0u;
+constexpr uint32_t generalAllocAddress = 0x1ACD80u;
+constexpr uint32_t generalFreeAddress = 0x1ACE20u;
+constexpr uint32_t imageTag = 0x46554249u; // IBUF
+constexpr uint32_t paletteTag = 0x46554243u; // CBUF
+constexpr uint32_t slotTag = 0x544F4C53u; // SLOT
+constexpr uint32_t overflowTag = 0x58454641u;
+constexpr uint32_t generalHeader = 32u;
+constexpr uint32_t imageHeader = 64u;
+PS2Runtime::RecompiledFunction allocateOriginal{}, allocateBackOriginal{}, freeOriginal{}, destroyPortrait{};
+PS2Runtime::RecompiledFunction generalAllocate{}, generalFree{};
+enum class Operation { Retire, Allocate, Free };
+struct Pending { R5900Context *owner; R5900Context saved; Operation operation; uint32_t portrait; };
 std::vector<Pending> pending;
 unsigned reports{};
 bool pressureCaptured{};
@@ -168,29 +180,51 @@ void reportExhausted(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
 
 void allocateWithPressure(uint8_t *, R5900Context *, PS2Runtime *);
 
-void finishRetirement(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
-    // Match the actual context and restored SP, rather than a global LIFO:
-    // another EE context can run while the original destructor yields.
+bool canOverflow(uint32_t tag) {
+    // All three resource types release their buffers through 0x1A16C0.
+    return tag == imageTag || tag == paletteTag || tag == slotTag;
+}
+
+void finishOperation(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+    // Another EE context can run while a guest call is suspended.
     for (size_t i = pending.size(); i-- > 0;) {
         const R5900Context *saved = &pending[i].saved;
         if (pending[i].owner != ctx ||
             GPR_U32(saved, 29) != GPR_U32(ctx, 29)) continue;
         const Pending frame = pending[i];
         pending.erase(pending.begin() + i);
+        const uint32_t allocation = GPR_U32(ctx, 2);
         *ctx = frame.saved;
+        if (frame.operation == Operation::Allocate) {
+            if (!allocation) {
+                reportExhausted(rdram, ctx, runtime);
+                throw std::runtime_error("[sfexa:resource-pressure] resource and general heaps exhausted");
+            }
+            FAST_WRITE32(allocation, GPR_U32(ctx, 6));
+            FAST_WRITE32(allocation + 4u, (GPR_U32(ctx, 5) + 63u) & ~63u);
+            SET_GPR_U32(ctx, 2, allocation + imageHeader);
+            ctx->pc = GPR_U32(ctx, 31);
+            return;
+        }
+        if (frame.operation == Operation::Free) {
+            ctx->pc = GPR_U32(ctx, 31);
+            return;
+        }
         if (reports++ < 32)
             std::fprintf(stderr, "[sfexa:resource-pressure] retired=%08x request=%u\n",
                          frame.portrait, GPR_U32(ctx, 5));
         allocateWithPressure(rdram, ctx, runtime);
         return;
     }
-    throw std::runtime_error("[sfexa:resource-pressure] unmatched retirement return");
+    throw std::runtime_error("[sfexa:resource-pressure] unmatched guest return");
 }
 
 void allocateWithPressure(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
-    if (ctx->pc != allocAddress || GPR_U32(ctx, 4) != heapAddress ||
+    if ((ctx->pc != allocAddress && ctx->pc != allocBackAddress) ||
+        GPR_U32(ctx, 4) != heapAddress ||
         fits(rdram, GPR_U32(ctx, 5))) {
-        allocateOriginal(rdram, ctx, runtime);
+        const auto original = ctx->pc == allocBackAddress ? allocateBackOriginal : allocateOriginal;
+        original(rdram, ctx, runtime);
         return;
     }
     capturePressure(rdram, ctx);
@@ -202,10 +236,26 @@ void allocateWithPressure(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
             ctx->pc = GPR_U32(ctx, 31);
             return;
         }
+        const uint32_t bytes = GPR_U32(ctx, 5);
+        const uint32_t generalHeap = FAST_READ32(generalHeapPointer);
+        if (canOverflow(GPR_U32(ctx, 6)) && bytes != 0u &&
+            bytes <= 32u * 1024u * 1024u - imageHeader - 95u && generalHeap) {
+            // Allocate through the game's general heap. Its header owns the
+            // fallback allocation and survives a savestate with the resource.
+            pending.push_back({ctx, *ctx, Operation::Allocate, 0});
+            SET_GPR_U32(ctx, 4, generalHeap);
+            SET_GPR_U32(ctx, 5, bytes + imageHeader);
+            SET_GPR_U32(ctx, 6, overflowTag);
+            SET_GPR_U32(ctx, 31, returnPad);
+            ctx->pc = generalAllocAddress;
+            generalAllocate(rdram, ctx, runtime);
+            if (ctx->pc == returnPad) finishOperation(rdram, ctx, runtime);
+            return;
+        }
         reportExhausted(rdram, ctx, runtime);
         throw std::runtime_error("[sfexa:resource-pressure] exhausted; no safely retired portrait (null split prevented)");
     }
-    pending.push_back({ctx, *ctx, portrait});
+    pending.push_back({ctx, *ctx, Operation::Retire, portrait});
     // Same clearing as the normal retirement pass. The original destructor
     // releases slots/images/palettes and coalesces their resource blocks.
     FAST_WRITE32(portrait + 24, 0u);
@@ -213,29 +263,53 @@ void allocateWithPressure(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
     SET_GPR_U32(ctx, 31, returnPad);
     ctx->pc = 0x2011C0u;
     destroyPortrait(rdram, ctx, runtime);
-    if (ctx->pc == returnPad) finishRetirement(rdram, ctx, runtime);
+    if (ctx->pc == returnPad) finishOperation(rdram, ctx, runtime);
 }
 
 void freeWithSpill(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
     const uint32_t address = GPR_U32(ctx, 5);
-    if (address < spillBase || address >= spillEnd) {
-        freeOriginal(rdram, ctx, runtime);
+    if (GPR_U32(ctx, 4) == heapAddress && address >= spillBase + imageHeader &&
+        address < spillBase + spillSlots * spillStride &&
+        (address - spillBase - imageHeader) % spillStride == 0u) {
+        std::memset(rdram + address - imageHeader, 0, spillStride);
+        ctx->pc = GPR_U32(ctx, 31);
         return;
     }
-    std::memset(rdram + address - 64u, 0, spillStride);
-    ctx->pc = GPR_U32(ctx, 31);
+    const uint32_t tag = GPR_U32(ctx, 6);
+    if (GPR_U32(ctx, 4) == heapAddress && canOverflow(tag) &&
+        address >= imageHeader + generalHeader && address < 32u * 1024u * 1024u &&
+        (address & 63u) == 0u) {
+        const uint32_t allocation = address - imageHeader;
+        const uint32_t header = allocation - generalHeader;
+        if (FAST_READ32(allocation) == tag &&
+            FAST_READ32(header) == 0x6E6D0080u && FAST_READ32(header + 4u) == overflowTag) {
+            pending.push_back({ctx, *ctx, Operation::Free, 0});
+            SET_GPR_U32(ctx, 4, allocation);
+            SET_GPR_U32(ctx, 31, returnPad);
+            ctx->pc = generalFreeAddress;
+            generalFree(rdram, ctx, runtime);
+            if (ctx->pc == returnPad) finishOperation(rdram, ctx, runtime);
+            return;
+        }
+    }
+    freeOriginal(rdram, ctx, runtime);
 }
 
 void applyPortraitPressure(PS2Runtime &runtime) {
     allocateOriginal = runtime.lookupFunction(allocAddress);
+    allocateBackOriginal = runtime.lookupFunction(allocBackAddress);
     freeOriginal = runtime.lookupFunction(freeAddress);
     destroyPortrait = runtime.lookupFunction(0x2011C0u);
-    if (!allocateOriginal || !freeOriginal || !destroyPortrait)
+    generalAllocate = runtime.lookupFunction(generalAllocAddress);
+    generalFree = runtime.lookupFunction(generalFreeAddress);
+    if (!allocateOriginal || !allocateBackOriginal || !freeOriginal ||
+        !destroyPortrait || !generalAllocate || !generalFree)
         throw std::runtime_error("[sfexa:resource-pressure] missing original function");
     pending.clear(); reports = 0; spillReports = 0; pressureCaptured = false;
-    runtime.registerFunction(returnPad, &finishRetirement);
+    runtime.registerFunction(returnPad, &finishOperation);
     runtime.registerFunction(freeAddress, &freeWithSpill);
     runtime.registerFunction(allocAddress, &allocateWithPressure);
+    runtime.registerFunction(allocBackAddress, &allocateWithPressure);
 }
 }
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA portrait resource pressure", "SLUS_215.67", 0x100008u, 0u, &SfexaPortraitPressure::applyPortraitPressure)

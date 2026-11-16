@@ -208,6 +208,52 @@
   0x2210, 0x2280, 0x3538. No FSAND/FSEQ/FSOR/FMEQ/FMOR/FCEQ/FCAND/FCOR anywhere.
 - The game calls sceGsSyncPath(0) 3 times per frame (90 per second at 30 fps).
 
+### VU1 continuations observed on 2026-11-15
+
+Six exact images fell back to interpretation in `run_manual_20261114_231230.log`. All six started at
+VU1 byte PC `0x000`. Their observed MSCNT resume PCs identify which paths to watch in a scene retest.
+
+| VU1 image hash | MSCNT resume byte PCs |
+|---|---|
+| `e9fd80cd62b24aff` | `0x110`, `0x3B8` |
+| `1d5fe4aecfd02d9d` | `0x118`, `0x378` |
+| `c0d82ae80f6c010d` | `0x0F8`, `0x4B8` |
+| `8d98d4c2a66a0ed5` | `0x0F8`, `0x440` |
+| `54adb1d78e2d413f` | `0x0E8`, `0x328` |
+| `59a8ca593d6a6574` | `0x118`, `0x378` |
+
+Later in `run_manual_20261115_003644.log`, seven more hashes fell back. The sampled resume PCs were
+`e05dbe6c75baac51` at `0x110/0x3B8`, `8779cec275afb817` and `7f4e59f08a6ec2f6` at
+`0x118/0x378`, and `20e3f2a5d2c24bbf` at `0x0F8/0x440`. The summaries did not list
+resume PCs for `70629138efd25af8`, `2ad004b4798767e8`, or `16f3087ea61f2087`.
+
+In `run_manual_20261115_004236.log`, the next nine fallbacks had these sampled MSCNT byte PCs.
+
+| VU1 image hash | MSCNT resume byte PCs |
+|---|---|
+| `e7d0340e86396023` | `0x118`, `0x378` |
+| `a5b3d3cdfcca1601`, `7fb4d74c030fb6ca`, `4d9d228fa2dafd3b` | `0x0E8`, `0x328` |
+| `35632f64b364812e`, `1a7fc7bc2d05365a`, `e478cc539c19a82e`, `d87fd66f918647d2` | `0x0D0`, `0x378` |
+| `dbf804d831991542` | No sample in the log |
+
+In `run_manual_20261115_004700.log`, `04bac962b2471d00` and `11b4a8cadf6081d3` resumed
+at `0x0E8/0x328`, and `8d35af3320163447` and `cc7466bf86e7bb23` resumed at `0x0D0/0x378`.
+The missing-program message omits the leading zero of `04bac962b2471d00`.
+
+In `run_vu_auto_20261115_005046.log`, four more images resumed at `0x0E8/0x328`
+(`16a6c0c5621fc589`, `8a03e993cee43311`, `b5a2c8bf8db29ee2`, `d419723ff31f1561`),
+and four at `0x0D0/0x378` (`6a7528af89665272`, `d45d44d36beb9136`, `d92f53a88b8ef315`,
+`fbf649f2f47959d9`). The summary for `c5b3281bd326d634` sampled only `0x0D0`.
+
+In `run_vu_auto_20261115_011236.log`, the next fallbacks had these sampled MSCNT byte PCs:
+`cc73f355b6907c0b` at `0x0F8/0x440`, `7d0fa2439d2ec917` at `0x118/0x378`,
+`eaa8563ac233de86` and `5ac3918de405a36a` at `0x0D0/0x378`, and
+`68b57067d0bf1f7a` and `56ca8ca74693104d` at `0x0E8/0x328`.
+
+In `run_manual_20261115_025050.log`, the next fallbacks resumed at `0x0E8/0x328`
+(`8da2372a571c97b2`, `ab4b2a69278e6d6f`) and `0x0D0/0x378`
+(`99bdf329aae90586`, `b2536b4b017de922`).
+
 ## 60 fps investigation (run 32)
 | Address | Purpose |
 |---|---|
@@ -437,6 +483,7 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | 0x1DA830 | Sets the camera to a preset through 0x1DA9D0; script command 0x20B2C0 |
 | 0x296090 | Sets the close-up request (+0x18); script command 0x20BA90 |
 | 0x295CC0 | Sets the close-up parameters (+0x1C..+0x28); script command 0x20BAB0 |
+| 0x4D2AE8 | Close-up rate multiplier (camera zone manager +0x28). 0x295CF0 clamps the FOV change to this many degrees per tick during a requested close-up, or one degree normally. |
 | 0x2960C0 | Sets the zones enable byte (+0x16) |
 | 0x1D9DA0 | Main camera update, mode +0x140; 0x1DB1B0 frustum |
 
@@ -453,6 +500,8 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | 0x2C4150 | — | ParticleListUpdate(a0): pool at a0 + 0x50, stride 0x40, 0x274910 per element plus spin +0x30/+0x32 |
 | 0x284470 | — | Update of class 0x437550: 0x2C4150 on the pool at +0x70, light 0x27CF50 at slot +0x190, deletes when empty |
 | 0x286A80 | — | WrapTime(f12 time, f13 step, f14 length): wrapped add, map and material animation time |
+| 0x27AD70 / 0x286C30 | — | Map scenery class 0x436FD0 update and its clip substep (return PC 0x27AD9C). The clip helper receives model +0xE0 and playback state at object +0xFC. Draw uses 0x27A980 -> 0x191740 independently. |
+| Class 0x436FD0 | — | Material block at +0xDC (PXMB). Layer draw resolves each compiled mesh part's material index at +0x20 through 0x1912D0. In the reported scene, 13 flower and 9 grass objects are looping map models whose parts all use textured material flag 0x4 with no blend/special-pass flags. |
 | 0x294AA0 | — | Interaction ring update, state 0x4D2A70: target from 0x4C79A0/A4, pulse angle +0x30 |
 | 0x294D00 | — | Interaction ring draw |
 | 0x27EBA0 | — | Shared update of interaction objects (classes 0x4371B0, 0x4371E0, 0x437630): fade, motion, pickup logic |
@@ -739,6 +788,21 @@ Module-relative, from the disassembly; implemented in ps2xIOP/src/audio/native_l
   (units of 8 bytes); EffectAddr = EEA - (size * 8 - 1); feedback * 258; mode & 0x100 clears the work area,
   mode & 0x200 = channel form.
 
+## Post-load EE samples (2026-11-14)
+
+The state 28 hitch in `run_manual_20261114_194503.err` sampled these routines. Samples show activity during the hitch. A timed profile is needed to determine each routine's cost.
+
+| Address | Purpose |
+|---|---|
+| 0x1926C0 | Stable bubble sort of model node pointers at model +0x14, count at +0x0E, by unsigned layer byte at node +0x4B. Sampled at 0x1926E0. |
+| 0x192730 | Initializes the model and selects the layer sort when its second argument is zero. |
+| 0x19D600 | Dispatches model part setup by the high bits of part flags +0x22. Zero selects 0x19CF40, otherwise it calls 0x1A7FE0 with stride 0x40 for type 4 or 0x30 for other types. |
+| 0x193790 | Decodes position keys with unsigned 16-bit quantization and uses cubic Hermite interpolation when both keys are present. |
+| 0x155B78 | Interrupt callback dispatcher: calls up to six handlers from the table at 0x464220 for the specified interrupt, then increments its counter. |
+| 0x1A1DE0 | Frame interrupt callback: runs the optional callback at gp-0x6DF0, calls 0x1B2960, and increments the counter at gp-0x6DF8. |
+| 0x27BF30 | Ground height query. Scans active entries, transforms the query into each eligible entry's local space, calls its height callback, and picks the highest result at or below the input Y. Sampled at 0x27C008 and 0x27C010 during the location transition. |
+| 0x1929B0 | One-time relocation of a resource's offsets at +0x0C and +0x14, then relocates each record through 0x192980. Sampled at 0x192A18 during the location transition. |
+
 ## Engine draw path (static RE, 2026-11-14)
 Read from a full Ghidra decompile (`tools/ghidra/DecompileAll.java`, output `C:\sfexa\decomp\<addr>.c`, 10814
 functions). Map and HLE notes: notes/engine_draw_map.md.
@@ -808,3 +872,11 @@ functions). Map and HLE notes: notes/engine_draw_map.md.
 | 0x286EA0 / 0x286F40 | — | Interaction object highlight level +0x164 +-0.1 per update by distance to the player (50) / fade out |
 | 0x1A8780 | — | 2D sprite: one GIF SPRITE (ST + RGBA + XYZ2) from a0 = {S0 +0, T0 +4, RGBA +0x10.., X0/Y0 +0x20/+0x24, S1 +0x30, T1 +0x34, ..., X1/Y1 +0x50/+0x54} via 0x1A8660 |
 | 0x1DDEA0 | — | Dialog box frame (a0..a3 = rect, a4 = colour, a5 = tail: 0 none, 1 left mirrored, 2 right): corners, edges, body of atlas DAT_00495c28 and the 48 x 47.5 speech tail at S 36..84 / 128 (art is 36..82: black column 83, fixed by overrides/sfexa_dialog_tail.cpp). Caller 0x222E00 |
+
+- 0x264B8C (FUN_00264870) indirectly calls a coefficient callback via JALR v0. 0x265A60 is a separate callable entry in the grouped 0x265A10–0x265AB0 range, writes 0.7 and 0.5 to its first two output pointers and a scale derived from f12 to its third, and returns at 0x265AA8. The current generated dispatch table registers 0x265A10 and 0x265AB0 but omits 0x265A60.
+
+## 2026-11-16 — EE portrait image overflow
+
+- 0x4511E0 holds the general EE heap descriptor address. 0x1ACD80 allocates from that heap and stores a caller label at its 32-byte header +4. 0x1ACE20 takes the allocator's returned pointer and coalesces adjacent free blocks.
+- 0x1A9740 allocates IBUF image data before publishing the data pointer at record +0x18. When the resource and legacy spill heaps cannot serve an IBUF request, the override uses 0x1ACD80 with an additional 64-byte image header. At 0x1A98D0 the last reference frees the image via 0x1A16C0, where the general-heap marker selects 0x1ACE20.
+- 0x1AACA0 allocates one or two CBUF palette buffers through 0x1A15F0; the first return is 0x1AAD08. 0x1A9A10 allocates CBUF from the back via 0x1A1660. Both use the same 0x1A16C0 release path as IBUF. SLOT buffers from 0x1A9FF0 also release through 0x1A16C0.
