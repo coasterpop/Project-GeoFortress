@@ -2841,6 +2841,7 @@ namespace
         uint32_t update = 0u;
     };
     std::unordered_map<uint32_t, MaterialTime> s_materialTimes;
+    std::unordered_map<uint64_t, MaterialTime> s_worldMaterialTimes;
 
     void materialAnim60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
@@ -2848,15 +2849,24 @@ namespace
         if (s_requested == 2u && animation)
         {
             const float time = ctx->f[12];
-            MaterialTime &entry = s_materialTimes[animation];
+            const uint32_t caller = GPR_U32(ctx, 31);
+            // World objects can share the PXMB and play it at different phases.
+            const uint32_t object = caller == 0x27EE30u ? GPR_U32(ctx, 17) :
+                                    caller == 0x27EF3Cu ? GPR_U32(ctx, 16) : 0u;
+            MaterialTime &entry = object ?
+                s_worldMaterialTimes[(static_cast<uint64_t>(object) << 32) | animation] :
+                s_materialTimes[animation];
             if (s_tick)
             {
-                const float step = time - entry.time;
-                entry.step = s_update - entry.update == 2u && step > 0.0f && step <= 4.0f ? step : 0.0f;
-                entry.time = time;
-                entry.update = s_update;
+                if (!object || entry.update != s_update || entry.time != time)
+                {
+                    const float step = time - entry.time;
+                    entry.step = s_update - entry.update == 2u && step > 0.0f && step <= 4.0f ? step : 0.0f;
+                    entry.time = time;
+                    entry.update = s_update;
+                }
             }
-            else if (time == entry.time && entry.step > 0.0f)
+            else if ((!object || s_update - entry.update == 1u) && time == entry.time && entry.step > 0.0f)
             {
                 const float ahead = time + entry.step * 0.5f;
                 if (ahead < readFloat(rdram, animation + 0x10u))
@@ -3931,6 +3941,8 @@ namespace
         s.io(s_zonesSetUpdate);
         s.io(s_zonesHeld);
         s.io(s_materialTimes);
+        if (s.loading())
+            s_worldMaterialTimes.clear();
     }
 
     void apply(PS2Runtime &runtime)

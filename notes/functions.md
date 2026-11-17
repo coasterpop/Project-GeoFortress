@@ -500,6 +500,7 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | 0x2C4150 | — | ParticleListUpdate(a0): pool at a0 + 0x50, stride 0x40, 0x274910 per element plus spin +0x30/+0x32 |
 | 0x284470 | — | Update of class 0x437550: 0x2C4150 on the pool at +0x70, light 0x27CF50 at slot +0x190, deletes when empty |
 | 0x286A80 | — | WrapTime(f12 time, f13 step, f14 length): wrapped add, map and material animation time |
+| 0x27ED14 / 0x27EE30 / 0x27EF3C | — | Gated world-object update writes material time at object +0x8C. Both world-object draw paths pass that time and the shared PXMB at object +0x34 to 0x1A5560. Firewall instances of class 0x4371B0 share those PXMB pointers with other instances at different phases. |
 | 0x27AD70 / 0x286C30 | — | Map scenery class 0x436FD0 update and its clip substep (return PC 0x27AD9C). The clip helper receives model +0xE0 and playback state at object +0xFC. Draw uses 0x27A980 -> 0x191740 independently. |
 | Class 0x436FD0 | — | Material block at +0xDC (PXMB). Layer draw resolves each compiled mesh part's material index at +0x20 through 0x1912D0. In the reported scene, 13 flower and 9 grass objects are looping map models whose parts all use textured material flag 0x4 with no blend/special-pass flags. |
 | 0x294AA0 | — | Interaction ring update, state 0x4D2A70: target from 0x4C79A0/A4, pulse angle +0x30 |

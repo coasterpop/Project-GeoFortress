@@ -1661,3 +1661,5 @@ Reverted the separate boar and rider translation at the owner's request. Restore
 ## 2026-11-16 — Local release
 
 - Committed pending changes as 7a11055, refreshed ProjectGeoFortress-Win, verified 173 checksums and launcher --check, and archived temporary diagnostics. The fixed view reaches up to 60 FPS, but the latest live session still has windows around 49–50 FPS. Heavy combat performance remains open.
+
+- The 60 FPS world-object material hook now tracks animation history by object and material. The standalone firewall regression passed with a shared PXMB and different phases. The owner confirmed the wall stays smooth at the affected position on the 01:26:15 build.
