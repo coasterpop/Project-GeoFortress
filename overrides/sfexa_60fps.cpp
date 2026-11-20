@@ -48,6 +48,8 @@ extern "C" void *__imp_AddVectoredExceptionHandler;
 extern "C" char __ImageBase;
 extern "C" volatile int g_sfexaShotBurst = 0;
 
+void sfexaFrameEndNative(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime); // sfexa_host_timers.cpp
+
 namespace
 {
     bool s_enabled = false;
@@ -3986,9 +3988,9 @@ namespace
         // and with 60 fps off the game's own functions go back into the table at once (switch60 swaps them later).
         const bool want = ps2_host_menu::want60fps().load(std::memory_order_relaxed);
         s_frameEndFull = std::getenv("PS2X_CONTROL") || std::getenv("PS2X_60FPS_TRACE");
-        s_frameEnd = runtime.lookupFunction(0x1A2360u);
-        if (s_frameEnd)
-            runtime.registerFunction(0x1A2360u, &frameEnd);
+        // The game's frame end without its timer meter (sfexa_host_timers.cpp, which also owns its resume points).
+        s_frameEnd = &sfexaFrameEndNative;
+        runtime.registerFunction(0x1A2360u, &frameEnd);
         runtime.registerFunction(kReturnPad, &returnPad);
         install(runtime, 0x1A2660u, &setFrameInterval60);
         if (const char *load = std::getenv("PS2X_60FPS_LOADTICK"); load && load[0] == '0')

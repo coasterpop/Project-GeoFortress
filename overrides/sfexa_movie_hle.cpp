@@ -11,10 +11,10 @@
 //   0x114AF8 (end of data: libmpeg sets sys+0x878)
 //   0x114B08 sceMpegReset(mp)               -> 1
 //   0x114A20 sceMpegDelete(mp)              -> 1
-// The video elementary stream still comes the game's way: CRI's vibuf ring (ctx+0x1198) feeds DMA ch.4 and CRI
-// refills it from the NoData callback. Here the qwords are taken from ch.4 as the IPU would take them
-// (PS2Memory::pullIpuDmaInput), cut into pictures and decoded with FFmpeg; when ch.4 is dry the guest NoData
-// callback runs (as libmpeg does, 0x114CD8). Pictures go out in display order; colour conversion is the IPU
+// The video elementary stream still comes the game's way: CRI's vibuf ring (ctx+0x1198), refilled by CRI from the
+// NoData callback. The ring's functions are native here (they queued it as a DMA ch.4 chain, see "CRI's video
+// input ring" below); the queued blocks are read in ring order, cut into pictures and decoded with FFmpeg; when the
+// ring is dry the guest NoData callback runs (as libmpeg does, 0x114CD8). Pictures go out in display order; colour conversion is the IPU
 // CSC arithmetic (EE User's Manual 8.6), alpha 0x80 (libmpeg never sets the thresholds: sceIpuInit sends only
 // BCLR, SETIQ x2, SETVQ). mp->frameCount = pictures output before this one since Create / Reset, as libmpeg.
 //
@@ -44,7 +44,9 @@ extern "C"
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <initializer_list>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -120,6 +122,268 @@ namespace SfexaMovieHle
         }
     }
 
+    // ---- CRI's video input ring (vibuf) served natively ----
+    // The ring: +0 data (block i at data + i * 2 KB), +8 block count, +0xC first unread block, +0x10 blocks queued for
+    // the decoder, +0x14 bytes written past the queued blocks, +0x40 semaphore, +0x44 active, +0x50 / +0x54 record
+    // array (0x18 bytes each). The originals (init 0x17D660, kick 0x17D960, stop 0x17DB60, restart 0x17DC60,
+    // delete 0x17DF78) queued the blocks as a DMA ch.4 tag chain and took the consumed count back from ch.4's MADR;
+    // stop / restart saved and rewound ch.3 / ch.4 and the IPU FIFO. Here the host decoder reads the queued blocks
+    // in ring order (feedRead) and the kick folds the fully read blocks into +0xC / +0x10 as the MADR arithmetic
+    // did. The decoder holds no FIFO, so stop / restart only pause the feed. Same semaphore use as the originals.
+    struct Feed
+    {
+        uint32_t vibuf = 0u;    // the ring being fed (0: none)
+        uint32_t block = 0u;    // block being read
+        uint32_t offset = 0u;   // bytes read of it
+        uint32_t queued = 0u;   // queued blocks not yet fully read
+        uint32_t consumed = 0u; // blocks fully read since the last kick
+        bool running = false;   // queued and not stopped (the ch.4 start of the originals)
+    };
+    Feed s_feed;
+    std::mutex s_feedMutex;
+
+    constexpr uint32_t kBlockBytes = 2048u;
+    constexpr uint32_t kWaitSema = 0x102460u, kSignalSema = 0x102440u, kDeleteSema = 0x102430u;
+
+    uint32_t feedRead(uint8_t *rdram, uint8_t *dst, uint32_t maxBytes)
+    {
+        std::lock_guard<std::mutex> lock(s_feedMutex);
+        if (!s_feed.running || s_feed.vibuf == 0u)
+            return 0u;
+        const uint32_t blocks = read32(rdram, s_feed.vibuf + 8u);
+        const uint32_t data = read32(rdram, s_feed.vibuf) & 0x0FFFFFFFu;
+        uint32_t got = 0u;
+        while (got < maxBytes && s_feed.queued != 0u && blocks != 0u)
+        {
+            const uint32_t take = std::min(kBlockBytes - s_feed.offset, maxBytes - got);
+            const uint32_t src = data + s_feed.block * kBlockBytes + s_feed.offset;
+            if (src + take > PS2_RAM_SIZE)
+                break;
+            std::memcpy(dst + got, rdram + src, take);
+            got += take;
+            s_feed.offset += take;
+            if (s_feed.offset == kBlockBytes)
+            {
+                s_feed.offset = 0u;
+                s_feed.block = (s_feed.block + 1u) % blocks;
+                --s_feed.queued;
+                ++s_feed.consumed;
+            }
+        }
+        return got;
+    }
+
+    // Frame of the natives below: [sp+0] ra, [sp+8] the ring, [sp+0xC] the result.
+    void enter(uint8_t *rdram, R5900Context *ctx)
+    {
+        SET_GPR_U32(ctx, 29, GPR_U32(ctx, 29) - 0x10u);
+        const uint32_t sp = GPR_U32(ctx, 29);
+        const uint64_t ra = GPR_U64(ctx, 31);
+        std::memcpy(rdram + (sp & PS2_RAM_MASK), &ra, sizeof(ra));
+        write32(rdram, sp + 8u, GPR_U32(ctx, 4));
+    }
+    uint32_t frameRing(const uint8_t *rdram, R5900Context *ctx) { return read32(rdram, GPR_U32(ctx, 29) + 8u); }
+    void leave(uint8_t *rdram, R5900Context *ctx)
+    {
+        const uint32_t sp = GPR_U32(ctx, 29);
+        uint64_t ra = 0;
+        std::memcpy(&ra, rdram + (sp & PS2_RAM_MASK), sizeof(ra));
+        SET_GPR_U32(ctx, 2, read32(rdram, sp + 0xCu));
+        SET_GPR_U64(ctx, 31, ra);
+        SET_GPR_U32(ctx, 29, sp + 0x10u);
+        ctx->pc = static_cast<uint32_t>(ra);
+    }
+    // Calls a semaphore function on the ring's semaphore; false when the guest unwound (resumed at `resume`).
+    bool semaCall(uint32_t func, uint32_t callPc, uint32_t resume, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        SET_GPR_U32(ctx, 4, read32(rdram, frameRing(rdram, ctx) + 0x40u));
+        SET_GPR_U32(ctx, 31, resume);
+        ctx->pc = func;
+        return runtime->callGuest(rdram, ctx, func, callPc, resume);
+    }
+
+    // 0x17D660 (ring): reset counters and records, feed empty and stopped. -> 1
+    void vibufInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *)
+    {
+        const uint32_t v = GPR_U32(ctx, 4) & 0x0FFFFFFFu;
+        write32(rdram, v + 0x44u, 1u);
+        for (uint32_t off : {0xCu, 0x10u, 0x14u, 0x58u, 0x5Cu})
+            write32(rdram, v + off, 0u);
+        const int32_t records = static_cast<int32_t>(read32(rdram, v + 0x54u));
+        uint32_t rec = read32(rdram, v + 0x50u);
+        for (int32_t i = 0; i < records; ++i, rec += 0x18u)
+        {
+            write32(rdram, rec + 0x10u, 0u);
+            write32(rdram, rec + 0x14u, 0u);
+            for (uint32_t off = 0u; off < 0x10u; off += 4u)
+                write32(rdram, rec + off, 0xFFFFFFFFu);
+        }
+        {
+            std::lock_guard<std::mutex> lock(s_feedMutex);
+            s_feed = Feed{};
+            s_feed.vibuf = v;
+        }
+        finish(ctx, 1u);
+    }
+
+    // The kick's arithmetic (under the semaphore): fully read blocks leave the queue, whole blocks written since
+    // (+0x14 / 2 KB) join it; the feed runs while anything is queued.
+    void kickAccount(uint8_t *rdram, uint32_t v)
+    {
+        std::lock_guard<std::mutex> lock(s_feedMutex);
+        const uint32_t blocks = read32(rdram, v + 8u);
+        if (blocks == 0u)
+            return;
+        uint32_t first = read32(rdram, v + 0xCu);
+        int32_t queued = static_cast<int32_t>(read32(rdram, v + 0x10u));
+        uint32_t consumed = 0u;
+        if (s_feed.vibuf == v)
+        {
+            consumed = std::min<uint32_t>(s_feed.consumed, static_cast<uint32_t>(std::max(queued, 0)));
+            s_feed.consumed = 0u;
+        }
+        queued -= static_cast<int32_t>(consumed);
+        first = (first + consumed) % blocks;
+        int32_t written = static_cast<int32_t>(read32(rdram, v + 0x14u));
+        const int32_t whole = written / static_cast<int32_t>(kBlockBytes);
+        written -= whole * static_cast<int32_t>(kBlockBytes);
+        queued += whole;
+        write32(rdram, v + 0xCu, first);
+        write32(rdram, v + 0x10u, static_cast<uint32_t>(queued));
+        write32(rdram, v + 0x14u, static_cast<uint32_t>(written));
+        if (s_feed.vibuf == v)
+        {
+            s_feed.queued = static_cast<uint32_t>(std::max(queued, 0));
+            s_feed.running = queued != 0;
+        }
+    }
+
+    // 0x17D960 (ring): with the ring active, queue what was written. -> 1, or 0 when stopped.
+    void vibufKick(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        switch (ctx->pc)
+        {
+        case 0x17D998u: goto afterWait;
+        case 0x17D9ACu: goto done;
+        case 0x17DB2Cu: goto done;
+        default: break;
+        }
+        enter(rdram, ctx);
+        if (!semaCall(kWaitSema, 0x17D990u, 0x17D998u, rdram, ctx, runtime))
+            return;
+    afterWait:
+        if (read32(rdram, frameRing(rdram, ctx) + 0x44u) == 0u)
+        {
+            write32(rdram, GPR_U32(ctx, 29) + 0xCu, 0u);
+            if (!semaCall(kSignalSema, 0x17D9A4u, 0x17D9ACu, rdram, ctx, runtime))
+                return;
+            goto done;
+        }
+        kickAccount(rdram, frameRing(rdram, ctx));
+        write32(rdram, GPR_U32(ctx, 29) + 0xCu, 1u);
+        if (!semaCall(kSignalSema, 0x17DB24u, 0x17DB2Cu, rdram, ctx, runtime))
+            return;
+    done:
+        leave(rdram, ctx);
+    }
+
+    // 0x17DB60 (ring): inactive, feed paused. +0x1C keeps the read address (the original saved ch.4 MADR there);
+    // the other saved DMA / IPU words are 0 (nothing in flight). -> 1
+    void vibufStop(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        switch (ctx->pc)
+        {
+        case 0x17DB78u: goto afterWait;
+        case 0x17DC4Cu: goto done;
+        default: break;
+        }
+        enter(rdram, ctx);
+        if (!semaCall(kWaitSema, 0x17DB70u, 0x17DB78u, rdram, ctx, runtime))
+            return;
+    afterWait:
+        {
+            const uint32_t v = frameRing(rdram, ctx);
+            write32(rdram, v + 0x44u, 0u);
+            std::lock_guard<std::mutex> lock(s_feedMutex);
+            uint32_t readAddress = 0u;
+            if (s_feed.vibuf == v)
+            {
+                s_feed.running = false;
+                readAddress = (read32(rdram, v) & 0x0FFFFFFFu) + s_feed.block * kBlockBytes + s_feed.offset;
+            }
+            write32(rdram, v + 0x1Cu, readAddress);
+            for (uint32_t off = 0x20u; off <= 0x3Cu; off += 4u)
+                write32(rdram, v + off, 0u);
+            write32(rdram, GPR_U32(ctx, 29) + 0xCu, 1u);
+        }
+        if (!semaCall(kSignalSema, 0x17DC44u, 0x17DC4Cu, rdram, ctx, runtime))
+            return;
+    done:
+        leave(rdram, ctx);
+    }
+
+    // 0x17DC60 (ring): active again, the feed resumes where it stopped. -> 1
+    void vibufRestart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        switch (ctx->pc)
+        {
+        case 0x17DC90u: goto afterWait;
+        case 0x17DF48u: goto done;
+        default: break;
+        }
+        enter(rdram, ctx);
+        if (!semaCall(kWaitSema, 0x17DC88u, 0x17DC90u, rdram, ctx, runtime))
+            return;
+    afterWait:
+        {
+            const uint32_t v = frameRing(rdram, ctx);
+            std::lock_guard<std::mutex> lock(s_feedMutex);
+            if (s_feed.vibuf == v)
+                s_feed.running = read32(rdram, v + 0x10u) != 0u;
+            write32(rdram, v + 0x44u, 1u);
+            write32(rdram, GPR_U32(ctx, 29) + 0xCu, 1u);
+        }
+        if (!semaCall(kSignalSema, 0x17DF40u, 0x17DF48u, rdram, ctx, runtime))
+            return;
+    done:
+        leave(rdram, ctx);
+    }
+
+    // 0x17DF78 (ring): feed off, the ring's semaphore deleted. -> 1
+    void vibufDelete(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        switch (ctx->pc)
+        {
+        case 0x17DFBCu: goto done;
+        default: break;
+        }
+        enter(rdram, ctx);
+        {
+            std::lock_guard<std::mutex> lock(s_feedMutex);
+            if (s_feed.vibuf == frameRing(rdram, ctx))
+                s_feed = Feed{};
+        }
+        write32(rdram, GPR_U32(ctx, 29) + 0xCu, 1u);
+        if (!semaCall(kDeleteSema, 0x17DFB4u, 0x17DFBCu, rdram, ctx, runtime))
+            return;
+    done:
+        leave(rdram, ctx);
+    }
+
+    bool registerVibufNatives(PS2Runtime &runtime)
+    {
+        runtime.registerFunction(0x17D660u, vibufInit);
+        for (uint32_t a : {0x17D960u, 0x17D998u, 0x17D9ACu, 0x17DB2Cu})
+            runtime.registerFunction(a, vibufKick);
+        for (uint32_t a : {0x17DB60u, 0x17DB78u, 0x17DC4Cu})
+            runtime.registerFunction(a, vibufStop);
+        for (uint32_t a : {0x17DC60u, 0x17DC90u, 0x17DF48u})
+            runtime.registerFunction(a, vibufRestart);
+        for (uint32_t a : {0x17DF78u, 0x17DFBCu})
+            runtime.registerFunction(a, vibufDelete);
+        return true;
+    }
+
     // ---- IPU path (PS2X_MOVIE_HLE=0): libmpeg as guest code; wrapped only with PS2X_MOVIE_DUMP (dump, timing) ----
     PS2Runtime::RecompiledFunction s_guestGetPicture = nullptr;
     PS2Runtime::RecompiledFunction s_guestGetPictureRaw8 = nullptr;
@@ -186,7 +450,7 @@ namespace SfexaMovieHle
         Callback callbacks[kCallbackTypes];
         bool ended = false;      // 0x114AF8 called (CRI: all data given)
         uint32_t window = 0xFFFFFFFFu; // last four bytes given to the parser
-        bool seqEnd = false;     // a sequence end code is in the parser: flush it when ch.4 runs dry
+        bool seqEnd = false;     // a sequence end code is in the parser: flush it when the ring runs dry
         uint32_t outputCount = 0u;
         // statistics (always on, one line every 300 pictures and at reset / end)
         uint32_t pictures = 0u, noDataCalls = 0u, packets = 0u, flushes = 0u;
@@ -348,17 +612,14 @@ namespace SfexaMovieHle
         ctx->pc = pc;
     }
 
-    // One chunk of ch.4 into the decoder; false when the channel had nothing.
-    bool pullChunk(Decoder &d, PS2Memory &memory)
+    // One chunk of the vibuf ring into the decoder; false when nothing is queued.
+    bool pullChunk(Decoder &d, uint8_t *rdram)
     {
-        constexpr uint32_t kChunkQwords = 128u; // 2 KB, one vibuf block
-        uint8_t chunk[kChunkQwords * 16u];
-        uint32_t n = 0u;
-        while (n < kChunkQwords && memory.pullIpuDmaInput(chunk + n * 16u))
-            ++n;
+        uint8_t chunk[kBlockBytes];
+        const uint32_t n = feedRead(rdram, chunk, kBlockBytes);
         if (n == 0u)
             return false;
-        d.feed(chunk, static_cast<int>(n * 16u));
+        d.feed(chunk, static_cast<int>(n));
         return true;
     }
 
@@ -429,10 +690,8 @@ namespace SfexaMovieHle
 
     void hleInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        // As sceMpegInit leaves the DMA: ch.3 / ch.4 QWC 0. The IPU itself is not used.
-        runtime->memory().write32(0x1000B020u, 0u);
-        runtime->memory().write32(0x1000B420u, 0u);
         (void)rdram;
+        (void)runtime;
         std::fprintf(stderr, "[movie:hle] sceMpegInit\n");
         finish(ctx, 1u);
     }
@@ -511,13 +770,12 @@ namespace SfexaMovieHle
             return;
         }
         const auto begin = Clock::now();
-        PS2Memory &memory = runtime->memory();
         uint32_t idleNoData = 0u;
-        // libmpeg: decode until a picture is out; with ch.4 empty and stopped call NoData (0x110188 loop) until data
+        // libmpeg: decode until a picture is out; with the ring empty call NoData (0x110188 loop) until data
         // comes or the end flag is set.
         while (d->ready.empty() && !runtime->isStopRequested())
         {
-            if (pullChunk(*d, memory))
+            if (pullChunk(*d, rdram))
             {
                 idleNoData = 0u;
                 continue;
@@ -602,6 +860,7 @@ namespace SfexaMovieHle
         }
 #if PS2X_HAS_FFMPEG
         runtime.memory().setIpuHostDecoder(true);
+        registerVibufNatives(runtime);
         runtime.registerFunction(kMpegInit, hleInit);
         runtime.registerFunction(kMpegCreate, hleCreate);
         runtime.registerFunction(kMpegAddCallback, hleAddCallback);
@@ -610,7 +869,7 @@ namespace SfexaMovieHle
         runtime.registerFunction(kMpegSetEnd, hleSetEnd);
         runtime.registerFunction(kMpegReset, hleReset);
         runtime.registerFunction(kMpegDelete, hleDelete);
-        std::fprintf(stderr, "[sfexa] movies: host MPEG decoder (FFmpeg), IPU not used%s\n",
+        std::fprintf(stderr, "[sfexa] movies: host MPEG decoder (FFmpeg) fed from CRI's ring, no IPU / DMA%s\n",
                      s_dumpDir.empty() ? "" : ", pictures dumped");
 #endif
     }

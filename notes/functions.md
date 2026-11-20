@@ -981,3 +981,44 @@ functions). Map and HLE notes: notes/engine_draw_map.md.
 - 0x101CF8 = sceGsSetDefDBuffDc(env, psm 0 (CT32), 512, 416, ztest 2 (GEQUAL), zpsm 0x31 (Z24), clear 1); env is the
   SDK double-buffer struct. The engine path takes its targets from these typed arguments (hook in
   overrides/sfexa_native_list.cpp), not from the env's GS register words.
+
+## Non-render hardware users (2026-11-20, all native now)
+Timers (overrides/sfexa_host_timers.cpp):
+- 0x1A2320 frame begin: 0x1A2480() -> a0; 0x1A1F10(a0, [gp-0x6DF4]); 0x1A1EE0(). The original also restarted T0
+  (mode 0x82, count 0). 0x1A2360 frame end: 0x1015E0(0, 0); 0x1A23F0(); stored T0's count at gp-0x6E04 (never read).
+  0x1A1DC0 VBlank handler: stored T0's count at gp-0x6E00, returns 0 with interrupts on.
+- libkernel timer library 0x10CE00 - 0x10E700 (T2): InitTimer 0x10CF70, StartTimerSystemTime 0x10D1B0,
+  iGetTimerSystemTime 0x10D7C8, GetTimerSystemTime 0x10D818 (BUSCLK = EE cycles / 2), SetTimerAlarm 0x10E350
+  (DelayThread 0x103498). Alarm trampoline 0x10E2F0: handler(id, scheduled u64, actual u64, arg), gp from the
+  record; result 0 = done, else re-arm at scheduled + max(result, 0x3999). No handler -> 0x80000016.
+- CRI clock (T1): start 0x18CA48 (config lookup 0x145788 with 0x44D890 / 0x44D898), stop 0x18CBA0, time 0x18CC10;
+  refcount 0x3CF598, timer index 0x3CF59C, rate 0x3CF590 (0x8CA00 = 576000 per second, BUSCLK / 256).
+Frame start without display registers: 0x1A1F10 (env a0): 0x1A2490(sp + 0x40, 0), 0x1026A0(0), 0x101460(env + 0x50);
+  the original also wrote PMODE / DISPFB1 / 2 / DISPLAY1 / 2 / EXTWRITE.
+CRI video input ring (vibuf, ctx+0x1198; overrides/sfexa_movie_hle.cpp):
+- Fields: +0 data (2 KB blocks), +4 DMA tag array (count + 1 tags), +8 block count, +0xC first unread block,
+  +0x10 queued blocks, +0x14 bytes written past them, +0x18 total size, +0x1C..+0x3C saved ch.4 MADR / TADR / QWC /
+  CHCR, ch.3 MADR / QWC / CHCR, IPU_BP, IPU_CTRL, +0x40 semaphore, +0x44 active, +0x48 u64 byte count,
+  +0x50 / +0x54 record array (0x18 bytes each), +0x58 / +0x5C.
+- 0x17D4A0 (ring, MADR): block index of a ch.4 address (0 for the address after the closing "next" tag).
+- 0x17D4F0 / 0x17D558 (chcr): ch.3 / ch.4 CHCR write with D_ENABLEW suspend (0x10C660 / 0x10C6B0 around it).
+- 0x17D5C0 (tag addr, data addr, id, qwc): stores a DMA tag. 0x17D5E8: creates the ring, calls init.
+- 0x17D660 init: counters and records reset, tags ref (id 3) qwc 0x80 per block + next (id 2) to the tag base,
+  ch.4 QWC 0 / MADR / TADR, CHCR 5 (chain, not started). -> 1
+- 0x17D7A0 (ring, out...): free space query; 0x17D890 / 0x17D8E0 (ring, bytes): +0x14 / +0x48 add / subtract;
+  0x17DFD0: rounds +0x14 up to a block. These stay guest code (fields only).
+- 0x17D960 kick: consumed blocks from ch.4 MADR leave +0x10 (+0xC advances), whole written blocks join, the new
+  blocks' tags (last one refe id 0), ch.4 restarted when anything is queued. -> 1, 0 when inactive.
+- 0x17DB60 stop: +0x44 = 0, saves ch.4 / ch.3 / IPU state into +0x1C..+0x3C after the IPU drains.
+- 0x17DC60 restart: rewinds the ch.4 address by the IPU FIFO + BP, restores ch.3, BCLR, ch.4, IPU_CTRL; +0x44 = 1.
+- 0x17DF78 delete: ch.4 stopped and zeroed, DeleteSema(+0x40).
+Boot init (overrides/sfexa_boot_hw.cpp):
+- 0x1003B0 sceDmaReset (runtime stub: D_CTRL / D_PCR / D_SQWC / D_RBOR / D_RBSR / D_STADR).
+- 0x1A1E30: VIF0 MARK / ERR / FBRST, VU0 reset bit in vi28 (FBRST, not kept by the CPU model), two VIFcodes from
+  0x3CF6D0 into the VIF0 FIFO.
+- 0x12E920 (desc a0, 8 words): graphics context init: copies desc to 0x461310; 0x12ECD0(0x461430, desc[0..3], 2)
+  -> gp-0x6EF0 / -0x6EEC (0: 0x12DDE0(0x444B70), -1); 0x123D98(0x461330, 0, 0x80); 0x12E180(0);
+  0x12E140(sp+0x10, 0x18, 0x18); 0x12E170(sp+0x10); 0x12E110 / 0x12E120(0x3AADF0); 0x12F800(0); 0x12F800(1);
+  gp-0x6EE8 = 0x44FF0000; 0x12E750(); 0x12E8B0(); 0x12E0F0(1.0 x4); 0x12EB90(0x35B1D0 clipper image);
+  0x12E5C0(0x461500; 320, -112, 2048, 2048, 0x4B7FFFFF, 0); 0x12E5F0(0x461500); 0x12EC20();
+  0x12EB70(0x46, 1), (0x49, 0), (0x1A, 0); gp-0x6EE4 = 0; GIF MODE = 4 (left out natively); -> 0.

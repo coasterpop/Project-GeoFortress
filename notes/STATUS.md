@@ -1,3 +1,15 @@
+# No hardware emulation on the engine path (2026-11-20)
+
+Besides the renderer, the engine path no longer emulates hardware: EE timers (frame meter, libkernel system time and
+alarms, CRI clock) run on the EE clock through scheduler deadlines; the frame start writes no display registers; the
+GS thread, presentation latch and CSR toggle are off with the engine renderer; CRI's movie ring is native and feeds
+the host MPEG decoder without DMA ch.3 / ch.4 or the IPU; the boot DMA / VIF0 / GIF init writes are gone. The
+emulation census reads 0 IO register accesses from boot, 0 guest hardware accesses and 0 IOP hardware accesses;
+0 missed vsync, pictures as ng1, intro movie as before. What runs is the kernel / library HLE layer (syscalls,
+VBlank / SIF0 handlers, SIF RPC, IOP kernel imports). PS2Recomp edits: patches/sfexa-no-emulation.patch (PATCH19).
+Nothing is committed.
+Next: render optimisation (heavy-scene fps at 8x).
+
 # Engine renderer only; renderer emulation removed (2026-11-20)
 
 The engine renderer is the default for any PS2X_GS_BACKEND but "parallel" / "cpu" and starts without

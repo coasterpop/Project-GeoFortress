@@ -5291,3 +5291,23 @@ target / texcache / glow shaders):
   worktree, files staged by build.bat excluded).
 - Still on the engine path, not rendering: the GS front end object with the GS thread (privileged registers, vsync,
   FINISH) - part of the non-render emulation task.
+
+## 2026-11-20: non-render emulation removed (timers, display registers, GS thread, movie DMA / IPU, boot init)
+
+Census (PS2X_EMU_CENSUS=1: io / syscall / irq / iop from boot, guest-hw / stub from 2 s; overrides/sfexa_emu_census.cpp)
+before / after, same pad script, 85 s cold runs at scale 2:
+- tm1 (EE clock timers: frame meter, libkernel T2 system time / alarms as scheduler deadlines, CRI T1 clock;
+  frame start without PMODE / DISPFB / DISPLAY / EXTWRITE; engine path without the GS thread, presentation latch and
+  CSR toggle): timers 0 missing; io 22 entries, no T0 / T1 / T2 / GS privileged registers; irq only DMAC 5 (SIF0,
+  ~208/s) and INTC 2 / 3 (VBlank, 61.5/s), INTC 11 (TIMER2) gone. 0 missed, vsync 60.
+- vb1 (CRI vibuf ring native, movie HLE reads the ring blocks; no ch.3 / ch.4 / IPU / D_ENABLE): movie 84 pictures
+  before the 14 s press, 0 NoData calls (as ng1); io 10 entries, all boot one-shots.
+- bh1 (sceDmaReset, VU0 / VIF0 reset and the graphics init without registers): io 0 entries from boot, guest-hw 0,
+  iop-hw 0. 0 missed (dwm 1201 / 1201). Shots vs ng1: 24 max diff 0, 32 max 1; 11 / 13 other intro-movie frames
+  (timing, the picture is right), 60 field animation variance, as in every run since ng1.
+What still runs is the kernel / library HLE layer, function level: EE syscalls (semaphores, threads, interrupt
+handler registration), the guest's own VBlank / SIF0 handlers delivered by the scheduler, SIF RPC stubs, and the
+IOP kernel imports under the recompiled IRX (intrman, thbase, sifman, libsd ...). No hardware register is read or
+written by guest or runtime on the engine path.
+Patches: sfexa-no-emulation.patch (PATCH19: GameDeadline scheduler API, engine-output gating of the GS thread /
+latch / CSR, census observers); pinned commit + patches 1-19 reproduce the tree (round trip 0 differences).

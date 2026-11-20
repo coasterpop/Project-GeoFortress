@@ -417,3 +417,16 @@ generated code - excluded); a second worktree with patch 18 applied must match t
 - `gs_workload_replay.cpp`: paraLLEl-GS replay only (native comparison options removed).
 - Engine renderer edits of 2026-11-20 (`engine_renderer.cpp`, `engine.hlsl`, `engine_frame.h`, `rhi.h`,
   `rhi_vulkan.cpp`): bind arguments instead of sampler words, typed targets.
+
+
+## `sfexa-no-emulation.patch` (PATCH19)
+Applied last, written and round-trip checked like PATCH18 (pinned commit + patches 1-19 = live tree).
+- `ee_scheduler.h` / `EeScheduler.cpp`: game deadlines on the EE clock (`setGameDeadlineHandler`,
+  `scheduleGameDeadline`, `cancelGameDeadline`, event type `GameDeadline`): the libkernel alarms of the timer
+  override run on them.
+- `ps2_runtime.cpp` / `EeScheduler.cpp`: `g_sfexaEngineOutput` (set when the engine renderer is the backend): no GS
+  thread, no presentation latch request and no CSR field toggle at VBlank, the host loop shows the engine's frames
+  only.
+- Emulation census observers (null unless `PS2X_EMU_CENSUS=1` installs them): EE syscalls, scheduler interrupts,
+  EE IO register reads / writes (`ps2_memory.cpp`), IOP kernel imports (`iop_emulator.cpp`,
+  `iop_native_bridge.inl`), IOP hardware accesses (`iop_memory.cpp`).

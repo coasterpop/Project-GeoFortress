@@ -41,6 +41,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -2699,6 +2700,79 @@ void sprWaitStoreNative(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     returnFromCall(ctx, 0);
 }
 
+// 0x1A1F10, the frame start (environment a0), without the display registers: the original also composed and wrote
+// PMODE, DISPFB1 / 2, DISPLAY1 / 2 and EXTWRITE from the display buffer 0x1A2490 reports and the gp display globals
+// (the engine renderer reads its display size from those globals). Calls kept: 0x1A2490(sp + 0x40, 0), 0x1026A0(0),
+// the draw environment 0x101460(env + 0x50). Resume points after each call: 0x1A1F60, 0x1A1F70, 0x1A1F78.
+void frameStartNative(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const auto spAt = [&](uint32_t offset) { return rdram + ((GPR_U32(ctx, 29) + offset) & 0x1FFFFFFu); };
+    switch (ctx->pc)
+    {
+    case 0x1A1F60u: goto afterBuffer;
+    case 0x1A1F70u: goto afterHalfOffset;
+    case 0x1A1F78u: goto afterEnv;
+    default: break;
+    }
+    SET_GPR_S32(ctx, 29, int32_t(GPR_U32(ctx, 29) - 0x50u));
+    {
+        const uint64_t ra = GPR_U64(ctx, 31);
+        std::memcpy(spAt(0x30u), &ra, 8);
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(spAt(0x20u)), ctx->r[18]);
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(spAt(0x10u)), ctx->r[17]);
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(spAt(0x00u)), ctx->r[16]);
+    }
+    SET_GPR_U64(ctx, 17, GPR_U64(ctx, 4));
+    SET_GPR_U64(ctx, 5, 0u);
+    SET_GPR_U32(ctx, 4, GPR_U32(ctx, 29) + 0x40u);
+    SET_GPR_U32(ctx, 31, 0x1A1F60u);
+    ctx->pc = 0x1A2490u;
+    if (!runtime->callGuest(rdram, ctx, 0x1A2490u, 0x1A1F58u, 0x1A1F60u))
+        return;
+afterBuffer:
+    {
+        uint64_t buffer;
+        std::memcpy(&buffer, spAt(0x40u), 8);
+        std::memcpy(spAt(0x48u), &buffer, 8);
+        SET_GPR_U64(ctx, 2, buffer);
+    }
+    SET_GPR_U64(ctx, 4, 0u);
+    SET_GPR_U32(ctx, 31, 0x1A1F70u);
+    ctx->pc = 0x1026A0u;
+    if (!runtime->callGuest(rdram, ctx, 0x1026A0u, 0x1A1F68u, 0x1A1F70u))
+        return;
+afterHalfOffset:
+    SET_GPR_U32(ctx, 31, 0x1A1F78u);
+    SET_GPR_U32(ctx, 4, GPR_U32(ctx, 17) + 0x50u);
+    ctx->pc = 0x101460u;
+    if (!runtime->callGuest(rdram, ctx, 0x101460u, 0x1A1F70u, 0x1A1F78u))
+        return;
+afterEnv:
+    {
+        uint64_t ra;
+        std::memcpy(&ra, spAt(0x30u), 8);
+        SET_GPR_U64(ctx, 31, ra);
+        ctx->r[18] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(spAt(0x20u)));
+        ctx->r[17] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(spAt(0x10u)));
+        ctx->r[16] = _mm_loadu_si128(reinterpret_cast<const __m128i *>(spAt(0x00u)));
+    }
+    SET_GPR_S32(ctx, 29, int32_t(GPR_U32(ctx, 29) + 0x50u));
+    ctx->pc = GPR_U32(ctx, 31);
+}
+
+bool registerFrameStartNative(PS2Runtime &runtime)
+{
+    for (const uint32_t address : {0x1A1F10u, 0x1A1F60u, 0x1A1F70u, 0x1A1F78u})
+        if (!runtime.lookupFunction(address))
+        {
+            std::fprintf(stderr, "[engine] frame start not found at %08x\n", address);
+            return false;
+        }
+    for (const uint32_t address : {0x1A1F10u, 0x1A1F60u, 0x1A1F70u, 0x1A1F78u})
+        runtime.registerFunction(address, frameStartNative);
+    return true;
+}
+
 bool registerGsLibraryNatives(PS2Runtime &runtime)
 {
     s_dmaSendOriginal = runtime.lookupFunction(0x1006B8u);
@@ -2914,7 +2988,8 @@ void apply(PS2Runtime &runtime)
             s_engine = true;
             s_builder.init(runtime.memory().getRDRAM());
             runtime.addStateSection("engine-records", [](ps2x::StateIo &s) { s_builder.stateIo(s); });
-            if (!registerEngineHooks(runtime) || !registerGsLibraryNatives(runtime))
+            // The frame start native goes in first: the engine hook on 0x1A1F10 wraps it.
+            if (!registerFrameStartNative(runtime) || !registerEngineHooks(runtime) || !registerGsLibraryNatives(runtime))
             {
                 s_mode = Mode::Off;
                 return;
