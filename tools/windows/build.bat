@@ -62,6 +62,9 @@ rem + patches\sfexa-host-menu.patch (in-game settings menu, R1+Select / F1)
 rem + patches\sfexa-native-ee.patch (native EE threads: own host stack per guest thread, notes/native_ee.md).
 rem + patches\sfexa-perf-overlay.patch (in-game performance overlay).
 rem + patches\sfexa-gs-cross-state.patch (experimental cross-renderer GS import and Esc menu).
+rem + patches\sfexa-host-registers.patch (host-built GS register runs for the native draw path).
+rem + patches\sfexa-engine-renderer.patch (engine renderer) + patches\sfexa-host-io.patch (logs through a pipe, drained before exit)
+rem + patches\sfexa-engine-only.patch (engine renderer as the only own renderer: the native GS front end removed).
 rem Re-applied only when either patch changes, so unchanged builds stay incremental.
 set "PS2RECOMP_COMMIT=eb8688b2fd191129f103a39543002c005b33409c"
 set "PATCH=%PROJ%\patches\ps2recomp-upstream-prs.patch"
@@ -74,12 +77,24 @@ set "PATCH7=%PROJ%\patches\sfexa-perf-overlay.patch"
 set "PATCH8=%PROJ%\patches\sfexa-gs-cross-state.patch"
 set "PATCH9=%PROJ%\patches\sfexa-menu-restart.patch"
 set "PATCH10=%PROJ%\patches\sfexa-vu-verify-details.patch"
+set "PATCH11=%PROJ%\patches\sfexa-native-presentation.patch"
+set "PATCH12=%PROJ%\patches\sfexa-host-draw-queue.patch"
+set "PATCH13=%PROJ%\patches\sfexa-native-verify.patch"
+set "PATCH14=%PROJ%\patches\sfexa-test-quiet.patch"
+set "PATCH15=%PROJ%\patches\sfexa-host-registers.patch"
+set "PATCH16=%PROJ%\patches\sfexa-engine-renderer.patch"
+set "PATCH17=%PROJ%\patches\sfexa-host-io.patch"
+set "PATCH18=%PROJ%\patches\sfexa-engine-only.patch"
 set "MARK=%RECOMP%\.sfexa-applied.patch"
 set "COMBINED=%WS%\.sfexa-patches.tmp"
 set "REBUILD_TOOLS="
-copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%"+"%PATCH6%"+"%PATCH7%"+"%PATCH8%"+"%PATCH9%"+"%PATCH10%" "%COMBINED%" >nul
+copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%"+"%PATCH6%"+"%PATCH7%"+"%PATCH8%"+"%PATCH9%"+"%PATCH10%"+"%PATCH11%"+"%PATCH12%"+"%PATCH13%"+"%PATCH14%"+"%PATCH15%"+"%PATCH16%"+"%PATCH17%"+"%PATCH18%" "%COMBINED%" >nul
+set "SFEXA_REFRESH_PATCHES="
 fc /b "%COMBINED%" "%MARK%" >nul 2>&1
-if errorlevel 1 (
+if errorlevel 1 set "SFEXA_REFRESH_PATCHES=1"
+findstr /l /c:"perfOverlay.draw(" "%RECOMP%\ps2xRuntime\src\lib\ps2_runtime.cpp" >nul 2>&1
+if errorlevel 1 set "SFEXA_REFRESH_PATCHES=1"
+if defined SFEXA_REFRESH_PATCHES (
   echo [2/5] Applying upstream PR patch set to PS2Recomp...
   git -C "%RECOMP%" checkout -q --detach %PS2RECOMP_COMMIT% >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" checkout -q -- . >>"%LOG%" 2>&1
@@ -96,6 +111,14 @@ if errorlevel 1 (
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH8%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH9%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH10%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH11%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH12%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH13%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH14%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH15%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH16%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH17%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH18%" >>"%LOG%" 2>&1 || goto :fail
   copy /y "%COMBINED%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"
 ) else (
@@ -103,10 +126,13 @@ if errorlevel 1 (
 )
 
 
+rem The native GS shaders need a dxc with SPIR-V output; both build dirs get the same one.
+set "DXC_ARG="
+if exist "%WS%\tools\dxc-v1.9.2609\bin\x64\dxc.exe" set DXC_ARG=-DPS2X_DXC="%WS:\=/%/tools/dxc-v1.9.2609/bin/x64/dxc.exe"
 if not exist "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" set "REBUILD_TOOLS=1"
 if defined REBUILD_TOOLS (
   echo [3/5] Configuring and building PS2Recomp tools...
-  cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
+  cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 %DXC_ARG% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
   cmake --build "%RECOMP%\out\build" --config %CFG% --target ps2_recomp ps2_analyzer -- /m /nodeReuse:false >>"%LOG%" 2>&1 || goto :fail
 ) else (
   echo [3/5] PS2Recomp tools up to date.
@@ -117,23 +143,29 @@ pushd "%PROJ%"
 python tools\fix_ghidra_map.py config\ghidra\sfexa_functions.csv config\ghidra\sfexa_functions.fixed.csv --manual config\ghidra\manual_functions.csv --manual config\ghidra\pointer_functions.csv --manual config\ghidra\code_ref_functions.csv --elf game\SLUS_215.67 >>"%LOG%" 2>&1 || (popd & goto :fail)
 "%RECOMP%\out\build\ps2xRecomp\%CFG%\ps2_recomp.exe" config\sfexa.toml > notes\recomp.log 2>&1 || (popd & goto :fail)
 rem VU1 microprograms recompiled ahead of time from the code images in game\vu1 (saved by PS2X_VU1_DUMP).
-del /q generated\vu1_*.cpp 2>nul
-rem Cover observed overlay combinations with exact full-image registrations.
-if exist generated\vu1_profile\*.bin copy /Y generated\vu1_profile\*.bin game\vu1\ >nul
-if exist game\vu1\*.bin python tools\windows\expand_vu_overlays.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
-if exist game\vu1\*.bin python tools\vu1recomp\vu1recomp.py generated "game\vu1\*.bin" "generated\vu1_overlay_candidates\*.bin" >> notes\recomp.log 2>&1 || (popd & goto :fail)
+rem Build gameplay captures by default. SFEXA_VU1_INCLUDE_CANDIDATES=1 also builds the saved candidate corpus.
+set "VU1_CANDIDATES="
+if "%SFEXA_VU1_INCLUDE_CANDIDATES%"=="1" set VU1_CANDIDATES="generated\vu1_overlay_candidates\vu1_*.bin"
+if exist generated\vu1_profile\vu1_*.bin copy /Y generated\vu1_profile\vu1_*.bin game\vu1\ >nul || (popd & goto :fail)
+if exist game\vu1\vu1_*.bin python tools\vu1recomp\vu1recomp.py generated "game\vu1\vu1_*.bin" %VU1_CANDIDATES% >> notes\recomp.log 2>&1 || (popd & goto :fail)
+python tools\windows\vu1_coverage_report.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
 python tools\windows\install_current_gs.py >> notes\recomp.log 2>&1 || (popd & goto :fail)
 popd
 
 echo     Syncing generated code into runtime...
 del /Q "%RECOMP%\ps2xRuntime\src\runner\register_functions.cpp" 2>nul
-robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /PURGE /XF main.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\src\runner" *.cpp /PURGE /XF main.cpp host_draw_queue_test.cpp native_draw_receiver_test.cpp native_mesh_test.cpp native_rigid_gpu_test.cpp native_texture_legacy_oracle.cpp /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
 if exist "%PROJ%\overrides\*.cpp" (
   robocopy "%PROJ%\overrides" "%RECOMP%\ps2xRuntime\src\runner" *.cpp *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"
   if errorlevel 8 goto :fail
 )
 robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\include" *.h /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+if errorlevel 8 goto :fail
+rem Engine renderer mesh shaders: the translated vertex programs (GPU functions) and the per-set generator.
+robocopy "%PROJ%\generated" "%RECOMP%\ps2xRuntime\src\lib\gs\native\shaders" sfexa_native_vu1.hlsli /NFL /NDL /NJH /NJS /NP >>"%LOG%"
+if errorlevel 8 goto :fail
+robocopy "%PROJ%\tools\vu1recomp" "%RECOMP%\ps2xRuntime\src\lib\gs\native\shaders" mesh_shader_sets.py /NFL /NDL /NJH /NJS /NP >>"%LOG%"
 if errorlevel 8 goto :fail
 rem Disc IRX modules (sound, pad, memory card) recompiled to C++ (tools\iop_recomp); used unless PS2X_IOP_NATIVE=0.
 echo     Recompiling IOP sound drivers...
@@ -144,7 +176,7 @@ if errorlevel 8 goto :fail
 if not "%GEN%"=="msbuild" goto :ninja_build
 
 echo [5/5] Building ps2EntryRunner (first time: 30-60 min)...
-cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
+cmake -S "%RECOMP%" -B "%RECOMP%\out\build" -A x64 %DXC_ARG% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\build_progress.ps1" -Recomp "%RECOMP%" -Cfg %CFG% -Log "%LOG%"
 if errorlevel 1 (
   rem Fallback without progress bar: also catches a broken progress script.
@@ -158,9 +190,8 @@ echo     Prewarming GS pipelines ^(hidden background start, up to 3 min^)...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\prewarm_pipelines.ps1" -Runner "%RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe" -Elf "%WS%\disc\SLUS_215.67"
 echo.
 echo [OK] Built: %RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe
-echo     Now run run.bat
-pause
-exit /b 0
+set "SFEXA_LAUNCHER_RUNNER=%RECOMP%\out\build\ps2xRuntime\%CFG%\ps2EntryRunner.exe"
+goto :launch
 
 :ninja_build
 set "BDIR=%RECOMP%\out\build-%GEN%"
@@ -180,15 +211,18 @@ rem clang mode: the VS-bundled clang-cl and lld-link (vcvars does not put the LL
 set "COMPILERS="
 set "LLVM=%VSDIR%\VC\Tools\Llvm\x64\bin"
 if "%GEN%"=="clang" set COMPILERS=-DCMAKE_C_COMPILER="%LLVM:\=/%/clang-cl.exe" -DCMAKE_CXX_COMPILER="%LLVM:\=/%/clang-cl.exe" -DCMAKE_LINKER="%LLVM:\=/%/lld-link.exe"
-cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% -DPS2X_ENABLE_LTO=OFF %COMPILERS% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
+cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% -DPS2X_ENABLE_LTO=OFF %COMPILERS% %DXC_ARG% -DPS2X_ENABLE_AGRESSIVE_LOGS=%TRACE% >>"%LOG%" 2>&1 || goto :fail
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\ninja_progress.ps1" -BuildDir "%BDIR%" -Log "%LOG%" -Jobs %SFEXA_JOBS% || goto :fail
 rem A build with other GS shaders starts with a cold driver shader cache: fill it now (see above).
 echo     Prewarming GS pipelines ^(hidden background start, up to 3 min^)...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\windows\prewarm_pipelines.ps1" -Runner "%BDIR%\ps2xRuntime\ps2EntryRunner.exe" -Elf "%WS%\disc\SLUS_215.67"
 echo.
 echo [OK] Built: %BDIR%\ps2xRuntime\ps2EntryRunner.exe
-pause
-exit /b 0
+set "SFEXA_LAUNCHER_RUNNER=%BDIR%\ps2xRuntime\ps2EntryRunner.exe"
+
+:launch
+call "%~dp0run_current.bat"
+exit /b %errorlevel%
 
 :fail
 echo.

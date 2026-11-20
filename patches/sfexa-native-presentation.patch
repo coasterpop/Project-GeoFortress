@@ -1,0 +1,96 @@
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -505,6 +505,9 @@
+     // sfexa: the GS without waiting for the VIF1 thread, for callers that only use thread-safe entry points
+     // (presentation latch requests and the latched frame); gs() would hold them while VIF1 is busy.
+     inline GS &gsNoVif1Wait() { return m_gs; }
++    // Publish a completed host draw submission for the window thread.
++    bool hostDrawDeviceAvailable() const;
++    void publishHostDrawFrame(std::shared_ptr<const PresentationFrame> frame);
+     inline GifArbiter &gifArbiter() { return m_gifArbiter; }
+     inline const GifArbiter &gifArbiter() const { return m_gifArbiter; }
+     inline VU1Interpreter &vu0() { return m_vu0; }
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -112,6 +112,7 @@
+     std::mutex g_vblankMutex;
+     sfexa_perf::Backend s_perfGsBackend = sfexa_perf::Backend::Software;
+     std::condition_variable g_vblankCv;
++    std::atomic<std::shared_ptr<const PresentationFrame>> g_hostDrawFrame;
+     int64_t steadyNowNs()
+     {
+         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+@@ -3165,6 +3166,7 @@
+     float shownAspect = 0.0f;
+     uint64_t shownLatch = 0, shownTick = 0, shownDistinct = 0;
+     bool havePicture = false;
++    std::shared_ptr<const PresentationFrame> shownHostDrawFrame;
+     sfexa_perf::Overlay perfOverlay(std::getenv("PS2X_SHOW_FPS"), sfexa_vk_present::deviceName());
+ 
+     std::atomic<bool> gameThreadFinished{false};
+@@ -3582,6 +3584,7 @@
+             std::unique_lock<std::mutex> lock(g_vblankMutex);
+             g_vblankCv.wait_for(lock, std::chrono::milliseconds(50), [&]
+                                 { return isStopRequested() ||
++                                         g_hostDrawFrame.load(std::memory_order_acquire) != shownHostDrawFrame ||
+                                          (latchOnGsThread ? m_gs.latchCount() != shownLatch
+                                                           : m_memory.gs().vsyncTick.load(std::memory_order_acquire) != presentedTick); });
+         }
+@@ -3602,7 +3605,26 @@
+         sfexa_hitch::lap("host.display-clock");
+ 
+         // The picture: the new latch, else the one on screen again (a wake for the window: menu, resize, a stall).
+-        {
++        if (auto frame = g_hostDrawFrame.load(std::memory_order_acquire); frame)
++        {
++            if (frame != shownHostDrawFrame)
++                ++shownDistinct;
++            shownHostDrawFrame = std::move(frame);
++            shownGpuFrame = shownHostDrawFrame->gpu;
++            shownWidth = shownHostDrawFrame->width;
++            shownHeight = shownHostDrawFrame->height;
++            shownAspect = shownHostDrawFrame->aspectRatio;
++            shownScale = shownHostDrawFrame->outputScale;
++            shownLatch = m_gs.latchCount();
++            havePicture = true;
++        }
++        else
++        {
++            if (shownHostDrawFrame)
++            {
++                shownHostDrawFrame.reset();
++                havePicture = false;
++            }
+             // With the GS thread everything here is thread-safe: do not wait for VIF1 (gs() does).
+             GS &latchGs = gsNoVif1Wait().latchesOnGsThread() ? gsNoVif1Wait() : gs();
+             bool newPicture = false;
+@@ -4211,6 +4233,8 @@
+         m_debugUiShutdownCallback(*this, m_debugUiUserData);
+         m_debugUiInitialized = false;
+     }
++    publishHostDrawFrame({});
++    shownHostDrawFrame.reset();
+     shownGpuFrame.reset(); // the renderer's scanout goes before the renderer
+     m_memory.stopVif1Thread();
+     sfexa_vk_present::shutdown();
+@@ -4219,3 +4243,20 @@
+ 
+     RUNTIME_LOG("[run] exiting loop");
+ }
++
++bool PS2Runtime::hostDrawDeviceAvailable() const
++{
++    return s_perfGsBackend != sfexa_perf::Backend::Native;
++}
++
++void PS2Runtime::publishHostDrawFrame(std::shared_ptr<const PresentationFrame> frame)
++{
++    if (frame && (!frame->gpu || !frame->width || !frame->height || !frame->outputScale ||
++                  frame->width % frame->outputScale || frame->height % frame->outputScale))
++        return;
++    {
++        std::lock_guard<std::mutex> lock(g_vblankMutex);
++        g_hostDrawFrame.store(std::move(frame), std::memory_order_release);
++    }
++    g_vblankCv.notify_all();
++}

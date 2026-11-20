@@ -35,6 +35,10 @@ extern std::atomic<uint32_t> g_sfexaViSeq;      // ps2_runtime.cpp: VBlankStart 
 extern std::atomic<int64_t> g_sfexaViPostNs;    // ps2_runtime.cpp: time of the last post
 extern std::atomic<int64_t> g_sfexaLatchDoneNs; // ps2_runtime.cpp: time the last presentation latch finished
 extern std::atomic<uint64_t> g_sfexaEeWaitGsFullUs, g_sfexaEeWaitGsIdleUs, g_sfexaEeWaitIdleUs; // ps2_runtime.cpp
+extern std::atomic<uint64_t> g_sfexaEngineBuildUs, g_sfexaEngineSubmitUs; // sfexa_native_list.cpp
+void sfexaEeSamplerStart();                                  // sfexa_ee_sampler.cpp
+void sfexaEeSamplerDump(int64_t fromNs, int64_t toNs);
+extern std::atomic<uint64_t> g_sfexaEePacingUs; // EeScheduler.cpp
 extern "C" __declspec(dllimport) void *__stdcall GetCurrentThread(void);
 extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
 #include <vector>
@@ -185,6 +189,7 @@ namespace
         const int32_t vblanks = static_cast<int32_t>(FAST_READ32(ADD32(gp, 0xFFFF9208u)));
         if (frameWait)
         {
+            sfexaEeSamplerStart();
             sfexa_hitch::g_frames.fetch_add(1u, std::memory_order_relaxed);
             sfexa_hitch::g_tickState.store((s_update << 1) | (s_tick ? 1u : 0u), std::memory_order_relaxed);
             // "[60fps:cross]": a frame that reaches its wait after the next VBlank was posted (or two frames in one
@@ -195,12 +200,16 @@ namespace
                 static uint32_t prevSeq = 0u;
                 static int64_t prevEndNs = 0;
                 static unsigned long long prevCyc = 0ull;
-                static uint64_t prevWait[3] = {};
-                const uint64_t wait[3] = {g_sfexaEeWaitGsFullUs.load(std::memory_order_relaxed),
+                static uint64_t prevWait[6] = {};
+                const uint64_t wait[6] = {g_sfexaEePacingUs.load(std::memory_order_relaxed),g_sfexaEeWaitGsFullUs.load(std::memory_order_relaxed),
                                           g_sfexaEeWaitGsIdleUs.load(std::memory_order_relaxed),
-                                          g_sfexaEeWaitIdleUs.load(std::memory_order_relaxed)};
+                                          g_sfexaEeWaitIdleUs.load(std::memory_order_relaxed),
+                                          g_sfexaEngineBuildUs.load(std::memory_order_relaxed),
+                                          g_sfexaEngineSubmitUs.load(std::memory_order_relaxed)};
                 static double cycPerMsAvg = 0.0;
                 static uint32_t crossLogged = 0u, cross0 = 0u, cross2 = 0u, crossFrames = 0u;
+                static uint32_t normFrames = 0u;
+                static double normWall = 0.0, normCyc = 0.0, normIdle = 0.0, normBuild = 0.0;
                 static auto crossReport = std::chrono::steady_clock::now();
                 const auto nowTp = std::chrono::steady_clock::now();
                 const int64_t endNs = std::chrono::duration_cast<std::chrono::nanoseconds>(nowTp.time_since_epoch()).count();
@@ -216,16 +225,25 @@ namespace
                     const double cycM = double(cyc - prevCyc) / 1e6;
                     ++crossFrames;
                     if (dSeq == 1u)
+                    {
                         cycPerMsAvg = cycPerMsAvg == 0.0 ? cycM : cycPerMsAvg * 0.99 + 0.01 * cycM;
+                        ++normFrames;
+                        normWall += wallMs, normCyc += cycM, normIdle += double(wait[3] - prevWait[3]) / 1000.0,
+                            normBuild += double(wait[4] - prevWait[4]) / 1000.0;
+                    }
                     if (dSeq != 1u)
                     {
                         ++(dSeq == 0u ? cross0 : cross2);
+                        if (dSeq >= 2u)
+                            sfexaEeSamplerDump(prevEndNs, endNs);
                         if (crossLogged++ < 400u)
-                            std::fprintf(stderr, "[60fps:cross] frame %u vblanks %u wall %.2f ms, EE thread %.1f Mcyc (%.1f on a normal frame), end %.2f ms after the last VBlank post, latch %.2f ms after it, tick %d update %u counter %d; waits: GS queue full %.2f ms, GS idle %.2f ms, no guest event %.2f ms%c",
+                            std::fprintf(stderr, "[60fps:cross] frame %u vblanks %u wall %.2f ms, EE thread %.1f Mcyc (%.1f on a normal frame), end %.2f ms after the last VBlank post, latch %.2f ms after it, tick %d update %u counter %d; waits: pacing %.2f ms, GS queue full %.2f ms, GS idle %.2f ms, no guest event %.2f ms; engine build %.2f ms (renderer queue %.2f ms)%c",
                                          sfexa_hitch::g_frames.load(std::memory_order_relaxed), dSeq, wallMs,
                                          cycM, cycPerMsAvg, double(endNs - viNs) / 1e6,
                                          double(latchNs - viNs) / 1e6, s_tick ? 1 : 0, s_update, vblanks, double(wait[0] - prevWait[0]) / 1000.0,
-                                         double(wait[1] - prevWait[1]) / 1000.0, double(wait[2] - prevWait[2]) / 1000.0, 10);
+                                         double(wait[1] - prevWait[1]) / 1000.0, double(wait[2] - prevWait[2]) / 1000.0,
+                                         double(wait[3] - prevWait[3]) / 1000.0, double(wait[4] - prevWait[4]) / 1000.0,
+                                         double(wait[5] - prevWait[5]) / 1000.0, 10);
                     }
                 }
                 prevSeq = seq;
@@ -234,8 +252,11 @@ namespace
                 std::memcpy(prevWait, wait, sizeof(wait));
                 if (nowTp - crossReport >= std::chrono::seconds(5))
                 {
-                    std::fprintf(stderr, "[60fps:cross] 5 s: %u frames, %u ended in the same VBlank as the previous, %u crossed one%c",
-                                 crossFrames, cross0, cross2, 10);
+                    const double nf = std::max(1.0, double(normFrames));
+                    std::fprintf(stderr, "[60fps:cross] 5 s: %u frames, %u ended in the same VBlank as the previous, %u crossed one; "
+                                         "normal frames: wall %.2f ms, EE thread %.1f Mcyc, no guest event %.2f ms, engine build %.2f ms%c",
+                                 crossFrames, cross0, cross2, normWall / nf, normCyc / nf, normIdle / nf, normBuild / nf, 10);
+                    normFrames = 0u, normWall = normCyc = normIdle = normBuild = 0.0;
                     crossReport = nowTp;
                     crossFrames = cross0 = cross2 = 0u;
                 }
@@ -2975,9 +2996,14 @@ namespace
         static const char *ctl = std::getenv("PS2X_CONTROL");
         if (!ctl)
             return;
-        const std::string req = std::string(ctl) + "/fdump.req";
+        static const std::string req = std::string(ctl) + "/fdump.req";
+        // The request file is looked for every 30th frame: an open per frame on the EE thread cost ~0.3% of it and
+        // waits on the disk.
+        static uint32_t poll = 0u;
         if (s_fdumpLeft == 0)
         {
+            if (++poll % 30u != 0u)
+                return;
             if (FILE *f = std::fopen(req.c_str(), "rb"))
             {
                 std::fclose(f);

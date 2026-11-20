@@ -1,0 +1,95 @@
+diff --git a/ps2xRuntime/include/runtime/gs/gs_backend.h b/ps2xRuntime/include/runtime/gs/gs_backend.h
+--- a/ps2xRuntime/include/runtime/gs/gs_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_backend.h
+@@ -8,6 +8,13 @@
+ #include <vector>
+ 
+ struct GSDebugSnapshot;
++
++// One GS register write built on the host (address, 64-bit value).
++struct GsRegisterWrite
++{
++    uint8_t addr;
++    uint64_t value;
++};
+ 
+ class GSRasterBackend
+ {
+@@ -25,6 +32,13 @@
+     virtual void ProcessGIF(uint32_t, const uint8_t *, uint32_t) {}
+     virtual void ProcessGIFWithViewport(uint32_t path,const uint8_t *data,uint32_t size,const GsPacketViewport &) { ProcessGIF(path,data,size); }
+     virtual void WriteRegisterRaw(uint8_t, uint64_t) {}
++    // A run of host-built register writes in order (the native draw path); viewport: the VU viewport rows the
++    // writes were computed with (PATH1 provenance for the side expansion).
++    virtual void WriteRegistersRaw(const GsRegisterWrite *writes, uint32_t count, const GsPacketViewport &)
++    {
++        for (uint32_t i = 0; i < count; ++i)
++            WriteRegisterRaw(writes[i].addr, writes[i].value);
++    }
+     virtual void ReadRegisterState(GSDebugSnapshot &) const {}
+     virtual uint64_t GetReadbackCount() const { return 0; }
+ 
+diff --git a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp b/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
+--- a/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/native/gs_native_backend.cpp
+@@ -8103,6 +8103,25 @@
+             writeRegister(addr, value);
+         }
+ 
++        void WriteRegistersRaw(const GsRegisterWrite *writes, uint32_t count, const GsPacketViewport &viewport) override
++        {
++            std::lock_guard<BackendLock> lock(mutex);
++            if (!writes || !count)
++                return;
++            SfexaSideRaster::PacketScope sidePacket(1, viewport);
++            const uint64_t t0 = __rdtsc();
++            ++stats.packets;
++            for (uint32_t i = 0; i < count; ++i)
++            {
++                const uint8_t addr = writes[i].addr;
++                if (addr < 0x59)
++                    writeRegister(addr, writes[i].value);
++                else
++                    WriteRegisterRaw(addr, writes[i].value);
++            }
++            stats.gifTicks += __rdtsc() - t0;
++        }
++
+         void Submit(const GSPrimitiveBatch &) override { throw std::logic_error("gs-native received a CPU primitive batch"); }
+         void LoadClut(const GSTex0Reg &, const GSTexClutReg &) override {}
+         void BeginTransfer(const GSTransferCommand &) override { throw std::logic_error("gs-native requires raw transfer registers"); }
+diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -448,6 +448,14 @@
+             }
+             SfexaSideRaster::PacketScope sidePacket(path,viewport);
+             gs.gif_transfer(path, data, size);
++        }
++
++        void WriteRegistersRaw(const GsRegisterWrite *writes, uint32_t count, const GsPacketViewport &viewport) override
++        {
++            Lock lock(mutex);
++            SfexaSideRaster::PacketScope sidePacket(1, viewport);
++            for (uint32_t i = 0; i < count; ++i)
++                WriteRegisterRaw(writes[i].addr, writes[i].value);
+         }
+ 
+         void WriteRegisterRaw(uint8_t addr, uint64_t value) override
+diff --git a/ps2xRuntime/src/lib/gs/gs_workload_recorder.cpp b/ps2xRuntime/src/lib/gs/gs_workload_recorder.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_workload_recorder.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_workload_recorder.cpp
+@@ -154,6 +154,13 @@
+         {
+             record(gwl::Rec::Register, addr, 0, &value, 8);
+             m_inner->WriteRegisterRaw(addr, value);
++        }
++
++        void WriteRegistersRaw(const GsRegisterWrite *writes, uint32_t count, const GsPacketViewport &viewport) override
++        {
++            for (uint32_t i = 0; i < count; ++i)
++                record(gwl::Rec::Register, writes[i].addr, 0, &writes[i].value, 8);
++            m_inner->WriteRegistersRaw(writes, count, viewport);
+         }
+ 
+         void ReadRegisterState(GSDebugSnapshot &s) const override { m_inner->ReadRegisterState(s); }

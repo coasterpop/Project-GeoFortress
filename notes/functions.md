@@ -259,6 +259,10 @@ In `run_manual_20261115_025050.log`, the next fallbacks resumed at `0x0E8/0x328`
 |---|---|
 | 0x1A3F10 | Main loop: 0x1A2320 frame begin, 0x1A3BB0, 0x1A4090 (pad 0x1A3F80 x2, scene update 0x1B2BA0), 0x1A3BE0, 0x1A2360 frame end + wait |
 | 0x1A2360 | Frame end: kicks DMA, calls the frame wait 0x1A23F0 (which also counts frames at gp-0x6DF4) |
+
+The main loop calls `0x1A2360` at `0x1A3F6C`, return `0x1A3F74`. The entry is a native
+graphics submission boundary before DMA synchronization and the VBlank wait. Resume PCs
+`0x1A2374` and `0x1A2388` are inside the same frame-end call.
 | 0x1B2BA0 | Scene update: scene table 0x3CFC40 (16 bytes: init / enter / update / exit), scene index 0x495800; scene 2 = game (0x1B67C0 / 0x1B6960 / 0x1B6DF0 / 0x1B8E00) |
 | 0x1B6DF0 | Game state machine, jump table 0x44DC10 (0x2E states); state 0x1C = field / battle gameplay at 0x1B85A0 |
 | 0x1B6D20 / 0x1B6D40 / 0x1B6D50 / 0x1B6DA0 | Scene state struct (gp-0x6D3C, 0xC657C0): set state (+0x14, resets +0x1C) / get state / timer +1 per update (cap 100000) / get timer |
@@ -833,6 +837,24 @@ functions). Map and HLE notes: notes/engine_draw_map.md.
 | 0x1A0FE0 | Part packet builder dispatch by part flags +0x22: bit 2, bit 3, weights per vertex (flags >> 4: 0, 1, 2, 4) and context +0x2C: 24 builders 0x19E2A0..0x1A0D70 |
 | 0x199F40 | Index stride of a part: 2 halfwords per flag bit 0..3 + 4 per weight |
 | 0x19E2A0 | Example builder (rigid, no weights): strips {u16 count, u16 prim 3 tri list / 4 strip / 5 fan}; per vertex position (+0x1C, 3 floats) and normal (+0x20, 3 floats) by index, UV slot zero; UNPACK V3-32 / V3-32 / V2-32 with mask, MSCNT |
+| 0x199F40 / 0x19E030 | Source vertex index stride: 2 bytes for each set flag in the low nibble plus 4 bytes per skin weight. Rigid flags 0x3/0x5 select position + normal/RGB; 0xB/0xD add a UV index. |
+| 0x19EBC0 / 0x19ED50 / 0x19EF30 | Textured normal builders for flags 0x1B, 0x2B, 0x4B. The source vertex row starts with position, normal, UV indices followed by `(slot, weight)` halfwords. Slots address the 28-entry part palette. Output encodes slot times four and the first N-1 weights using scale 0x37800080. The single-slot builder emits position W=1. |
+| 0x19E9E0 / 0x19F1A0 / 0x19F370 / 0x1A0070 / 0x1A0250 | Rigid textured normal and rigid color builders. Color alpha is 0x80 or read by position index from context +0x2C. |
+| 0x19DA40 / 0x19D9D0 / 0x19BE80 | Prepare the source attributes before building PXVB. PXGB node +0x00/+0x04/+0x0C refer to packed position/normal/UV descriptors. Numeric descriptor has data pointer +0x00, row count +0x04, format +0x06. Format low nibble selects decoder, bits 4–9 give component count, and kinds 5/6 carry float scale and bias at the start of the data. |
+| 0x19DB30 / 0x19D8E0 | Model load boundary: 0x19DB30 receives a relocated PXGB node, traverses 0x30-byte source parts from node +0x1C, and returns the compiled node. Compiled node +0x02 is the part count, +0x04 points to compiled 0x30-byte records in source order. Both records have material index +0x20 and flags +0x22. In the source record, +0x24 is the primitive count, +0x28 the index-block byte length, and +0x2C the index pointer. In the compiled record, +0x24 points to PXVB and +0x28 is the vertex count. |
+| 0x19DAC0, caller return 0x19DC20 | Release temporary decoded attributes after the node compiler completed all parts. The caller still holds the source node in s4 and compiled node in s1. |
+| 0x191020 / 0x1912D0 | 0x191020 receives the live matrix in a1 before upload to VU1. 0x1912D0 resolves material per compiled part, preserves the bound shader when the resolver returns -1, then emits 0x12EBA0 (MSCAL) before 0x12FF50 (PXVB reference). |
+| 0x358770 / 0x12E5F0 | Shader 0, flags 0: MPG computes matrix×position from VU1 0x1FC and applies screen scale and offset from 0x2DA. 0x12E5F0 shadows the two projection vectors at EE 0x461500 before uploading them. |
+| 0x1ABCE0 | Builds the camera projection vectors for 0x12E5C0 and 0x12E5F0. Rectangle is x/y/width/height at camera +0xB0/+0xB4/+0xB8/+0xBC. XY scale is (width/2, -height/2). XY center is (1792+x+width/2, 1840+y+height/2). |
+| 0x35AE80 / 0x19DA40 | Shader 40, flags 0: base prelit MPG copies the input vertex color at VF21. PXGB node +0x08 points to the RGB descriptor and +0x38 to optional position alpha. Captured descriptors use raw bytes with formats 0x30 and 0x10 respectively. |
+| 0x12E6D0 / 0x12F540 / 0x12EBA0 | Draw input boundary. 0x12E6D0 copies the live matrix from a0. 0x12F540 copies constants from a2 for context a0, with destination a1 and qword count a3. 0x12EBA0 with return PC 0x191348 has compiled part in s0 and its PXVB pointer in s5. The active packet context pointer is at gp−0x6EEC. |
+| 0x1AA9A0 / 0x1AA4E0 / 0x1AA5D0 / 0x1AA700 | Texture resolution and source data. 0x1AA9A0 indexes texture group table 0x493654 with 8-byte group entries and 0x28-byte texture entries. Entry +0x20 is the image record and +0x24 is the palette record. In the image record, +0x10 is sampled PSM, +0x12 packs log2 width/height and +0x13 is upload PSM. Both records have a source pointer at +0x18. |
+| 0x1A7B70 / 0x12FA70 | The table binder resolves the image, updates sampler bits and calls 0x12FA70 with the full texture record in a0 and register context in a1. At return address 0x1A7C04 the a0 argument is the resolved record. 0x12FA70 emits TEX1 and TEX0 using context offsets from the low byte of a1. Other callers may supply register-only data. |
+| 0x199480 | Scene fog color: packs RGB bytes from a0, a1, a2 into the low 24 bits and writes FOGCOL through 0x12FA50 with a2=0x3D, followed by 0x12F9F0. Calls from 0x1B67C0 and 0x278110. This setter supplies color independently of per-primitive fog enable. |
+| 0x12E140 / 0x12E170 / 0x1A7A60 | Builds a one-register A+D PRMODE packet and copies it to VU1 0x1F8 via 0x12F540. Both rigid shaders kick 0x1F8 before the geometry. The PXVB geometry tag contributes topology. PRMODE bit 0x20 is the material's fog enable. |
+| 0x198BA0 / 0x12F9F0 | The default TEST_1 and TEST_2 A+D values are built as 0x5000D at 0x198C4C and 0x198C64. 0x12F9F0 submits one packed A+D block from a0. The preview reads TEST_1 at submission, after packet construction, and passes its alpha fields into the rigid shader. |
+| 0x198C14 / 0x198C34 | Builds default ALPHA_1/2 with equation 0x44 and FIX 0x80. Under PRMODE.ABE, 0x44 blends the source over destination using As/128. The preview takes equation changes from ALPHA_1 submissions through 0x12F9F0. |
+| 0x198D70 / 0x12F9D0 | Restores the default draw state by submitting the prebuilt packed A+D block at gp-0x6E30 through a DMA reference. The preview tracks this path as well as copies through 0x12F9F0. |
 | 0x130000 / 0x1300E0 / 0x130180 / 0x130310 | Compiled packet pieces: GIF-tag header into VU1 0 / 0x200 (flip at +0x20), masked UNPACKs (V4/V3/V2), MSCNT + STCYCL |
 | 0x12EBE0 (-> 0x12F6C0) | Immediate batch header: STCYCL 4,4; UNPACK V4-32 to VU1 0 / 0x200 (flip at +0x44); {count, 0, 0, count * 0xD0} + GIF tag (NLOOP count, EOP, PRE, PRIM a3, NREG 3, REGS ST / RGBAQ / XYZ2). a1 count, a2 qwords per vertex |
 | 0x12EC00 (-> 0x12F790) | Immediate batch end: MSCNT |
@@ -881,3 +903,81 @@ functions). Map and HLE notes: notes/engine_draw_map.md.
 - 0x4511E0 holds the general EE heap descriptor address. 0x1ACD80 allocates from that heap and stores a caller label at its 32-byte header +4. 0x1ACE20 takes the allocator's returned pointer and coalesces adjacent free blocks.
 - 0x1A9740 allocates IBUF image data before publishing the data pointer at record +0x18. When the resource and legacy spill heaps cannot serve an IBUF request, the override uses 0x1ACD80 with an additional 64-byte image header. At 0x1A98D0 the last reference frees the image via 0x1A16C0, where the general-heap marker selects 0x1ACE20.
 - 0x1AACA0 allocates one or two CBUF palette buffers through 0x1A15F0; the first return is 0x1AAD08. 0x1A9A10 allocates CBUF from the back via 0x1A1660. Both use the same 0x1A16C0 release path as IBUF. SLOT buffers from 0x1A9FF0 also release through 0x1A16C0.
+
+## 2026-11-17 — VU1 packed vertex ADC
+
+- In VU1 image 5748dd3a929549e2, the path from entry 0x328 reaches FMAND at 0x268, which masks MAC with VI7 into VI1. IBEQ at 0x278 takes the 0x338 path when VI1 is zero. IOR there combines VI13 with the packed W flags, and ISW at 0x348 stores the flags to W of the output vertex. In replay 28888, the resulting bit 0x8000 appears as ADC at bit 111 in the packed XYZF2 GIF payload.
+
+- 2026-11-17 old-location VIF1 profile: VU1 image f1de1a6e50c07167 MSCNT 0x4B8 and image f6e343da168051bd MSCNT 0x328 dominate dispatch counts. Host samples show Vu1Exec::commitDue (67/245 retained in-EXE VIF1 hits) and shared AOT chunk bodies as the main CPU work. These PCs are VU1-local continuation addresses.
+- VU1 ADC reproduction 28888, image 5748dd3a929549e2: the first value divergence is OPMSUB at VU1 PC 0x228, cycle 44. VF30.z becomes +0 with the flag-free rounded intermediate and -FLT_MAX with exact result handling. MUL at 0x248 sets MAC 0x0002 versus 0x0020, then FMAND at 0x268 reads it in cycle 52. Both schedules reach the read at the same cycle.
+- In all 12 overflow replays the missing STATUS bit 0x200 first comes from OPMULA at VU1 PC 0x1A0 or 0x220. OPMSUB at PC +8 also sets it via result and product overflow. Both now use the scheduled FMAC flag update even in images with other flag writes elided.
+
+## 2026-11-18 — engine DMA list (native draw list recorder)
+
+- Packet context: [gp-0x6EEC]; current sub-list = ctx + 0x20 + ctx[1] * 0x40. Chunk flags at ctx+0x18: bit 1 = VIF chunk (else DIRECT), bit 2 = append MSCNT 0x17000000.
+- 0x12F330 (sub, addr, qwc): REF tag 0x3000; DMA word 2 = the pending VIF word at sub+0x28. 0x12F370: REF + DIRECT 0x51000000|qwc (GIF data). 0x12F4F0 (ctx, packet): program REF, word 2 = FLUSH 0x11000000. 0x12F3C0: external REF (PXVB, register blocks), sets a pending FLUSH. 0x12F2D0 CALL, 0x12F0A0 RET, 0x12F0D0 END.
+- 0x12F110 (ctx, flags): kick — VIF1 TADR/CHCR 0x145 (TTE) and buffer swap; flags bit 0 = do not kick.
+- 0x12F660: BASE 0, OFFSET 0x200, MSCAL 0. 0x12F540: UNPACK constants 0x6C000000 | dest | count<<16 (0x12E560 wraps it). 0x12E6D0: matrix to VU 0x1FC.
+- VU1 programs read fixed constant rows 0xDA, 0xDB, 0x1F0..0x1FF, 0x2DA..0x2DF, 0x3F0..0x3FF (40 rows) and bone rows 0x180 + index (118 programs). Program setups kick one engine-uploaded A+D block (setup kick, e.g. VU 0x1F8) and compute none of its rows.
+- Normal-line programs (e.g. 0x364BF0) emit NLOOP = 2 x groups; generator field nloopPerGroup.
+- 0x1A8040 registers the type-1 shader programs: 0x1A8020(index, 1, packet) stores {type, packet} pairs in table 0x3CF7B0; 0x1A78D0 binds one through 0x12EB90 -> 0x12F4F0. Pairs: 0 -> 0x3A5010, 0x0A -> 0x3A5AE0, 0x14 -> 0x3A5F70, 0x28 -> 0x3A4CA0, 0x29 -> 0x3A53D0, 0x2B -> 0x3A5760, 0x32 -> 0x3A6470, 0x78 -> 0x3A6850, 0x79 -> 0x3A6C00 (all MPG to VU 0). tools/vu1recomp/vu1_programs.py program_packets() adds them to the 0x12DE60 tables.
+- 0x35B1D0: resident clipper image (MPG to 0x2000..0x3800), uploaded once by 0x12E920; not a draw program.
+- CALL tags (0x12F2D0 / 0x12F310 / 0x12EBB0 / 0x12FE60): besides the PATH2 texture chains of 0x12FC00 (for 0x1AA130), every kicked list opens with a CALL of its own body (e.g. list at 0x6BFE00 CALLs 0x6BFE20, same sub). Corrected 2026-11-18; an earlier note said textures only.
+- 0x3A5F70 / 0x3A5010 cull vertices: NLOOP of a kick is at most the header count (row 0 of the batch, low 16 bits), 0 when the whole batch is culled. 0x3A4CA0 batch: header V4-32 num 2, then STCYCL 3/1 with V3-32 positions (+2, W from ROW via STMASK 0x40), V4-8 usn colours (+3), V2-32 UV (+4, Z/W from ROW via STMASK 0x50), MSCNT; one kick per batch with NLOOP = count.
+- Frame 600 dump (VU1 kicks against list batches): one kick per batch at 0x2700 / 0x700 (TOPS 0x200 / 0); setup kicks at 0x1F80 carry row 0x1F9 exactly as the list uploaded it (PRIM 0x58 for 0x3A5F70 / 0x3A5010, 0x78 for 0x3A4CA0).
+- VIF1 ROW in play is aaaaaaaa bbbbbbbb 3f800000 3f800000 and no frame list writes STROW. The batches mask W of positions (STMASK 0x40) and Z/W of UVs (STMASK 0x50) to ROW, so the programs see position w = 1.0 and UV q = 1.0. The native path uses these constants. The engine sets them once in 0x12EC20 (STROW AAAAAAAA BBBBBBBB 1.0 1.0, STCOL 66666666..).
+
+## 2026-11-18 — native draw executor (engine kick, ADC rule, clip test)
+
+- 0x12F110 kick path when flags bit 0 is clear: END tag (0x12F0D0); sceGsSyncPath 0x1015E0 unless bit 2; D1 QWC = 0, TADR, D_STAT = 2; FlushCache 0x1026A0 unless bit 1; callback [gp-0x6EE4] (zeroed in 0x12E920, non-zero v0 skips the start); D1 CHCR 0x145; [gp-0x6ED4] = ctx. Bookkeeping and buffer swap at 0x12F1D8 always run. The native draw path calls it with flags | 1.
+- 0x12F2D0 CALL (a0 sub, a1 addr): tag lo16 = 0, id 5 (0x5000 at +2), addr at +4, word 2 = pending [sub+0x28], word 3 = 0. 0x12F310 tail-jumps to it. The called chains (0x12FC00) are CNT 0x1000 tags with word 3 = DIRECT 0x51000000|qwc, REF / CALL / END 0x7000; VIF1 CHCR 0x145 (TTE) makes tag words 2/3 VIF codes.
+- Self-CALL of the list body: the first CALL of a kicked list targets the tags recorded after it; the body has no terminator until the kick, so a DMA-style walk of that CALL runs the body twice and then past it into tags of older frames (garbage BITBLTBUF/TRXREG, huge transfers, dir=1 readbacks). The native executor skips any CALL into [first tag of the sub, sub+4 at kick).
+- ADC in 0x3A4CA0: vf16 = row 0x1FA reloaded per batch, MULi.z vf16 *= -1 every vertex, so the multiplier at vertex i is C*(-1)^(i+1), C = row 0x1FA.z. cross.z = a.x*b.y - b.x*a.y with a = p(i-1)-p(i-2), b = p(i)-p(i-2) (screen floats before FTOI4). FMAND 0x22 (z sign | z zero): flags clear = ADC set, i.e. ADC iff cross.z * mult > 0.
+- Clip test in 0x3A4CA0: SUB vf16-vf15 and vf15-vf17, FMAND 0xD0: x, y or w outside rows 0x1FA / 0x1FB sends the batch to the 0x400 clipper (JALR). vf15.w = raw w * row 0x2DA.w, Q = 1/raw w.
+- Generator flag Program.adc: some non-clipper batch path sets ADC (125 programs). Slot-1 scene: 0x3A4CA0, 0x3A5F70, 0x3A5010 adc, 0x3A6C00 not.
+
+### Texture bind / upload calls (engine level, for typed textures; 2026-11-19)
+- 0x12FA70 (rec, ctxSel): emits one A+D packet (12EB50 / 12EB60) with TEX1 = rec+0 and TEX0 = rec+8 into context `ctxSel & 0xFF` (TEX1 reg 0x14+n, TEX0 reg 0x06+n). All texture binds go through it; three callers:
+  - 0x1A7B70 (ctxSel, group a1, index a2, texture function a3 & 3, min filter t0 & 7, mag filter t1 & 1): table bind. 0x1AA9A0(group, index) returns the 0x28-byte texture entry; the sampling arguments are patched into entry +0 / +0xC, then 0x12FA70(entry, ctxSel). Across that call the arguments sit in callee-saved s3 (texture function), s0 (min), s2 (mag); return address 0x1A7C04. Entry: +0 / +8 the sampler words, +0x20 image record, +0x24 palette record.
+  - 0x1A7C90 (ctxSel, base a1, row units a2, log2 width a3, log2 height t0, format t1, texture function t2, min filter t3, mag filter [sp+0]): explicit bind (the movie draw). Texture alpha is used when format == 0 (32-bit).
+  - 0x1A7E00 (ctxSel, desc a1, log2 width a2, log2 height a3, format t0, texture function t1, min filter t2, mag filter t3): binds a target (its descriptor) as a texture through 0x1A7F70. Texture alpha when format == 0.
+- 0x1A9C10 (entry, image, palette): fills a texture entry's sampler words from its records. Texture alpha is used unless the colour format (the palette's for an indexed image, else the image's) is 0x01 (24-bit RGB). Row units = ceil(width / 64), made even for 8-bit (0x13) and 4-bit (0x14) index images. Mip levels: none in the title and field runs (0 mipmapped states), palette offset 0 everywhere.
+- 0x1AA5D0 / 0x1AA700 (record): image / palette record upload. Record +0x14 handle (allocated by 0x19C520(+0x1C, +0x2C) when 0), +0x12 packed size, +0x13 upload PSM, +0x18 source; 0x19CE60(..., t0 = source) performs the transfer. This is where freed-after-upload sources (GAPS pool) can be captured by record address.
+- 0x1AA4E0 (entry): resolves image (+0x20, 0x1AA290) and palette (+0x24, 0x1AA3B0) records of a texture entry, then 0x1A7F70 / 0x1A9C10.
+
+### Render-target sampling and movie frames (engine level; trap run rt1, 2026-11-19)
+- 0x1A24E0 (out, sel): copies the draw environment FRAME (0x1A2480 object +0x60 for sel 0, +0xE0 for sel 1) to *out. In the hub: 0x80000 (base 0, width 8).
+- 0x1A2580 (ctxSel, desc): emits FRAME_1/2 = *desc (A+D through 0x12FA50) and stores it at 0x481530 + ctxSel*8 (current target per context). Callers: 0x28A980, 0x28ACE0, 0x28B760, 0x28BCA0 only.
+- 0x28A100 (desc, node, width, format a3): fills a target descriptor (format a3: 0x00 32-bit RGBA, 0x01 RGB, 0x02 16-bit; all channels written) from a VRAM block node of the engine allocator (base through 0x19C8B0). The menu-distortion buffer: desc 0x451378 = 0x201F8, node 0x47DDE4 (base 0x3F00, no callback/owner: a permanent block).
+- 0x28BCA0 (menu distortion snapshot), per frame in menus: 0x1A24E0 -> saved main FRAME; 0x28A100 reduced desc; 0x1A7E00(0, &saved, 9, 9, 1, 0, 1, 1) samples the main target 512x512; 0x1A2580(reduced) draws into the reduced block; 0x1A2580(saved) restores the main target.
+- 0x19C8B0 (node): base block of an allocator node (u16 +0 & 0x7FFF). Nodes at 0x47C520 (0x14 bytes): +0 base | 0x8000 in use, +4 release callback, +8 owner. Texture records use callbacks 0x1A95D0 (image) / 0x1A95E0 (palette).
+- Movies: slots 8 x 0xF0 at 0x494F50 (object = slot + 0x10: +0x10 width, +0x14 height, +0xE4 RGBA32 frame buffer, +0xEC VRAM node). 0x1B1C70 (object) uploads a frame: VRAM node via 0x19C7E0 when none, then one sceGsExecLoadImage per 16-pixel column (buffer layout: columns of 16 x height pixels, one after another). Called from 0x1B1DB0 (slot update).
+- 0x26BB90 (n, a1, a2, a3): draws movie n: slot number at 0x4C7350 + n*16 + 4; 0x1B23A0 size, 0x1B1C10 node, 0x19C8B0 base, then 0x1A7C90(0, base, (w+63)/64, 9 (psm arg), 9, 0, a1, a2) -> 0x12FA70 (return 0x1A7DD0). Caller 0x26BC50 (from 0x1E14A0, 0x2C2440). The intro movie before the title (512x416, 81 uploads in 61 s) is this path; its TEX0 is tbp 0x2720 CT32 512x512 tbw 8 — the old "missed texture tbp 02720" of every engine run.
+- The one untyped TEX0 per frame (tbp 0, CT24) is in the CPU-sent PATH3 packet at the frame boundary, with FRAME_2 base 0xD00 (block 0x68): the copy of the finished main target into the display buffer.
+
+- Swap / display copy: 0x1A23F0 waits for vsync, then sends packet 0x481540 (built by 0x1A1880): FRAME = the environment's display buffer (env +0x1D0 / +0x250, CT24), TEX0 = the draw buffer (env +0x60 / +0xE0) CT24 512x512, bilinear, sprite (-0.5,-0.5)-(511.5,415.5), ST (1/1024, 1/1024)-(0.99902, 0.81152), colour 0x80.
+- Glow passes (0x28ACE0 / 0x28B760): a 256x256 RGB colour buffer (no alpha) over the environment's depth buffer (env +0x70 / +0xF0); every 0x1A2580 target set while one of them runs is that buffer (or a target known already). The engine renderer names it by the descriptor value (kGlowTarget).
+- 0x28A690 (shadow pass): samples a 512x512 8-bit index image (indices in the top byte of 32-bit pixels, format 0x1B) with its palette record, bilinear.
+- Engine draw-state API (register cache 0x461520 written by 0x12FA50, flushed by 0x12F8A0; A+D block copy 0x12F9F0, block reference 0x12F9D0; engine TEST shadow 0x47C3F0):
+  - 0x198D70: restore defaults (block 0x198BA0: PABE 0, FBA 0, ALPHA 0x44 fix 0x80, TEST 0x5000D, TEXA 0x8000000000, FOGCOL 0xFFFFFF, PRMODECONT 0, CLAMP_1 5, COLCLAMP 1; then 0x1995F0 masks, 0x1994D0 scissor 512x416, 0x1A7A00).
+  - 0x198E40 (ctx, ztst, zmsk) / 0x198F70 (ztst, zmsk): depth for one / both contexts.
+  - 0x1990C0 (ctx, a, b, c, d, fix): blend; 0x199180 (ctx, preset) / 0x199200 (preset): presets from table 0x3CF620.
+  - 0x1992B0 (ctx, ate, atst, aref, afail): alpha test; 0x199380 (ctx, date, datm): destination alpha test; 0x199420 (fba).
+  - 0x199480 (r, g, b): fog colour; 0x1994D0 (ctx, x, y, w, h): scissor; 0x199560 (ctx, wms, wmt): wrap.
+  - 0x1995F0 (ctx, r, g, b, a) / 0x1996E0 (r, g, b, a): colour write bits per channel (FBMSK = ~bits).
+- Primitive API: 0x1A7A90 (attrs): PRMODE of direct draws (via the register cache). 0x1A7A60 (attrs): material PRMODE, uploaded to VU row 0x1F8 and kicked by a program's setup (0x12E920 starts it at 0x18).
+- Screen block (0x1A8540 (attrs) opens: 0x1A7A90 + 0x12EB50; 0x1A8580 closes: 0x12EB60). Writers, each a GIF tag + REGS then a copy of the caller's record:
+  - 0x1A8780: sprite, ST RGBA XYZF2 x 2 (96 bytes, copy 0x1A8660).
+  - 0x1A86E0: triangle-strip quad, ST RGBA XYZF2 x 4 (192 bytes, copy 0x1A85A0).
+  - 0x1A8730: untextured triangle-strip quad, RGBA XYZF2 x 4 (128 bytes, copy 0x1A8610).
+  - 0x1A87D0: untextured sprite, RGBA XYZF2 x 2 (64 bytes, copy 0x1A86A0).
+- Screen producers that write their own blocks (return address of 0x12EB60 -> prim, rows per vertex, all XYZF2): 0x26E26C (in 0x26E100) line strip, RGBA XYZF; 0x2A81B0 (0x2A7F50) / 0x2A854C (0x2A81E0) / 0x2B6228 (0x2B6070) / 0x2C2318 (0x2C21C0) sprite, ST RGBA XYZF; 0x2A9990 (0x2A9620) fan, 0x2AA21C (0x2A9EF0) / 0x2AA460 (0x2AA260) / 0x332A64 (0x332800) strip, RGBA XYZF.
+- TEXFLUSH-only producers (blocks with no draw): 0x1AA59C, 0x1A7F4C, 0x28A8A0, 0x1AB688, 0x1AA840. CALL chains of the list are image uploads only (BITBLTBUF / TRXPOS / TRXREG / TRXDIR).
+- 0x1AB580 (group, index, source): uploads a texture table entry's image (group table 0x493654, 0x28-byte entries, +0x20 image record) from the given pixels, added to the draw list; the font's glyph cache refills through it between text draws. 0x1AA290 / 0x1AA3B0 (record) add an image / palette record's upload to the list; a record is uploaded only when dirty (+0x20 bit 0) or not resident (+0x14 handle 0), pixels at +0x18.
+- VU1 viewport rows (main camera programs): 0x2DA.xy = viewport scale (x, y), 0x2DB.xy = viewport offset (x, y). The widened 16:9 camera (sfexa_side_camera.cpp) writes 342, -208 / 2134, 2048, so its x covers 0..684 (sfexa_native_list.cpp marks such mesh draws wide).
+- Draw environment / target words carry the FRAME mask in their high word: the engine writes alpha bits 7F (keeps the destination alpha's bit 7) in about 34k state sets per 60 s boss run; no other partial mask seen.
+
+## Main double-buffer environment call (2026-11-19)
+- 0x101CF8 = sceGsSetDefDBuffDc(env, psm 0 (CT32), 512, 416, ztest 2 (GEQUAL), zpsm 0x31 (Z24), clear 1); env is the
+  SDK double-buffer struct. The engine path takes its targets from these typed arguments (hook in
+  overrides/sfexa_native_list.cpp), not from the env's GS register words.

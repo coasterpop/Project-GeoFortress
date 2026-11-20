@@ -103,7 +103,7 @@ def main():
             return
     else:
         print('[vu-auto] runner exited; building retained exact coverage', flush=True)
-        result = subprocess.call(['cmd', '/c', str(ROOT / 'tools/windows/build_blockers_local.cmd')],
+        result = subprocess.call(['cmd', '/c', str(ROOT / 'tools/windows/build_blockers_local.cmd'), '--no-run'],
                                  cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE |
                                  subprocess.BELOW_NORMAL_PRIORITY_CLASS)
         print(f'[vu-auto] build exit={result}', flush=True)

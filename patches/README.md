@@ -397,3 +397,23 @@ Model, rules and what is left: notes/native_ee.md.
   (ps2_iop_host.cpp/.h) and the skip in `IopEmulator::loadModuleBuffer`; sfexa-native-ee.patch carries
   `PS2Runtime::setHostServedIopModules` (ps2_runtime.h) and the inline `jumpGuest` / `callGuestIndirect` /
   `jumpGuestIndirect`. The game side is overrides/sfexa_pad_hle.cpp (`PS2X_PAD_HLE=0` = IRX path).
+
+## `sfexa-host-io.patch` (PATCH17)
+- `src/main.cpp`: `sfexaHostLogDrain()` before each `std::_Exit` (the runner's stdout / stderr go through a pipe and a
+  writer thread, `overrides/sfexa_host_log.cpp`; `PS2X_SYNC_LOG=1` writes directly).
+- `src/lib/Kernel/EeScheduler.cpp`: `g_sfexaEePacingUs`, the EE thread's pacing waits, read by `[60fps:cross]`.
+
+## `sfexa-engine-only.patch` (PATCH18)
+Applied last. Written by diffing the live tree against pinned commit + patches 1-17 in a temporary worktree (files
+build.bat stages from the project - generated code, `sfexa_native_vu1.hlsli`, `mesh_shader_sets.py`, the IOP
+generated code - excluded); a second worktree with patch 18 applied must match the live tree.
+- Deletes the native GS front end: `src/lib/gs/native/gs_native_backend.cpp/.h` and the shaders only it used
+  (`draw`, `hwdepth`, `msaa`, `transfer`, `scanout`, `target`, `texcache`, `glow`, `common.hlsli`); `NativeGs.cmake`
+  builds the engine renderer and the window output's shaders only; `ParallelGS.cmake` no longer defines
+  `PS2X_GS_NATIVE`.
+- `ps2_runtime.cpp`: the engine renderer for any `PS2X_GS_BACKEND` but `parallel` / `cpu`; `hostDrawDeviceAvailable`
+  removed. Host menu: Renderer engine / paraLLEl-GS; no `PS2X_GSN_TARGETS`. Perf overlay backends Engine / Parallel /
+  Software.
+- `gs_workload_replay.cpp`: paraLLEl-GS replay only (native comparison options removed).
+- Engine renderer edits of 2026-11-20 (`engine_renderer.cpp`, `engine.hlsl`, `engine_frame.h`, `rhi.h`,
+  `rhi_vulkan.cpp`): bind arguments instead of sampler words, typed targets.

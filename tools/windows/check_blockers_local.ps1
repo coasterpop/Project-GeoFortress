@@ -81,7 +81,8 @@ if ($Profile) {
     Remove-Item -LiteralPath (Join-Path $control 'watch.req') -ErrorAction SilentlyContinue
     $env:PS2X_CONTROL = (Resolve-Path $control).Path
 }
-$p = Start-Process -FilePath $Runner -ArgumentList 'C:/sfexa/disc/SLUS_215.67' -WorkingDirectory 'C:/sfexa/Project-GeoFortress/generated' -WindowStyle Hidden -RedirectStandardOutput "C:/sfexa/run_$Tag.log" -RedirectStandardError "C:/sfexa/run_$Tag.err" -PassThru
+$runLogDir = if ($env:SFEXA_LAUNCHER_LOG_DIR) { $env:SFEXA_LAUNCHER_LOG_DIR } else { 'C:/sfexa' }
+$p = Start-Process -FilePath $Runner -ArgumentList 'C:/sfexa/disc/SLUS_215.67' -WorkingDirectory 'C:/sfexa/Project-GeoFortress/generated' -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runLogDir "run_$Tag.log") -RedirectStandardError (Join-Path $runLogDir "run_$Tag.err") -PassThru
 "runner pid $($p.Id)"
 if ($env:SFEXA_LAUNCHER_HANDOFF) { Set-Content -LiteralPath $env:SFEXA_LAUNCHER_HANDOFF -Value $p.Id }
 $watchPython = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'

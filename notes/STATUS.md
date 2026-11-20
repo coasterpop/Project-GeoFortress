@@ -1,4 +1,68 @@
+# Engine renderer only; renderer emulation removed (2026-11-20)
+
+The engine renderer is the default for any PS2X_GS_BACKEND but "parallel" / "cpu" and starts without
+PS2X_NATIVE_DRAW. paraLLEl-GS stays as the backup for test runs. The Native GS front end (GIF -> GS registers ->
+hardware draws, 8.6k lines plus its shaders) is deleted. Texture sampling comes from the engine calls' arguments,
+targets from their producers, and stored images are converted at upload (overrides/sfexa_asset_image.h). No GS
+sampler or frame words are read anywhere. Cold runs show 0 misses and pictures as pr1. At scale 8 the field takes
+7.5 ms GPU per frame (7.9 before). PS2Recomp edits are in patches/sfexa-engine-only.patch (PATCH18, round trip
+checked). Nothing is committed.
+Next: the non-render emulation (the GS front end object with the GS thread: privileged registers / vsync / FINISH;
+IOP kernel layer, EE timers, SIF), then render optimisation.
+
+# Engine renderer headroom and EE frame pacing (2026-11-19, end of session)
+
+Boss field at scale 8: 7.95 ms GPU per frame (was 8.08 before the GS removal, 8.97 at its worst), 0 missed vsync,
+pictures as the baselines. Frames that missed their VBlank in the field came from log writes blocking the EE thread;
+stdout / stderr now go through a pipe and a writer thread (PS2X_SYNC_LOG=1 = old). Under disk load that is 0 extra
+late frames instead of 5 per minute. The EE thread spends 13.6 Mcyc per field frame (was 15.1) and idles ~67%.
+Non-render emulation left on the EE path costs ~2% (scheduler checkpoints, EE cycle clock); structurally the IOP
+kernel layer under the sound IRX, EE timers and SIF remain. Tools: PS2X_EE_SAMPLER=1 (late-frame stacks) / =2
+(EE profile). Patches 1-17 reproduce the tree. Nothing is committed. Details: notes/log.md.
+
+# Engine renderer: owner settings and host features (2026-11-19, later)
+
+The engine path (PS2X_GS_BACKEND=engine) now covers the host settings: 16:9 side expansion, anisotropic filtering,
+resolution changed live from the menu, MSAA (up to scale 2, like Native GS) and post-AA (presenter). The engine's
+alpha write mask 7F is applied exactly, and targets read whole by other draws are sampled in place (target copies
+27.9k -> 1.5k per 60 s run). At scale 8, 16:9, AF16 the boss scene takes 8.1 ms GPU per frame against 13.5 ms for
+Native GS; every run has 0 missed vsync and shots match the Native GS baselines (log.md). PS2Recomp edits are in
+patches/sfexa-engine-renderer.patch. Nothing is committed.
+Still copies: destination alpha reads and draws reading their own target (needed without ROV). Queued: mesh shader
+prewarm; one 18.6 ms GPU frame seen in the boss run (no missed vsync) is worth a look.
+
+# Engine renderer without GS emulation (2026-11-19)
+
+PS2X_GS_BACKEND=engine no longer parses GIF data or keeps GS registers. Targets come from the engine's
+environment, state comes from its state calls, and screen primitives come from its screen-block writers and producers.
+In the cold run stE, the picture matches the emulation baseline (mov2) and has no missed vsync. Frame build takes
+1.46 ms and the renderer 2.42 ms. paraLLEl-GS remains the backup. Nothing is committed yet.
+Next: the mesh shader prewarm (queued) and render optimisation for heavy scenes.
+
+# Native draw path (2026-11-18)
+
+PS2X_NATIVE_DRAW=1 draws from the engine's own draw lists: no VU1, VIF1 or D1 DMA run. Slot 1
+holds 59.99 fps with missed 0, matching the old path, and the HUD and minimap are pixel-identical in
+screenshots. DIRECT/texture data still goes through the Native GS GIF front end as a temporary measure.
+Still open: GS privileged registers and vsync, IPU (CRI DMA), VIF0 init, the vu1_to_hlsl step in
+build.bat, and GPU-side clipping (17.8% of batches are clipped on the CPU).
+Test runs: ee_test.ps1 with EE_TEST_EXTRA='PS2X_WINDOW_QUIET=2' and -ShotAt "20,30" for screenshots.
+
 # In-game performance overlay and settings (2026-11-15)
+
+2026-11-17 VU1 correctness: exact flag generation and runtime pipeline timing are now
+the AOT defaults. All 13 captured replays match registers, RAM, GIF packet bytes and cycle
+counts. The cold-started 7,098-image build reported 120,100 sampled comparisons without
+state, packet or cycle differences. The repeat without verification still shows FPS drops.
+Coverage is 561 observed full hashes and 6,537 candidate-only hashes.
+
+The next local runner kept all 7,098 exact registrations and uses 1,657 shared C++ chunk
+definitions. The full C++ build took 9:16. Queue batching passed 45,100 strict live VU1
+comparisons. The heavy scene remains near 52–54 FPS and commitDue remains a VIF1 hotspot.
+
+Grouped FMAC commits are built and running. Cold comparison has zero VU1 mismatches in
+23,300 checks. The latest windows are faster but still include frame drops. Manual Windows
+build entry points now start the built runner automatically on success.
 
 Automatic VU1 rebuilds now open a visible GeoFortress build console with the Ninja progress bar.
 
@@ -1662,4 +1726,68 @@ Reverted the separate boar and rider translation at the owner's request. Restore
 
 - Committed pending changes as 7a11055, refreshed ProjectGeoFortress-Win, verified 173 checksums and launcher --check, and archived temporary diagnostics. The fixed view reaches up to 60 FPS, but the latest live session still has windows around 49–50 FPS. Heavy combat performance remains open.
 
+## 2026-11-16 — FMAC candidate
+
+- Integrated exact-result comparison mask reuse. 1.25 million standalone comparisons passed. Full VU1 dependency rebuild is active; cold boot and like-for-like game measurements are pending.
+- FMAC rebuild completed and cold-started as manual_20261116_225929. Same-view performance and in-game bit comparisons remain pending.
+- FMAC game trial at Native 8x held 59.98–59.99 FPS in two high-MSCNT fortress windows. Live VU1 verifier reached 35,200 correct state/output checks. A comparable heavy-fight A/B is still pending.
+- Heavy fight exercised with FMAC. Remaining 25.6–35.4 ms series tracks Vulkan fence waits of 18.4–26.4 ms. No new compiled-image misses or VU state/output mismatches were observed in the reviewed run.
+- Reviewed live battle CPU samples and GS timings after FMAC. CPU changes are validated on 8x gameplay. Remaining long battle frames are dominated by GPU fence waits, with dense alpha effects reported by the owner. The costly GPU pass remains unidentified.
+
+## 2026-11-17 — VU1 discrepancy investigation
+
+- 26 exact dumps retained, 13 previously missing from the executable. Expansion lists 7,056 registrations. Build restarted after the previous cancellation.
+- The 0x8000 discrepancy predates FMAC. The opt-in verifier now captures the full divergent entry data, outputs and packets for deterministic replay. Awaiting a capture from the rebuilt runner.
+
+## 2026-11-17 — Captured-only VU1 builds
+
+- Windows builds default to exact captured images. Set SFEXA_VU1_INCLUDE_CANDIDATES=1 to include the locally retained overlay candidates. VU1 capture and automatic rebuild stay enabled.
+- The old-location session on the 05:28 build showed sustained 33–39 game FPS and up to 4.86 seconds of VIF1 work per five-second window. The cause of the performance regression still needs a same-route comparison.
+- The 05:42 build restored the Clear performance overlay, Esc/cross-renderer patch layer and Restart menu. Owner confirmed overlay and menu in the cold start. Registrar scan: 561 captured, zero candidate-only; 6,537 candidate files retained. Same-route FPS measurement is pending.
+- The same problematic scene reproduced about 32–34 FPS with 4.5–4.8 s VIF1 per 5 s and no AOT misses. Live sampling identified the VIF1 thread and compiled VU1 chunks plus commitDue as the main CPU load.
+- Compact VU1 flag queue passed 13 captures and 10,000 mixed exports. Isolated replay time improved 2.29% on capture 28888. Visible AVX2 build and the next gameplay comparison are pending.
+- Cold AVX2 build 05:54 succeeded. Compact queue showed no measurable gain in the same high-load scene. Median 32.90 FPS versus 33.16 FPS with equivalent VIF1 time. Further work targets the dominant AOT paths.
+- Follow-up live profile localizes the largest single cost to the ready-FMAC loop inside commitDue. Moving VI branch backup writes out of ordinary pairs cut generated synchronization sites but gave less than 1% in an isolated replay, so that trial remains outside production.
+- A controlled replay with full FMAC flags isolates dynamic scheduling as a material VU1 cost. Restored timing to the existing static option, with 13 matching captures and forced handoff checks. Visible AVX2 static-mode build and same-scene validation are in progress.
+- Owner requested rollback after the timed-static trial. Restored the 03:19:46 EXE and original VU1 execution settings. Normal future builds still select gameplay captures only. Cold launch verified; scene performance remains unverified.
+- Captured-only regeneration on the rollback generator succeeded for all 561 images. The 06:11 archived-run log still had no representative VU1 workload, so the affected-scene performance remains unverified.
+- Traced the ADC error to flag-free OPMSUB arithmetic at VU1 PC 0x228. A targeted result fix keeps the previous scheduler and flag-elision behavior. Offline packets match, in-game performance of the fixed build is pending.
+- Retained OPMULA and OPMSUB flag writes. All 13 saved replays now match registers (including STATUS), VU1 RAM and GIF packets in both schedules. Dynamic cycle counts match as well. Static elapsed-cycle accounting remains a separate discrepancy. All 568 captured images generate successfully.
+- Timed static preserves the existing flag elision and matches cycles and data on all 13 saved replays and 13 forced handoffs on replay 28888. Isolated replay cost was +2.4% versus untimed static on that input. Visible build started at 07:04:43. Gameplay comparison is pending.
+- Timed-static gameplay showed zero reported differences over 12,900 sampled comparisons, but the owner observed more stutter. Restored the STATUS-fixed untimed-static runner at 07:07:49. Timing remains open and the timed trial stays in the local replay workspace.
+- Restored the previous timed-static fix at the owner's request and cold-started at 07:10:19. First 7,400 sampled VU1 calls report zero state, packet and cycle differences. Frame pacing still needs follow-up.
+- On 2026-11-18 the owner reported stutter again and requested removal of the timed-static change. Reverted that change in the generator and runtime patch. Restored the STATUS-fixed runner and verified a cold start with active VU1 and the capture watcher.
+- After the owner reported poor performance in complex scenes, isolated replay 28888 showed a 15.7% time increase from retaining OPMULA/OPMSUB flag writes versus the earlier OPMSUB-result-only fix. Medians over nine interleaved batches of 300,000 replays were 601.432 and 519.758 ms. Both variants match reference RAM in the benchmark. The measurement covers one captured workload. No change to the running build.
+- Owner requested rollback. Restored the tracked VU1 generator and verification patch to HEAD, removed old shared generated sources, and adjusted both Windows build entry points to call the restored generator. Single-image generation passed. The active runner still uses the previous executable. Its watcher has retained new captures and will build on close.
 - The 60 FPS world-object material hook now tracks animation history by object and material. The standalone firewall regression passed with a shared PXMB and different phases. The owner confirmed the wall stays smooth at the affected position on the 01:26:15 build.
+
+## 2026-11-18 — native graphics path
+
+- The rigid normal-mesh decoder reads relocated packed PXGB directly from EE RAM and associates each mesh with its compiled part address and material slot. Geometry and part association verified for 54 captured textured rigid parts (7,134 vertices) with release floating-point flags. Runtime registration, material and transform submission, and Vulkan image parity are pending. See engine_draw_map.md.
+- The EE loader bridge can deliver completed model nodes to a renderer. It hooks 0x19DAC0 at the model compiler call site. It is compiled standalone against current runtime headers and awaits a Vulkan receiver before installation in a running game.
+- The rigid lit shader and opaque MODULATE material ran on Vulkan with a captured mesh and test material state. Expected color at 1,305 covered pixels and depth rejection of a second draw were verified by readback. Live draw binding and game-frame parity are pending.
+- PXGB color and alpha decoding now covers 323 independently matched rigid parts (56,768 vertices). Vulkan also passed the prelit vertex color test. The lit draw uniform reader accepts game addresses for runtime state binding.
+- The EE draw receiver now assembles live uniforms by packet context at the rigid draw call. Runtime queue integration, target/texture binding and game-frame comparison remain pending.
+- The reusable Vulkan rigid pass records ordered mesh draws with explicit color, depth and texture resources. Both shader modes passed the offscreen GPU test with a decoded game texture. The EE draw receiver now forwards a resolved texture record for the tracked binder. Live submission and whole-frame parity remain pending.
+- The rigid receiver provides the main-loop frame boundary before legacy DMA synchronization. The hook test covers the caller guard and resume behavior. A Vulkan frame owner still needs to consume the draw and frame callbacks in the runner.
+- The Vulkan frame renderer now consumes loader and draw records and retains resources until its fence. Offscreen readback passed for both shader paths after replacing the queued model and changing the source texture in RAM. Runner registration and actual game render state still need binding.
+- The main viewport can now be inferred from the game's per-draw projection, with the real 684x416 capture and a 512x416 case checked. The runtime render target, scissor, sampler and fog still need binding.
+- Rigid Vulkan draws can now write the existing scanout image type. Both offscreen shaders passed readback and acquisition exposed valid window image and semaphore handles. Actual window presentation and shared command-list ownership are pending.
+- The native presentation patch compiles in a staged copy. It adds a game-to-window GPU frame handoff with wakeup and reference lifetime. It has no runtime publisher yet and has not been installed or linked into the game.
+- The opt-in rigid scene preview now connects model load, draw and frame-end callbacks to Vulkan and the window handoff in source. The staged runtime and preview compile. This partial-scene path requires exclusive use of the host producer command list and refuses activation with the current Native GS backend. No game link or cold start yet.
+- The separate preview EXE is linked in `generated/native_presentation_verify`. The runtime handoff now keeps the existing `PS2Runtime` object layout for the staged incremental link. Cold-start verification in the user's desktop is pending because the regular runner is open (PID 15348 at the check).
+- Cold start verified after the owner closed the regular runner. The preview process reached gameplay and published a GPU frame at 512x416, 4:3, scale 1. The preview still covers only supported opaque rigid draws. Visual parity, other layers and removal of the legacy graphics workloads remain open.
+- Identified the scene fog RGB setter and verified the shader's fog blend offscreen. The primitive flag that enables fog still needs tracing before binding it in the preview.
+- The preview now takes fog enable from the rigid material's PRMODE setup at VU1 0x1F8 and uses the engine scene fog color. The receiver and Vulkan tests passed. This revision needs a game relink and image comparison.
+- Linked the fog revision in `generated/native_presentation_fog`. Legacy GIF replay confirms that PRMODECONT selects PRMODE on the captured topology-only triangles. Most textured fogged tags also use source-alpha blending and an alpha test, which the preview still needs to implement. The preceding preview remains open.
+- Added Vulkan alpha-test KEEP behavior for TEST_1 submitted through the engine's packed A+D helper. Receiver and GPU tests passed, including rejection before depth write. Blending and live comparison remain pending.
+- Implemented fixed-function ALPHA 0x44 for the preview using dual-source output, with source alpha retained in the color attachment. The GPU overlap test passed with As=64. Coefficients above 1.0, other equations, and live image parity remain open.
+- The first live blend test revealed that the preview missed the default draw-state restore and retained ALPHA 0x54 from a prior pass. The legacy capture shows 0x44 in the scene. The 0x12F9D0 reference-submit hook now tracks the restoration and passed the standalone regression. Live confirmation is pending.
+- The corrected separate runner cold-started and produced a live 512x416 direct Vulkan capture in the fortress. Architecture is visible. Characters, HUD and effects are missing in this partial render, and parity still needs a synchronized comparison.
+- Added the skinned PXGB geometry decoder. All 119 successfully decoded parts matched captured PXVB vertex bytes, including explicit weights and bone slots. Bone matrices and skinned Vulkan draws remain to be wired.
+
+# GS / VU1 / VIF1 / GIF removal (2026-11-18)
+
+Goal set by the owner. Gap map in notes/engine_draw_map.md (12 rows). Native today: rigid shader 0 / 40 parts in the
+opt-in preview. Order: skinned parts -> other model shaders -> immediate batches -> raw GS state / textures ->
+frame-buffer effects -> scene pass order -> movies -> presentation -> removal. Next: skinned draw receiver + shader.

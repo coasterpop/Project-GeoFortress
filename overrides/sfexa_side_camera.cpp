@@ -25,7 +25,7 @@ void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     original(rdram,ctx,runtime);
 }
 void apply(PS2Runtime &runtime) {
-    // Installed on every start: the host settings menu switches 16:9 while the game runs (native renderer only;
+    // Installed on every start: the host settings menu switches 16:9 while the game runs (engine renderer only;
     // paraLLEl-GS keeps the aspect it started with), and the hook expands the camera only while it is on.
     if(enabled("PS2X_WIDESCREEN")) {
         if(enabled("PS2X_SIDE_EXPANSION"))

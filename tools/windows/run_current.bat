@@ -2,8 +2,10 @@
 setlocal
 rem Same current build/settings/cards as the accepted local diagnostic launcher, native 60 fps.
 rem Set PS2X_60FPS=0 before this file for the original 30 fps.
-rem Native hardware GS renderer by default (set PS2X_GS_BACKEND=parallel before this file for paraLLEl-GS).
-if not defined PS2X_GS_BACKEND set PS2X_GS_BACKEND=native
+rem Engine renderer by default: the engine's draw lists as typed draws, no GS emulation
+rem (set PS2X_GS_BACKEND=parallel and PS2X_NATIVE_DRAW=0 before this file for the paraLLEl-GS backup).
+if not defined PS2X_GS_BACKEND set PS2X_GS_BACKEND=engine
+if not defined PS2X_NATIVE_DRAW set PS2X_NATIVE_DRAW=1
 rem Hardware ROP (fixed-function depth/blend, DATE on the stencil) is on by default; PS2X_GSN_HWROP=0 = shader ROP.
 if not defined PS2X_60FPS set PS2X_60FPS=1
 if not defined PS2X_EE_CYCLE_SCALE set PS2X_EE_CYCLE_SCALE=0
@@ -14,4 +16,6 @@ if defined SFEXA_LAUNCHER_RUNNER (
 ) else (
     powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '%~dp0check_blockers_local.ps1' -KeepCards -Tag ('manual_'+(Get-Date -Format 'yyyyMMdd_HHmmss')+'')"
 )
-if errorlevel 1 pause
+set "SFEXA_LAUNCH_EXIT=%ERRORLEVEL%"
+if not "%SFEXA_LAUNCH_EXIT%"=="0" pause
+exit /b %SFEXA_LAUNCH_EXIT%

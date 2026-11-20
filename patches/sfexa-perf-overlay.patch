@@ -153,7 +153,7 @@ diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.h b/ps2xRuntime/src/lib/sfexa_
      bool init(CreateSurface create, DestroySurface destroy, std::string &why);
      bool active();
 +    const char *deviceName();
-     // One line for the log: device, queue, present_wait.
+     // One line for the log: device, queue, present_wait, low latency.
      std::string describe();
      // ImGui frame start, renderer part (before ps2_host_window::uiNewFrame).
 diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfexa_vk_present.cpp
