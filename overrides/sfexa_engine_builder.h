@@ -1530,8 +1530,8 @@ private:
     // widened (sfexa_side_camera.cpp; its programs' viewport row 0x2DA reads 342, -208, 2134, 2048), so its world
     // draws cover the full width as they are; every other draw keeps its 4:3 place in the middle. A screen layer
     // across the 4:3 width (fills, fades, copies between targets, full-screen effects; pictures only over a 16:9
-    // frame) stretches to the full width, its texture following the same slope: a target's side columns lie beyond
-    // its 4:3 texture coordinates.
+    // frame) stretches to the full width. Target samples move with the screen while keeping the effect's original
+    // UV displacement: a target's side columns lie beyond its 4:3 texture coordinates.
     // The picture is 16:9 when something filled the main buffer's sides (the widened world, a stretched copy or a
     // coloured fill), else its 4:3 middle (boot art, movies, menus on black).
     void sideExpand(Frame &f)
@@ -1610,9 +1610,9 @@ private:
             };
             // A screen layer: the draw's triangles together reach both 4:3 edges (a full-screen fade or picture, an
             // effect grid over a target, a band running across the screen). On the 4:3 screen it covers the width, so
-            // with 16:9 the whole draw stretches to the target's width, its texture following the slope. Pictures
-            // (Pixels art) stretch only over a 16:9 frame: art on black (boot, title, menus) keeps its scale. A draw cut
-            // by a narrower scissor (a sweep inside a menu panel) is not a screen layer.
+            // with 16:9 the whole draw stretches to the target's width. Pictures keep their original UVs so they
+            // still sample the same region of the atlas. They stretch only over a 16:9 frame: art on black keeps
+            // its scale. A draw cut by a narrower scissor (a sweep inside a menu panel) is not a screen layer.
             const bool wholeWidth = st.scissor[0] == 0 && ti < nt && uint32_t(st.scissor[2]) + 1u >= narrow[ti];
             if (ti < nt && per == 3u && !overlay && wholeWidth && d.count >= 3 && (!tex || tex->kind != Texture::Kind::Pixels || filled))
             {
@@ -1622,16 +1622,19 @@ private:
                 if (x0 <= kEdge && x1 >= w - kEdge)
                 {
                     const float stretch = (w + 2.0f * o) / w;
+                    const bool samplesTarget = tex && tex->target < nt && tex->width != 0;
+                    // Add the same screen-space correction at shared vertices. A slope taken from a
+                    // distorted triangle includes the effect itself and gives neighbours different UVs.
+                    const float targetSlope = samplesTarget ? float(narrow[tex->target]) / (w * float(tex->width)) : 0.0f;
                     for (uint32_t r = 0; r + 3u <= d.count; r += 3)
                     {
                         Vertex *v = &f.vertices[d.first + r];
-                        const float a = tex ? slopeOf(v) : 0.0f;
                         for (uint32_t k = 0; k < 3; ++k)
                         {
                             const float x = v[k].x * stretch, dx = x - (v[k].x + o);
                             v[k].x = x;
-                            if (tex)
-                                v[k].s += a * dx * v[k].q;
+                            if (samplesTarget)
+                                v[k].s += targetSlope * dx * v[k].q;
                             if (onMain && (tex || (v[k].rgba & 0xFFFFFFu)))
                                 filled = true;
                         }

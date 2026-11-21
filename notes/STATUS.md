@@ -1861,3 +1861,7 @@ frame-buffer effects -> scene pass order -> movies -> presentation -> removal. N
 - Valid paraLLEl-GS Equipment capture obtained. Shadow/underline now exempt from UI point sampling in source. Need same-location Engine frame to determine background parity.
 
 - 2026-11-21: Screen sampling moved from the HUD address lists to a universal texel-for-pixel rule (engine builder). A/B covered field HUD, menu, Equipment, Save and the large map: no regressions; the large-map background is no longer blocky. A battle enemy gauge has not been checked yet.
+
+- 2026-11-21: Engine decodes packed PSMT4HL/PSMT4HH. Gold charge rings verified after a cold start and ordinary Load in 16:9. Older slot 1 reloads a texture cache that lacks the ring image.
+- 2026-11-21: Full-width Engine layers now preserve atlas UVs and continuity across warped render-target triangles. The owner confirmed the Fortress Menu symbols were corrected in 16:9. The menu water effect still needs a separate visual comparison.
+- The old isolated paraLLEl-GS executable remained active after its window disappeared and had to be stopped. The current Engine executable exited cleanly in 17 ms; current paraLLEl-GS shutdown still needs testing.

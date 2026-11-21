@@ -1,5 +1,7 @@
 @echo off
 setlocal
+rem Always boot from the beginning even when the caller inherited a test slot.
+set "PS2X_STATE_LOAD="
 rem Same current build/settings/cards as the accepted local diagnostic launcher, native 60 fps.
 rem Set PS2X_60FPS=0 before this file for the original 30 fps.
 rem Engine renderer by default: the engine's draw lists as typed draws, no GS emulation

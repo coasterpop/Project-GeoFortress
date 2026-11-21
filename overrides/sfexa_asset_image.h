@@ -38,7 +38,9 @@ inline Texel texelOf(uint32_t code)
     case 0x02: case 0x0A: return Texel::Rgba16;
     case 0x13: return Texel::Index8;
     case 0x1B: return Texel::Index8High;
-    case 0x14: return Texel::Index4;
+    // T4HL/T4HH select a nibble in GS VRAM. Their native uploads carry the same
+    // packed 4-bit index stream as T4, and the Engine decodes the upload directly.
+    case 0x14: case 0x24: case 0x2C: return Texel::Index4;
     default: return Texel::None;
     }
 }

@@ -1058,3 +1058,4 @@ Boot init (overrides/sfexa_boot_hw.cpp):
 - 0x286D60: object on-screen test (-r..512+r, -r..416+r, z 0..16777215), projected point at sp-0x40+0x30 of entry; callers 0x286E50 / 0x2C5AC0 / 0x2C91E0.
 - 0x1B0040: sound panning from the difference of two 0x1ABF00 projections (callers 0x1B00F0 / 0x1B0108).
 - 0x1E6050: damage numbers (x < 512 test). 0x220500: windows clamped to 0..512. 0x1CC800: charge gauge spawn.
+- 0x1AA5D0 uploads efc_chain01 using native packed PSMT4HL (image record +0x10 and +0x13 both 0x24). The charge trace has 240 textured strips using this material. PSMT4HL and PSMT4HH use the same index stream as PSMT4 for host uploads.
