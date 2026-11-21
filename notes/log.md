@@ -5311,3 +5311,33 @@ IOP kernel imports under the recompiled IRX (intrman, thbase, sifman, libsd ...)
 written by guest or runtime on the engine path.
 Patches: sfexa-no-emulation.patch (PATCH19: GameDeadline scheduler API, engine-output gating of the GS thread /
 latch / CSR, census observers); pinned commit + patches 1-19 reproduce the tree (round trip 0 differences).
+
+## 2026-11-20: render optimisation at 8x (field scene, 5472x4096 target)
+- Measured per pass and per draw (PS2X_GSN_GPUTIME=2/3). The heavy draws are post-effect composites: draw #213 and
+  #199 are 4 textured, full-screen rectangles each, with an op-add blend, an alpha test and no depth. The other heavy
+  ones are full-screen alpha-blend rectangles.
+- Dual-source blending (src One / dst Src1Alpha on every blend) ran at half rate. Fixed factors for target factor
+  one / zero, plus the target factor in output 0's alpha for draws that write no alpha, took the frame from 7.59 to
+  6.21 ms GPU (−18%).
+- Rectangle sets in one pass (EngineSumPS). The first version used per-pixel dynamic flag branches and was ALU
+  bound. A diagnostic split gave an output-only floor of 0.33 ms for #213, 0.81 ms with no texture and 1.31 ms in
+  full. Rows in a storage buffer instead of varyings made it worse (1.52 ms). Specialising per draw flags
+  (constant 1, one pipeline per flags value) with an unrolled loop brought it to 1.06 ms (#213) and 0.84 ms (#199).
+  Frame A/B at GPUTIME=1: 6.13 ms with sets against 6.29 ms without.
+- Final: 6.04 ms GPU per frame at 8x, against the 7.59 ms baseline (−20%). SUMCHECK on #199 differs by at most
+  2/255 (143k of 22.4M pixels; mean 85.232 vs 85.230). At scale 2 the max is 1.
+- Picture gate at scale 2: shot 32 matches ng1 within 1. Shot 24 differs only in the menu's animated highlight
+  line (1.6k pixels), and earlier runs (ec1) differ from ng1 the same way. The field shots with sets on and off
+  match apart from animation.
+- PS2Recomp edits: patches/sfexa-render-opt.patch (PATCH20, round trip 0 differences). The diagnostic SUMMODE knob
+  was removed before export.
+
+## 2026-11-21 — Savestates across renderers
+- Each state now carries renderer-independent sections. "engine-records" holds the plain texture rows. "engine-uploads" holds every captured record upload as the engine sent it: format, size and bytes. "engine-vu1" holds the VU1 program packets the engine bound and its constant rows. paraLLEl-GS and the software GS capture the same uploads (hooks 8/9/45/46/47 call the engine's function afterwards), so their states load on the engine renderer.
+- Engine state on paraLLEl-GS: the GS section is empty, so the uploads of the records resident now are sent to the blocks the engine allocated (handle +0x14), oldest first. 369 uploads on the Fortress state. The VRAM of all 369 records then matched a cold paraLLEl-GS state, apart from the RGB bytes under the 8H (0x1B) records, which belong to the frame buffer.
+- The room was still dark green with the textures in place. Cause: VU1 code and data were empty in the engine state, because the engine renderer runs no VU1. Draw programs are re-sent every frame, but the clipper image 0x35B1D0 (VU1 code 0x2000..0x3897) is sent once at init and was missing. The VU1 constant rows were missing as well.
+- Fix: the engine renderer records the program packets bound at 0x12F4F0, last bound last (6 on the Fortress state, including the clipper), and saves s_vu.vu. A GS-memory renderer loading that state feeds the packets' MPG blocks through VIF1, writes the rows to VU1 data, and sets VIF1 ROW / COL to the engine's 0x12EC20 values. Loading on paraLLEl-GS and saving 8 s later gives VU1 code identical to a cold paraLLEl-GS state. Only data rows 0x130..0x139 differ: an XGKICK output buffer the programs write themselves.
+- Engine renderer loading a paraLLEl-GS state takes s_vu.vu from the state's VU1 data memory.
+- Cold states (pad script 10=start;14=start;18=start;26=cross;30=cross;34=cross, save at 45 s): slot 5 from the engine renderer, slot 6 from paraLLEl-GS. All four loads were tested: engine and paraLLEl-GS, each loading slot 5 and slot 6. Fortress Control Room is complete each time (shots shot_x5{ee,ep,pe,pp}_10.png). Engine-renderer shots are identical across builds; paraLLEl-GS shots vary run to run.
+- States made before this build have no "engine-vu1" section. An old engine-made state loads on paraLLEl-GS without the clipper (empty room), so remake it.
+- Working folder cleanup: 36.6 GB freed (stale gs_streams, labs, runner backups, MSVC build dir). backup_runner.ps1 keeps the newest 2 runner backups (-Keep).

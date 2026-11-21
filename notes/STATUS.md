@@ -1,3 +1,20 @@
+# Savestates across renderers (2026-11-21)
+- States load both ways between the engine renderer and paraLLEl-GS. The new sections are "engine-uploads" (texture uploads as sent) and "engine-vu1" (bound VU1 program packets, the engine's constant rows). Remake states from a cold run: older engine states have no VU1 data for paraLLEl-GS.
+- Test slots: ee_test_states slot 5 (engine, cold, Fortress) and slot 6 (paraLLEl-GS, cold, same point).
+- backup_runner.ps1 keeps the newest 2 runner backups. The working folder was cleaned (36.6 GB freed).
+
+# Render optimisation at 8x (2026-11-20)
+
+The heavy field scene at scale 8 now takes 6.04 ms GPU per frame, down from 7.59 ms (−20%). There are two changes.
+First, blends with target factor one or zero use fixed factors, and draws that write no alpha carry the target factor
+in output 0's alpha; dual-source blending (half rate) is left only where it is needed. Second, post-effect rectangle
+sets (2..4 full-screen rectangles, op add) are drawn as one pass, with a shader specialised per draw flags. Both were
+checked against one-by-one drawing (max 2/255) and with picture shots. Per-draw GPU timing (PS2X_GSN_GPUTIME=3) and
+the rectangle-set check (PS2X_GSN_SUMCHECK) stay as diagnostics. PS2Recomp edits are in
+patches/sfexa-render-opt.patch (PATCH20). Nothing is committed.
+Next: the remaining large costs at 8x are full-screen alpha-blend rectangles (#1 / #221 / #253, about 0.28 ms each,
+near the output floor) and the table / output copies (about 0.3 ms each).
+
 # No hardware emulation on the engine path (2026-11-20)
 
 Besides the renderer, the engine path no longer emulates hardware: EE timers (frame meter, libkernel system time and

@@ -111,6 +111,8 @@ class Builder
 
 public:
     void init(const uint8_t *rdram) { rdram_ = rdram; }
+    // Capture only (paraLLEl-GS / software GS): the uploads are kept for savestates, no list replays them.
+    bool captureOnly = false;
 
     // The engine's draw environment setup (0x101CF8: environment, colour format, width, height, depth test, depth
     // format, clear), once at boot. The fields keep the game's own call when the setup is not seen (a loaded state).
@@ -559,13 +561,13 @@ public:
         const double frames = std::max<double>(1.0, double(stats_.frames));
         std::fprintf(stderr,
                      "[engine] frames %llu: per frame %.0f vertices, %.1f draws, %.1f states, %.1f textures (decoded %llu); build %.2f ms avg %.2f max; renderer %.2f ms avg %.2f max, "
-                     "%llu uploads %.1f MB, target copies %llu, fills %llu, table images %llu, in-place target reads %llu, two-pass mark draws %llu, mark plane switches %llu, %llu cached, "
+                     "%llu uploads %.1f MB, target copies %llu, fills %llu, table images %llu, in-place target reads %llu, two-pass mark draws %llu, one-pass rectangle sets %llu, mark plane switches %llu, %llu cached, "
                      "%llu dropped\n",
                      (unsigned long long)stats_.frames, stats_.vertices / frames, stats_.draws / frames, stats_.states / frames,
                      stats_.textures / frames, (unsigned long long)stats_.decoded,
                      stats_.buildMs / frames, stats_.buildMaxMs, r.frames ? r.recordMs / double(r.frames) : 0.0, r.maxRecordMs,
                      (unsigned long long)r.uploads, double(r.uploadBytes) / 1048576.0, (unsigned long long)r.targetCopies, (unsigned long long)r.fills, (unsigned long long)r.tableImages,
-                     (unsigned long long)r.targetReads, (unsigned long long)r.splitDraws, (unsigned long long)r.markPlaneSwitches,
+                     (unsigned long long)r.targetReads, (unsigned long long)r.splitDraws, (unsigned long long)r.sumDraws, (unsigned long long)r.markPlaneSwitches,
                      (unsigned long long)r.cachedTextures, (unsigned long long)r.dropped);
         if (r.gpuFrames)
         {
@@ -713,11 +715,20 @@ public:
         if (!bytes)
             return 0;
         c.from = from, c.storedHash = storedHash;
+        // The upload as the engine sends it (format, size, pixel bytes), for a GS-memory renderer loading a state
+        // (uploadsIo): the same bytes as the plain rows unless the record's rows are repacked.
+        const Texel own = texelOf(load<uint8_t>(record + 0x10));
+        c.upFormat = palette ? load<uint8_t>(record + 0x10) : load<uint8_t>(record + 0x13);
+        c.upWidth = src.width, c.upHeight = src.height;
+        c.raw = palette || (src.format == own && own != Texel::Index4 && bytes->size() == src.bytes)
+                    ? bytes
+                    : std::make_shared<std::vector<uint8_t>>(rdram_ + from, rdram_ + from + src.bytes);
         c.bytes = std::move(bytes);
         c.hash = mix(hashBytes(c.bytes->data(), c.bytes->size()), uint64_t(plain.format) << 40 | uint64_t(plain.width) << 20 | plain.height);
         c.generation = ++captureGeneration_;
         c.serial = serial_;
-        history_[c.generation] = c;
+        if (!captureOnly)
+            history_[c.generation] = c;
         ++texStats_.captures;
         return c.generation;
     }
@@ -806,6 +817,66 @@ public:
             dirty_ = true;
             std::fprintf(stderr, "[engine] state: %zu engine records\n", captured_.size());
         }
+    }
+
+    // The records' uploads as the engine sent them (savestate section "engine-uploads"): header (version, maker:
+    // 1 the engine renderer, 2 a GS-memory renderer), then per record its address, generation, upload format, size and
+    // bytes. Loading attaches them to the records' captures of the same generation (engine-records loads first).
+    void uploadsIo(ps2x::StateIo &s, uint32_t &maker)
+    {
+        uint32_t version = 1u, count = 0u;
+        if (s.saving())
+            for (const auto &[record, c] : captured_)
+                count += c.raw != nullptr;
+        s.io(version), s.io(maker), s.io(count);
+        if (s.failed() || version != 1u)
+            return;
+        if (s.saving())
+        {
+            for (const auto &[record, c] : captured_)
+                if (c.raw)
+                {
+                    uint32_t r = record, f = c.upFormat, w = c.upWidth, h = c.upHeight;
+                    uint64_t g = c.generation;
+                    s.io(r), s.io(g), s.io(f), s.io(w), s.io(h), s.io(*c.raw);
+                }
+            return;
+        }
+        for (uint32_t i = 0; i < count && !s.failed(); ++i)
+        {
+            uint32_t r = 0, f = 0, w = 0, h = 0;
+            uint64_t g = 0;
+            std::vector<uint8_t> bytes;
+            s.io(r), s.io(g), s.io(f), s.io(w), s.io(h), s.io(bytes);
+            if (auto it = captured_.find(r); !s.failed() && it != captured_.end() && it->second.generation == g)
+            {
+                Captured &c = it->second;
+                c.upFormat = uint8_t(f), c.upWidth = w, c.upHeight = h;
+                c.raw = c.bytes && *c.bytes == bytes ? c.bytes : std::make_shared<std::vector<uint8_t>>(std::move(bytes));
+            }
+        }
+    }
+    // The uploads of the records resident in GS memory now (handle +0x14: its first halfword & 0x7FFF = the block
+    // the engine allocated), oldest first: what a GS-memory renderer needs to hold the engine's textures.
+    template <typename Upload>
+    uint32_t residentUploads(Upload &&upload) const
+    {
+        std::vector<std::pair<uint64_t, uint32_t>> order;
+        for (const auto &[record, c] : captured_)
+            if (c.raw && inRam(record, 0x30))
+                order.emplace_back(c.generation, record);
+        std::sort(order.begin(), order.end());
+        uint32_t sent = 0;
+        for (const auto &[g, record] : order)
+        {
+            const Captured &c = captured_.at(record);
+            const uint32_t handle = load<uint32_t>(record + 0x14) & 0x1FFFFFFFu;
+            if (!handle || !inRam(handle, 2))
+                continue;
+            upload(uint32_t(load<uint16_t>(handle) & 0x7FFFu), c.upFormat, c.upWidth, c.upHeight, *c.raw);
+            ++sent;
+        }
+        return sent;
     }
 
     // A mesh draw (corners first..first+count of frame().corners) with the state of the current registers, in order
@@ -947,8 +1018,10 @@ private:
     struct Captured
     {
         std::shared_ptr<std::vector<uint8_t>> bytes; // plain rows
+        std::shared_ptr<std::vector<uint8_t>> raw;   // the upload's bytes (format upFormat, upWidth x upHeight)
         uint64_t hash = 0, generation = 0, serial = 0, storedHash = 0;
-        uint32_t from = 0;
+        uint32_t from = 0, upWidth = 0, upHeight = 0;
+        uint8_t upFormat = 0;
     };
     // The pixels of a record at this point of the list: replayed_ (uploads in list order), else the last capture.
     const Captured *recordCapture(uint32_t record) const

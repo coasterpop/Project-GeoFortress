@@ -2602,6 +2602,159 @@ bool registerEngineHooks(PS2Runtime &runtime)
     return true;
 }
 
+// ---- Savestates on any renderer. Every state holds the engine's record captures ("engine-records": plain rows,
+// what the engine renderer draws from) and the same uploads as sent ("engine-uploads": format, size, bytes). A
+// GS-memory renderer loading a state the engine renderer made (no GS memory in it) sends the uploads of the records
+// resident now to the blocks the engine allocated them, oldest first.
+PS2Runtime *s_stateRuntime = nullptr;
+
+// VU1 as the engine left it ("engine-vu1"). The engine renderer runs no VU1: it keeps the constant rows the engine
+// uploaded (s_vu.vu) and which program packets it bound (0x12F4F0), last bound last. A GS-memory renderer loading
+// its state gets VU1 back from them: the packets' MPG blocks in that order (the clipper image 0x35B1D0, bound once at
+// init, and the draw programs), the constant rows, and the VIF1 ROW / COL the engine sets once (0x12EC20).
+std::unordered_map<uint32_t, uint64_t> s_vuPrograms; // packet -> serial of its last bind
+uint64_t s_vuProgramSerial = 0;
+
+inline void noteProgram(uint32_t packet)
+{
+    s_vuPrograms[packet & 0x1FFFFFFFu] = ++s_vuProgramSerial;
+}
+
+void vu1StateIo(ps2x::StateIo &s)
+{
+    uint32_t version = 1u, maker = s_engine ? 1u : 2u;
+    std::vector<uint32_t> programs;
+    std::vector<uint8_t> rows;
+    if (s.saving() && s_engine)
+    {
+        std::vector<std::pair<uint64_t, uint32_t>> order;
+        for (const auto &[packet, serial] : s_vuPrograms)
+            order.emplace_back(serial, packet);
+        std::sort(order.begin(), order.end());
+        for (const auto &[serial, packet] : order)
+            programs.push_back(packet);
+        const uint8_t *v = reinterpret_cast<const uint8_t *>(s_vu.vu);
+        rows.assign(v, v + sizeof(s_vu.vu));
+    }
+    s.io(version), s.io(maker), s.io(programs), s.io(rows);
+    if (!s.loading() || s.failed() || version != 1u || !s_stateRuntime)
+        return;
+    PS2Memory &mem = s_stateRuntime->memory();
+    if (s_engine)
+    {
+        // The engine renderer's own model: from its state, else from the VU1 data a GS-memory renderer saved.
+        if (maker == 1u && rows.size() == sizeof(s_vu.vu))
+        {
+            std::memcpy(s_vu.vu, rows.data(), rows.size());
+            s_vuPrograms.clear();
+            s_vuProgramSerial = 0;
+            for (uint32_t packet : programs)
+                s_vuPrograms[packet] = ++s_vuProgramSerial;
+        }
+        else if (maker == 2u)
+            std::memcpy(s_vu.vu, mem.getVU1Data(), sizeof(s_vu.vu));
+        return;
+    }
+    if (maker != 1u || rows.size() != PS2_VU1_DATA_SIZE)
+        return;
+    const uint8_t *rdram = mem.getRDRAM();
+    std::vector<uint8_t> stream;
+    uint32_t sent = 0;
+    for (uint32_t packet : programs)
+    {
+        // A program packet: DMA tag (qwc in its low 16 bits), then VIF codes (MPG blocks) from its upper half.
+        if (packet + 16u > PS2_RAM_SIZE)
+            continue;
+        const uint32_t qwc = load32(rdram, packet) & 0xFFFFu, size = 8u + qwc * 16u;
+        if (packet + 8u + size > PS2_RAM_SIZE)
+            continue;
+        stream.insert(stream.end(), rdram + packet + 8u, rdram + packet + 8u + size);
+        ++sent;
+    }
+    if (!stream.empty())
+    {
+        mem.processVIF1Data(stream.data(), uint32_t(stream.size()));
+        mem.waitVif1Idle();
+    }
+    std::memcpy(mem.getVU1Data(), rows.data(), rows.size());
+    static constexpr uint32_t kRow[4] = {0xAAAAAAAAu, 0xBBBBBBBBu, 0x3F800000u, 0x3F800000u};
+    std::memcpy(mem.vif1_regs.row, kRow, sizeof(kRow));
+    for (uint32_t &c : mem.vif1_regs.col)
+        c = 0x66666666u;
+    std::fprintf(stderr, "[state] engine renderer state on a GS-memory renderer: VU1 from %u program packets (%zu bytes) and the "
+                         "constant rows\n", sent, stream.size());
+}
+
+void addRecordSections(PS2Runtime &runtime)
+{
+    s_stateRuntime = &runtime;
+    runtime.addStateSection("engine-records", [](ps2x::StateIo &s) { s_builder.stateIo(s); });
+    runtime.addStateSection("engine-uploads", [](ps2x::StateIo &s) {
+        uint32_t maker = s_engine ? 1u : 2u;
+        s_builder.uploadsIo(s, maker);
+        if (!s.loading() || s.failed() || s_engine || maker != 1u || !s_stateRuntime)
+            return;
+        GS &gs = s_stateRuntime->gs();
+        const uint32_t sent = s_builder.residentUploads([&gs](uint32_t block, uint8_t format, uint32_t width, uint32_t height,
+                                                              const std::vector<uint8_t> &bytes) {
+            const uint64_t bitbltbuf = uint64_t(block) << 32 | uint64_t((width + 63u) >> 6) << 48 | uint64_t(format) << 56;
+            gs.uploadImageNative(bitbltbuf, 0u, uint64_t(width) | uint64_t(height) << 32, 0u, bytes.data(), uint32_t(bytes.size()));
+        });
+        std::fprintf(stderr, "[state] engine renderer state on a GS-memory renderer: %u resident texture uploads sent\n", sent);
+    });
+    runtime.addStateSection("engine-vu1", [](ps2x::StateIo &s) { vu1StateIo(s); });
+}
+
+// Capture-only hooks (GS-memory renderers): the image / palette uploads at the call (8, 9) and the uploads added to
+// a draw list (45 image, 46 palette, 47 a texture entry's image from given pixels), then the engine's own call.
+template <int Index>
+void captureHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (ctx->pc == kEngineHookAddress[Index])
+    {
+        const uint32_t a0 = GPR_U32(ctx, 4), a1 = GPR_U32(ctx, 5), a2 = GPR_U32(ctx, 6);
+        if constexpr (Index == 8 || Index == 9)
+        {
+            if (a0)
+                s_builder.recordUpload(a0 & 0x1FFFFFFFu, Index == 9);
+        }
+        else
+        {
+            uint32_t record = a0 & 0x1FFFFFFFu, source = 0;
+            if constexpr (Index == 47)
+            {
+                const uint32_t entries = load32(rdram, (load32(rdram, kTextureGroups) & 0x1FFFFFFFu) + a0 * 8u + 4u) & 0x1FFFFFFFu;
+                record = entries ? load32(rdram, entries + a1 * 0x28u + 0x20u) & 0x1FFFFFFFu : 0u;
+                source = a2 & 0x1FFFFFFFu;
+            }
+            else if (record && record + 0x30u <= PS2_RAM_SIZE)
+            {
+                const bool dirty = (load32(rdram, record + 0x20u) & 1u) != 0, resident = load32(rdram, record + 0x14u) != 0;
+                source = dirty || !resident ? load32(rdram, record + 0x18u) & 0x1FFFFFFFu : 0u;
+            }
+            if (record && source)
+                s_builder.recordUpload(record, Index == 46, source);
+        }
+    }
+    s_engineOriginal[Index](rdram, ctx, runtime);
+}
+
+bool registerCaptureHooks(PS2Runtime &runtime)
+{
+    static constexpr int kIdx[] = {8, 9, 45, 46, 47};
+    static const PS2Runtime::RecompiledFunction hooks[] = {captureHook<8>, captureHook<9>, captureHook<45>, captureHook<46>,
+                                                           captureHook<47>};
+    for (int i : kIdx)
+        if (!(s_engineOriginal[i] = runtime.lookupFunction(kEngineHookAddress[i])))
+        {
+            std::fprintf(stderr, "[engine] no function at %08x: savestates without texture captures\n", kEngineHookAddress[i]);
+            return false;
+        }
+    for (size_t i = 0; i < std::size(kIdx); ++i)
+        runtime.registerFunction(kEngineHookAddress[kIdx[i]], hooks[i]);
+    return true;
+}
+
 // ---- Engine mode: the graphics library calls without the emulated hardware behind them.
 // The engine renderer takes the draw environment (0x1A1F10), the display copy (0x1A23F0) and every texture / movie
 // upload from the engine's own calls, so the library calls that would pass them to the GS do nothing here:
@@ -2838,6 +2991,8 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const uint32_t sub = a0 + 0x20u + load32(rdram, a0 + 4u) * 0x40u;
             noteTag(rdram, sub);
             s_lists[sub].push_back({Kind::Program, a1, 0, 0, {}});
+            if (s_engine)
+                noteProgram(a1);
         }
         else if constexpr (Index == 4)
         {
@@ -2967,7 +3122,15 @@ void apply(PS2Runtime &runtime)
             s_dumpPath = dump;
     }
     else
+    {
+        // A GS-memory renderer (paraLLEl-GS, the software GS): the texture uploads are still captured, so its
+        // savestates load on the engine renderer and the engine's load here (captureHooks).
+        s_builder.init(runtime.memory().getRDRAM());
+        s_builder.captureOnly = true;
+        if (registerCaptureHooks(runtime))
+            addRecordSections(runtime);
         return;
+    }
     if (s_mode == Mode::Draw)
     {
         if (engine)
@@ -2987,7 +3150,7 @@ void apply(PS2Runtime &runtime)
             }
             s_engine = true;
             s_builder.init(runtime.memory().getRDRAM());
-            runtime.addStateSection("engine-records", [](ps2x::StateIo &s) { s_builder.stateIo(s); });
+            addRecordSections(runtime);
             // The frame start native goes in first: the engine hook on 0x1A1F10 wraps it.
             if (!registerFrameStartNative(runtime) || !registerEngineHooks(runtime) || !registerGsLibraryNatives(runtime))
             {

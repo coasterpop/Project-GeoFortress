@@ -1022,3 +1022,9 @@ Boot init (overrides/sfexa_boot_hw.cpp):
   gp-0x6EE8 = 0x44FF0000; 0x12E750(); 0x12E8B0(); 0x12E0F0(1.0 x4); 0x12EB90(0x35B1D0 clipper image);
   0x12E5C0(0x461500; 320, -112, 2048, 2048, 0x4B7FFFFF, 0); 0x12E5F0(0x461500); 0x12EC20();
   0x12EB70(0x46, 1), (0x49, 0), (0x1A, 0); gp-0x6EE4 = 0; GIF MODE = 4 (left out natively); -> 0.
+
+## 2026-11-21 — texture records and VU1 for savestates
+- Texture record: +0x10 sampled PSM, +0x12 log2 w/h, +0x13 upload PSM, +0x14 handle (0 = not resident; *(u16*)handle & 0x7FFF = GS block from 0x19C8B0), +0x18 pixel source, +0x20 bit 0 dirty. 0x19CE60 transfer: DBW = (w+63)>>6. Image upload DPSM = +0x13 with packed dims (w/2, h/2; h/4 for 4-bit). Palette upload DPSM = +0x10, 8x2 or 16x16.
+- Texture group table 0x493654: 8-byte groups (+2 count s16, +4 entries); 0x28-byte entries (+0x20 image record, +0x24 palette record).
+- Program packet (0x12F4F0 a1): DMA tag with qwc in its low 16 bits, then the VIF codes (MPG blocks) from tag word 2 for 8 + qwc*16 bytes. The clipper image 0x35B1D0 fills VU1 code 0x2000..0x3897 and is bound only at init (0x12E920 -> 0x12EB90).
+- VU1 data 0x130..0x139 holds an XGKICK output (GIF tag, then vertices), written by a program, not uploaded.

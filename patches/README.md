@@ -430,3 +430,20 @@ Applied last, written and round-trip checked like PATCH18 (pinned commit + patch
 - Emulation census observers (null unless `PS2X_EMU_CENSUS=1` installs them): EE syscalls, scheduler interrupts,
   EE IO register reads / writes (`ps2_memory.cpp`), IOP kernel imports (`iop_emulator.cpp`,
   `iop_native_bridge.inl`), IOP hardware accesses (`iop_memory.cpp`).
+
+## `sfexa-render-opt.patch` (PATCH20)
+Applied last, written and round-trip checked like PATCH19 (pinned commit + patches 1-20 = live tree).
+- `engine.hlsl` / `engine_renderer.cpp` (`ropOf`, `factorInAlpha`): blends with target factor one or zero use fixed
+  factors; draws that write no alpha carry the target factor in output 0's alpha (`kFactorInAlpha`, blend
+  `SrcAlpha`). Only the remaining ones use dual-source blending, which runs at half rate.
+- One-pass rectangle sets (`sumRects`, `EngineSumVS` / `EngineSumPS`): a draw of 2..4 axis-aligned rectangles with
+  an op-add blend that composes without an intermediate clamp is drawn as one pass over its bounding box. The CPU
+  sends the rectangles as rows after the frame's vertices (storage buffer 0). There is one pipeline per draw-flags
+  value (specialization constant 1), so the shader keeps only the steps the draw uses. `PS2X_GSN_SUM=0` turns the
+  sets off (A / B). `PS2X_GSN_SUMCHECK=n` draws the n-th set from frame 3000 both ways and prints the per-pixel
+  difference (`[engine:sumcheck]`).
+- `PS2X_GSN_GPUTIME`: 1 = frame total, 2 = sections (scopes, table passes, copies, output, clears), 3 = also one
+  section per draw with its state (this serializes the GPU, so use it for relative costs only). `rhi_vulkan.cpp`
+  accepts 1..3 and passes fragment specialization constants 0 and 1.
+- `PS2X_GSN_DUMPDRAW=i,j`: the listed draws' state, texture and vertices at frame 3000.
+- `engine_frame.h`: `Stats::sumDraws` (the "one-pass rectangle sets" count in the `[engine] frames` line).

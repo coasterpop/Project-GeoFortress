@@ -1,0 +1,902 @@
+diff --git a/ps2xRuntime/cmake/NativeGs.cmake b/ps2xRuntime/cmake/NativeGs.cmake
+index 074ceeb..328a631 100644
+--- a/ps2xRuntime/cmake/NativeGs.cmake
++++ b/ps2xRuntime/cmake/NativeGs.cmake
+@@ -90,6 +90,8 @@ set(_gsn_shaders
+     "engine_vs|engine.hlsl|EngineVS|vs_6_0|"
+     "engine_ps|engine.hlsl|EnginePS|ps_6_0|"
+     "engine_table_ps|engine.hlsl|EngineTablePS|ps_6_0|"
++    "engine_sum_vs|engine.hlsl|EngineSumVS|vs_6_0|"
++    "engine_sum_ps|engine.hlsl|EngineSumPS|ps_6_0|"
+ )
+ foreach(_s IN LISTS _gsn_shaders)
+     string(REPLACE "|" ";" _p "${_s}")
+diff --git a/ps2xRuntime/include/runtime/gs/engine_frame.h b/ps2xRuntime/include/runtime/gs/engine_frame.h
+index 3db701d..dee86be 100644
+--- a/ps2xRuntime/include/runtime/gs/engine_frame.h
++++ b/ps2xRuntime/include/runtime/gs/engine_frame.h
+@@ -239,6 +239,7 @@ namespace engine_gfx
+         double recordMs = 0.0, maxRecordMs = 0.0;
+         uint64_t dropped = 0, meshUploads = 0, meshBytes = 0, noMeshPipeline = 0;
+         uint64_t targetReads = 0;                // targets sampled in place
++        uint64_t sumDraws = 0;           // additive rectangle sets drawn as one pass (EngineSumPS)
+         uint64_t splitDraws = 0;         // draws in two passes (the mark of each pixel from its alpha, kept marks)
+         uint64_t markPlaneSwitches = 0;  // a colour target drawn with another depth image than its marks were in
+         // PS2X_GSN_GPUTIME=1: GPU time of the frames' command lists (frames measured, sum, longest).
+diff --git a/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp b/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
+index 464b116..d70b29b 100644
+--- a/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
++++ b/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
+@@ -13,6 +13,8 @@
+ 
+ #include "engine_ps.h"
+ #include "engine_table_ps.h"
++#include "engine_sum_ps.h"
++#include "engine_sum_vs.h"
+ #include "engine_vs.h"
+ // Mesh vertex shaders: one per set of GPU vertex functions (tools/vu1recomp/mesh_shader_sets.py).
+ #if __has_include("engine_mesh_sets.h")
+@@ -80,6 +82,7 @@ namespace engine_gfx
+             kSplitShift = 22u,      // 2 bits (MarkPass::split)
+             kAlphaWriteShift = 24u, // 2 bits (MarkPass::alphaWrite)
+             kTargetWeight = 1u << 26,
++            kFactorInAlpha = 1u << 27, // the target factor in output 0's alpha (no alpha written): single-source blend
+         };
+ 
+         bool passes(float a, float ref, Compare op)
+@@ -193,6 +196,58 @@ namespace engine_gfx
+             bool alphaMasked = false; // the pass writes no alpha
+         };
+ 
++        // A rectangle set (EngineSumPS): 2..4 axis-aligned rectangles of two triangles each, every vertex of a
++        // rectangle with its colour, depth and fog, u by x and v by y only, q 1; op add, weight not the target's
++        // alpha, and a factor pair no step of which needs the target clamp (target factor one or zero, or source
++        // weight with target one minus weight, or the reverse); no depth test or write, no alpha written. Returns the
++        // rectangle count, 0 when the draw is not one.
++        uint32_t sumRects(const Frame &f, const Draw &d, const State &s)
++        {
++            if (d.mesh != kNone || s.topology != Topology::Triangles || d.count % 6u || d.count < 12u || d.count > 24u ||
++                size_t(d.first) + d.count > f.vertices.size())
++                return 0;
++            const bool composable = s.blendDst == BlendFactor::One || s.blendDst == BlendFactor::Zero ||
++                                    (s.blendSrc == BlendFactor::Weight && s.blendDst == BlendFactor::OneMinusWeight) ||
++                                    (s.blendSrc == BlendFactor::OneMinusWeight && s.blendDst == BlendFactor::Weight);
++            if (!s.blend || s.blendOp != BlendOp::Add || !composable || s.blendWeight == BlendWeight::TargetAlpha ||
++                s.depthTest != DepthTest::Off || s.depthWrite || (s.colorMask & 8u))
++                return 0;
++            for (uint32_t k = 0; k < d.count / 6u; ++k)
++            {
++                const Vertex *v = &f.vertices[d.first + k * 6u];
++                float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
++                for (uint32_t j = 1; j < 6u; ++j)
++                    x0 = std::min(x0, v[j].x), x1 = std::max(x1, v[j].x), y0 = std::min(y0, v[j].y), y1 = std::max(y1, v[j].y);
++                if (!(x1 > x0 && y1 > y0))
++                    return 0;
++                float u[2] = {}, w[2] = {};
++                bool hasU[2] = {}, hasV[2] = {};
++                uint32_t tri[2] = {};
++                for (uint32_t j = 0; j < 6u; ++j)
++                {
++                    const Vertex &q = v[j];
++                    if (q.q != 1.0f || q.rgba != v[0].rgba || q.fog != v[0].fog || q.z != v[0].z)
++                        return 0;
++                    if ((q.x != x0 && q.x != x1) || (q.y != y0 && q.y != y1))
++                        return 0;
++                    const uint32_t cx = q.x == x1, cy = q.y == y1;
++                    if (hasU[cx] && u[cx] != q.s)
++                        return 0;
++                    if (hasV[cy] && w[cy] != q.t)
++                        return 0;
++                    u[cx] = q.s, hasU[cx] = true, w[cy] = q.t, hasV[cy] = true;
++                    tri[j / 3u] |= 1u << (cx | cy << 1);
++                }
++                // Each triangle three corners, together all four, sharing a diagonal.
++                const auto popcount4 = [](uint32_t m) { return (m & 1u) + (m >> 1 & 1u) + (m >> 2 & 1u) + (m >> 3 & 1u); };
++                const uint32_t shared = tri[0] & tri[1];
++                if (popcount4(tri[0]) != 3u || popcount4(tri[1]) != 3u || (tri[0] | tri[1]) != 15u ||
++                    (shared != 9u && shared != 6u))
++                    return 0;
++            }
++            return d.count / 6u;
++        }
++
+         // Whether a draw's source alpha is >= 1 at all its pixels (1), below 1 at all (0), or either (-1), from its
+         // vertices' alphas.
+         int alphaSide(const Frame &f, const Draw &d, const State &s)
+@@ -344,17 +399,33 @@ namespace engine_gfx
+                     c.barrier();
+                     device_->submit()->wait();
+                 }
+-                if (const char *e = std::getenv("PS2X_GSN_GPUTIME"); e && *e == '1')
++                if (const char *e = std::getenv("PS2X_GSN_GPUTIME"); e && *e >= '1' && *e <= '3')
+                 {
+                     gpuTime_ = true;
+-                    // Tag 0: the frame's command list from its start to the end of its submission.
++                    // 1: tag 0, the frame's command list from its start to the end of its submission.
++                    // 2: also one section per new-target clear / rendering scope / table pass / target copy / output
++                    //    copy (tag: kind << 24 | target key bits), summed per section, reported every 600 frames.
++                    // 3: also one section per draw (kind 6, low bits = the draw's index in the frame).
++                    sectionTime_ = *e >= '2';
++                    drawTime_ = *e == '3';
+                     device_->setTimestampSink([this](uint32_t tag, double ms) {
+-                        if (tag != 0u)
+-                            return;
+                         std::lock_guard<std::mutex> lock(statsMutex_);
+-                        ++stats_.gpuFrames;
+-                        stats_.gpuMs += ms;
+-                        stats_.maxGpuMs = std::max(stats_.maxGpuMs, ms);
++                        if (!sectionTime_)
++                        {
++                            if (tag != 0u)
++                                return;
++                            ++stats_.gpuFrames;
++                            stats_.gpuMs += ms;
++                            stats_.maxGpuMs = std::max(stats_.maxGpuMs, ms);
++                            return;
++                        }
++                        if (tag == 0u && gpuFrameOpen_)
++                            closeGpuFrame();
++                        gpuFrameOpen_ = true;
++                        gpuFrameSum_ += ms;
++                        Section &sec = sections_[tag];
++                        sec.ms += ms;
++                        ++sec.gpuCount;
+                     });
+                 }
+                 std::fprintf(stderr, "[engine] renderer on %s, scale %u, msaa %u\n", caps.name.c_str(), scale_, msaa_);
+@@ -394,7 +465,7 @@ namespace engine_gfx
+         private:
+             bool makePipelines()
+             {
+-                const rhi::VertexAttribute attributes[] = {
++                static const rhi::VertexAttribute attributes[] = {
+                     {rhi::VertexAttribute::Float4, 0},
+                     {rhi::VertexAttribute::Float3, 16},
+                     {rhi::VertexAttribute::Uint1, 28},
+@@ -425,6 +496,30 @@ namespace engine_gfx
+                             return false;
+                         }
+                     }
++                if (sumOn_)
++                {
++                    // Additive rectangle sets (sumRects): the draw's vertices as storage buffer 0.
++                    rhi::DrawPipelineDesc d{};
++                    d.vsCode = gsn_engine_sum_vs, d.vsBytes = sizeof(gsn_engine_sum_vs);
++                    d.psCode = gsn_engine_sum_ps, d.psBytes = sizeof(gsn_engine_sum_ps);
++                    d.topology = rhi::Topology::Triangles;
++                    d.vertexStride = sizeof(Vertex);
++                    d.attributes = attributes;
++                    d.attributeCount = 3;
++                    d.bufferSlots = 1;
++                    d.pushBytes = sizeof(Push);
++                    d.colorAttachment = true;
++                    d.depthAttachment = true;
++                    d.stencilAttachment = true;
++                    d.samples = msaa_;
++                    d.textureSlots = 2;
++                    d.dynamicRop = true;
++                    d.name = "engine.sum";
++                    // One pipeline per flags value (specialization constant 1), made at the first draw that needs it.
++                    sumDesc_ = d;
++                    sumPipelines_.clear();
++                    sumReady_ = true;
++                }
+                 {
+                     // Table images: single-sample colour, no depth, nothing blended.
+                     rhi::DrawPipelineDesc d{};
+@@ -606,6 +701,7 @@ namespace engine_gfx
+                     else
+                         rt.color = h.image.get();
+                     rt.colorLoad = rt.depthLoad = rhi::LoadOp::Clear;
++                    section(c, sectionTag(kSecNew, t.key), h.width * scale_, h.height * scale_, t.depth || h.ms ? msaa_ : 1u);
+                     c.beginRendering(rt);
+                     c.endRendering();
+                     c.barrier();
+@@ -670,6 +766,13 @@ namespace engine_gfx
+                        : f == BlendFactor::Weight ? rhi::BlendFactor::DstAlpha
+                                                   : rhi::BlendFactor::OneMinusDstAlpha;
+             }
++            // A weighted target factor the shader sends in output 0's alpha: the draw writes no alpha.
++            static bool factorInAlpha(const State &s)
++            {
++                return s.blend && s.blendWeight != BlendWeight::TargetAlpha && !(s.colorMask & 8u) &&
++                       s.blendDst != BlendFactor::One && s.blendDst != BlendFactor::Zero;
++            }
++
+             static void ropOf(const State &s, rhi::DepthState &depth, rhi::BlendState &blend)
+             {
+                 depth = {};
+@@ -687,7 +790,14 @@ namespace engine_gfx
+                 blend.enable = true;
+                 const bool targetWeight = s.blendWeight == BlendWeight::TargetAlpha;
+                 blend.srcColor = targetWeight ? targetWeighted(s.blendSrc) : rhi::BlendFactor::One;
+-                blend.dstColor = targetWeight ? targetWeighted(s.blendDst) : rhi::BlendFactor::Src1Alpha;
++                // Blending with two sources runs at half the rate of one source, so: target factor one / zero as fixed
++                // factors (the shader's second output would carry the same 1 / 0); a draw writing no alpha carries the
++                // target factor in output 0's alpha; only the others take it from output 1.
++                blend.dstColor = targetWeight                        ? targetWeighted(s.blendDst)
++                                 : s.blendDst == BlendFactor::One  ? rhi::BlendFactor::One
++                                 : s.blendDst == BlendFactor::Zero ? rhi::BlendFactor::Zero
++                                 : factorInAlpha(s)                ? rhi::BlendFactor::SrcAlpha
++                                                                   : rhi::BlendFactor::Src1Alpha;
+                 blend.srcAlpha = rhi::BlendFactor::One;
+                 blend.dstAlpha = rhi::BlendFactor::Zero;
+                 blend.alphaOp = rhi::BlendOp::Add;
+@@ -710,6 +820,8 @@ namespace engine_gfx
+                 for (auto &p : pipelines_)
+                     p.reset();
+                 tablePipeline_.reset();
++                sumPipelines_.clear();
++                sumReady_ = false;
+                 meshPipelines_.clear();
+                 const uint32_t was = scale_;
+                 scale_ = want;
+@@ -740,12 +852,62 @@ namespace engine_gfx
+                     hosts[i]->lastFrame = serial_;
+                 }
+ 
+-                // The unit square (0..1) of the table passes, after the frame's vertices.
++                // The unit square (0..1) of the table passes, after the frame's vertices; after it the rows of the
++                // rectangle sets (EngineSumPS): per set 2 + 4 per rectangle rows of 16 bytes (sumAt: its first row).
+                 const size_t unitQuadAt = f.vertices.size();
++                std::vector<float> sumRows;
++                std::vector<uint32_t> sumAt;
++                if (sumReady_)
++                    for (size_t i = 0; i < f.draws.size(); ++i)
++                    {
++                        const Draw &d = f.draws[i];
++                        if (!d.count || d.state >= f.states.size())
++                            continue;
++                        const uint32_t n = sumRects(f, d, f.states[d.state]);
++                        if (!n)
++                            continue;
++                        if (sumAt.empty())
++                            sumAt.assign(f.draws.size(), ~0u);
++                        sumAt[i] = uint32_t(sumRows.size() / 4u);
++                        const size_t head = sumRows.size();
++                        sumRows.resize(head + 8u + size_t(n) * 16u, 0.0f);
++                        float *row = sumRows.data() + head;
++                        row[0] = row[1] = 1e30f, row[2] = row[3] = -1e30f;
++                        row[4] = f.vertices[d.first].z;
++                        for (uint32_t k = 0; k < n; ++k)
++                        {
++                            const Vertex *v = &f.vertices[d.first + k * 6u];
++                            float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
++                            float u0 = v[0].s, u1 = v[0].s, t0 = v[0].t, t1 = v[0].t;
++                            for (uint32_t j = 1; j < 6u; ++j)
++                            {
++                                if (v[j].x < x0)
++                                    x0 = v[j].x, u0 = v[j].s;
++                                if (v[j].x > x1)
++                                    x1 = v[j].x, u1 = v[j].s;
++                                if (v[j].y < y0)
++                                    y0 = v[j].y, t0 = v[j].t;
++                                if (v[j].y > y1)
++                                    y1 = v[j].y, t1 = v[j].t;
++                            }
++                            row[0] = std::min(row[0], x0), row[1] = std::min(row[1], y0);
++                            row[2] = std::max(row[2], x1), row[3] = std::max(row[3], y1);
++                            float *r = row + 8u + k * 16u;
++                            const float sc = float(scale_);
++                            r[0] = x0 * sc + 0.5f, r[1] = y0 * sc + 0.5f, r[2] = x1 * sc + 0.5f, r[3] = y1 * sc + 0.5f;
++                            const float au = (u1 - u0) / (x1 - x0), av = (t1 - t0) / (y1 - y0);
++                            r[4] = au, r[5] = u0 - au * x0, r[6] = av, r[7] = t0 - av * y0;
++                            const uint32_t col = v[0].rgba;
++                            r[8] = float(col & 255u) / 128.0f, r[9] = float(col >> 8 & 255u) / 128.0f;
++                            r[10] = float(col >> 16 & 255u) / 128.0f, r[11] = float(col >> 24) / 128.0f;
++                            r[12] = v[0].fog;
++                        }
++                    }
++                const size_t sumRowsAt = (unitQuadAt + 6u) * (sizeof(Vertex) / 16u);
+                 if (!f.vertices.empty())
+                 {
+-                    const size_t count = unitQuadAt + 6u;
+-                    fl.vertices = device_->createBuffer(count * sizeof(Vertex), rhi::BufferVertex, rhi::MemoryKind::Upload, "engine.vertices");
++                    const size_t count = unitQuadAt + 6u + (sumRows.size() * sizeof(float) + sizeof(Vertex) - 1u) / sizeof(Vertex);
++                    fl.vertices = device_->createBuffer(count * sizeof(Vertex), rhi::BufferVertex | rhi::BufferStorage, rhi::MemoryKind::Upload, "engine.vertices");
+                     if (!fl.vertices || !fl.vertices->mapped())
+                         return;
+                     std::memcpy(fl.vertices->mapped(), f.vertices.data(), f.vertices.size() * sizeof(Vertex));
+@@ -753,6 +915,8 @@ namespace engine_gfx
+                     const float ux[6] = {0, 1, 0, 1, 1, 0}, uy[6] = {0, 0, 1, 0, 1, 1};
+                     for (uint32_t j = 0; j < 6; ++j)
+                         unit[j] = Vertex{ux[j], uy[j], 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0u};
++                    if (!sumRows.empty())
++                        std::memcpy(unit + 6, sumRows.data(), sumRows.size() * sizeof(float));
+                 }
+                 if (!f.corners.empty())
+                 {
+@@ -794,6 +958,61 @@ namespace engine_gfx
+                 std::vector<Snap> snaps;
+                 rhi::Pipeline *bound = nullptr;
+ 
++                // Diagnostic (PS2X_GSN_SUMCHECK=n): the n-th rectangle set of a frame from frame 3000 on drawn both ways (one pass,
++                // then the rectangles one after another from the same target pixels); both results read back and
++                // compared after the frame's submission. The target keeps the one-by-one result.
++                struct SumCheck
++                {
++                    bool armed = false, done = false;
++                    uint32_t draw = 0, width = 0, height = 0, rects = 0, seen = 0;
++                    std::unique_ptr<rhi::Image> before, fused;
++                    std::unique_ptr<rhi::Buffer> fusedBytes, serialBytes;
++                    rhi::DepthState dp;
++                    rhi::BlendState bp;
++                    Push pp{};
++                } sumCheck;
++                sumCheck.armed = sumCheckOn_ && !sumCheckDone_ && serial_ >= 3000u;
++                // Diagnostic (PS2X_GSN_DUMPDRAW="i,j,..."): at frame 3000 the listed draws' textures and vertices.
++                static const std::vector<uint32_t> dumpDraws = [] {
++                    std::vector<uint32_t> v;
++                    if (const char *e = std::getenv("PS2X_GSN_DUMPDRAW"))
++                        for (const char *q = e; *q;)
++                        {
++                            char *end = nullptr;
++                            const unsigned long n = std::strtoul(q, &end, 10);
++                            if (end == q)
++                                break;
++                            v.push_back(uint32_t(n));
++                            q = *end ? end + 1 : end;
++                        }
++                    return v;
++                }();
++                if (!dumpDraws.empty() && serial_ == 3000u)
++                    for (const uint32_t i : dumpDraws)
++                    {
++                        if (i >= f.draws.size() || f.draws[i].state >= f.states.size())
++                            continue;
++                        const Draw &d = f.draws[i];
++                        const State &st = f.states[d.state];
++                        const Texture *tx = st.textured && st.texture < f.textures.size() ? &f.textures[st.texture] : nullptr;
++                        std::fprintf(stderr, "[engine:dump] draw %u: %u vertices from %u, mesh %u, target %u (%ux%u), scissor %u,%u-%u,%u, linear %u/%u wrap %u/%u\n", i,
++                                     d.count, d.first, d.mesh, st.colorTarget,
++                                     st.colorTarget < f.targets.size() ? f.targets[st.colorTarget].width : 0u,
++                                     st.colorTarget < f.targets.size() ? f.targets[st.colorTarget].height : 0u, st.scissor[0], st.scissor[1],
++                                     st.scissor[2], st.scissor[3], unsigned(st.linearMag), unsigned(st.linearMin), unsigned(st.wrapU),
++                                     unsigned(st.wrapV));
++                        if (tx)
++                            std::fprintf(stderr, "[engine:dump]   texture kind %u %ux%u target %u y %u constAlpha %u %.3f key %llx\n", unsigned(tx->kind),
++                                         tx->width, tx->height, tx->target, tx->targetY, unsigned(tx->constantAlpha), tx->alpha,
++                                         (unsigned long long)tx->key);
++                        if (d.mesh == kNone)
++                            for (uint32_t k = 0; k < d.count && k < 48u && d.first + k < f.vertices.size(); ++k)
++                            {
++                                const Vertex &v = f.vertices[d.first + k];
++                                std::fprintf(stderr, "[engine:dump]   v%u: %.2f %.2f z %.4f st %.4f %.4f q %.3f rgba %08x\n", k, v.x, v.y, v.z, v.s,
++                                             v.t, v.q, v.rgba);
++                            }
++                    }
+                 for (const Draw &d : f.draws)
+                 {
+                     if (!d.count || d.state >= f.states.size())
+@@ -863,6 +1082,7 @@ namespace engine_gfx
+                                 rt.color = img.get();
+                                 rt.colorLoad = rhi::LoadOp::DontCare;
+                                 rt.width = w * scale_, rt.height = h * scale_;
++                                section(c, sectionTag(kSecTable, f.targets[t->target].key), w * scale_, h * scale_, 1u);
+                                 c.beginRendering(rt);
+                                 c.bindPipeline(tablePipeline_.get());
+                                 bound = nullptr;
+@@ -885,6 +1105,7 @@ namespace engine_gfx
+                             {
+                                 endScope();
+                                 auto img = device_->createImage(w * scale_, h * scale_, "engine.snapshot", rhi::ImageFormat::Rgba8Attachment);
++                                section(c, sectionTag(kSecCopy, f.targets[t->target].key), w * scale_, h * scale_, 1u);
+                                 c.copyImage(img.get(), 0, 0, src.image.get(), 0, y * scale_, w * scale_, h * scale_);
+                                 c.barrier();
+                                 snaps.push_back({t->target, y, w, h, src.generation, img.get()});
+@@ -964,6 +1185,7 @@ namespace engine_gfx
+                         rt.depth = depthImage;
+                         rt.width = ct.width * scale_;
+                         rt.height = ct.height * scale_;
++                        section(c, sectionTag(kSecScope, f.targets[s.colorTarget].key), rt.width, rt.height, ct.ms ? msaa_ : 1u);
+                         c.beginRendering(rt);
+                         c.setStencilRef(1u);
+                         scopeColor = s.colorTarget, scopeDepth = depthImage;
+@@ -1003,6 +1225,7 @@ namespace engine_gfx
+                     if (x1 <= x0 || y1 <= y0)
+                         continue;
+                     c.setScissor({int32_t(x0 * scale_), int32_t(y0 * scale_), (x1 - x0) * scale_, (y1 - y0) * scale_});
++                    drawSection(c, uint32_t(&d - f.draws.data()), (x1 - x0) * scale_, (y1 - y0) * scale_, s, md != nullptr, d.count);
+                     // A draw that sets its scissor rectangle to one colour and / or depth: a clear of that rectangle.
+                     if (fillsOn_ && !md)
+                     {
+@@ -1032,7 +1255,8 @@ namespace engine_gfx
+                         push.flags |= kAlphaTest | (uint32_t(s.alphaTest) << kCompareShift);
+                     if (s.blend)
+                         push.flags |= kBlend | (uint32_t(s.blendSrc) << kSrcShift) | (uint32_t(s.blendDst) << kDstShift) |
+-                                      (uint32_t(s.blendWeight) << kWeightShift) | (s.blendWeight == BlendWeight::TargetAlpha ? kTargetWeight : 0u);
++                                      (uint32_t(s.blendWeight) << kWeightShift) | (s.blendWeight == BlendWeight::TargetAlpha ? kTargetWeight : 0u) |
++                                      (factorInAlpha(s) ? kFactorInAlpha : 0u);
+                     // A single rectangle: the engine samples its texture at the integer points of the pixels it
+                     // covers (ceil(x0) .. ceil(x1) - 1). Host samples between those points stay inside the
+                     // coordinates the engine reaches, so a packed atlas does not bleed its neighbour in at the
+@@ -1089,6 +1313,59 @@ namespace engine_gfx
+                         MarkPass mp[2];
+                         const uint32_t passCount = markPasses(f, d, s, mp);
+                         frameStats_.splitDraws += passCount > 1u;
++                        // An additive rectangle set: one pass of EngineSumPS over the rectangles' bounding box.
++                        const uint32_t drawIndex = uint32_t(&d - f.draws.data());
++                        rhi::Pipeline *sumPipe = nullptr;
++                        if (sumReady_ && !md && drawIndex < sumAt.size() && sumAt[drawIndex] != ~0u)
++                        {
++                            std::unique_ptr<rhi::Pipeline> &sp = sumPipelines_[push.flags];
++                            if (!sp)
++                            {
++                                rhi::DrawPipelineDesc sd = sumDesc_;
++                                sd.fragmentSpec1 = push.flags;
++                                sp = device_->createDrawPipeline(sd);
++                                if (!sp)
++                                    std::fprintf(stderr, "[engine] pipeline engine.sum %08x failed: rectangle sets drawn one by one\n", push.flags);
++                            }
++                            sumPipe = sp.get();
++                        }
++                        const uint32_t rects = sumPipe && !md && passCount == 1u && mp[0].split == 0u && mp[0].op == MarkOp::Keep &&
++                                                       drawIndex < sumAt.size() && sumAt[drawIndex] != ~0u
++                                                   ? d.count / 6u
++                                                   : 0u;
++                        if (rects && sumCheck.armed && !sumCheck.done && ++sumCheck.seen == sumCheckOn_)
++                        {
++                            // Keep the target's pixels from before the draw, then reopen the scope.
++                            HostTarget &cht = *hosts[s.colorTarget];
++                            const uint32_t w = cht.width * scale_, h = cht.height * scale_;
++                            sumCheck.done = true, sumCheck.draw = uint32_t(&d - f.draws.data()), sumCheck.rects = rects;
++                            sumCheck.width = w, sumCheck.height = h;
++                            sumCheck.before = device_->createImage(w, h, "engine.sumcheck", rhi::ImageFormat::Rgba8Attachment);
++                            sumCheck.fused = device_->createImage(w, h, "engine.sumcheck", rhi::ImageFormat::Rgba8Attachment);
++                            sumCheck.fusedBytes = device_->createBuffer(size_t(w) * h * 4u, rhi::BufferTransfer, rhi::MemoryKind::Readback, "engine.sumcheck");
++                            sumCheck.serialBytes = device_->createBuffer(size_t(w) * h * 4u, rhi::BufferTransfer, rhi::MemoryKind::Readback, "engine.sumcheck");
++                            rhi::Image *depthKeep = scopeDepth;
++                            endScope();
++                            c.copyImage(sumCheck.before.get(), 0, 0, cht.image.get(), 0, 0, w, h);
++                            c.barrier();
++                            rhi::RenderTargets rt{};
++                            rt.color = cht.ms ? cht.ms.get() : cht.image.get();
++                            rt.colorResolve = cht.ms ? cht.image.get() : nullptr;
++                            rt.depth = depthKeep;
++                            rt.width = w, rt.height = h;
++                            c.beginRendering(rt);
++                            c.setStencilRef(1u);
++                            scopeColor = s.colorTarget, scopeDepth = depthKeep;
++                            bound = nullptr;
++                        }
++                        if (rects)
++                        {
++                            c.bindPipeline(sumPipe);
++                            bound = sumPipe;
++                            c.setBuffer(0, fl.vertices.get());
++                            push.cbase = uint32_t(sumRowsAt) + sumAt[drawIndex], push.bbase = rects;
++                            ++frameStats_.sumDraws;
++                        }
+                         for (uint32_t k = 0; k < passCount; ++k)
+                         {
+                             const MarkPass &m = mp[k];
+@@ -1109,10 +1386,47 @@ namespace engine_gfx
+                             c.pushConstants(&pp, sizeof(pp));
+                             if (md)
+                                 c.draw(fl.corners.get(), size_t(d.first) * sizeof(Corner), d.count);
++                            else if (rects)
++                            {
++                                c.draw(fl.vertices.get(), 0, 6u);
++                                if (sumCheck.done && sumCheck.draw == uint32_t(&d - f.draws.data()) && !sumCheckDone_)
++                                    sumCheck.dp = dp, sumCheck.bp = bp, sumCheck.pp = pp;
++                            }
+                             else
+                                 c.draw(fl.vertices.get(), size_t(d.first) * sizeof(Vertex), d.count);
+                             ++frameStats_.passes;
+                         }
++                        sectionDraw(passCount);
++                    }
++                    if (sumCheck.done && sumCheck.draw == uint32_t(&d - f.draws.data()) && !sumCheckDone_)
++                    {
++                        // The one-pass result kept; the target back to its pixels from before; the rectangles one by one.
++                        sumCheckDone_ = true;
++                        HostTarget &cht = *hosts[s.colorTarget];
++                        const uint32_t w = sumCheck.width, h = sumCheck.height;
++                        rhi::Image *depthKeep = scopeDepth;
++                        endScope();
++                        c.copyImage(sumCheck.fused.get(), 0, 0, cht.image.get(), 0, 0, w, h);
++                        c.copyImage(cht.image.get(), 0, 0, sumCheck.before.get(), 0, 0, w, h);
++                        c.barrier();
++                        rhi::RenderTargets rt{};
++                        rt.color = cht.ms ? cht.ms.get() : cht.image.get();
++                        rt.colorResolve = cht.ms ? cht.image.get() : nullptr;
++                        rt.depth = depthKeep;
++                        rt.width = w, rt.height = h;
++                        c.beginRendering(rt);
++                        c.setStencilRef(1u);
++                        c.bindPipeline(pipelines_[uint32_t(Topology::Triangles)].get());
++                        c.setRop(sumCheck.dp, sumCheck.bp);
++                        c.pushConstants(&sumCheck.pp, sizeof(sumCheck.pp));
++                        for (uint32_t k = 0; k < sumCheck.rects; ++k)
++                            c.draw(fl.vertices.get(), size_t(d.first + k * 6u) * sizeof(Vertex), 6u);
++                        c.endRendering();
++                        c.barrier();
++                        c.copyImageToBuffer(sumCheck.fusedBytes.get(), sumCheck.fused.get());
++                        c.copyImageToBuffer(sumCheck.serialBytes.get(), cht.image.get());
++                        c.barrier();
++                        bound = nullptr;
+                     }
+                     ++frameStats_.draws;
+                     frameStats_.meshDraws += md != nullptr;
+@@ -1146,6 +1460,7 @@ namespace engine_gfx
+                     }
+                     if (out && w && h)
+                     {
++                        section(c, sectionTag(kSecOutput, f.targets[disp.target].key), w * scale_, h * scale_, 1u);
+                         c.copyImage(out->image(), 0, 0, src.image.get(), disp.x * scale_, disp.y * scale_, w * scale_, h * scale_);
+                         c.barrier();
+                     }
+@@ -1172,6 +1487,38 @@ namespace engine_gfx
+                     fl.fence = device_->submit();
+                     ++frameStats_.dropped;
+                 }
++                if (sumCheck.fusedBytes && sumCheckDone_ && fl.fence)
++                {
++                    fl.fence->wait();
++                    const uint8_t *a = static_cast<const uint8_t *>(sumCheck.fusedBytes->mapped());
++                    const uint8_t *b = static_cast<const uint8_t *>(sumCheck.serialBytes->mapped());
++                    uint64_t hist[5] = {}, differ = 0;
++                    int worst = 0;
++                    uint32_t wx = 0, wy = 0;
++                    double sumA = 0.0, sumB = 0.0;
++                    for (size_t i = 0; a && b && i < size_t(sumCheck.width) * sumCheck.height; ++i)
++                    {
++                        int m = 0;
++                        for (int ch = 0; ch < 3; ++ch)
++                        {
++                            m = std::max(m, std::abs(int(a[i * 4 + ch]) - int(b[i * 4 + ch])));
++                            sumA += a[i * 4 + ch], sumB += b[i * 4 + ch];
++                        }
++                        ++hist[std::min(m, 4)];
++                        differ += m != 0;
++                        if (m > worst)
++                            worst = m, wx = uint32_t(i % sumCheck.width), wy = uint32_t(i / sumCheck.width);
++                    }
++                    std::fprintf(stderr,
++                                 "[engine:sumcheck] frame %llu draw %u (%u rectangles, %ux%u): one pass vs one by one: %llu pixels differ, max %d at %u,%u; "
++                                 "diff 0: %llu, 1: %llu, 2: %llu, 3: %llu, 4+: %llu; mean %.4f vs %.4f\n",
++                                 (unsigned long long)serial_, sumCheck.draw, sumCheck.rects, sumCheck.width, sumCheck.height,
++                                 (unsigned long long)differ, worst, wx, wy, (unsigned long long)hist[0], (unsigned long long)hist[1],
++                                 (unsigned long long)hist[2], (unsigned long long)hist[3], (unsigned long long)hist[4],
++                                 sumA / (3.0 * sumCheck.width * sumCheck.height), sumB / (3.0 * sumCheck.width * sumCheck.height));
++                    fl.images.push_back(std::move(sumCheck.before));
++                    fl.images.push_back(std::move(sumCheck.fused));
++                }
+                 inFlight_.push_back(std::move(fl));
+                 evict();
+                 std::lock_guard<std::mutex> lock(statsMutex_);
+@@ -1184,6 +1531,7 @@ namespace engine_gfx
+                 stats_.tableImages += frameStats_.tableImages;
+                 stats_.targetReads += frameStats_.targetReads;
+                 stats_.splitDraws += frameStats_.splitDraws;
++                stats_.sumDraws += frameStats_.sumDraws;
+                 stats_.markPlaneSwitches += frameStats_.markPlaneSwitches;
+                 stats_.dropped += frameStats_.dropped;
+                 stats_.meshDraws += frameStats_.meshDraws;
+@@ -1225,6 +1573,20 @@ namespace engine_gfx
+             uint32_t msaaWant_ = 1, msaa_ = 1; // MSAA request and the sample count in use (1 above scale 2)
+             std::unique_ptr<rhi::Pipeline> pipelines_[3];    // per topology
+             std::unique_ptr<rhi::Pipeline> tablePipeline_;    // table images (EngineTablePS)
++            rhi::DrawPipelineDesc sumDesc_{};                  // rectangle sets (EngineSumPS) ...
++            bool sumReady_ = false;
++            std::unordered_map<uint32_t, std::unique_ptr<rhi::Pipeline>> sumPipelines_; // ... one per flags value
++            // PS2X_GSN_SUMCHECK=n: the n-th rectangle set of the frame is the one checked.
++            const uint32_t sumCheckOn_ = [] {
++                const char *e = std::getenv("PS2X_GSN_SUMCHECK");
++                return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 0u;
++            }();
++            bool sumCheckDone_ = false;
++            // PS2X_GSN_SUM=0: additive rectangle sets drawn one rectangle after another (A / B checks).
++            const bool sumOn_ = [] {
++                const char *e = std::getenv("PS2X_GSN_SUM");
++                return !(e && e[0] == '0');
++            }();
+             // Fills drawn as clears (PS2X_ENGINE_FILLS=0: drawn as draws, to compare).
+             const bool fillsOn_ = [] {
+                 const char *e = std::getenv("PS2X_ENGINE_FILLS");
+@@ -1249,6 +1611,107 @@ namespace engine_gfx
+             bool stop_ = false;
+             std::mutex statsMutex_;
+             Stats stats_{};
++
++            // PS2X_GSN_GPUTIME=2: GPU time per section (guarded by statsMutex_).
++            struct Section
++            {
++                double ms = 0.0;
++                uint64_t gpuCount = 0, count = 0, draws = 0, passes = 0;
++                uint32_t width = 0, height = 0, samples = 0;
++                // Draw sections: the draw's state and size.
++                bool isDraw = false, mesh = false;
++                uint32_t vertices = 0;
++                State state{};
++            };
++            bool sectionTime_ = false, drawTime_ = false, gpuFrameOpen_ = false;
++            std::unordered_map<uint32_t, Section> sections_;
++            double gpuFrameSum_ = 0.0;
++            uint64_t sectionFrames_ = 0;
++            uint32_t curSection_ = 0;
++            static constexpr uint32_t kSecScope = 1u, kSecTable = 2u, kSecCopy = 3u, kSecOutput = 4u, kSecNew = 5u, kSecDraw = 6u;
++            static uint32_t sectionTag(uint32_t kind, uint64_t key)
++            {
++                return kind << 24 | uint32_t((key ^ key >> 24 ^ key >> 48) & 0xFFFFFFu);
++            }
++            // statsMutex_ held: a frame's sections are in; every 600 frames the report ([engine:pass]).
++            void closeGpuFrame()
++            {
++                ++stats_.gpuFrames;
++                stats_.gpuMs += gpuFrameSum_;
++                stats_.maxGpuMs = std::max(stats_.maxGpuMs, gpuFrameSum_);
++                gpuFrameSum_ = 0.0;
++                if (++sectionFrames_ % 600u)
++                    return;
++                std::vector<std::pair<uint32_t, Section>> rows(sections_.begin(), sections_.end());
++                std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.ms > b.second.ms; });
++                double total = 0.0;
++                for (const auto &r : rows)
++                    total += r.second.ms;
++                static const char *kinds[] = {"frame", "scope", "table", "copy", "output", "clear", "draw"};
++                std::fprintf(stderr, "[engine:pass] 600 frames: %.3f ms GPU per frame in %zu sections\n", total / 600.0, rows.size());
++                int n = 0;
++                for (const auto &[tag, sec] : rows)
++                {
++                    if (n++ >= (drawTime_ ? 60 : 24))
++                        break;
++                    const uint32_t kind = tag >> 24;
++                    if (sec.isDraw)
++                    {
++                        const State &st = sec.state;
++                        std::fprintf(stderr,
++                                     "[engine:pass]   draw   #%-4u %5ux%-5u %s %5u v: %.3f ms/frame (%4.1f%%) ct %u dt %u depth %u/%u tex %u fn %u "
++                                     "talpha %u atest %u mask %x blend %u op %u %u/%u w %u fog %u marks %u/%u\n",
++                                     tag & 0xFFFFFFu, sec.width, sec.height, sec.mesh ? "mesh" : "list", sec.vertices, sec.ms / 600.0,
++                                     total > 0.0 ? 100.0 * sec.ms / total : 0.0, st.colorTarget, st.depthTarget, unsigned(st.depthTest),
++                                     unsigned(st.depthWrite), unsigned(st.textured), unsigned(st.texFunc), unsigned(st.textureAlpha),
++                                     unsigned(st.alphaTest), unsigned(st.colorMask), unsigned(st.blend), unsigned(st.blendOp),
++                                     unsigned(st.blendSrc), unsigned(st.blendDst), unsigned(st.blendWeight), unsigned(st.fog),
++                                     unsigned(st.markTest), unsigned(st.markWrite));
++                        continue;
++                    }
++                    std::fprintf(stderr,
++                                 "[engine:pass]   %-6s %06x %5ux%-5u x%u: %.3f ms/frame (%4.1f%%), %.2f per frame, %.1f draws %.1f passes each\n",
++                                 kind < 6u ? kinds[kind] : "?", tag & 0xFFFFFFu, sec.width, sec.height, sec.samples, sec.ms / 600.0,
++                                 total > 0.0 ? 100.0 * sec.ms / total : 0.0, double(sec.gpuCount) / 600.0,
++                                 sec.count ? double(sec.draws) / double(sec.count) : 0.0,
++                                 sec.count ? double(sec.passes) / double(sec.count) : 0.0);
++                }
++                sections_.clear();
++            }
++            // Render thread: opens a section (a timestamp; the GPU time up to the next one is its cost).
++            void section(rhi::CommandList &c, uint32_t tag, uint32_t width, uint32_t height, uint32_t samples)
++            {
++                if (!sectionTime_)
++                    return;
++                c.timestamp(tag);
++                curSection_ = tag;
++                std::lock_guard<std::mutex> lock(statsMutex_);
++                Section &sec = sections_[tag];
++                sec.width = width, sec.height = height, sec.samples = samples;
++                ++sec.count;
++            }
++            void drawSection(rhi::CommandList &c, uint32_t index, uint32_t width, uint32_t height, const State &st, bool mesh,
++                             uint32_t vertices)
++            {
++                if (!drawTime_)
++                    return;
++                const uint32_t tag = kSecDraw << 24 | (index & 0xFFFFFFu);
++                c.timestamp(tag);
++                std::lock_guard<std::mutex> lock(statsMutex_);
++                Section &sec = sections_[tag];
++                sec.isDraw = true, sec.mesh = mesh, sec.vertices = vertices, sec.state = st;
++                sec.width = width, sec.height = height;
++                ++sec.count;
++            }
++            void sectionDraw(uint32_t passes)
++            {
++                if (!sectionTime_)
++                    return;
++                std::lock_guard<std::mutex> lock(statsMutex_);
++                Section &sec = sections_[curSection_];
++                ++sec.draws;
++                sec.passes += passes;
++            }
+         };
+ 
+         std::unique_ptr<Renderer> g_renderer;
+diff --git a/ps2xRuntime/src/lib/gs/native/rhi_vulkan.cpp b/ps2xRuntime/src/lib/gs/native/rhi_vulkan.cpp
+index f5cec3c..2cdf6c0 100644
+--- a/ps2xRuntime/src/lib/gs/native/rhi_vulkan.cpp
++++ b/ps2xRuntime/src/lib/gs/native/rhi_vulkan.cpp
+@@ -596,7 +596,7 @@ namespace rhi
+             };
+             bool gpuTime = [] {
+                 const char *e = std::getenv("PS2X_GSN_GPUTIME");
+-                return e && (*e == '1' || *e == '2');
++                return e && *e >= '1' && *e <= '3';
+             }();
+             VkQueryPool tsPool = VK_NULL_HANDLE;
+             static constexpr uint32_t kTsChunk = 4096, kTsChunks = 32;
+diff --git a/ps2xRuntime/src/lib/gs/native/shaders/engine.hlsl b/ps2xRuntime/src/lib/gs/native/shaders/engine.hlsl
+index fca1073..a7bbf83 100644
+--- a/ps2xRuntime/src/lib/gs/native/shaders/engine.hlsl
++++ b/ps2xRuntime/src/lib/gs/native/shaders/engine.hlsl
+@@ -1,8 +1,9 @@
+ // sfexa: engine renderer (engine_renderer.cpp, include/runtime/gs/engine_frame.h). Typed vertices in target pixels,
+ // hardware depth, stencil and blending; the shader computes the source colour (texture, fog, alpha test) and the
+-// written alpha. Blends weighted by the source's alpha or a constant send the weights as a dual-source pair (output 0
+-// = source colour times its factor, output 1 alpha = the target's factor); blends weighted by the target's alpha are
+-// the fixed-function target-alpha factors. The CPU picks the operation (add / subtract / reverse subtract).
++// written alpha. Blends weighted by the source's alpha or a constant send output 0 = source colour times its factor
++// and the target's factor in output 1's alpha (dual-source), or, for a draw writing no alpha, in output 0's alpha (one
++// source, full rate; kFactorInAlpha); target factor one / zero are fixed factors. Blends weighted by the target's
++// alpha are the fixed-function target-alpha factors. The CPU picks the operation (add / subtract / reverse subtract).
+ //
+ // Colour units (engine_frame.h): colours are 0..1 floats; source alpha is in alpha units (1.0 = opaque, up to 2.0).
+ // Colour targets store alpha as UNORM 0..1 (opaque = 1); the pixel's mark is the target's stencil (the CPU sets the
+@@ -56,6 +57,7 @@ static const uint kWeightShift = 20u;       // 2 bits (engine_gfx::BlendWeight)
+ static const uint kSplitShift = 22u;        // 2 bits: 1 = only the pixels of source alpha >= 1, 2 = only those below
+ static const uint kAlphaWriteShift = 24u;   // 2 bits: the written alpha, 0 = the source's (up to 1), 1 = opaque, 2 = its fraction
+ static const uint kTargetWeight = 1u << 26; // blend weight = the target's alpha (fixed-function factors)
++static const uint kFactorInAlpha = 1u << 27; // no alpha written: the target factor goes in output 0's alpha (one source)
+ 
+ [[vk::combinedImageSampler]] [[vk::binding(16, 0)]] Texture2D<float4> tex0;
+ [[vk::combinedImageSampler]] [[vk::binding(16, 0)]] SamplerState samp0;
+@@ -105,17 +107,17 @@ struct PSOut
+ // The engine's alpha steps (1/128; its alpha test references and marks are in these steps): the step an alpha is in.
+ float alphaStep(float a) { return floor(a * 128.0 + 1.0 / 64.0) / 128.0; }
+ 
+-// Colour and alpha (alpha units) of the texture at uv.
+-float4 fetchTexture(float2 uv)
++// Colour and alpha (alpha units) of the texture at uv. flags: the draw's (push.flags, or a specialization constant).
++float4 fetchTexture(float2 uv, uint flags)
+ {
+-    if (push.flags & kClampU)
++    if (flags & kClampU)
+         uv.x = clamp(uv.x, push.sampleClamp.x, push.sampleClamp.y);
+-    if (push.flags & kClampV)
++    if (flags & kClampV)
+         uv.y = clamp(uv.y, push.sampleClamp.z, push.sampleClamp.w);
+-    if (push.flags & kTexMap)
++    if (flags & kTexMap)
+         uv.x = uv.x * push.texMap.x + push.texMap.y;
+     float4 t = tex0.Sample(samp0, uv);
+-    if (push.flags & kConstantAlpha)
++    if (flags & kConstantAlpha)
+         t.a = push.textureAlpha;
+     return t;
+ }
+@@ -142,19 +144,19 @@ float factorOf(uint f, float weight)
+ 
+ // The source colour of a pixel (alpha in alpha units): the vertex colour (the engine's: a modulator of up to 2, the
+ // colour itself at half that scale when untextured), the texture at uv, fog towards the fog colour.
+-float4 sourceColor(float4 color, float fog, float2 uv)
++float4 sourceColor(float4 color, float fog, float2 uv, uint flags)
+ {
+     float4 c = float4(color.rgb * (128.0 / 255.0), color.a);
+-    if (push.flags & kTextured)
++    if (flags & kTextured)
+     {
+-        const float4 t = fetchTexture(uv);
+-        const bool ta = (push.flags & kTexAlpha) != 0u;
+-        if (push.flags & kReplace)
++        const float4 t = fetchTexture(uv, flags);
++        const bool ta = (flags & kTexAlpha) != 0u;
++        if (flags & kReplace)
+             c = float4(t.rgb, ta ? t.a : c.a);
+         else
+             c = float4(min(t.rgb * color.rgb, 1.0), ta ? t.a * c.a : c.a);
+     }
+-    if (push.flags & kFog)
++    if (flags & kFog)
+     {
+         const float3 fc = float3(push.fogColor & 255u, (push.fogColor >> 8) & 255u, (push.fogColor >> 16) & 255u) / 255.0;
+         c.rgb = lerp(fc, c.rgb, saturate(fog));
+@@ -164,7 +166,7 @@ float4 sourceColor(float4 color, float fog, float2 uv)
+ 
+ PSOut EnginePS(VSOut i)
+ {
+-    float4 c = sourceColor(i.color, i.fog, i.stq.xy / i.stq.z);
++    float4 c = sourceColor(i.color, i.fog, i.stq.xy / i.stq.z, push.flags);
+     const float step = alphaStep(c.a);
+     if ((push.flags & kAlphaTest) && !compare(step, push.alphaRef, (push.flags >> kCompareShift) & 7u))
+         discard;
+@@ -187,10 +189,78 @@ PSOut EnginePS(VSOut i)
+         const float d = saturate(factorOf((push.flags >> kDstShift) & 3u, weight));
+         o.c0.rgb = c.rgb * s;
+         o.c1 = float4(d, d, d, d);
++        if (push.flags & kFactorInAlpha)
++            o.c0.a = d;
+     }
+     return o;
+ }
+ 
++// Rectangle sets as one pass (EngineSumVS / EngineSumPS). A draw of 2..4 axis-aligned rectangles (two triangles
++// each, no depth, no alpha written) whose blend is op add: each rectangle maps the target to A + B * target (A its
++// source term min(source * source factor, 1), B its target factor), and the rectangles in draw order compose to one
++// such map, written once (output 0 = A, the target factor B in output 0's alpha with one source, or in output 1's).
++// The CPU takes only blends where no step needs the target clamp in between: target factor one (adds, clamped once
++// at the end as the steps would be), zero, or the weighted pairs (A + B <= 1). Equal to the rectangles drawn one
++// after another up to the rounding of the target between them.
++// The CPU sends the set as rows after the frame's vertices (push.cbase = first row, push.bbase = rectangle count):
++// row 0 the bounding box (target pixels), row 1 x = depth; per rectangle four rows: its host-pixel edges (pixel
++// centres in [x0, x1) x [y0, y1), the rasterizer's rule), its texture map (u = x * m.x + m.y, v = y * m.z + m.w, x / y
++// in target pixels), its vertex colour (as vertexColor) and x = its fog. The pixel shader reads them at one index for
++// the whole draw (no per-pixel inputs besides the position).
++[[vk::binding(0, 0)]] StructuredBuffer<float4> SumRows;
++
++float4 EngineSumVS(uint vid : SV_VertexID) : SV_Position
++{
++    const float4 bounds = SumRows[push.cbase];
++    // Two triangles over the bounding box: corners (0,0) (1,0) (0,1), (1,0) (1,1) (0,1).
++    const uint c = vid % 6u;
++    const float2 corner = float2(c == 1u || c == 3u || c == 4u ? 1.0 : 0.0, c == 2u || c == 4u || c == 5u ? 1.0 : 0.0);
++    const float2 xy = lerp(bounds.xy, bounds.zw, corner);
++    return float4((xy + push.sampleOffset) * push.viewScale - 1.0, SumRows[push.cbase + 1u].x, 1.0);
++}
++
++// The draw's flags (one pipeline per flags value): the shader keeps only the steps the draw uses.
++[[vk::constant_id(1)]] const uint kSumFlags = 0u;
++
++PSOut EngineSumPS(float4 pos : SV_Position)
++{
++    const float2 p = pos.xy;
++    const float2 x = (p - 0.5) * (2.0 * push.sampleOffset);
++    float3 sum = float3(0.0, 0.0, 0.0);
++    float keep = 1.0;
++    bool any = false;
++    const uint count = push.bbase;
++    const uint flags = kSumFlags;
++    const uint wsel = (flags >> kWeightShift) & 3u;
++    const uint srcf = (flags >> kSrcShift) & 3u, dstf = (flags >> kDstShift) & 3u;
++    [unroll] for (uint k = 0u; k < 4u; ++k)
++    {
++        if (k >= count)
++            break;
++        const uint r = push.cbase + 2u + k * 4u;
++        const float4 rect = SumRows[r];
++        if (!(all(p >= rect.xy) && all(p < rect.zw)))
++            continue;
++        const float4 map = SumRows[r + 1u];
++        const float4 color = SumRows[r + 2u];
++        const float fog = SumRows[r + 3u].x;
++        const float4 c = sourceColor(color, fog, float2(x.x * map.x + map.y, x.y * map.z + map.w), flags);
++        if ((flags & kAlphaTest) && !compare(alphaStep(c.a), push.alphaRef, (flags >> kCompareShift) & 7u))
++            continue;
++        const float weight = wsel == 0u ? c.a : push.blendConstant;
++        const float b = saturate(factorOf(dstf, weight));
++        sum = saturate(c.rgb * factorOf(srcf, weight)) + b * sum;
++        keep *= b;
++        any = true;
++    }
++    if (!any)
++        discard;
++    PSOut o;
++    o.c0 = float4(sum, keep);              // no alpha written: the target factor (one source) ...
++    o.c1 = float4(keep, keep, keep, keep); // ... or output 1 (two sources)
++    return o;
++}
++
+ // The table image of a target: each pixel's colour = table[its alpha, 128 entries per alpha unit].
+ float4 EngineTablePS(VSOut i) : SV_Target0
+ {
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -3865,7 +3865,7 @@ void PS2Runtime::run()
+             if (elapsed >= 0.5)
+             {
+                 const uint64_t vsync = m_eeScheduler->currentVSyncTick();
+-                const uint64_t distinct = m_gs.distinctFrameCount();
++                const uint64_t distinct = g_sfexaEngineOutput ? shownDistinct : m_gs.distinctFrameCount();
+                 // Rates over the last 2 s (four 0.5 s windows): one frame more or less in a single 0.5 s window
+                 // reads as +-2 fps (58..61 at a steady 60).
+                 static double ringSeconds[4] = {}, ringGame[4] = {}, ringVsync[4] = {};
+@@ -4154,7 +4154,8 @@ void PS2Runtime::run()
+                 // game5/vsync5: averages over the whole log interval (game/vsync are the last 0.5 s).
+                 static uint64_t logDistinct = 0, logVsync = 0, logUnwinds = 0;
+                 const double logSeconds = std::chrono::duration<double>(hitchEnd - lastLog).count();
+-                const uint64_t distinctNow = m_gs.distinctFrameCount(), vsyncNow = m_eeScheduler->currentVSyncTick();
++                const uint64_t distinctNow = g_sfexaEngineOutput ? shownDistinct : m_gs.distinctFrameCount();
++                const uint64_t vsyncNow = m_eeScheduler->currentVSyncTick();
+                 const double game5 = static_cast<double>(distinctNow - logDistinct) / logSeconds;
+                 const double vsync5 = static_cast<double>(vsyncNow - logVsync) / logSeconds;
+                 logDistinct = distinctNow;
