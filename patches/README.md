@@ -463,3 +463,30 @@ Applied after PATCH21 (round-trip checked: reversing 22 then 21 gives the pre-PA
   instead of `sfexaHostLogDrain` + `std::_Exit`.
 - `ps2_runtime.cpp`: `sfexaShutdownStep` stamps after the close request and each shutdown step ("[exit] <step> at <ms>";
   the first one starts the 20 s hang watchdog).
+
+## `sfexa-blend-overshoot.patch` (PATCH23)
+Applied after PATCH22 (checked: reverses cleanly on the patched tree).
+- `engine_renderer.cpp`: `overshoot()` finds draws blending Cs W + Cd (1 - W) with a weight above 1 (vertex or
+  texture alpha over 128, or a constant over 1; the charge gauge 0x1CC550 draws with vertex alpha 0xFF). Hardware
+  clamps the target factor at 0 (white); the engine does not. Such draws go in groups of non-overlapping pieces
+  (`overshootGroups`), each group as: ordinary pass for pixels below 1 (only when the draw has both), a subtract pass
+  (min(Cs W, 1) - Cd (W - 1)) and an add pass (max(Cs W - 1, 0), colour only, no depth / mark writes). They never
+  join one-pass rectangle sets. Report: "weight-above-1 draws N (G groups)".
+- `engine.hlsl`: `kOverShift` (push flags bits 28..29) selects the pass outputs.
+- `engine_frame.h`: `FrameStats::overshootDraws` / `overshootGroups`.
+
+## `sfexa-sub-tick.patch` (PATCH24)
+Applied after PATCH23 (checked: reverses cleanly on the patched tree). Native 60 fps for effects whose look is a
+function of integer tick counters (Avalon Nova and every similar draw), without interpolation.
+- `types.h` / `config_manager.cpp`: `[general] sub_tick_list` (one hex function address per line), written by
+  `tools/sub_tick_functions.py`: the draws of the gated effect classes and their direct callees.
+- `code_generator.cpp`: `CodeGenerator::wrapSubTick` wraps every instruction of a listed function. Each register
+  carries a coefficient (units per game tick): loads ask `sfexaSubTickLoad` (the game override: the drawn
+  object's field change on the last tick), add / subtract / move / small shifts / wrap masks carry it, other
+  writers clear it, and `cvt.s.w` adds half of it to the float.
+- `control_flow_emitter.cpp`: after a call to an unlisted, indirect or stub target, the caller-saved
+  coefficients are cleared (`subTickCallReturn`).
+- `function_emitter.cpp` / `ps2_recompiler.cpp`: the listed set and the per-function flag.
+- `ps2_runtime_macros.h`: declarations of `g_subTickGpr`, `g_subTickFpr`, `g_subTickOn`,
+  `g_subTickConversions`, `sfexaSubTickLoad` (defined in `overrides/sfexa_60fps.cpp`).
+No open PS2Recomp PR covers this (game-specific).

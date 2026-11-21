@@ -1,0 +1,296 @@
+diff --git a/ps2xRecomp/include/ps2recomp/types.h b/ps2xRecomp/include/ps2recomp/types.h
+index 9bd687d..a005ae5 100644
+--- a/ps2xRecomp/include/ps2recomp/types.h
++++ b/ps2xRecomp/include/ps2recomp/types.h
+@@ -190,6 +190,8 @@ namespace ps2recomp
+         std::vector<std::string> entryPointHints;
+         std::unordered_map<uint32_t, uint32_t> mmioByInstructionAddress;
+         std::vector<JumpTable> jumpTables;
++        // sfexa: functions whose integer loads carry sub-tick coefficients (one hex address per line).
++        std::vector<uint32_t> subTickFunctions;
+     };
+ 
+ } // namespace ps2recomp
+diff --git a/ps2xRecomp/include/ps2recomp/code_generator.h b/ps2xRecomp/include/ps2recomp/code_generator.h
+index 1bdf0f6..1ba2ba8 100644
+--- a/ps2xRecomp/include/ps2recomp/code_generator.h
++++ b/ps2xRecomp/include/ps2recomp/code_generator.h
+@@ -71,6 +71,11 @@ namespace ps2recomp
+         bool m_emitInstructionComments = true;
+         RecompilerReporter *m_reporter = nullptr;
+         std::string m_currentFunctionName;
++        // sfexa: sub-tick coefficients (functions listed in sub_tick_list; the one being emitted).
++        std::unordered_set<uint32_t> m_subTickFunctions;
++        bool m_subTickCurrent = false;
++        std::string wrapSubTick(const Instruction &inst, std::string code) const;
++        std::string subTickCallReturn(uint32_t target, bool known) const;
+ 
+         std::string translateInstruction(const Instruction &inst);
+         std::string translateInstruction(const Instruction &inst, const MemoryAccessHint &memoryHint);
+diff --git a/ps2xRecomp/src/lib/config_manager.cpp b/ps2xRecomp/src/lib/config_manager.cpp
+index 97dc2dd..c6b2341 100644
+--- a/ps2xRecomp/src/lib/config_manager.cpp
++++ b/ps2xRecomp/src/lib/config_manager.cpp
+@@ -62,6 +62,27 @@ namespace ps2recomp
+             }
+             config.outputWorkerThreads = static_cast<uint32_t>(clampedOutputWorkers);
+             config.patchSyscalls = toml::find_or<bool>(general, "patch_syscalls", config.patchSyscalls);
++            // sfexa: sub-tick list (see CodeGenerator::wrapSubTick).
++            {
++                const std::string subTickList = toml::find_or<std::string>(general, "sub_tick_list", "");
++                if (!subTickList.empty())
++                {
++                    std::ifstream in(subTickList);
++                    if (!in)
++                        throw std::runtime_error("sub_tick_list not found: " + subTickList);
++                    std::string line;
++                    while (std::getline(in, line))
++                    {
++                        const size_t hash = line.find('#');
++                        if (hash != std::string::npos)
++                            line.resize(hash);
++                        const size_t b = line.find_first_not_of(" \t\r");
++                        if (b == std::string::npos)
++                            continue;
++                        config.subTickFunctions.push_back(static_cast<uint32_t>(std::stoul(line.substr(b), nullptr, 16)));
++                    }
++                }
++            }
+             config.patchCop0 = toml::find_or<bool>(general, "patch_cop0", config.patchCop0);
+             config.patchCache = toml::find_or<bool>(general, "patch_cache", config.patchCache);
+ 
+diff --git a/ps2xRecomp/src/lib/code_generator.cpp b/ps2xRecomp/src/lib/code_generator.cpp
+index 68b0984..06ac49f 100644
+--- a/ps2xRecomp/src/lib/code_generator.cpp
++++ b/ps2xRecomp/src/lib/code_generator.cpp
+@@ -225,12 +225,154 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateInstruction(const Instruction &inst)
+     {
+-        return InstructionTranslator(*this).translate(inst, {});
++        return wrapSubTick(inst, InstructionTranslator(*this).translate(inst, {}));
+     }
+ 
+     std::string CodeGenerator::translateInstruction(const Instruction &inst, const MemoryAccessHint &memoryHint)
+     {
+-        return InstructionTranslator(*this).translate(inst, memoryHint);
++        return wrapSubTick(inst, InstructionTranslator(*this).translate(inst, memoryHint));
++    }
++
++    // sfexa: sub-tick coefficients. In a listed function every integer register (g_subTickGpr) and FPU register
++    // (g_subTickFpr) carries how many units its value moves per game tick, when it is a sum of tick-counted
++    // fields of the object being drawn. A load asks the runtime (sfexaSubTickLoad: the field's change on the last
++    // tick), add / subtract / move / small shifts carry it, everything else clears it, and cvt.s.w adds half of
++    // it to the float: the draw sees the counter half a tick on, as the game would between two ticks at 60 fps.
++    std::string CodeGenerator::wrapSubTick(const Instruction &inst, std::string code) const
++    {
++        if (!m_subTickCurrent)
++            return code;
++        const std::string body = code + "\n"; // the code may end in a comment
++        auto G = [](uint32_t r) { return fmt::format("g_subTickGpr[{}]", r); };
++        auto F = [](uint32_t r) { return fmt::format("g_subTickFpr[{}]", r); };
++        auto setG = [&](uint32_t r, const std::string &v) {
++            return r == 0 ? code : fmt::format("{{ {} {} = (int16_t)({}); }}", body, G(r), v);
++        };
++        auto load = [&](uint32_t width, bool fpu) {
++            if (!fpu && inst.rt == 0)
++                return code;
++            return fmt::format(
++                "{{ const int16_t subTickK = g_subTickOn ? sfexaSubTickLoad(ADD32(GPR_U32(ctx, {}), {}), {}u) : (int16_t)0; {} {} = subTickK; }}",
++                inst.rs, inst.simmediate, width, body, fpu ? F(inst.rt) : G(inst.rt));
++        };
++        switch (inst.opcode)
++        {
++        case OPCODE_SPECIAL:
++            switch (inst.function)
++            {
++            case SPECIAL_ADD:
++            case SPECIAL_ADDU:
++            case SPECIAL_DADD:
++            case SPECIAL_DADDU:
++                return setG(inst.rd, G(inst.rs) + " + " + G(inst.rt));
++            case SPECIAL_SUB:
++            case SPECIAL_SUBU:
++            case SPECIAL_DSUB:
++            case SPECIAL_DSUBU:
++                return setG(inst.rd, G(inst.rs) + " - " + G(inst.rt));
++            case SPECIAL_OR:
++                return setG(inst.rd, inst.rt == 0 ? G(inst.rs) : inst.rs == 0 ? G(inst.rt) : "0");
++            case SPECIAL_SLL:
++            case SPECIAL_DSLL:
++                return setG(inst.rd, inst.sa <= 4 ? fmt::format("{} << {}", G(inst.rt), inst.sa) : "0");
++            case SPECIAL_JR:
++            case SPECIAL_JALR:
++            case SPECIAL_SYSCALL:
++            case SPECIAL_BREAK:
++            case SPECIAL_SYNC:
++            case SPECIAL_MTHI:
++            case SPECIAL_MTLO:
++            case SPECIAL_MTSA:
++            case SPECIAL_DIV:
++            case SPECIAL_DIVU:
++            case SPECIAL_TGE:
++            case SPECIAL_TGEU:
++            case SPECIAL_TLT:
++            case SPECIAL_TLTU:
++            case SPECIAL_TEQ:
++            case SPECIAL_TNE:
++                return code;
++            default:
++                return setG(inst.rd, "0");
++            }
++        case OPCODE_MMI:
++            return setG(inst.rd, "0");
++        case OPCODE_ADDI:
++        case OPCODE_ADDIU:
++        case OPCODE_DADDI:
++        case OPCODE_DADDIU:
++            return setG(inst.rt, G(inst.rs));
++        case OPCODE_ANDI:
++        {
++            // A wrap mask (2^n - 1, n >= 3) keeps a cycling counter's rate; a flag test does not.
++            const uint32_t m = inst.immediate & 0xFFFFu;
++            return setG(inst.rt, m >= 7u && (m & (m + 1u)) == 0u ? G(inst.rs) : "0");
++        }
++        case OPCODE_SLTI:
++        case OPCODE_SLTIU:
++        case OPCODE_ORI:
++        case OPCODE_XORI:
++        case OPCODE_LUI:
++        case OPCODE_LD:
++        case OPCODE_LQ:
++        case OPCODE_LWL:
++        case OPCODE_LWR:
++        case OPCODE_LDL:
++        case OPCODE_LDR:
++            return setG(inst.rt, "0");
++        case OPCODE_LB:
++        case OPCODE_LBU:
++            return load(1, false);
++        case OPCODE_LH:
++        case OPCODE_LHU:
++            return load(2, false);
++        case OPCODE_LW:
++        case OPCODE_LWU:
++            return load(4, false);
++        case OPCODE_LWC1:
++            return load(4, true);
++        case OPCODE_COP0:
++            return inst.rs == 0 ? setG(inst.rt, "0") : code;
++        case OPCODE_COP2:
++            return inst.rs == 1 || inst.rs == 2 ? setG(inst.rt, "0") : code;
++        case OPCODE_COP1:
++            switch (inst.rs)
++            {
++            case COP1_MF:
++                return setG(inst.rt, F(inst.rd));
++            case COP1_CF:
++                return setG(inst.rt, "0");
++            case COP1_MT:
++                return fmt::format("{{ {} {} = {}; }}", body, F(inst.rd), G(inst.rt));
++            case COP1_S:
++                if (inst.function == 0x06) // mov.s
++                    return fmt::format("{{ {} {} = {}; }}", body, F(inst.sa), F(inst.rd));
++                if (inst.function >= 0x30) // compares
++                    return code;
++                return fmt::format("{{ {} {} = 0; }}", body, F(inst.sa));
++            case COP1_W:
++                if (inst.function == 0x20) // cvt.s.w
++                    return fmt::format(
++                        "{{ const int16_t subTickK = {}; {} if (subTickK) {{ ctx->f[{}] += 0.5f * (float)subTickK; ++g_subTickConversions; }} {} = 0; }}",
++                        F(inst.rd), body, inst.sa, F(inst.sa));
++                return fmt::format("{{ {} {} = 0; }}", body, F(inst.sa));
++            default:
++                return code;
++            }
++        default:
++            return code;
++        }
++    }
++
++    // sfexa: after a call returns, a callee outside the list leaves the caller-saved registers without
++    // coefficients (a listed callee keeps its own, so a helper that returns a counter carries it).
++    std::string CodeGenerator::subTickCallReturn(uint32_t target, bool known) const
++    {
++        if (!m_subTickCurrent || (known && m_subTickFunctions.count(target)))
++            return {};
++        return "if (g_subTickOn) { for (int subTickR = 1; subTickR < 16; ++subTickR) g_subTickGpr[subTickR] = 0; "
++               "g_subTickGpr[24] = g_subTickGpr[25] = g_subTickGpr[31] = 0; "
++               "for (int subTickR = 0; subTickR < 20; ++subTickR) g_subTickFpr[subTickR] = 0; }\n";
+     }
+ 
+     std::string CodeGenerator::translateSpecialInstruction(const Instruction &inst)
+diff --git a/ps2xRecomp/src/lib/function_emitter.cpp b/ps2xRecomp/src/lib/function_emitter.cpp
+index 56173a6..7db1317 100644
+--- a/ps2xRecomp/src/lib/function_emitter.cpp
++++ b/ps2xRecomp/src/lib/function_emitter.cpp
+@@ -40,6 +40,7 @@ namespace ps2recomp
+         CodeGenerator &cg = m_codeGenerator;
+         std::stringstream ss;
+         cg.m_currentFunctionName = function.name;
++        cg.m_subTickCurrent = cg.m_subTickFunctions.count(function.start) != 0;
+ 
+         if (useHeaders)
+         {
+diff --git a/ps2xRecomp/src/lib/control_flow_emitter.cpp b/ps2xRecomp/src/lib/control_flow_emitter.cpp
+index 0552ff7..e91a316 100644
+--- a/ps2xRecomp/src/lib/control_flow_emitter.cpp
++++ b/ps2xRecomp/src/lib/control_flow_emitter.cpp
+@@ -226,6 +226,8 @@ namespace ps2recomp
+                                 branchPc(), fallthroughPc());
+             m_ss << fmt::format("{}    return;\n", indent);
+             m_ss << fmt::format("{}}}\n", indent);
++            if (const std::string clear = m_gen.subTickCallReturn(target, true); !clear.empty())
++                m_ss << indent << clear;
+             return;
+         }
+         m_ss << fmt::format("{}runtime->jumpGuest(rdram, ctx, 0x{:X}u, 0x{:X}u);\n", indent, target, branchPc());
+@@ -238,6 +240,8 @@ namespace ps2recomp
+                             jumpTargetExpression, branchPc(), fallthroughPc());
+         m_ss << fmt::format("{}    return;\n", indent);
+         m_ss << fmt::format("{}}}\n", indent);
++        if (const std::string clear = m_gen.subTickCallReturn(0, false); !clear.empty())
++            m_ss << indent << clear;
+     }
+ 
+     void ControlFlowEmitter::emitExternalRegisterJumpDispatch(std::string_view jumpTargetExpression,
+@@ -304,6 +308,8 @@ namespace ps2recomp
+         else
+         {
+             m_ss << fmt::format("{}if (ctx->pc != 0x{:X}u) {{ return; }}\n", indent, fallthroughPc());
++            if (const std::string clear = m_gen.subTickCallReturn(0, false); !clear.empty())
++                m_ss << indent << clear;
+         }
+ 
+         return true;
+diff --git a/ps2xRecomp/src/lib/ps2_recompiler.cpp b/ps2xRecomp/src/lib/ps2_recompiler.cpp
+index 01f302b..91b29f8 100644
+--- a/ps2xRecomp/src/lib/ps2_recompiler.cpp
++++ b/ps2xRecomp/src/lib/ps2_recompiler.cpp
+@@ -1023,6 +1023,7 @@ namespace ps2recomp
+             m_codeGenerator->setBootstrapInfo(m_bootstrapInfo);
+             m_codeGenerator->setConfiguredJumpTables(m_config.jumpTables);
+             m_codeGenerator->setEmitInstructionComments(true);
++            m_codeGenerator->m_subTickFunctions.insert(m_config.subTickFunctions.begin(), m_config.subTickFunctions.end());
+ 
+             fs::create_directories(m_config.outputPath);
+ 
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+index c9db233..431ef6b 100644
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -1373,6 +1373,14 @@ inline void ps2_mmi_pdivuw(R5900Context *ctx, int rd, __m128i rs, __m128i rt)
+ #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
+ #define FPU_CVT_W_S(a) ps2_fcvt_w((float)(a))
+ #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
++
++// sfexa: sub-tick coefficients of the recompiled draws (see CodeGenerator::wrapSubTick; defined by the game
++// override). Per register: units its value moves per game tick; sfexaSubTickLoad gives a loaded field's.
++extern int16_t g_subTickGpr[32];
++extern int16_t g_subTickFpr[32];
++extern bool g_subTickOn;
++extern uint64_t g_subTickConversions;
++int16_t sfexaSubTickLoad(uint32_t address, uint32_t width);
+ #define FPU_C_F_S(a, b) (0)
+ // The R5900 FPU implements only C.F, C.EQ, C.LT and C.LE, on the function codes MIPS gives C.F,
+ // C.EQ, C.OLT and C.OLE, so the decoder names a title's c.lt.s / c.le.s FPU_C_OLT_S / FPU_C_OLE_S.

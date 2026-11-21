@@ -1,3 +1,15 @@
+# Tick-counted effects at native 60 fps (2026-11-21, in progress)
+- Avalon Nova and similar effects change look only on game ticks: their draws read integer tick counters of the object. The recompiler now tracks, in the draws of the gated effect classes and their callees (tools/sub_tick_functions.py -> config/sub_tick_functions.txt, 623 functions), how many units per tick each register moves; cvt.s.w adds half of it between ticks (patches/sfexa-sub-tick.patch, PATCH24; runtime side in overrides/sfexa_60fps.cpp, PS2X_60FPS_SUBTICK=0 turns it off). Built; not yet tested in game.
+
+# Charge gauge colour on the engine renderer (2026-11-21)
+- Blends with a weight above 1 (vertex alpha 0xFF, as the charge gauge 0x1CC550) are drawn exactly with a subtract and an add pass instead of clamping to white. Slot 7 with the attack held: cyan glow as paraLLEl-GS. patches/sfexa-blend-overshoot.patch (PATCH23); +0.47 ms GPU at 8x in the field. Not committed.
+
+# Full-screen effects in 16:9 (2026-11-21)
+- One rule in the engine builder: any screen draw whose triangles span the 4:3 width under a full-width scissor stretches to 16:9 (pictures only over a 16:9 frame). Loading dim/blur, entry flash, effect grids over targets now reach the side columns; HUD/menus unchanged. Death screen not seen yet. Not committed.
+
+# Enemy gauges in 16:9 (2026-11-21)
+- Projected screen points of the widened camera (0x1ABF00) are returned in 4:3 coordinates; gauge and object visibility (0x28FB20, 0x286D60) use the widened bounds; gauges drawn by 0x1D2740 are not cut at the 4:3 middle, fixed HUD is. A/B in field scenes identical; not yet seen in a battle with enemy gauges. Not committed (with the texel-for-pixel rule).
+
 # Engine frame pacing (2026-11-21)
 - RTSS showed 120 fps at 60 game fps: on the engine path the window loop also woke on every guest VBlank and presented the shown picture again. It now presents only the engine's frames (host 60).
 - Frametime jitter on the 240 Hz grid: the engine's frames are GPU-ready anywhere in a ~5 ms span, wider than one refresh, so FIFO showed them 12.5 / 16.7 / 20.8 ms apart (about 40% off). The window now waits for the frame's GPU fence and holds the present to one fixed refresh of the frame grid (99th percentile of ready times + 1.5 ms; moves at once after 2 late frames in 60, earlier after 240). Slots 1 / 2 / 3, eight runs: after the first 5 s all flip intervals 15..19 ms (watcher wake noise around 16.67), 0..2 late frames per 300, about +2.5 ms average latency. PS2X_PRESENT_PACE=0 turns the pacer off. patches/sfexa-engine-pacing.patch (PATCH21). Battle scenes not measured yet.
@@ -1847,3 +1859,5 @@ frame-buffer effects -> scene pass order -> movies -> presentation -> removal. N
 - R2 map icons and compass are owner-verified. Current Equipment preview captured for matched backend comparison.
 - paraLLEl-GS reference runner isolated from owner settings. Slot 1 has no GS VRAM and the comparison must use the normal Load menu from a cold start.
 - Valid paraLLEl-GS Equipment capture obtained. Shadow/underline now exempt from UI point sampling in source. Need same-location Engine frame to determine background parity.
+
+- 2026-11-21: Screen sampling moved from the HUD address lists to a universal texel-for-pixel rule (engine builder). A/B covered field HUD, menu, Equipment, Save and the large map: no regressions; the large-map background is no longer blocky. A battle enemy gauge has not been checked yet.

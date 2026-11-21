@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Engine renderer, game side (SLUS_215.67): the engine's draw lists -> typed frames (runtime/gs/engine_frame.h).
 //
@@ -29,6 +29,7 @@
 #include <string>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace SfexaEngine
@@ -298,10 +299,8 @@ public:
     // XYZF (x, y 12.4 with the 2048 offset, z in bits 4..27 of word 2, fog in bits 4..11 of word 3, word 3 bit 15 =
     // no kick).
     enum class Rows : uint8_t { StRgbaXyz, RgbaXyz };
-    void screenRows(uint32_t prim, Rows layout, const uint32_t (*rows)[4], uint32_t vertices, bool hud)
+    void screenRows(uint32_t prim, Rows layout, const uint32_t (*rows)[4], uint32_t vertices)
     {
-        if (hud)
-            flushDraw(), hudDraw_ = true;
         primitive(prim);
         const uint32_t per = layout == Rows::StRgbaXyz ? 3u : 2u;
         for (uint32_t v = 0; v < vertices; ++v)
@@ -318,9 +317,14 @@ public:
             vertex(r[1][0] & 0xFFFFu, r[1][1] & 0xFFFFu, (r[1][2] >> 4) & 0xFFFFFFu, uint8_t(r[1][3] >> 4),
                    !((r[1][3] >> 15) & 1u));
         }
-        if (hud)
-            flushDraw(), hudDraw_ = false, dirty_ = true;
         ++screenDraws_;
+    }
+    // Screen draws over the world (enemy gauges projected from their actor, sfexa_native_list.cpp): with 16:9 they
+    // keep the 4:3 coordinates but are not cut at the 4:3 middle, so they follow their object into the side columns.
+    void worldOverlay(bool on)
+    {
+        if (on != overlay_)
+            flushDraw(), overlay_ = on;
     }
 
 private:
@@ -532,6 +536,7 @@ public:
         ++stats_.frames;
         auto out = std::make_shared<Frame>(std::move(frame_));
         frame_ = {};
+        overlayDraws_.clear();
         meshWide_.clear();
         // Every list starts at the last frame's size plus 1/8: growing them while building copied ~3% of the EE thread.
         const auto room = [](auto &v, size_t n) { v.reserve(n + n / 8u); };
@@ -565,13 +570,14 @@ public:
         const double frames = std::max<double>(1.0, double(stats_.frames));
         std::fprintf(stderr,
                      "[engine] frames %llu: per frame %.0f vertices, %.1f draws, %.1f states, %.1f textures (decoded %llu); build %.2f ms avg %.2f max; renderer %.2f ms avg %.2f max, "
-                     "%llu uploads %.1f MB, target copies %llu, fills %llu, table images %llu, in-place target reads %llu, two-pass mark draws %llu, one-pass rectangle sets %llu, mark plane switches %llu, %llu cached, "
+                     "%llu uploads %.1f MB, target copies %llu, fills %llu, table images %llu, in-place target reads %llu, two-pass mark draws %llu, one-pass rectangle sets %llu, weight-above-1 draws %llu (%llu groups), mark plane switches %llu, %llu cached, "
                      "%llu dropped\n",
                      (unsigned long long)stats_.frames, stats_.vertices / frames, stats_.draws / frames, stats_.states / frames,
                      stats_.textures / frames, (unsigned long long)stats_.decoded,
                      stats_.buildMs / frames, stats_.buildMaxMs, r.frames ? r.recordMs / double(r.frames) : 0.0, r.maxRecordMs,
                      (unsigned long long)r.uploads, double(r.uploadBytes) / 1048576.0, (unsigned long long)r.targetCopies, (unsigned long long)r.fills, (unsigned long long)r.tableImages,
-                     (unsigned long long)r.targetReads, (unsigned long long)r.splitDraws, (unsigned long long)r.sumDraws, (unsigned long long)r.markPlaneSwitches,
+                     (unsigned long long)r.targetReads, (unsigned long long)r.splitDraws, (unsigned long long)r.sumDraws, (unsigned long long)r.overshootDraws,
+                     (unsigned long long)r.overshootGroups, (unsigned long long)r.markPlaneSwitches,
                      (unsigned long long)r.cachedTextures, (unsigned long long)r.dropped);
         if (r.gpuFrames)
         {
@@ -625,9 +631,34 @@ public:
                      (unsigned long long)texStats_.targetSets, (unsigned long long)texStats_.clears, (unsigned long long)texStats_.displayCopies, (unsigned long long)texStats_.targetStates,
                      (unsigned long long)texStats_.shadowStates, (unsigned long long)texStats_.targetMiss, (unsigned long long)texStats_.movieUploads,
                      movies_.size(), (unsigned long long)texStats_.movieStates, (unsigned long long)texStats_.movieMiss);
+        {
+            const PointStats &p = pointStats_;
+            std::string offsets;
+            for (uint32_t i = 0; i < 16; ++i)
+                if (p.offsets[i])
+                {
+                    char b[32];
+                    std::snprintf(b, sizeof(b), " %u/16:%llu", i, (unsigned long long)p.offsets[i]);
+                    offsets += b;
+                }
+            std::fprintf(stderr,
+                         "[engine:texel] screen primitives over art %llu: texel for pixel %llu (bilinear on centres -> point %llu, "
+                         "bilinear off centres kept %llu, point requested %llu); bilinear u offsets:%s\n",
+                         (unsigned long long)p.prims, (unsigned long long)p.texelPerPixel, (unsigned long long)p.pointed,
+                         (unsigned long long)p.blended, (unsigned long long)p.nearest, offsets.c_str());
+        }
         if (sideStats_.wide || sideStats_.middle)
-            std::fprintf(stderr, "[engine:side] 16:9 frames %llu, 4:3 middle frames %llu\n", (unsigned long long)sideStats_.wide,
-                         (unsigned long long)sideStats_.middle);
+            std::fprintf(stderr, "[engine:side] 16:9 frames %llu, 4:3 middle frames %llu; screen primitives past the 4:3 middle %llu "
+                         "(cut there, in %llu 16:9 frames); world overlay primitives into the sides %llu\n",
+                         (unsigned long long)sideStats_.wide, (unsigned long long)sideStats_.middle,
+                         (unsigned long long)sideStats_.outsidePrims, (unsigned long long)sideStats_.outsideFrames,
+                         (unsigned long long)sideStats_.overlayOutside);
+        if (sideStats_.edgeLayers)
+            std::fprintf(stderr, "[engine:side] screen layers kept in the 4:3 middle across its width: %llu (%llu 16:9 frames)%c",
+                         (unsigned long long)sideStats_.edgeLayers, (unsigned long long)sideStats_.edgeFrames, 10);
+        if (sideStats_.layers || sideStats_.layersPixels)
+            std::fprintf(stderr, "[engine:side] screen layers stretched to 16:9: %llu (pictures over a 16:9 frame %llu)%c",
+                         (unsigned long long)sideStats_.layers, (unsigned long long)sideStats_.layersPixels, 10);
         if (!unknownTargets_.empty())
         {
             std::string list;
@@ -1054,6 +1085,12 @@ private:
         float x, y, z, fog, s, t, q;
         uint32_t rgba;
     };
+    // Screen primitives over art from memory (emit / texelPerPixel), since the start.
+    struct PointStats
+    {
+        uint64_t prims = 0, texelPerPixel = 0, pointed = 0, blended = 0, nearest = 0;
+        uint64_t offsets[16] = {}; // bilinear requests drawn texel for pixel: u's fraction at the sample points, 1/16 steps
+    };
     struct Decoded
     {
         std::shared_ptr<const std::vector<uint8_t>> rgba;
@@ -1447,10 +1484,12 @@ private:
                 s.textured = false;
             s.texFunc = c.bind.texFunc;
             s.textureAlpha = c.bind.textureAlpha;
-            s.linearMag = s.linearMin = c.bind.linear &&
-                !(hudDraw_ && s.textured && frame_.textures[s.texture].kind == Texture::Kind::Pixels);
+            s.linearMag = s.linearMin = c.bind.linear;
             s.wrapU = c.wrapU, s.wrapV = c.wrapV;
         }
+        // Art from memory (not a target, not a movie frame): emit() may draw it texel for pixel.
+        pixelArt_ = s.textured && frame_.textures[s.texture].kind == Texture::Kind::Pixels &&
+                    !(c.typedTex && c.texKind == kBindMovie);
         // Fog.
         s.fog = (attr >> 5) & 1u;
         s.fogColor = fogColor_;
@@ -1489,9 +1528,10 @@ private:
     // 16:9 (the host settings menu's aspect): every target is wider by 684 / 512 about its centre (the main buffer
     // 512 -> 684 with 86 side columns; a 128 node -> 171, 21.5; the 256 glow buffer -> 342, 43). The main camera is
     // widened (sfexa_side_camera.cpp; its programs' viewport row 0x2DA reads 342, -208, 2134, 2048), so its world
-    // draws cover the full width as they are; every other draw keeps its 4:3 place in the middle. A full-width
-    // triangle (fills, fades, copies between targets: untextured or sampling a target) stretches to the full width,
-    // its texture following the same slope: a target's side columns lie beyond its 4:3 texture coordinates.
+    // draws cover the full width as they are; every other draw keeps its 4:3 place in the middle. A screen layer
+    // across the 4:3 width (fills, fades, copies between targets, full-screen effects; pictures only over a 16:9
+    // frame) stretches to the full width, its texture following the same slope: a target's side columns lie beyond
+    // its 4:3 texture coordinates.
     // The picture is 16:9 when something filled the main buffer's sides (the widened world, a stretched copy or a
     // coloured fill), else its 4:3 middle (boot art, movies, menus on black).
     void sideExpand(Frame &f)
@@ -1505,12 +1545,14 @@ private:
             t.side = float(t.width) * (43.0f / 256.0f);
             t.width += uint32_t(2.0f * t.side + 0.5f);
         }
-        enum Mode : uint32_t { Middle, Stretch, Wide };
+        enum Mode : uint32_t { Middle, Stretch, Wide, Overlay };
         std::vector<State> states;
         states.reserve(f.states.size() + 8);
         std::unordered_map<uint64_t, uint32_t> remap;
         // The state's scissor in target pixels: a full-width scissor spans the target for stretched / widened
-        // draws; otherwise it moves to the middle (widened world draws: they are in target pixels already).
+        // draws and for screen draws over the world (Overlay: placed as 4:3 draws, a projected enemy gauge follows
+        // its enemy into the side columns); otherwise it moves to the middle (widened world draws: they are in target
+        // pixels already). Fixed screen art stays cut at the 4:3 edge as on the 4:3 screen.
         auto hostState = [&](uint32_t si, Mode mode) {
             const uint64_t key = uint64_t(si) << 2 | mode;
             if (auto it = remap.find(key); it != remap.end())
@@ -1520,7 +1562,7 @@ private:
             {
                 const Target &t = f.targets[s.colorTarget];
                 const bool full = s.scissor[0] == 0 && uint32_t(s.scissor[2]) + 1u >= narrow[s.colorTarget];
-                if (mode != Middle && full)
+                if (full && mode != Middle)
                     s.scissor[2] = uint16_t(t.width - 1u);
                 else if (mode != Wide)
                 {
@@ -1531,12 +1573,17 @@ private:
             states.push_back(s);
             return remap[key] = uint32_t(states.size() - 1);
         };
-        bool filled = false;
+        bool filled = false, outsideFrame = false, edgeFrame = false;
         std::vector<Draw> draws;
         draws.reserve(f.draws.size() + 16);
         constexpr float kEdge = 8.0f; // a vertex this close to a side counts as on it (blur taps sit a few pixels off)
-        for (const Draw &d : f.draws)
+        size_t overlayAt = 0;
+        for (size_t di = 0; di < f.draws.size(); ++di)
         {
+            const Draw &d = f.draws[di];
+            while (overlayAt < overlayDraws_.size() && overlayDraws_[overlayAt] < di)
+                ++overlayAt;
+            const bool overlay = overlayAt < overlayDraws_.size() && overlayDraws_[overlayAt] == di;
             const State &st = f.states[d.state];
             const uint32_t ti = st.colorTarget;
             const float o = ti < nt ? f.targets[ti].side : 0.0f;
@@ -1561,38 +1608,21 @@ private:
                 const float det = x1 * y2 - x2 * y1;
                 return det != 0.0f ? ((s1 - s0) * y2 - (s2 - s0) * y1) / det : 0.0f;
             };
-            // Rectangles side by side over the full width, all of one height (the engine fills a target in
-            // 64-pixel columns): the whole row stretches evenly.
-            if (stretchable && d.count >= 12 && d.count % 6 == 0)
+            // A screen layer: the draw's triangles together reach both 4:3 edges (a full-screen fade or picture, an
+            // effect grid over a target, a band running across the screen). On the 4:3 screen it covers the width, so
+            // with 16:9 the whole draw stretches to the target's width, its texture following the slope. Pictures
+            // (Pixels art) stretch only over a 16:9 frame: art on black (boot, title, menus) keeps its scale. A draw cut
+            // by a narrower scissor (a sweep inside a menu panel) is not a screen layer.
+            const bool wholeWidth = st.scissor[0] == 0 && ti < nt && uint32_t(st.scissor[2]) + 1u >= narrow[ti];
+            if (ti < nt && per == 3u && !overlay && wholeWidth && d.count >= 3 && (!tex || tex->kind != Texture::Kind::Pixels || filled))
             {
-                std::vector<std::pair<float, float>> spans;
-                bool ok = true;
-                float ya = 0, yb = 0;
-                for (uint32_t r = 0; r < d.count && ok; r += 6)
-                {
-                    const Vertex *v = &f.vertices[d.first + r];
-                    float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
-                    for (uint32_t k = 1; k < 6; ++k)
-                        x0 = std::min(x0, v[k].x), x1 = std::max(x1, v[k].x), y0 = std::min(y0, v[k].y), y1 = std::max(y1, v[k].y);
-                    for (uint32_t k = 0; k < 6 && ok; ++k)
-                        ok = (v[k].x == x0 || v[k].x == x1) && (v[k].y == y0 || v[k].y == y1);
-                    if (!r)
-                        ya = y0, yb = y1;
-                    ok = ok && x1 > x0 && y0 == ya && y1 == yb;
-                    spans.push_back({x0, x1});
-                }
-                if (ok)
-                {
-                    std::sort(spans.begin(), spans.end());
-                    float reach = spans[0].first <= kEdge ? spans[0].second : -1e9f;
-                    for (size_t k = 1; k < spans.size() && reach > -1e9f; ++k)
-                        reach = spans[k].first <= reach + 0.01f ? std::max(reach, spans[k].second) : -1e9f;
-                    ok = reach >= w - kEdge;
-                }
-                if (ok)
+                float x0 = 1e9f, x1 = -1e9f;
+                for (uint32_t k = 0; k < d.count - d.count % 3u; ++k)
+                    x0 = std::min(x0, f.vertices[d.first + k].x), x1 = std::max(x1, f.vertices[d.first + k].x);
+                if (x0 <= kEdge && x1 >= w - kEdge)
                 {
                     const float stretch = (w + 2.0f * o) / w;
-                    for (uint32_t r = 0; r < d.count; r += 3)
+                    for (uint32_t r = 0; r + 3u <= d.count; r += 3)
                     {
                         Vertex *v = &f.vertices[d.first + r];
                         const float a = tex ? slopeOf(v) : 0.0f;
@@ -1606,10 +1636,30 @@ private:
                                 filled = true;
                         }
                     }
-                    draws.push_back({d.first, d.count, hostState(d.state, Stretch), kNone});
+                    if (onMain)
+                    {
+                        ++(tex && tex->kind == Texture::Kind::Pixels ? sideStats_.layersPixels : sideStats_.layers);
+                        float y0 = 1e9f, y1 = -1e9f;
+                        for (uint32_t k = 0; k < d.count; ++k)
+                            y0 = std::min(y0, f.vertices[d.first + k].y), y1 = std::max(y1, f.vertices[d.first + k].y);
+                        char sig[160];
+                        std::snprintf(sig, sizeof sig, "%s %ux%u prims %u y %.0f..%.0f blend %d",
+                                      !tex ? "untextured" : tex->kind == Texture::Kind::Pixels ? "picture" : "target",
+                                      tex ? tex->width : 0u, tex ? tex->height : 0u, d.count / 3u, y0, y1,
+                                      int(st.blend));
+                        if (sideStats_.layerShown < 60 && sideStats_.edgeSeen.insert(sig).second)
+                        {
+                            ++sideStats_.layerShown;
+                            std::fprintf(stderr, "[engine:side] frame %llu: screen layer stretched to 16:9: %s%c",
+                                         (unsigned long long)(serial_ + 1u), sig, 10);
+                        }
+                    }
+                    draws.push_back({d.first, d.count - d.count % 3u, hostState(d.state, Stretch), kNone});
                     continue;
                 }
             }
+            float lx0 = 1e9f, lx1 = -1e9f, ly0 = 1e9f, ly1 = -1e9f; // census: kept-in-middle primitives of the draw
+            uint32_t lprims = 0;
             uint32_t runFirst = d.first, runCount = 0;
             Mode runMode = Middle;
             auto flush = [&] {
@@ -1621,7 +1671,7 @@ private:
             for (; p + per <= d.count; p += per)
             {
                 Vertex *v = &f.vertices[d.first + p];
-                bool full = stretchable, left = false, right = false;
+                bool full = stretchable && !overlay, left = false, right = false;
                 for (uint32_t k = 0; k < per && full; ++k)
                 {
                     if (v[k].x <= kEdge)
@@ -1632,7 +1682,7 @@ private:
                         full = false;
                 }
                 full = full && left && right;
-                const Mode m = full ? Stretch : Middle;
+                const Mode m = full ? Stretch : overlay ? Overlay : Middle;
                 if (m != runMode)
                     flush();
                 if (!runCount)
@@ -1640,8 +1690,31 @@ private:
                 runCount += per;
                 if (!full)
                 {
+                    bool outside = false;
+                    if (onMain && !overlay)
+                    {
+                        ++lprims;
+                        for (uint32_t k = 0; k < per; ++k)
+                            lx0 = std::min(lx0, v[k].x), lx1 = std::max(lx1, v[k].x), ly0 = std::min(ly0, v[k].y), ly1 = std::max(ly1, v[k].y);
+                    }
                     for (uint32_t k = 0; k < per; ++k)
-                        v[k].x += o;
+                        outside |= v[k].x < 0.0f || v[k].x > w, v[k].x += o;
+                    if (outside && onMain && overlay)
+                        ++sideStats_.overlayOutside;
+                    else if (outside && onMain)
+                    {
+                        ++sideStats_.outsidePrims, outsideFrame = true;
+                        if (sideStats_.outsideShown < 12)
+                        {
+                            ++sideStats_.outsideShown;
+                            float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
+                            for (uint32_t k = 1; k < per; ++k)
+                                x0 = std::min(x0, v[k].x), x1 = std::max(x1, v[k].x), y0 = std::min(y0, v[k].y), y1 = std::max(y1, v[k].y);
+                            std::fprintf(stderr, "[engine:side] frame %llu: screen primitive past the 4:3 middle x %.1f..%.1f y %.1f..%.1f "
+                                         "(4:3 x %.1f..%.1f) %s rgba %08x\n", (unsigned long long)(serial_ + 1u), x0, x1, y0, y1, x0 - o,
+                                         x1 - o, tex ? "textured" : "untextured", v[0].rgba);
+                        }
+                    }
                     continue;
                 }
                 const float a = tex ? slopeOf(v) : 0.0f;
@@ -1653,6 +1726,22 @@ private:
                         v[k].s += a * dx * v[k].q;
                     if (onMain && (tex || (v[k].rgba & 0xFFFFFFu)))
                         filled = true;
+                }
+            }
+            // Census: a screen layer kept in the 4:3 middle whose primitives together reach both 4:3 edges.
+            if (lprims && lx0 <= kEdge && lx1 >= w - kEdge)
+            {
+                ++sideStats_.edgeLayers;
+                edgeFrame = true;
+                char sig[160];
+                std::snprintf(sig, sizeof sig, "%s %ux%u prims %u x %.0f..%.0f y %.0f..%.0f blend %d scissor %u..%u%s",
+                              !tex ? "untextured" : tex->kind == Texture::Kind::Pixels ? "pixels" : "target", tex ? tex->width : 0u,
+                              tex ? tex->height : 0u, lprims, lx0, lx1, ly0, ly1, int(st.blend), unsigned(st.scissor[0]), unsigned(st.scissor[2]),
+                              filled ? " over16:9" : "");
+                if (sideStats_.edgeShown < 60 && sideStats_.edgeSeen.insert(sig).second)
+                {
+                    ++sideStats_.edgeShown;
+                    std::fprintf(stderr, "[engine:side-edge] frame %llu draw %zu: %s%c", (unsigned long long)(serial_ + 1u), di, sig, 10);
                 }
             }
             for (; p < d.count; ++p)
@@ -1678,6 +1767,8 @@ private:
                 f.display.x = uint32_t(t.side + 0.5f);
         }
         ++(filled ? sideStats_.wide : sideStats_.middle);
+        sideStats_.outsideFrames += outsideFrame && filled;
+        sideStats_.edgeFrames += edgeFrame && filled;
         ps2_host_menu::sidesFilled(filled);
         if (filled != sideStats_.last && sideStats_.switches++ < 64)
             std::fprintf(stderr, "[engine:side] frame %llu: %s (%zu draws)\n", (unsigned long long)(serial_ + 1u),
@@ -1689,7 +1780,8 @@ private:
     void refreshState(Topology topo)
     {
         const State s = buildState(topo);
-        curState_ = stateIndex(s);
+        curState_ = baseState_ = stateIndex(s);
+        pointState_ = kNone;
         curTopology_ = topo;
         dirty_ = false;
         zScale_ = depthBits_ == 32u ? 1.0f / 4294967296.0f : depthBits_ == 24u ? 1.0f / 16777216.0f : 1.0f / 65536.0f;
@@ -1715,6 +1807,7 @@ private:
             const uint32_t si = stateIndex(s);
             if (si != curState_ || topo != curTopology_)
                 flushDraw(), curState_ = si;
+            baseState_ = si, pointState_ = kNone;
             curTopology_ = topo;
             dirty_ = false;
             zScale_ = depthBits_ == 32u ? 1.0f / 4294967296.0f : depthBits_ == 24u ? 1.0f / 16777216.0f : 1.0f / 65536.0f;
@@ -1764,6 +1857,69 @@ private:
         ++drawCount_;
     }
 
+    // A screen primitive drawn texel for pixel. The engine samples at the integer points of the pixels it covers. Where
+    // the texture coordinates move one texel per pixel along x and along y (no rotation, one q), it shows texel
+    // floor(u) at each pixel. With a bilinear request and u = k + 1/2 at those points, the filter lands on texel
+    // centres and shows the same texels. Such a primitive is point sampled, and du / dv (texels) move its coordinates so
+    // that every host sample inside an engine pixel (the sub-points p + j / scale) stays in that pixel's texel; unmoved,
+    // each texel would start half a pixel late. A bilinear request off the centres (the engine blends neighbours)
+    // keeps its filter.
+    bool texelPerPixel(const QV *v, uint32_t n, bool linear, float &du, float &dv)
+    {
+        ++pointStats_.prims;
+        constexpr float kSlope = 1.0f / 256.0f;
+        float u[3], t[3];
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            if (!(v[i].q != 0.0f) || (n == 3u && v[i].q != v[0].q)) // a sprite's corners each carry their own q
+                return false;
+            u[i] = v[i].s / v[i].q * texW_, t[i] = v[i].t / v[i].q * texH_;
+        }
+        float dudx, dudy, dvdx, dvdy;
+        if (n == 2u)
+        {
+            const float dx = v[1].x - v[0].x, dy = v[1].y - v[0].y;
+            if (dx == 0.0f || dy == 0.0f)
+                return false;
+            dudx = (u[1] - u[0]) / dx, dvdy = (t[1] - t[0]) / dy, dudy = 0.0f, dvdx = 0.0f;
+        }
+        else
+        {
+            const float x1 = v[1].x - v[0].x, y1 = v[1].y - v[0].y, x2 = v[2].x - v[0].x, y2 = v[2].y - v[0].y;
+            const float det = x1 * y2 - x2 * y1;
+            if (!(std::fabs(det) > 1.0f / 64.0f))
+                return false;
+            dudx = ((u[1] - u[0]) * y2 - (u[2] - u[0]) * y1) / det, dudy = ((u[2] - u[0]) * x1 - (u[1] - u[0]) * x2) / det;
+            dvdx = ((t[1] - t[0]) * y2 - (t[2] - t[0]) * y1) / det, dvdy = ((t[2] - t[0]) * x1 - (t[1] - t[0]) * x2) / det;
+        }
+        if (std::fabs(std::fabs(dudx) - 1.0f) > kSlope || std::fabs(std::fabs(dvdy) - 1.0f) > kSlope ||
+            std::fabs(dudy) > kSlope || std::fabs(dvdx) > kSlope)
+            return false;
+        ++pointStats_.texelPerPixel;
+        // The coordinates at an integer point (any one: the slopes are one texel per pixel).
+        const float px = std::floor(v[0].x), py = std::floor(v[0].y);
+        const float up = u[0] + dudx * (px - v[0].x) + dudy * (py - v[0].y);
+        const float tp = t[0] + dvdx * (px - v[0].x) + dvdy * (py - v[0].y);
+        const float fu = up - std::floor(up), fv = tp - std::floor(tp);
+        if (linear)
+        {
+            ++pointStats_.offsets[std::min(15u, uint32_t(fu * 16.0f + 0.5f) & 15u)];
+            constexpr float kCentre = 1.0f / 16.0f + 1.0f / 4096.0f;
+            if (std::fabs(fu - 0.5f) > kCentre || std::fabs(fv - 0.5f) > kCentre)
+            {
+                ++pointStats_.blended;
+                return false;
+            }
+            ++pointStats_.pointed;
+        }
+        else
+            ++pointStats_.nearest;
+        // floor(u) at p over p .. p + 1: u at p + 15/32 to the texel's centre (margins for scales up to 32).
+        du = 0.5f - fu - dudx * (15.0f / 32.0f) - dudy * (15.0f / 32.0f);
+        dv = 0.5f - fv - dvdx * (15.0f / 32.0f) - dvdy * (15.0f / 32.0f);
+        return true;
+    }
+
     void emit(uint32_t type)
     {
         if (curState_ != kNone && frame_.states[curState_].colorTarget == kNone)
@@ -1771,9 +1927,40 @@ private:
             ++approx_.targetMiss;
             return;
         }
+        QV moved[3];
+        const QV *q = q3_;
+        if (type >= 3u && pixelArt_ && baseState_ != kNone)
+        {
+            uint32_t want = baseState_;
+            const uint32_t n = type == 6u ? 2u : 3u;
+            float du = 0, dv = 0;
+            const State &base = frame_.states[baseState_];
+            const bool linear = base.linearMag || base.linearMin;
+            if (texelPerPixel(q3_, n, linear, du, dv))
+            {
+                for (uint32_t i = 0; i < n; ++i)
+                {
+                    moved[i] = q3_[i];
+                    moved[i].s += du / texW_ * moved[i].q;
+                    moved[i].t += dv / texH_ * moved[i].q;
+                }
+                q = moved;
+                if (linear)
+                {
+                    if (pointState_ == kNone)
+                    {
+                        State s = base;
+                        s.linearMag = s.linearMin = false;
+                        pointState_ = stateIndex(s);
+                    }
+                    want = pointState_;
+                }
+            }
+            if (want != curState_)
+                flushDraw(), curState_ = want;
+        }
         if (drawCount_ == 0)
             drawFirst_ = uint32_t(frame_.vertices.size());
-        const QV *q = q3_;
         if (type == 0u)
             out(q[0], q[0].rgba);
         else if (type == 1u || type == 2u)
@@ -1796,9 +1983,6 @@ private:
             const uint32_t col = b.rgba;
             out(a, col), out(c, col), out(d, col);
             out(c, col), out(bb, col), out(d, col);
-            // The renderer clamps atlas coordinates per rectangle. Keep adjacent HUD sprites separate.
-            if (hudDraw_)
-                flushDraw();
         }
         else
         {
@@ -1812,10 +1996,16 @@ private:
         if (drawCount_)
         {
             Draw &prev = frame_.draws.empty() ? dummyDraw_ : frame_.draws.back();
-            if (!hudDraw_ && !frame_.draws.empty() && prev.mesh == kNone && prev.state == curState_ && prev.first + prev.count == drawFirst_)
+            const bool prevOverlay = !overlayDraws_.empty() && overlayDraws_.back() + 1u == frame_.draws.size();
+            if (!frame_.draws.empty() && prev.mesh == kNone && prev.state == curState_ && prev.first + prev.count == drawFirst_ &&
+                prevOverlay == overlay_)
                 prev.count += drawCount_;
             else
+            {
                 frame_.draws.push_back({drawFirst_, drawCount_, curState_});
+                if (overlay_)
+                    overlayDraws_.push_back(uint32_t(frame_.draws.size() - 1u));
+            }
         }
         drawCount_ = 0;
     }
@@ -1907,7 +2097,8 @@ private:
     // Engine state outside the contexts: attributes from the primitive (draw environment) or the attribute call
     // (after 0x198D70), fog colour.
     bool attrFromPrim_ = true;
-    bool hudDraw_ = false;
+    bool pixelArt_ = false;                              // the current state's texture: art from memory (buildState)
+    uint32_t baseState_ = kNone, pointState_ = kNone; // the current state as built; its point-sampled copy (emit)
     uint32_t fogColor_ = 0xFFFFFF;
     uint64_t stateCalls_ = 0, screenDraws_ = 0;
     uint32_t material_ = 0x18;
@@ -1921,6 +2112,8 @@ private:
     std::map<uint32_t, uint64_t> unknownTargets_;
 
     Frame frame_;
+    bool overlay_ = false;
+    std::vector<uint32_t> overlayDraws_; // indices into frame_.draws of worldOverlay() draws, ascending
     std::unordered_map<uint64_t, uint32_t> targetIdx_;
     std::unordered_map<uint64_t, TexEntry> textureIdx_;
     std::unordered_map<uint64_t, uint32_t> stateIdx_;
@@ -2022,11 +2215,19 @@ private:
     struct
     {
         uint64_t wide = 0, middle = 0, switches = 0;
+        uint64_t outsidePrims = 0, outsideFrames = 0; // 4:3 screen primitives reaching past the middle (main buffer)
+        uint32_t outsideShown = 0;
+        uint64_t overlayOutside = 0; // world overlay primitives reaching into the side columns
+        uint64_t layers = 0, layersPixels = 0; // screen layers stretched to 16:9 (Pixels art ones apart)
+        uint64_t edgeLayers = 0, edgeFrames = 0; // census: middle layers spanning the 4:3 width (frames: 16:9 ones)
+        uint32_t edgeShown = 0, layerShown = 0;
+        std::unordered_set<std::string> edgeSeen;
         bool last = false;
     } sideStats_;
     std::unordered_map<uint32_t, Movie> movies_;
     uint64_t captureGeneration_ = 0;
     TexStats texStats_;
+    PointStats pointStats_;
     std::map<uint64_t, uint64_t> untyped_;
     std::map<uint32_t, uint64_t> recordMissed_;
     std::map<uint32_t, uint64_t> liveRecords_; // records read from RAM: no upload call was seen for them

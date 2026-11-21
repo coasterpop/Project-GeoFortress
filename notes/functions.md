@@ -520,7 +520,7 @@ GS::latchHostPresentationFrame (notes/log.md, 2026-10-31).
 | 0x2A7630 | — | Field HUD draw, called separately from 0x2A7590 every update |
 | 0x33F6E0 | — | Fortress (cannon) gauge part of the HUD: slide and flash colour at 0x4D9988..0x4D9994 ("can't use" blink) |
 | 0x2E3360 | — | HUD part with state 0x4D9240..0x4D9250 |
-| 0x1CC550 | — | Charge gauge draw: three layers by 0x1CC1E0 (blue frame 40 80 FF, dark 40 40 40, grey fill = ratio * 100) |
+| 0x1CC550 | — | Charge gauge draw: three layers by 0x1CC1E0 (blue frame 40 80 FF, dark 40 40 40, grey fill = ratio * 100); vertex alpha 0xFF with Cs W + Cd (1 - W): weight ~2, needs the overshoot passes (PATCH23) |
 | 0x1CC650 / 0x1CC720 / 0x1CC780 | — | Charge gauge object (class 0x3D7E40): create (ratio, list, x, y, life) / update (+0x3C counts to life +0x40) / draw |
 | 0x1CC800 | — | Spawns a charge gauge at the character, life 2; called by 0x1CCCD0 every update; at 60 fps on ticks only (kTickSpawners) |
 | 0x1A8860 | — | ObjectCreate(list, tag, descriptor {size, init, update, message, draw}, ...) |
@@ -1031,7 +1031,7 @@ Boot init (overrides/sfexa_boot_hw.cpp):
 
 - 0x2B6DE0 draws inventory names and optional modifier badges. 0x2B8940 emits the modifier icons via 0x2B8880 (inline-end return 0x2B89C8). 0x2B89F0 emits the badge selected by the equipped-item slot check 0x2B63C0 (inline-end return 0x2B8B60). Both use ST/RGBA/XYZF2.
 
-- 0x2A7630 owns the fixed field HUD draw list (portrait, gauges, minimap, and slot helpers). 0x1D2740 owns projected enemy health gauges. Engine tags typed screen records at these call boundaries for point sampling of the UI atlas and per-rectangle edge clamping.
+- 0x2A7630 owns the fixed field HUD draw list (portrait, gauges, minimap, and slot helpers). 0x1D2740 owns projected enemy health gauges. Sampling no longer depends on these call boundaries (2026-11-21): the engine builder applies a texel-for-pixel rule to every screen primitive over Pixels art.
 
 - 0x23D410 draws the circular menu. 0x23D5C0 submits the dial and icon layers, with 0x26D960 emitting their textured quads through 0x1A86E0.
 
@@ -1052,3 +1052,9 @@ Boot init (overrides/sfexa_boot_hw.cpp):
 - 0x2ABCA0: dark fan (HUD), RGBA / XYZ rows, block end return 0x2ABEC0.
 - 0x2B7D90: a third menu number variant beside 0x2B7920 / 0x2B7B50 (one record via 0x2B7560), block end return 0x2B80E0; which screen uses it is not traced.
 - 0x2B0F40 and 0x1A8580 only close their caller's block (wrappers); the callers of 0x2B0F40 are VU1 batch paths.
+
+- 0x1ABF00: project a point (a2 = camera) to screen, out (a0) x = +0xB0 + +0xB8 * (1 + ndc) / 2. With 16:9 our hook moves x back to 4:3 coordinates (-86).
+- 0x28FB20 (leaf): gauge visibility of a projected point a0 with radius f12; v0 0 visible, 1 behind, 2 above y 74, 3 below 416, 4 left, 5 right. 16:9 hook widens x to -86..598.
+- 0x286D60: object on-screen test (-r..512+r, -r..416+r, z 0..16777215), projected point at sp-0x40+0x30 of entry; callers 0x286E50 / 0x2C5AC0 / 0x2C91E0.
+- 0x1B0040: sound panning from the difference of two 0x1ABF00 projections (callers 0x1B00F0 / 0x1B0108).
+- 0x1E6050: damage numbers (x < 512 test). 0x220500: windows clamped to 0..512. 0x1CC800: charge gauge spawn.

@@ -1736,12 +1736,13 @@ constexpr const ScreenRecord *screenRecord(uint32_t call)
 }
 // Engine calls that write screen vertices into their own block in a fixed row layout: every one is in the table
 // tools/screen_producers.py derives from the game's code (sfexa_screen_producers.h), keyed by the return address of
-// their block end (0x12EB60). Sampling: point for the UI atlases inside the HUD / menu draws, except these.
-constexpr uint32_t kFilteredScreenProducers[] = {
-    0x2B6228u, // 0x2B6070: soft shadow and underline under button hints
-};
-bool s_hudDraw = false;
-constexpr uint32_t kPointUi = 1u << 16; // Sprite/Rows entries use bits 0..15 for the row layout.
+// their block end (0x12EB60). Sampling is the builder's (texel-for-pixel primitives: SfexaEngine::Builder::emit).
+// Screen draws over the world: 0x1D2740 walks the actor records and draws each enemy's gauge where its actor
+// projects (0x290520). Records written inside it carry kWorldOverlay; with 16:9 the builder lets them follow their
+// enemy into the side columns instead of cutting them at the 4:3 middle (sfexa_side_camera.cpp moves the projected
+// point back to 4:3 coordinates).
+bool s_worldOverlay = false;
+constexpr uint32_t kWorldOverlay = 1u << 16; // Sprite/Rows entries use bits 0..15 for the row layout.
 
 const GeneratedScreenProducer *screenProducer(uint32_t ra)
 {
@@ -1755,11 +1756,7 @@ const GeneratedScreenProducer *screenProducer(uint32_t ra)
 bool appendScreenRecords(const uint8_t *rdram, uint32_t list, const GeneratedScreenProducer &p, uint32_t address,
                          uint32_t rows)
 {
-    const uint32_t sampling = s_hudDraw && std::find(std::begin(kFilteredScreenProducers), std::end(kFilteredScreenProducers),
-                                                     p.ra) == std::end(kFilteredScreenProducers)
-                                  ? kPointUi
-                                  : 0u;
-    const uint32_t layout = p.prim | (uint32_t(p.rows) << 8) | sampling;
+    const uint32_t layout = p.prim | (uint32_t(p.rows) << 8) | (s_worldOverlay ? kWorldOverlay : 0u);
     if (p.records <= 1)
     {
         s_lists[list].push_back({Kind::Rows, address + 16u, rows ? rows - 1u : 0u, layout, {}});
@@ -2149,6 +2146,8 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
     for (const Entry &e : entries)
     {
         ++s_stats.entries;
+        if (e.kind != Kind::Sprite && e.kind != Kind::Rows)
+            s_builder.worldOverlay(false);
         switch (e.kind)
         {
         case Kind::Program:
@@ -2197,16 +2196,18 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
             ++s_untypedBlocks;
             break;
         case Kind::Sprite:
+            s_builder.worldOverlay((e.pending & kWorldOverlay) != 0);
             if (const ScreenRecord *r = screenRecord(e.address); r && e.bytes.size() >= r->perVertex * r->vertices * 16u)
                 s_builder.screenRows(r->prim, r->perVertex == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
-                                     reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()), r->vertices, (e.pending & kPointUi) != 0);
+                                     reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()), r->vertices);
             break;
         case Kind::Rows:
         {
             const uint32_t per = (e.pending >> 8) & 0xFFu;
+            s_builder.worldOverlay((e.pending & kWorldOverlay) != 0);
             if (per && e.address < PS2_RAM_SIZE && e.address + e.qwc * 16u <= PS2_RAM_SIZE)
                 s_builder.screenRows(e.pending & 0xFFu, per == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
-                                     reinterpret_cast<const uint32_t (*)[4]>(rdram + e.address), e.qwc / per, (e.pending & kPointUi) != 0);
+                                     reinterpret_cast<const uint32_t (*)[4]>(rdram + e.address), e.qwc / per);
             break;
         }
         case Kind::Call:
@@ -2465,7 +2466,7 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             constexpr const ScreenRecord *r = screenRecord(kEngineHookAddress[Index]);
             static_assert(r != nullptr);
             constexpr uint32_t size = r->perVertex * r->vertices * 16u;
-            Entry e{Kind::Sprite, kEngineHookAddress[Index], 0, s_hudDraw ? kPointUi : 0u, {}};
+            Entry e{Kind::Sprite, kEngineHookAddress[Index], 0, s_worldOverlay ? kWorldOverlay : 0u, {}};
             const uint32_t rec = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
             if (rec + size <= PS2_RAM_SIZE)
             {
@@ -2602,27 +2603,19 @@ void explicitBindHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         s_explicitBind = {};
 }
 
-constexpr uint32_t kHudDrawCalls[] = {0x2A7630u, 0x1D2740u, 0x23B190u, 0x2BFA40u}; // HUD, enemy gauges, menu, map
-PS2Runtime::RecompiledFunction s_hudDrawOriginal[std::size(kHudDrawCalls)] = {};
-template <size_t Index>
-void hudDrawHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+PS2Runtime::RecompiledFunction s_enemyGaugesOriginal{};
+void enemyGaugesHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
-    const bool previous = s_hudDraw;
-    s_hudDraw = true;
-    s_hudDrawOriginal[Index](rdram, ctx, runtime);
-    s_hudDraw = previous;
+    const bool previous = s_worldOverlay;
+    s_worldOverlay = true;
+    s_enemyGaugesOriginal(rdram, ctx, runtime);
+    s_worldOverlay = previous;
 }
 
 bool registerEngineHooks(PS2Runtime &runtime)
 {
-    if ((s_hudDrawOriginal[0] = runtime.lookupFunction(kHudDrawCalls[0])))
-        runtime.registerFunction(kHudDrawCalls[0], hudDrawHook<0>);
-    if ((s_hudDrawOriginal[1] = runtime.lookupFunction(kHudDrawCalls[1])))
-        runtime.registerFunction(kHudDrawCalls[1], hudDrawHook<1>);
-    if ((s_hudDrawOriginal[2] = runtime.lookupFunction(kHudDrawCalls[2])))
-        runtime.registerFunction(kHudDrawCalls[2], hudDrawHook<2>);
-    if ((s_hudDrawOriginal[3] = runtime.lookupFunction(kHudDrawCalls[3])))
-        runtime.registerFunction(kHudDrawCalls[3], hudDrawHook<3>);
+    if ((s_enemyGaugesOriginal = runtime.lookupFunction(0x1D2740u)))
+        runtime.registerFunction(0x1D2740u, enemyGaugesHook);
     if ((s_envSetupOriginal = runtime.lookupFunction(0x101CF8u)))
         runtime.registerFunction(0x101CF8u, envSetupHook);
     if ((s_explicitBindOriginal = runtime.lookupFunction(0x1A7C90u)))
@@ -3032,10 +3025,10 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                         return s_original[Index](rdram, ctx, runtime);
                     }
                 e.pending = s_producer ? s_producer : s_producer2 ? 0x40000000u | s_producer2 : 0u;
-                // Always on: each block producer the engine renderer does not read, once (with the HUD scope flag),
+                // Always on: each block producer the engine renderer does not read, once,
                 // so a missing screen element names its producer from the log of the run where it was seen.
                 static std::vector<uint32_t> seen;
-                const uint32_t key = e.pending ^ (s_hudDraw ? 0x20000000u : 0u);
+                const uint32_t key = e.pending;
                 if (seen.size() < 512 && std::find(seen.begin(), seen.end(), key) == seen.end())
                 {
                     seen.push_back(key);
@@ -3044,8 +3037,8 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                     if (at + 32u <= PS2_RAM_SIZE)
                         std::memcpy(w, rdram + at, sizeof(w));
                     std::fprintf(stderr,
-                                 "[engine:untyped] %s %08x hud %d qwc %u at %08x: %08x %08x %08x %08x | %08x %08x %08x %08x\n",
-                                 s_producer ? "setter" : "block-end", s_producer ? s_producer : s_producer2, s_hudDraw ? 1 : 0,
+                                 "[engine:untyped] %s %08x qwc %u at %08x: %08x %08x %08x %08x | %08x %08x %08x %08x\n",
+                                 s_producer ? "setter" : "block-end", s_producer ? s_producer : s_producer2,
                                  a2 & 0xFFFFu, at, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
                 }
             }

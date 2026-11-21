@@ -5399,3 +5399,48 @@ latch / CSR, census observers); pinned commit + patches 1-19 reproduce the tree 
 - Refreshed releases/ProjectGeoFortress-Win in place from a clean package-release.ps1 staging build: runner (SHA-256 equal to the clang build with PATCH21/22), launcher, DiscInstaller.dll, release.json, all current patches in source/patches. The owner's settings ini, data, saves and launcher logs kept; its PS2X_GS_BACKEND=native (removed backend, already read as the engine renderer) written as engine. Stale runtime/gsn_pipelines.txt and three old source copies moved out. SHA256SUMS.txt: 185 entries, all verified; launcher --check exit 0.
 - New ProjectGeoFortress-Win.zip from the clean package (186 entries, default settings, no data/saves; all entries read back) and its .sha256. No playable portable cold run in this refresh.
 - Cleanup to C:/sfexa/trash/geofortress_release_f0c9ebf (workspace/MANIFEST.txt): 583 files, 267 MB of test logs, screenshots, texture dumps and old build logs from the C:/sfexa root, and the two intermediate runner backups; the old ZIP and the staging folder are there too.
+
+## 2026-11-21 — Screen sampling: texel-for-pixel rule replaces the address lists
+- Removed the point-sampled UI scopes (0x2A7630, 0x1D2740, 0x23B190, 0x2BFA40), the filtered exception 0x2B6228 and the per-sprite HUD draw split (overrides/sfexa_native_list.cpp).
+- New rule in overrides/sfexa_engine_builder.h, for sprites and triangles over Pixels art (movies and render targets excluded):
+  - A primitive counts as texel-for-pixel when du/dx = dv/dy = +-1 and the cross terms are 0 (1/256 tolerance).
+  - For a triangle, both corners need equal q.
+  - u and v shift by 0.5 - frac(u(p)) - dudx*15/32, so every host sample at scale N lands in the GS texel.
+  - Bilinear with centres within 1/16 becomes point sampling (the GS result). Bilinear off centre stays bilinear.
+  - Primitives the game already draws with point sampling only get the shift.
+  - Report line: [engine:texel], with an offsets histogram.
+- A/B from slot 5 against the previous exe (ps2EntryRunner_ref), same pad scripts:
+  - Field HUD, circular menu, Equipment (the 0x2B6070 underline), item selection, Save screen portraits and the large map (select, l2) show identical icons, text, portraits and compass. The only differences are animation.
+  - Large-map background: the old 0x2BFA40 scope point-sampled the scaled field copy behind the map, which came out blocky. It is now bilinear, as the game requests.
+  - Census:
+    - Field: 20895 texel-for-pixel primitives, all requested as point sampling by the game.
+    - Menu run: 2325 bilinear-on-centre primitives, all at offset 8/16, became point; 0 stayed off centre.
+  - Options was not reached by script (the circular menu takes directions as a selection). It shares the 0x23B190 dispatcher path, and the census shows no bilinear texel-for-pixel primitive left filtered.
+- Timing equal: wall 16.67 ms, 0 late swaps, engine build 0.6-2.3 ms in both. Draw and state counters are identical.
+- Not run: a battle with an enemy gauge (no cold battle state).
+- Slot 8 of C:/sfexa/ee_test_states (Ruins hall, made 2026-11-21 06:24) is not a usable test state: grey placeholders instead of textures in both builds. Test files moved to C:/sfexa/trash/texel_rule_ab.
+
+## 2026-11-21 — Enemy gauges past the 4:3 middle in 16:9
+- Cause: the 16:9 camera hook (0x1ABE00) widens the main camera to +0xB8 = 684, so 0x1ABF00 projects screen points over 0..684. Every screen draw is placed as a 4:3 draw (the renderer adds 86 columns), so screen elements anchored to a world point (enemy gauges 0x290520, charge gauges, damage numbers) landed 86 columns right of their object and were cut at the 4:3 edge.
+- Fix (overrides/sfexa_side_camera.cpp): 0x1ABF00 hook subtracts 86 from x for the widened camera, so points come back in 4:3 coordinates (-86..598 over the widened view). Each caller is logged once ("[sfexa:side-camera] screen point of the widened camera for <ra>").
+  - 0x28FB20 (gauge visibility) with 16:9: x bounds -86..598 instead of 0..512; the other codes unchanged.
+  - 0x286D60 (object on-screen test, callers 0x286E50 / 0x2C5AC0 / 0x2C91E0): v0 recomputed with x bounds -r-86..598+r, so objects in the left side column are not culled.
+  - 0x1B0040 (sound panning) takes a difference of two projections; the shift cancels.
+- Fix (overrides/sfexa_native_list.cpp, sfexa_engine_builder.h): records written inside 0x1D2740 carry kWorldOverlay; the builder keeps them as separate draws (Overlay mode): 4:3 placement, scissor over the whole 684 target. Fixed HUD keeps the 4:3 cut. Report line gains "world overlay primitives into the sides N".
+- A/B against ps2EntryRunner_ref (slots 5 and 2, field and Ruins village; square hold): pictures identical apart from animation, HUD clip unchanged. Callers seen: 0x286D90, 0x1B00F0, 0x1B0108.
+- Not run: a scene with enemy gauges (no cold battle state; the road walk by script did not reach enemies). Overlay census 0 in all runs.
+
+## 2026-11-21 — Full-screen effects in 16:9: one screen-layer rule
+- Census first ([engine:side-edge], always on, unique signatures): in 16:9 frames these screen draws covered the 4:3 width but stayed in the 4:3 middle, cut at its edges: a full-screen picture 512x512 (area entry flash), an effect grid over a 128 target (6656 triangles, blend), a 256x256 band running across the screen (y 301..333), the loading-screen dim / blur. Fixed HUD never appeared in it.
+- Rule (overrides/sfexa_engine_builder.h, sideExpand), replacing the per-rectangle row rule: a draw is a screen layer when its triangles together reach both 4:3 edges (within 8 px) and its scissor spans the 4:3 width. The whole draw stretches by 684 / 512, its texture following the slope (target textures read their side columns). Pictures (Pixels art) stretch only over a frame already 16:9, so boot art, the title and menus on black keep their scale. Draws inside a menu panel scissor (sweeps, panel fills) are not layers.
+- Report lines: "[engine:side] frame N: screen layer stretched to 16:9: <kind> ..." (first of each kind), "screen layers stretched to 16:9: N (pictures over a 16:9 frame M)", "screen layers kept in the 4:3 middle across its width: N (K 16:9 frames)" (left: panel-scissored fills and sweeps, 4:3 art).
+- A/B against the previous exe (cold boot to the Fortress hall, 21 shots 28..48 s; slot 5 with the circular menu, Equipment, Save, large map): loading screen seam gone (side columns 71 vs middle 37 before, 49 flat now); no seam at the 4:3 edges in any other shot of either build; HUD, menus and map identical apart from animation timing.
+- Not run: the death screen itself (no state with the hero dying); it is covered by the same rule if its layers span the 4:3 width.
+
+## 2026-11-21 — Charge gauge white again on the engine renderer: blend weight above 1
+- Owner: the charge gauge (charged attack, held X) is plain white again. The 2026-11-14 fix lived in the native GS (deleted 2026-11-20); the engine renderer had the same hardware clamp.
+- Cause: 0x1CC550 draws the gauge layers untextured with vertex alpha 0xFF and the blend Cs W + Cd (1 - W), W = As / 128 ~ 2. The engine does not clamp 1 - W; hardware clamps the target factor at 0 and gives Cs W, white.
+- Fix (patches/sfexa-blend-overshoot.patch, PATCH23, engine_renderer.cpp / engine.hlsl / engine_frame.h): draws of that blend form whose weight can exceed 1 (vertex alpha over 128, texture alpha, constant over 1) are drawn as fixed-function passes: ordinary pass for pixels with W < 1 (only when the draw has both), subtract pass min(Cs W, 1) - Cd (W - 1), add pass max(Cs W - 1, 0) (colour only, no depth / mark writes). Overlapping pieces of one draw (quads / strips sharing edges) go in separate groups so each sees the ones before it finished. Excluded from one-pass rectangle sets.
+- Check, slot 7 (dungeon, attack held from 5 s), shots at 7 / 8 s: previous exe = solid white bar; new = cyan glow with the dark rim where the scene behind is bright; paraLLEl-GS (black scene behind in this state) = white over black, cyan / dark red over the characters, the same rule. Earlier slot 7 run with square held was the potion, not a charge (0x1CC800 not called).
+- Cost at 8x, field: GPU 2.27 -> 2.74 ms per frame. Slot 7: weight-above-1 draws 65 per frame (80 groups).
+- Not run: Avalon Nova (next task) and the other characters' gauges.

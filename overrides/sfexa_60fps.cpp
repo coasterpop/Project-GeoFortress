@@ -16,6 +16,7 @@
 #include "runtime/sfexa_hitch.h"
 #include "runtime/ps2_host_menu.h"
 #include "sfexa_rate_trap.h"
+#include "sfexa_sub_tick_draws.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -813,6 +814,29 @@ namespace
 
     bool worldObject(uint8_t *rdram, uint32_t object);
 
+    // Sub-tick time. Between ticks a gated object's update is skipped and its draw reads the integer counters the last
+    // tick left (spell time, particle ages: Avalon Nova 0x1ECFE0 eases its rings over time +0xBC0 and fades 60 sparks
+    // by age +0x24), so the look changed on ticks only. The recompiler gives the draws of gated classes and every
+    // function they call (config/sub_tick_functions.txt from tools/sub_tick_functions.py) a coefficient per register:
+    // inside a draw window (subTickDraw) a load from the drawn object of a field that moved by d on the last tick (d
+    // the same as the tick before, or +-1) has coefficient d; add, subtract, move and small left shifts carry it,
+    // anything else clears it, and int-to-float conversion adds half of it. The draw itself then computes its look
+    // half a tick later, as objectHalfStep does for the object's floats. Integer compares stay on the tick.
+    struct SubTickObject
+    {
+        uint64_t key = 0u;
+        uint32_t update = 0xFFFFFFFFu;
+    };
+    std::unordered_map<uint32_t, SubTickObject> s_subTickObjects; // object -> its half step this update
+    bool s_subTickOn = true;                                      // PS2X_60FPS_SUBTICK=0: off
+    const ObjectHalf *s_subTickEntry = nullptr;            // the drawn object's tick snapshot (window open)
+    uint32_t s_subTickObject = 0u;
+    uint8_t *s_subTickRdram = nullptr;
+    struct SubTickStats
+    {
+        uint64_t windows = 0u, loads = 0u, counters = 0u;
+    } s_subTickStats;
+
     // Debug (PS2X_60FPS_FX30): per gated update function, why objectHalfStep did or did not half step between ticks.
     struct HalfStepWhy
     {
@@ -837,6 +861,7 @@ namespace
             return;
         }
         ++why.stepped;
+        s_subTickObjects[object] = {key, s_update};
         const size_t writtenBefore = entry.written.size();
         struct CountWords
         {
@@ -906,6 +931,83 @@ namespace
             FAST_WRITE32(address, half);
         }
     }
+
+    // A field of the drawn object read in a sub-tick window: its change on the last tick when that is a steady count.
+    int32_t subTickDelta(uint32_t now, uint32_t before, uint32_t shift, uint32_t width)
+    {
+        const uint32_t d = (now >> shift) - (before >> shift);
+        return width == 4u ? static_cast<int32_t>(d) : width == 2u ? static_cast<int16_t>(d) : static_cast<int8_t>(d);
+    }
+
+    int16_t subTickCoefficient(uint32_t address, uint32_t width)
+    {
+        const ObjectHalf *e = s_subTickEntry;
+        uint8_t *rdram = s_subTickRdram;
+        const uint32_t base = s_subTickObject + kObjectState;
+        if (!e || address < base || address + width > s_subTickObject + e->size)
+            return 0;
+        ++s_subTickStats.loads;
+        const uint32_t i = (address - base) / 4u;
+        if (i >= e->before.size())
+            return 0;
+        const uint32_t wordAddress = base + i * 4u;
+        // Floats and angles the half step moved are not counts.
+        for (size_t k = 0u; k + 2u < e->written.size(); k += 3u)
+            if (e->written[k] == wordAddress)
+                return 0;
+        const uint32_t shift = (address & 3u) * 8u;
+        const int32_t d = subTickDelta(FAST_READ32(wordAddress), e->before[i], shift, width);
+        if (d == 0 || d > 64 || d < -64)
+            return 0;
+        if (d != 1 && d != -1 && (!e->hasPrevious || i >= e->previous.size() || subTickDelta(e->before[i], e->previous[i], shift, width) != d))
+            return 0;
+        ++s_subTickStats.counters;
+        return static_cast<int16_t>(d);
+    }
+
+    // The draw of a gated class: a sub-tick window when its object took its half step in this update.
+    constexpr int kMaxSubTickDraws = 256;
+    PS2Runtime::RecompiledFunction s_subTickDrawOrig[kMaxSubTickDraws] = {};
+
+    template <int I>
+    void subTickDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const ObjectHalf *entry = nullptr;
+        if (s_subTickOn && !s_tick && s_requested == 2u && !s_subTickEntry)
+        {
+            const auto found = s_subTickObjects.find(GPR_U32(ctx, 4));
+            if (found != s_subTickObjects.end() && found->second.update == s_update)
+            {
+                const auto half = s_objectHalf.find(found->second.key);
+                if (half != s_objectHalf.end() && half->second.tickUpdate == s_update - 1u)
+                    entry = &half->second;
+            }
+        }
+        if (!entry)
+        {
+            s_subTickDrawOrig[I](rdram, ctx, runtime);
+            return;
+        }
+        std::memset(g_subTickGpr, 0, sizeof(g_subTickGpr));
+        std::memset(g_subTickFpr, 0, sizeof(g_subTickFpr));
+        s_subTickEntry = entry;
+        s_subTickObject = GPR_U32(ctx, 4);
+        s_subTickRdram = rdram;
+        g_subTickOn = true;
+        ++s_subTickStats.windows;
+        s_subTickDrawOrig[I](rdram, ctx, runtime);
+        g_subTickOn = false;
+        s_subTickEntry = nullptr;
+        std::memset(g_subTickGpr, 0, sizeof(g_subTickGpr));
+        std::memset(g_subTickFpr, 0, sizeof(g_subTickFpr));
+    }
+
+    template <int... I>
+    constexpr std::array<PS2Runtime::RecompiledFunction, sizeof...(I)> subTickDrawTable(std::integer_sequence<int, I...>)
+    {
+        return {&subTickDraw<I>...};
+    }
+    constexpr auto kSubTickDrawTrampolines = subTickDrawTable(std::make_integer_sequence<int, kMaxSubTickDraws>{});
 
     // 0x285C60 clears bit 0 of +0x18 before each update and the update of a world object sets it again (read by 0x27D460):
     // a skipped update keeps what the last tick left.
@@ -3612,6 +3714,12 @@ namespace
             std::fprintf(stderr, "[fxroot] u %u model roots half stepped %u, poses half stepped %u, arc 0x3D96E0 half time draws %u, trail half draws %u, ray copies %u, roots kept %zu%c",
                          u, s_rootHalfDraws, s_poseHalfDraws, s_iceHalfDraws, s_trailHalfDraws, s_rayCopies, s_rootPoses.size(), 10);
         s_rootHalfDraws = s_poseHalfDraws = s_iceHalfDraws = s_trailHalfDraws = s_rayCopies = 0u;
+        if (s_subTickStats.windows)
+            std::fprintf(stderr, "[fxsub] u %u sub-tick draw windows %llu, object loads %llu, counts %llu, conversions moved %llu%c", u,
+                         (unsigned long long)s_subTickStats.windows, (unsigned long long)s_subTickStats.loads,
+                         (unsigned long long)s_subTickStats.counters, (unsigned long long)g_subTickConversions, 10);
+        s_subTickStats = {};
+        g_subTickConversions = 0u;
         if (s_deathHalfDraws)
             std::fprintf(stderr, "[fxdeath] u %u half step fade draws %u%c", u, s_deathHalfDraws, 10);
         s_deathHalfDraws = 0u;
@@ -4026,6 +4134,23 @@ namespace
         }
         for (const uint32_t address : kGatedEffects)
             gateFunction(runtime, address);
+        // Sub-tick windows on the draws of gated classes (overrides/sfexa_sub_tick_draws.h, tools/sub_tick_functions.py).
+        if (const char *e = std::getenv("PS2X_60FPS_SUBTICK"))
+            s_subTickOn = std::atoi(e) != 0;
+        {
+            int used = 0;
+            for (const uint32_t address : sfexa_sub_tick::kDraws)
+            {
+                const PS2Runtime::RecompiledFunction orig = runtime.lookupFunction(address);
+                if (!orig || used >= kMaxSubTickDraws)
+                {
+                    std::fprintf(stderr, "[sfexa] 60 fps: no sub-tick window for draw 0x%x%c", address, 10);
+                    continue;
+                }
+                s_subTickDrawOrig[used] = orig;
+                install(runtime, address, kSubTickDrawTrampolines[used++]);
+            }
+        }
         s_charaPhysics = runtime.lookupFunction(0x1C6040u);
         install(runtime, 0x1C6040u, &charaPhysics60);
         s_wrapTime = runtime.lookupFunction(0x286A80u);
@@ -4201,6 +4326,16 @@ namespace
         }
         std::fprintf(stderr, "[sfexa] 60 fps: interval 1, frame-counting code ticks at the game's rate (PS2X_60FPS)\n");
     }
+}
+
+// Sub-tick register coefficients of the recompiled draws (ps2_runtime_macros.h, PATCH24).
+int16_t g_subTickGpr[32] = {};
+int16_t g_subTickFpr[32] = {};
+bool g_subTickOn = false;
+uint64_t g_subTickConversions = 0u;
+int16_t sfexaSubTickLoad(uint32_t address, uint32_t width)
+{
+    return subTickCoefficient(address, width);
 }
 
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA 60 fps", "SLUS_215.67", 0x100008u, 0u, &apply)

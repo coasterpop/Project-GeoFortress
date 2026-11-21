@@ -24,6 +24,62 @@ void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     }
     original(rdram,ctx,runtime);
 }
+// Screen points of the main camera. 0x1ABF00 projects a point through a camera to screen x = +0xB0 + +0xB8 * (1 +
+// ndc) / 2; with the widened camera (+0xB8 684) the game's screen elements over the world (enemy gauges 0x290520,
+// damage numbers, charge gauges, windows that follow an anchor) got x over 0..684 while every screen draw keeps the
+// 4:3 coordinates the game was written for (the renderer places them 86 columns in): they sat 86 columns right of
+// their object. The point goes back to 4:3 coordinates (-86..598 over the widened view); the visibility test of the
+// projected gauges (0x28FB20: x - r past 512 / x + r below 0 hides it) takes the widened bounds, so a gauge follows
+// its enemy into the side columns.
+PS2Runtime::RecompiledFunction projectOriginal{};
+constexpr float kSide=(684.f-512.f)*0.5f;
+bool widened(const uint8_t *rdram,uint32_t camera) {
+    camera&=0x1FFFFFFFu;
+    if(!camera || camera+0xC0u>0x02000000u)return false;
+    return SfexaSideCamera::readFloat(rdram,camera+0xB8)==684.f && SfexaSideCamera::readFloat(rdram,camera+0xB0)==0.f &&
+           SfexaSideCamera::readFloat(rdram,camera+0xBC)==416.f;
+}
+void project(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const uint32_t out=GPR_U32(ctx,4)&0x1FFFFFFFu, caller=GPR_U32(ctx,31);
+    const bool wide=widened(rdram,GPR_U32(ctx,6));
+    projectOriginal(rdram,ctx,runtime);
+    if(!wide || out+4u>0x02000000u)return;
+    SfexaSideCamera::writeFloat(rdram,out,SfexaSideCamera::readFloat(rdram,out)-kSide);
+    // Always on: each caller once, so every screen element placed through the widened camera is named.
+    static uint32_t seen[64];static unsigned count=0;
+    for(unsigned i=0;i<count;++i)if(seen[i]==caller)return;
+    if(count<64){seen[count++]=caller;std::fprintf(stderr,"[sfexa:side-camera] screen point of the widened camera for %08x: x back to 4:3 (-%.0f)%c",caller,kSide,10);}
+}
+PS2Runtime::RecompiledFunction visibleOriginal{};
+// 0x28FB20 (leaf): a0 = projected point (x, y, z), f12 = radius. 0 visible; 1 behind, 2 above 74, 3 below 416,
+// 4 left of the screen, 5 right of it.
+void visible(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(!ps2_host_menu::sideExpansion())return visibleOriginal(rdram,ctx,runtime);
+    const uint32_t p=GPR_U32(ctx,4)&0x1FFFFFFFu;
+    const float x=SfexaSideCamera::readFloat(rdram,p),y=SfexaSideCamera::readFloat(rdram,p+4),z=SfexaSideCamera::readFloat(rdram,p+8);
+    const float r=ctx->f[12];
+    uint32_t code=0;
+    if(z<0.f)code=1;
+    else if(y<74.f)code=2;
+    else if(!(y<=416.f))code=3;
+    else if(x+r<-kSide)code=4;
+    else if(!(x-r<=512.f+kSide))code=5;
+    SET_GPR_U64(ctx,2,code);
+    ctx->pc=GPR_U32(ctx,31);
+}
+PS2Runtime::RecompiledFunction onScreenOriginal{};
+// 0x286D60: is a point (a0) within radius f12 of the main camera's screen (-r..512+r, -r..416+r, z 0..16777215)?
+// Callers 0x286E50 / 0x2C5AC0 / 0x2C91E0 draw an object only when it is. The projected point is left in the
+// function's frame (sp - 0x40 + 0x30 at entry); with 16:9 the x bounds take the widened view.
+void onScreen(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const uint32_t point=(GPR_U32(ctx,29)-0x40u+0x30u)&0x1FFFFFFFu;
+    const float r=ctx->f[12];
+    onScreenOriginal(rdram,ctx,runtime);
+    if(!ps2_host_menu::sideExpansion() || point+12u>0x02000000u)return;
+    const float x=SfexaSideCamera::readFloat(rdram,point),y=SfexaSideCamera::readFloat(rdram,point+4),z=SfexaSideCamera::readFloat(rdram,point+8);
+    const bool in=x>=-r-kSide && x<=512.f+kSide+r && y>=-r && y<=416.f+r && z>=0.f && z<=16777215.f;
+    SET_GPR_U64(ctx,2,in?1u:0u);
+}
 void apply(PS2Runtime &runtime) {
     // Installed on every start: the host settings menu switches 16:9 while the game runs (engine renderer only;
     // paraLLEl-GS keeps the aspect it started with), and the hook expands the camera only while it is on.
@@ -34,6 +90,12 @@ void apply(PS2Runtime &runtime) {
     }
     original=runtime.lookupFunction(0x1ABE00u);
     if(original)runtime.registerFunction(0x1ABE00u,camera);
+    projectOriginal=runtime.lookupFunction(0x1ABF00u);
+    if(projectOriginal)runtime.registerFunction(0x1ABF00u,project);
+    visibleOriginal=runtime.lookupFunction(0x28FB20u);
+    if(visibleOriginal)runtime.registerFunction(0x28FB20u,visible);
+    onScreenOriginal=runtime.lookupFunction(0x286D60u);
+    if(onScreenOriginal)runtime.registerFunction(0x286D60u,onScreen);
 }
 }
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA main camera side expansion", "SLUS_215.67", 0x100008u, 0u, &SfexaSideCameraOverride::apply)

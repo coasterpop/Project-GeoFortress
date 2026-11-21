@@ -14,6 +14,9 @@ output = "generated/"
 # Single file output mode (recommended for large games)
 single_file_output = false
 
+# sfexa: draws whose tick counters move half a tick between ticks at 60 fps (tools/sub_tick_functions.py)
+sub_tick_list = "config/sub_tick_functions.txt"
+
 # Patch policy (instruction-driven handling is preferred for syscalls)
 patch_syscalls = false
 patch_cop0 = true
