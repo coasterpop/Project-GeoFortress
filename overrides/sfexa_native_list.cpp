@@ -29,6 +29,7 @@
 #include "sfexa_native_vu1_gen.h"
 #include "sfexa_native_survey.h"
 #include "sfexa_engine_builder.h"
+#include "sfexa_screen_producers.h"
 #include "sfexa_native_pxvb.h"
 
 #include <algorithm>
@@ -1733,23 +1734,58 @@ constexpr const ScreenRecord *screenRecord(uint32_t call)
             return &r;
     return nullptr;
 }
-// Engine calls that write screen vertices into their own block in a fixed row layout; the return address of their
-// block end (0x12EB60) names them. prim: primitive type of their block; rows: 3 = ST / RGBA / XYZ, 2 = RGBA / XYZ.
-struct ScreenProducer
+// Engine calls that write screen vertices into their own block in a fixed row layout: every one is in the table
+// tools/screen_producers.py derives from the game's code (sfexa_screen_producers.h), keyed by the return address of
+// their block end (0x12EB60). Sampling: point for the UI atlases inside the HUD / menu draws, except these.
+constexpr uint32_t kFilteredScreenProducers[] = {
+    0x2B6228u, // 0x2B6070: soft shadow and underline under button hints
+};
+bool s_hudDraw = false;
+constexpr uint32_t kPointUi = 1u << 16; // Sprite/Rows entries use bits 0..15 for the row layout.
+
+const GeneratedScreenProducer *screenProducer(uint32_t ra)
 {
-    uint32_t ra, prim, rows;
-};
-constexpr ScreenProducer kScreenProducers[] = {
-    {0x26E26Cu, 2, 2},  // 0x26E100: a line (movie / fade frame)
-    {0x2A81B0u, 6, 3},  // 0x2A7F50: number sprites
-    {0x2A854Cu, 6, 3},  // 0x2A81E0: number sprites
-    {0x2A9990u, 5, 2},  // 0x2A9620: fan
-    {0x2AA21Cu, 4, 2},  // 0x2A9EF0: strip
-    {0x2AA460u, 4, 2},  // 0x2AA260: strip
-    {0x2B6228u, 6, 3},  // 0x2B6070: sprite
-    {0x2C2318u, 6, 3},  // 0x2C21C0: sprite
-    {0x332A64u, 4, 2},  // 0x332800: strip
-};
+    const auto *it = std::lower_bound(std::begin(kGeneratedScreenProducers), std::end(kGeneratedScreenProducers), ra,
+                                      [](const GeneratedScreenProducer &p, uint32_t key) { return p.ra < key; });
+    return it != std::end(kGeneratedScreenProducers) && it->ra == ra ? it : nullptr;
+}
+
+// A producer's block as typed row entries. One record: the rows after its header row. Several (a number and its
+// symbol, two counts): each record's leading word carries its vertex count, so each header row stays out of the rows.
+bool appendScreenRecords(const uint8_t *rdram, uint32_t list, const GeneratedScreenProducer &p, uint32_t address,
+                         uint32_t rows)
+{
+    const uint32_t sampling = s_hudDraw && std::find(std::begin(kFilteredScreenProducers), std::end(kFilteredScreenProducers),
+                                                     p.ra) == std::end(kFilteredScreenProducers)
+                                  ? kPointUi
+                                  : 0u;
+    const uint32_t layout = p.prim | (uint32_t(p.rows) << 8) | sampling;
+    if (p.records <= 1)
+    {
+        s_lists[list].push_back({Kind::Rows, address + 16u, rows ? rows - 1u : 0u, layout, {}});
+        return true;
+    }
+    if (address > PS2_RAM_SIZE || rows > (PS2_RAM_SIZE - address) / 16u)
+        return false;
+    std::vector<Entry> records;
+    for (uint32_t r = 0; r < p.records; ++r)
+    {
+        if (!rows)
+            return false;
+        const uint32_t vertices = load32(rdram, address) & 0x7FFFu;
+        if (vertices * p.rows >= rows)
+            return false;
+        records.push_back({Kind::Rows, address + 16u, vertices * p.rows, layout, {}});
+        address += (vertices * p.rows + 1u) * 16u;
+        rows -= vertices * p.rows + 1u;
+    }
+    if (rows)
+        return false;
+    for (Entry &entry : records)
+        if (entry.qwc)
+            s_lists[list].push_back(std::move(entry));
+    return true;
+}
 // Calls whose A+D block is only TEXFLUSH (nothing to draw); the return address of their block copy names them.
 constexpr uint32_t kFlushOnly[] = {0x1AA59Cu, 0x1A7F4Cu, 0x28A8A0u, 0x1AB688u, 0x1AA840u};
 int s_typedDepth = 0;        // > 0 while a typed engine call runs: its Direct blocks are dropped
@@ -2163,14 +2199,14 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
         case Kind::Sprite:
             if (const ScreenRecord *r = screenRecord(e.address); r && e.bytes.size() >= r->perVertex * r->vertices * 16u)
                 s_builder.screenRows(r->prim, r->perVertex == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
-                                     reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()), r->vertices);
+                                     reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()), r->vertices, (e.pending & kPointUi) != 0);
             break;
         case Kind::Rows:
         {
             const uint32_t per = (e.pending >> 8) & 0xFFu;
             if (per && e.address < PS2_RAM_SIZE && e.address + e.qwc * 16u <= PS2_RAM_SIZE)
                 s_builder.screenRows(e.pending & 0xFFu, per == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
-                                     reinterpret_cast<const uint32_t (*)[4]>(rdram + e.address), e.qwc / per);
+                                     reinterpret_cast<const uint32_t (*)[4]>(rdram + e.address), e.qwc / per, (e.pending & kPointUi) != 0);
             break;
         }
         case Kind::Call:
@@ -2429,7 +2465,7 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             constexpr const ScreenRecord *r = screenRecord(kEngineHookAddress[Index]);
             static_assert(r != nullptr);
             constexpr uint32_t size = r->perVertex * r->vertices * 16u;
-            Entry e{Kind::Sprite, kEngineHookAddress[Index], 0, 0, {}};
+            Entry e{Kind::Sprite, kEngineHookAddress[Index], 0, s_hudDraw ? kPointUi : 0u, {}};
             const uint32_t rec = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
             if (rec + size <= PS2_RAM_SIZE)
             {
@@ -2566,8 +2602,27 @@ void explicitBindHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         s_explicitBind = {};
 }
 
+constexpr uint32_t kHudDrawCalls[] = {0x2A7630u, 0x1D2740u, 0x23B190u, 0x2BFA40u}; // HUD, enemy gauges, menu, map
+PS2Runtime::RecompiledFunction s_hudDrawOriginal[std::size(kHudDrawCalls)] = {};
+template <size_t Index>
+void hudDrawHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const bool previous = s_hudDraw;
+    s_hudDraw = true;
+    s_hudDrawOriginal[Index](rdram, ctx, runtime);
+    s_hudDraw = previous;
+}
+
 bool registerEngineHooks(PS2Runtime &runtime)
 {
+    if ((s_hudDrawOriginal[0] = runtime.lookupFunction(kHudDrawCalls[0])))
+        runtime.registerFunction(kHudDrawCalls[0], hudDrawHook<0>);
+    if ((s_hudDrawOriginal[1] = runtime.lookupFunction(kHudDrawCalls[1])))
+        runtime.registerFunction(kHudDrawCalls[1], hudDrawHook<1>);
+    if ((s_hudDrawOriginal[2] = runtime.lookupFunction(kHudDrawCalls[2])))
+        runtime.registerFunction(kHudDrawCalls[2], hudDrawHook<2>);
+    if ((s_hudDrawOriginal[3] = runtime.lookupFunction(kHudDrawCalls[3])))
+        runtime.registerFunction(kHudDrawCalls[3], hudDrawHook<3>);
     if ((s_envSetupOriginal = runtime.lookupFunction(0x101CF8u)))
         runtime.registerFunction(0x101CF8u, envSetupHook);
     if ((s_explicitBindOriginal = runtime.lookupFunction(0x1A7C90u)))
@@ -2970,15 +3025,29 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                     return s_original[Index](rdram, ctx, runtime);
                 }
                 if (!s_producer)
-                    for (const ScreenProducer &sp : kScreenProducers)
-                        if (sp.ra == s_producer2)
-                        {
-                            const uint32_t rows = (a2 & 0xFFFFu) ? (a2 & 0xFFFFu) - 1u : 0u;
-                            s_lists[a0].push_back({Kind::Rows, a1 + 16u, rows, sp.prim | sp.rows << 8, {}});
-                            noteTag(rdram, a0);
-                            return s_original[Index](rdram, ctx, runtime);
-                        }
+                    if (const GeneratedScreenProducer *p = screenProducer(s_producer2);
+                        p && appendScreenRecords(rdram, a0, *p, a1, a2 & 0xFFFFu))
+                    {
+                        noteTag(rdram, a0);
+                        return s_original[Index](rdram, ctx, runtime);
+                    }
                 e.pending = s_producer ? s_producer : s_producer2 ? 0x40000000u | s_producer2 : 0u;
+                // Always on: each block producer the engine renderer does not read, once (with the HUD scope flag),
+                // so a missing screen element names its producer from the log of the run where it was seen.
+                static std::vector<uint32_t> seen;
+                const uint32_t key = e.pending ^ (s_hudDraw ? 0x20000000u : 0u);
+                if (seen.size() < 512 && std::find(seen.begin(), seen.end(), key) == seen.end())
+                {
+                    seen.push_back(key);
+                    const uint32_t at = a1 & 0x1FFFFFFFu;
+                    uint32_t w[8] = {};
+                    if (at + 32u <= PS2_RAM_SIZE)
+                        std::memcpy(w, rdram + at, sizeof(w));
+                    std::fprintf(stderr,
+                                 "[engine:untyped] %s %08x hud %d qwc %u at %08x: %08x %08x %08x %08x | %08x %08x %08x %08x\n",
+                                 s_producer ? "setter" : "block-end", s_producer ? s_producer : s_producer2, s_hudDraw ? 1 : 0,
+                                 a2 & 0xFFFFu, at, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+                }
             }
             const uint32_t size = (a2 & 0xFFFFu) * 16u;
             if (Index == 0 && s_useSnapshot && a1 < PS2_RAM_SIZE && a1 + size <= PS2_RAM_SIZE)

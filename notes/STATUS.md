@@ -1,3 +1,6 @@
+# Screen producers from the game's code (2026-11-21)
+- Missing 2D (gold pickup panel, Yes / No, "." / "%" in descriptions): the engine renderer read only hand-listed screen producers. tools/screen_producers.py now derives all 30 from SLUS_215.67 (overrides/sfexa_screen_producers.h); the other block ends are VU1 batches, typed records or engine register blocks. "[engine:untyped]" lines in the run log name any block producer still unread (none in slots 1..9). Not committed.
+
 # Savestates across renderers (2026-11-21)
 - States load both ways between the engine renderer and paraLLEl-GS. The new sections are "engine-uploads" (texture uploads as sent) and "engine-vu1" (bound VU1 program packets, the engine's constant rows). Remake states from a cold run: older engine states have no VU1 data for paraLLEl-GS.
 - Test slots: ee_test_states slot 5 (engine, cold, Fortress) and slot 6 (paraLLEl-GS, cold, same point).
@@ -1820,3 +1823,22 @@ Reverted the separate boar and rider translation at the owner's request. Restore
 Goal set by the owner. Gap map in notes/engine_draw_map.md (12 rows). Native today: rigid shader 0 / 40 parts in the
 opt-in preview. Order: skinned parts -> other model shaders -> immediate batches -> raw GS state / textures ->
 frame-buffer effects -> scene pass order -> movies -> presentation -> removal. Next: skinned draw receiver + shader.
+
+- 2026-11-21: Engine FPS counter fixed and verified on a cold launch. Sprite rendering defects remain open. Existing Engine and paraLLEl-GS captures can serve as a comparison baseline; field captures need matched animation and camera.
+
+- HUD investigation covers missing gold/mithril values, enemy health bars and black HUD bands. Engine capture session manual_20261121_003606 started from boot. The earlier enemy-bar fix in Native GS opened horizontal scissor and depth test for the projected sprite class. Capture the current Engine draws before restoring any equivalent rule.
+
+- Menu numeric producers registered and runner rebuilt. Baseline captured at generated/hud_check/engine-menu.png. Verify circular menu and capture a battle before marking HUD work complete.
+- Owner verified both currencies. Enemy gauge border and fill producers are registered in source. Paired inventory counts and battle HUD still require a cold-launch visual check.
+- The gauge and paired-number build linked and cold-launched. Battle verification is pending.
+- The linked inventory counter fix is visually verified. The next revision corrects the four prefixed/suffixed number formats and adds two inventory badge producers.
+- Verified enemy health gauge on a live battle frame in the linked Engine build. Both currency totals also verified. Separate report about black HUD bands and additional inventory badge/prefix corrections remain open.
+- New HUD point-sampling and per-rectangle atlas clamp build in progress. Inventory prefix/suffix and badge corrections are included.
+- Linked and cold-started the point-sampling build. Live inventory image verifies paired counts, enhancement digits and item badges. HUD image comparison pending.
+- Owner confirmed the black HUD bands are gone. Investigate the reported incomplete Geo-Fortress model separately from the now-visible inventory modifiers.
+- Owner verified point-sampled portraits. Circular-menu scope now also requests point sampling and compiles. Link and visual comparison pending. Character-preview background report open.
+- Circular-menu icon sampling is owner-verified. Options and other in-game menus now share the point-sampled UI scope in source. Build and live Options check pending.
+- Extended scope to R2 map icons and compass. Build linked and cold-started as PID 17712. Awaiting visual confirmation.
+- R2 map icons and compass are owner-verified. Current Equipment preview captured for matched backend comparison.
+- paraLLEl-GS reference runner isolated from owner settings. Slot 1 has no GS VRAM and the comparison must use the normal Load menu from a cold start.
+- Valid paraLLEl-GS Equipment capture obtained. Shadow/underline now exempt from UI point sampling in source. Need same-location Engine frame to determine background parity.

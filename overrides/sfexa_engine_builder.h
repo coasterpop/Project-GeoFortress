@@ -298,8 +298,10 @@ public:
     // XYZF (x, y 12.4 with the 2048 offset, z in bits 4..27 of word 2, fog in bits 4..11 of word 3, word 3 bit 15 =
     // no kick).
     enum class Rows : uint8_t { StRgbaXyz, RgbaXyz };
-    void screenRows(uint32_t prim, Rows layout, const uint32_t (*rows)[4], uint32_t vertices)
+    void screenRows(uint32_t prim, Rows layout, const uint32_t (*rows)[4], uint32_t vertices, bool hud)
     {
+        if (hud)
+            flushDraw(), hudDraw_ = true;
         primitive(prim);
         const uint32_t per = layout == Rows::StRgbaXyz ? 3u : 2u;
         for (uint32_t v = 0; v < vertices; ++v)
@@ -316,6 +318,8 @@ public:
             vertex(r[1][0] & 0xFFFFu, r[1][1] & 0xFFFFu, (r[1][2] >> 4) & 0xFFFFFFu, uint8_t(r[1][3] >> 4),
                    !((r[1][3] >> 15) & 1u));
         }
+        if (hud)
+            flushDraw(), hudDraw_ = false, dirty_ = true;
         ++screenDraws_;
     }
 
@@ -1443,7 +1447,8 @@ private:
                 s.textured = false;
             s.texFunc = c.bind.texFunc;
             s.textureAlpha = c.bind.textureAlpha;
-            s.linearMag = s.linearMin = c.bind.linear;
+            s.linearMag = s.linearMin = c.bind.linear &&
+                !(hudDraw_ && s.textured && frame_.textures[s.texture].kind == Texture::Kind::Pixels);
             s.wrapU = c.wrapU, s.wrapV = c.wrapV;
         }
         // Fog.
@@ -1791,6 +1796,9 @@ private:
             const uint32_t col = b.rgba;
             out(a, col), out(c, col), out(d, col);
             out(c, col), out(bb, col), out(d, col);
+            // The renderer clamps atlas coordinates per rectangle. Keep adjacent HUD sprites separate.
+            if (hudDraw_)
+                flushDraw();
         }
         else
         {
@@ -1804,7 +1812,7 @@ private:
         if (drawCount_)
         {
             Draw &prev = frame_.draws.empty() ? dummyDraw_ : frame_.draws.back();
-            if (!frame_.draws.empty() && prev.mesh == kNone && prev.state == curState_ && prev.first + prev.count == drawFirst_)
+            if (!hudDraw_ && !frame_.draws.empty() && prev.mesh == kNone && prev.state == curState_ && prev.first + prev.count == drawFirst_)
                 prev.count += drawCount_;
             else
                 frame_.draws.push_back({drawFirst_, drawCount_, curState_});
@@ -1899,6 +1907,7 @@ private:
     // Engine state outside the contexts: attributes from the primitive (draw environment) or the attribute call
     // (after 0x198D70), fog colour.
     bool attrFromPrim_ = true;
+    bool hudDraw_ = false;
     uint32_t fogColor_ = 0xFFFFFF;
     uint64_t stateCalls_ = 0, screenDraws_ = 0;
     uint32_t material_ = 0x18;
