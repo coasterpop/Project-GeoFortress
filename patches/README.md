@@ -447,3 +447,19 @@ Applied last, written and round-trip checked like PATCH19 (pinned commit + patch
   accepts 1..3 and passes fragment specialization constants 0 and 1.
 - `PS2X_GSN_DUMPDRAW=i,j`: the listed draws' state, texture and vertices at frame 3000.
 - `engine_frame.h`: `Stats::sumDraws` (the "one-pass rectangle sets" count in the `[engine] frames` line).
+
+## `sfexa-engine-pacing.patch` (PATCH21)
+Applied last; diff of the four files against the tree after patches 1-20 (reverse-checked on the live tree).
+- `ps2_runtime.cpp`: with the engine renderer the host loop wakes only for a new engine frame (no repeat present per
+  guest VBlank: RTSS showed 120); `publishHostDrawFrame` stamps `g_sfexaLatchDoneNs`. `PaceEngineFrame`: waits for the
+  frame's GPU fence and holds the present to one fixed refresh of the frame grid, chosen from the 99th percentile of
+  the last 240 ready times (`[present:pace]` every 5 s, `PS2X_PRESENT_PACE=0` off).
+- `gs_types.h`: `PresentationFrame::waitGpu`. `engine_renderer.cpp`: sets it from the frame's fence. `rhi_vulkan.cpp`:
+  `VkFenceImpl::signaled` atomic (the fence is waited on from two threads).
+
+## `sfexa-exit.patch` (PATCH22)
+Applied after PATCH21 (round-trip checked: reversing 22 then 21 gives the pre-PATCH21 files back).
+- `main.cpp`: the process ends through `sfexaHostExit` (overrides/sfexa_host_log.cpp: log drain, then TerminateProcess)
+  instead of `sfexaHostLogDrain` + `std::_Exit`.
+- `ps2_runtime.cpp`: `sfexaShutdownStep` stamps after the close request and each shutdown step ("[exit] <step> at <ms>";
+  the first one starts the 20 s hang watchdog).

@@ -67,6 +67,8 @@ rem + patches\sfexa-engine-renderer.patch (engine renderer) + patches\sfexa-host
 rem + patches\sfexa-engine-only.patch (engine renderer as the only own renderer: the native GS front end removed).
 rem + patches\sfexa-no-emulation.patch (engine path without the GS thread / latch, EE clock deadlines, emulation census).
 rem + patches\sfexa-render-opt.patch (engine renderer: one-source blending, one-pass rectangle sets, GPU timing).
+rem + patches\sfexa-engine-pacing.patch (engine path: one present per engine frame).
+rem + patches\sfexa-exit.patch (stamped exit steps, hang watchdog, TerminateProcess exit).
 rem Re-applied only when either patch changes, so unchanged builds stay incremental.
 set "PS2RECOMP_COMMIT=eb8688b2fd191129f103a39543002c005b33409c"
 set "PATCH=%PROJ%\patches\ps2recomp-upstream-prs.patch"
@@ -89,10 +91,12 @@ set "PATCH17=%PROJ%\patches\sfexa-host-io.patch"
 set "PATCH18=%PROJ%\patches\sfexa-engine-only.patch"
 set "PATCH19=%PROJ%\patches\sfexa-no-emulation.patch"
 set "PATCH20=%PROJ%\patches\sfexa-render-opt.patch"
+set "PATCH21=%PROJ%\patches\sfexa-engine-pacing.patch"
+set "PATCH22=%PROJ%\patches\sfexa-exit.patch"
 set "MARK=%RECOMP%\.sfexa-applied.patch"
 set "COMBINED=%WS%\.sfexa-patches.tmp"
 set "REBUILD_TOOLS="
-copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%"+"%PATCH6%"+"%PATCH7%"+"%PATCH8%"+"%PATCH9%"+"%PATCH10%"+"%PATCH11%"+"%PATCH12%"+"%PATCH13%"+"%PATCH14%"+"%PATCH15%"+"%PATCH16%"+"%PATCH17%"+"%PATCH18%"+"%PATCH19%"+"%PATCH20%" "%COMBINED%" >nul
+copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%"+"%PATCH6%"+"%PATCH7%"+"%PATCH8%"+"%PATCH9%"+"%PATCH10%"+"%PATCH11%"+"%PATCH12%"+"%PATCH13%"+"%PATCH14%"+"%PATCH15%"+"%PATCH16%"+"%PATCH17%"+"%PATCH18%"+"%PATCH19%"+"%PATCH20%"+"%PATCH21%"+"%PATCH22%" "%COMBINED%" >nul
 set "SFEXA_REFRESH_PATCHES="
 fc /b "%COMBINED%" "%MARK%" >nul 2>&1
 if errorlevel 1 set "SFEXA_REFRESH_PATCHES=1"
@@ -125,6 +129,8 @@ if defined SFEXA_REFRESH_PATCHES (
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH18%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH19%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH20%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH21%" >>"%LOG%" 2>&1 || goto :fail
+  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH22%" >>"%LOG%" 2>&1 || goto :fail
   copy /y "%COMBINED%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"
 ) else (
