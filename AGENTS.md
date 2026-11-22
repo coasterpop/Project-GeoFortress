@@ -13,6 +13,8 @@ PS2Recomp (https://github.com/ran-j/PS2Recomp). Current stage: exploring.
 - `generated/` — ps2_recomp output (not committed, regenerated).
 
 ## Rules
+- Fixes must work across all supported modes. Verify applicable renderer, resolution scale, aspect ratio,
+  and frame-rate modes before calling a fix complete. Include native 1× in renderer checks.
 - Architecture follows the N64Recomp model: move every subsystem that can be implemented natively to the host.
   Use host GPU hardware rasterization and real color/depth targets for higher internal resolution.
   Do not implement higher resolution by adding compute-GS supersampling/emulation work.

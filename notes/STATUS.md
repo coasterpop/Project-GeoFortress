@@ -1863,5 +1863,11 @@ frame-buffer effects -> scene pass order -> movies -> presentation -> removal. N
 - 2026-11-21: Screen sampling moved from the HUD address lists to a universal texel-for-pixel rule (engine builder). A/B covered field HUD, menu, Equipment, Save and the large map: no regressions; the large-map background is no longer blocky. A battle enemy gauge has not been checked yet.
 
 - 2026-11-21: Engine decodes packed PSMT4HL/PSMT4HH. Gold charge rings verified after a cold start and ordinary Load in 16:9. Older slot 1 reloads a texture cache that lacks the ring image.
-- 2026-11-21: Full-width Engine layers now preserve atlas UVs and continuity across warped render-target triangles. The owner confirmed the Fortress Menu symbols were corrected in 16:9. The menu water effect still needs a separate visual comparison.
-- The old isolated paraLLEl-GS executable remained active after its window disappeared and had to be stopped. The current Engine executable exited cleanly in 17 ms; current paraLLEl-GS shutdown still needs testing.
+- 2026-11-21: Full-width Engine layers now preserve atlas UVs and continuity across warped render-target triangles. The owner confirmed both the unwanted Fortress Menu symbols and the menu water effect were corrected in 16:9.
+- paraLLEl-GS shutdown reproduced a native IOP fiber access violation. Windows now resolves the current thread TLS address at each fiber-state store. The optimized migration regression passed and paraLLEl-GS exited in 253 ms after a cold Load to gameplay.
+
+### Dialog border and portrait seams (2026-11-22)
+
+- Engine applies the dialog-tail UV correction before consuming the copied sprite record. Both tail orientations clamp horizontal filtering to the atlas art and share the frame's vertical UV slope over the join. The frame and lower border use their existing draws. The experimental per-row frame rendering and scale guard were removed.
+- Both orientations passed the geometry fixture. The latest build linked and started cold as run_manual_20261122_090952. The right-tail dialog was captured at Engine 1x, but a matched visual check of this revision across modes is incomplete. The prior UV-only build removed the dark vertical stripe from the sampled right-tail blue edge at 8x. The matching paraLLEl-GS VRAM capture shows a continuous dark rim at native y277.
+- Portraits use 64x64 tiled sprites with 0.5..63.5 texel endpoints. Engine's texel-per-pixel check rejects the 63/64 slope, so native-grid sampling remains a candidate for resolving the seams. Portrait rendering has not changed.

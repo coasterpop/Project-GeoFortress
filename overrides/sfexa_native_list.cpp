@@ -29,6 +29,7 @@
 #include "sfexa_native_vu1_gen.h"
 #include "sfexa_native_survey.h"
 #include "sfexa_engine_builder.h"
+#include "sfexa_dialog_tail.h"
 #include "sfexa_screen_producers.h"
 #include "sfexa_native_pxvb.h"
 
@@ -1743,6 +1744,7 @@ constexpr const ScreenRecord *screenRecord(uint32_t call)
 // point back to 4:3 coordinates).
 bool s_worldOverlay = false;
 constexpr uint32_t kWorldOverlay = 1u << 16; // Sprite/Rows entries use bits 0..15 for the row layout.
+constexpr uint32_t kDialogTail = 1u << 17;
 
 const GeneratedScreenProducer *screenProducer(uint32_t ra)
 {
@@ -2199,7 +2201,8 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
             s_builder.worldOverlay((e.pending & kWorldOverlay) != 0);
             if (const ScreenRecord *r = screenRecord(e.address); r && e.bytes.size() >= r->perVertex * r->vertices * 16u)
                 s_builder.screenRows(r->prim, r->perVertex == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
-                                     reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()), r->vertices);
+                                     reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()), r->vertices,
+                                     (e.pending & kDialogTail) != 0);
             break;
         case Kind::Rows:
         {
@@ -2471,6 +2474,9 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             if (rec + size <= PS2_RAM_SIZE)
             {
                 e.bytes.assign(rdram + rec, rdram + rec + size);
+                if constexpr (kEngineHookAddress[Index] == kSpriteCall)
+                    if (SfexaDialogTail::fixRecord(e.bytes.data(), GPR_U32(ctx, 31)))
+                        e.pending |= kDialogTail;
                 s_lists[subOf(rdram, gpContext(rdram, ctx))].push_back(std::move(e));
             }
         }
