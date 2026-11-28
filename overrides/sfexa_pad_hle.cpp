@@ -105,6 +105,16 @@ namespace SfexaPadHle
         {
             rumbleSmall = (d0 & 0x01u) != 0u;
         }
+        if (hasSmall || hasLarge)
+        {
+            static unsigned logged = 0;
+            if (logged < 8u && (rumbleSmall || rumbleLarge != 0u))
+            {
+                ++logged;
+                std::fprintf(stderr, "[sfexa:vib] mask=%02x d0=%02x d1=%02x -> small=%d large=%u\n",
+                             mask, d0, d1, rumbleSmall ? 1 : 0, unsigned(rumbleLarge));
+            }
+        }
         ps2_sdl_pad::setRumble(0, rumbleSmall, rumbleLarge);
         finish(ctx, 1u);
     }

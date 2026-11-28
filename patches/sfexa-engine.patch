@@ -25747,10 +25747,10 @@ index 0000000..008cabd
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_host_window.cpp b/ps2xRuntime/src/lib/ps2_host_window.cpp
 new file mode 100644
-index 0000000..cd153f4
+index 0000000..199ac2e
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_host_window.cpp
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,284 @@
 +// sfexa: the runner window on SDL3 (runtime/ps2_host_window.h).
 +#include "runtime/ps2_host_window.h"
 +
@@ -25825,6 +25825,9 @@ index 0000000..cd153f4
 +        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 +        // The pad thread owns polling. Keep driver updates off the window thread.
 +        SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
++        SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
++        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, "1");
++        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "1");
 +        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
 +        {
 +            why = std::string("SDL_Init: ") + SDL_GetError();
@@ -27505,10 +27508,10 @@ index 8590f14..1c05011 100644
  }
 diff --git a/ps2xRuntime/src/lib/ps2_pad_sdl.cpp b/ps2xRuntime/src/lib/ps2_pad_sdl.cpp
 new file mode 100644
-index 0000000..13b9f90
+index 0000000..93a9d1e
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_pad_sdl.cpp
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,290 @@
 +#include "runtime/ps2_pad_sdl.h"
 +
 +#if defined(PS2X_HAS_SDL_GAMEPAD)
@@ -27667,7 +27670,12 @@ index 0000000..13b9f90
 +                            continue;
 +                        slot = SDL_OpenGamepad(ids[i]);
 +                        if (slot)
-+                            std::fprintf(stderr, "[pad:sdl] opened \"%s\"\n", SDL_GetGamepadName(slot));
++                        {
++                            const bool hasRumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(slot),
++                                                                          SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
++                            std::fprintf(stderr, "[pad:sdl] opened \"%s\" (rumble=%d)\n",
++                                         SDL_GetGamepadName(slot), hasRumble ? 1 : 0);
++                        }
 +                        break;
 +                    }
 +                }
@@ -27733,8 +27741,16 @@ index 0000000..13b9f90
 +                        if (changed || (active && now - rumbleSent[port] >= kRumbleRefresh))
 +                        {
 +                            // Large motor = low-frequency rumble, small motor = high-frequency.
-+                            SDL_RumbleGamepad(open[port], static_cast<Uint16>(wanted[port].large * 257u),
-+                                              wanted[port].small ? 0xFFFFu : 0u, active ? kRumbleDurationMs : 0u);
++                            if (!SDL_RumbleGamepad(open[port], static_cast<Uint16>(wanted[port].large * 257u),
++                                                   wanted[port].small ? 0xFFFFu : 0u, active ? kRumbleDurationMs : 0u))
++                            {
++                                static bool warned = false;
++                                if (!warned)
++                                {
++                                    warned = true;
++                                    std::fprintf(stderr, "[pad:sdl] SDL_RumbleGamepad failed: %s\n", SDL_GetError());
++                                }
++                            }
 +                            applied[port] = wanted[port];
 +                            rumbleSent[port] = now;
 +                        }
