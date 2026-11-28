@@ -25028,7 +25028,7 @@ index 70a0cfd..68b064a 100644
  #endif
 diff --git a/ps2xRuntime/src/lib/ps2_host_menu.cpp b/ps2xRuntime/src/lib/ps2_host_menu.cpp
 new file mode 100644
-index 0000000..9730c02
+index 0000000..60cd339
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_host_menu.cpp
 @@ -0,0 +1,651 @@
@@ -25253,7 +25253,7 @@ index 0000000..9730c02
 +        const std::vector<const char *> scales{"1", "2", "3", "4", "5", "6", "7", "8"},
 +            scalesShown{"x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"};
 +        s_options = {
-+            {"Renderer", "PS2X_GS_BACKEND", {"engine", "parallel"}, {"engine renderer", "paraLLEl-GS"}, Apply::Restart, false},
++            {"Renderer", "PS2X_GS_BACKEND", {"engine", "parallel"}, {"Geo renderer", "paraLLEl-GS"}, Apply::Restart, false},
 +            {"Resolution", "PS2X_GSN_SCALE", scales, scalesShown, Apply::Live, true},
 +            {"Anisotropic filtering", "PS2X_GSN_ANISO", {"1", "4", "8", "16"}, {"off", "4x", "8x", "16x"}, Apply::Live, true},
 +            {"MSAA (resolution x1-x2)", "PS2X_GSN_MSAA", {"1", "2", "4", "8"}, {"off", "2x", "4x", "8x"}, Apply::Live, true},
@@ -25505,7 +25505,7 @@ index 0000000..9730c02
 +            {
 +                select(y);
 +                if (disabled)
-+                    feedback = "Available with the engine renderer";
++                    feedback = "Available with Geo renderer";
 +                else if (restart)
 +                    feedback = "Applies after restart";
 +            }
@@ -32282,7 +32282,7 @@ index 0000000..078c1a5
 +}
 diff --git a/ps2xRuntime/src/lib/sfexa_perf_overlay.h b/ps2xRuntime/src/lib/sfexa_perf_overlay.h
 new file mode 100644
-index 0000000..ecf1eb8
+index 0000000..f1c16de
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/sfexa_perf_overlay.h
 @@ -0,0 +1,321 @@
@@ -32531,7 +32531,7 @@ index 0000000..ecf1eb8
 +            std::snprintf(value, sizeof(value), "GS %u x %u px", width, height);
 +            c.right(269, 47, 13, kMuted, value);
 +            c.rule(66);
-+            const char *renderer = backend == Backend::Engine ? "Engine renderer" : backend == Backend::Parallel ? "paraLLEl-GS" : "Software GS";
++            const char *renderer = backend == Backend::Engine ? "Geo renderer" : backend == Backend::Parallel ? "paraLLEl-GS" : "Software GS";
 +            std::snprintf(value, sizeof(value), "%s  %ux", renderer, selectedScale);
 +            c.text(15, 75, 14, kMuted, value);
 +            c.right(269, 75, 14, kMuted, sixtyFps ? "60 FPS mode" : "30 FPS mode");

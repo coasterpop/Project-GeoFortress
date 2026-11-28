@@ -7,13 +7,17 @@ You need your own original USA / NTSC-U Shining Force EXA game disc
 (SLUS-21567). Use only game data you are entitled to use.
 
 1. Extract the entire release folder to a writable location.
-2. Run GeoFortress.exe. Select Play or Settings > Install game disc.
-3. Select a local backup file created from your own game disc, where permitted
-   by applicable law and your licence. This installer reads the backup file;
-   it does not access an optical drive directly.
+2. Run GeoFortress.exe. Select Play or Settings > Install Disc Image / Install Extracted Folder.
+3. Select a local disc backup image (.iso, .chd, .bin, .cue, .img) or a folder containing
+   the extracted files from your own game disc, where permitted by applicable law and your
+   licence. This installer reads your backup files; it does not access an optical drive directly.
 4. Wait for verification and installation, then select Play.
 
-DVD .chd backups are supported using the bundled GeoChdTool.exe (libchdr).
+Supported disc formats:
+- Standard DVD .iso (2048-byte sectors)
+- Raw .bin / .cue / .img backups (2048, 2336, 2352, or 2448-byte sectors)
+- DVD .chd backups using the bundled GeoChdTool.exe (libchdr)
+- Extracted disc folders containing SLUS_215.67, SYSTEM.CNF, and game data files
 Allow free space for a temporary uncompressed disc plus installed game data.
 Temporary data is removed on success or failure; your backup is never modified.
 Standard DVD streams (including generic 512-byte unit headers) and single

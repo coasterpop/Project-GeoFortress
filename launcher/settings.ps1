@@ -46,7 +46,7 @@ function Get-LaunchReadiness {
 }
 $script:optionSpecs = @(
     @{ key='PS2X_ASPECT'; label='Aspect ratio'; values=@('4:3','16:9'); shown=@('4:3 - Original','16:9 - Widescreen'); default='16:9' },
-    @{ key='PS2X_GS_BACKEND'; label='Renderer'; values=@('native','parallel'); shown=@('Native hardware','paraLLEl-GS'); default='native' },
+    @{ key='PS2X_GS_BACKEND'; label='Renderer'; values=@('engine','parallel'); shown=@('Geo renderer','paraLLEl-GS'); default='engine' },
     @{ key='windowMode'; label='Display mode'; values=@('windowed','borderless'); shown=@('Windowed','Fullscreen (borderless)'); default='windowed' },
     @{ key='PS2X_PRESENT_PACING'; label='VSync'; values=@('vsync','0'); shown=@('On','Off (60 Hz timer)'); default='vsync' },
     @{ key='PS2X_GSN_SCALE'; label='Internal resolution'; values=@('1','2','3','4','5','6','7','8'); shown=@('1x - Native','2x','3x','4x','5x','6x','7x','8x'); default='1'; nativeOnly=$true },
@@ -63,7 +63,12 @@ function Read-RunnerSettings {
     if (!(Test-Path -LiteralPath $path)) { $path = [IO.Path]::ChangeExtension($script:runnerSource, '.settings.ini') }
     if (Test-Path -LiteralPath $path) {
         foreach ($line in [IO.File]::ReadAllLines($path)) {
-            if ($line -match '^\s*(PS2X_[A-Z0-9_]+)\s*=\s*(.*?)\s*$') { $result[$matches[1]] = $matches[2] }
+            if ($line -match '^\s*(PS2X_[A-Z0-9_]+)\s*=\s*(.*?)\s*$') {
+                $val = $matches[2]
+                if ($matches[1] -eq 'PS2X_GS_BACKEND' -and $val -eq 'native') { $val = 'engine' }
+                if ($matches[1] -eq 'PS2X_POST_AA' -and $val -eq 'smaa_extreme') { $val = 'smaa' }
+                $result[$matches[1]] = $val
+            }
         }
     }
     return $result

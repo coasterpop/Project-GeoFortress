@@ -3,19 +3,34 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $temporary=$null
 $decoderProcess=$null
+$expectedElfHash='82e4a390a0865699db094be1518bdb5b70994ba3e8c9d001c5cd626bff3afee3'
 function Set-InstallProgress([string]$message,[int]$percent) {
  [ExaLauncherStatus]::WriteInstall($StatusFile,'installing',$message,$percent)
 }
-function Read-SharedText([string]$path) {
- if(!(Test-Path -LiteralPath $path)){return ''}
- $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
- $reader=New-Object IO.StreamReader($stream)
- try{return $reader.ReadToEnd()}finally{$reader.Dispose()}
+function Resolve-CueImage([string]$cuePath) {
+ $cueDir=[IO.Path]::GetDirectoryName($cuePath)
+ foreach($line in [IO.File]::ReadAllLines($cuePath)) {
+  if($line -match '^\s*FILE\s+"([^"]+)"\s+\S+' -or $line -match '^\s*FILE\s+(\S+)\s+\S+') {
+   $ref=$Matches[1]
+   $candidate=if([IO.Path]::IsPathRooted($ref)){$ref}else{Join-Path $cueDir $ref}
+   if(!(Test-Path -LiteralPath $candidate -PathType Leaf)){throw "CUE references missing image file: $ref"}
+   return (Resolve-Path -LiteralPath $candidate).Path
+  }
+ }
+ throw 'The selected CUE sheet does not reference a disc image file.'
 }
 try {
  Add-Type -Path (Join-Path $PSScriptRoot 'DiscInstaller.dll')
  [ExaDiscInstaller]::ProgressBase=0
  $inputPath=(Resolve-Path -LiteralPath $DiscPath).Path
+ if(Test-Path -LiteralPath $inputPath -PathType Container) {
+  [ExaDiscInstaller]::InstallFolder($inputPath,(Join-Path $root 'data\game'),$expectedElfHash,$StatusFile)
+  exit 0
+ }
+ if([IO.Path]::GetExtension($inputPath) -ieq '.cue') {
+  Set-InstallProgress 'Reading CUE sheet...' 0
+  $inputPath=Resolve-CueImage $inputPath
+ }
  $stream=[IO.File]::OpenRead($inputPath)
  try {
   $header=New-Object byte[] 8
@@ -41,8 +56,6 @@ try {
   $temporary=Join-Path $dataRoot ('.chd-'+[Guid]::NewGuid().ToString('N'))
   [void](New-Item -ItemType Directory -Path $temporary)
   $decoded=Join-Path $temporary 'decoded.disc'
-  $stdout=Join-Path $temporary 'decoder.out'
-  $stderr=Join-Path $temporary 'decoder.err'
   $arguments='"'+$inputPath+'" "'+$decoded+'"'
   $start=New-Object Diagnostics.ProcessStartInfo
   $start.FileName=$decoder
@@ -73,7 +86,7 @@ try {
   $inputPath=$decoded
   [ExaDiscInstaller]::ProgressBase=35
  }
- [ExaDiscInstaller]::Install($inputPath,(Join-Path $root 'data\game'),'82e4a390a0865699db094be1518bdb5b70994ba3e8c9d001c5cd626bff3afee3',$StatusFile)
+ [ExaDiscInstaller]::Install($inputPath,(Join-Path $root 'data\game'),$expectedElfHash,$StatusFile)
 } catch {
  [ExaLauncherStatus]::WriteInstall($StatusFile,'error',$_.Exception.GetBaseException().Message,0)
  exit 1

@@ -14,7 +14,7 @@ foreach($name in @('launcher.ps1','settings.ps1','launch-session.ps1','install-g
 }
 [void](New-Item -ItemType Directory -Force -Path (Join-Path $destination 'launcher\tools'))
 Copy-Item -LiteralPath (Join-Path $root 'launcher\tools\GeoChdTool.exe') -Destination (Join-Path $destination 'launcher\tools')
-foreach($name in @('launcher-layout.png','launcher.ico','project-sword.ico','letter-project.png','letter-fortress.png','letter-subtitle.png','letter-play.png','letter-settings.png','letter-exit.png')) {
+foreach($name in @('launcher-art-boar.png','clean-emblem.png','launcher-layout.png','launcher.ico','project-sword.ico')) {
  Copy-Item -LiteralPath (Join-Path $root ('launcher\assets\'+$name)) -Destination (Join-Path $destination 'launcher\assets')
 }
 $runner='C:\sfexa\PS2Recomp\out\build-clang\ps2xRuntime\ps2EntryRunner.exe'
