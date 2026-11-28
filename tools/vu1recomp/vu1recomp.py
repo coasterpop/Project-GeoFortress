@@ -1243,7 +1243,7 @@ def emit_pair(p, out, delay_ctx=None):
     out.extend(merge_lane_writes(o))
 
 
-# ---------------------------------------------------------------- static pipeline (N64Recomp-style)
+# ---------------------------------------------------------------- static pipeline
 # VU1RECOMP_STATIC=1 (default): the generator runs the VU pipeline model itself. A pipeline state is what is
 # in flight when a pair is about to issue: the cycles until each pending VF lane / VI / ACC lane write
 # lands, the cycles until each queued flag entry (in order) and Q commit. Code is emitted per (pc, state):

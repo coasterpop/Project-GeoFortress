@@ -445,7 +445,7 @@ class Recompiler:
                 while a + 4 * n in self.reach and a + 4 * n not in self.labels:
                     n += 1
                 # A plain label: no instruction count, no preemption (a thread runs until a kernel
-                # call, as in N64Recomp; the host runtime takes due interrupts there).
+                # call; the host runtime takes due interrupts there).
                 lines.append('L_%x:;' % a)
                 if a in self.probes:
                     lines.append(pre + 'C->rt->probe(C, B + 0x%xu);' % a)

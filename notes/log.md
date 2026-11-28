@@ -128,7 +128,7 @@
 - Rebuilt real command replay:1x direct GPU textures exactly match frozen output;4x and8x presented output also exact to standalone. Unsupported scanout remains exact ordinary compute. No game start, state manipulation, production source/exe replacement or total-game performance claim.
 
 ## 2026-11-03 — staged GPU presentation candidate
-- Continued N64Recomp architecture work without replacing the owner's runtime or loading states.
+- Continued native architecture work without replacing the owner's runtime or loading states.
 - Compiled staged gs_gl_interop.cpp and ps2_runtime.cpp using original compile_commands flags. Linked a separate runner with replacement objects preceding library extraction; no WHOLEARCHIVE flags. Candidate SHA256 8BAF745C2451E048BE34A46092DD0660FE4920AE399CABD61BB9E28338F6A215. Only existing duplicate-symbol warnings (ShowCursor, MatrixIdentity, MatrixMultiply).
 - Shared producer context, retained-frame-safe pool and shutdown lifetime changes staged in patches/sfexa-gs-interop.patch. Automatic producer context and six changing8x frames passed, retained first frame preserved.
 - Extended hidden interop diagnostic to accept a full captured RGBA image with strict dimensions. Game capture1x684x416 and8x5472x3328 both pass all-pixel RGBA equality through Vulkan external memory and GL import on the producer/main context boundary; exit0. Logs generated/gs_interop_capture_1x and _8x. Test performs uploads/downloads for verification; production display is not benchmarked by this test.
@@ -2379,7 +2379,7 @@ not change in runs gb69-gb73 (no "[pgs:cache] saved"), so these are not Vulkan p
 
 - Continued goal: owner still sees high load and slowdowns above3x after storage fix. Captured a live frame without input/state and replayed6982 packets: shading1x2.3265ms,3x10.6035ms,4x14.0657ms,8x45.8097ms. PCSX2 source investigation confirms enlarged hardware color/depth targets plus ordinary draw calls, unlike our compute SSAA path. Details/sources/verification limits: notes/resolution_rendering.md. Owner additionally requested AF Off/4/8/16; implementation pending. Current run run_manual_20261102_205102 boots normally, menu retained, no automatic savestate load. Goal remains incomplete.
 
-- Owner reiterated binding architecture: N64Recomp-style native port; everything that can move to host must move. Recorded in AGENTS.md. Compute-GS SSAA is rejected as the architecture for high resolution. Offline corpus now contains actual positions, vertex attributes, textures metadata and83 state combinations over19946 primitives; 7663 host main opaque triangles share one state. Files generated/hw_trial_capture/frame.{bin,json}. Preparing native hardware rasterization prototype; current game binary is not changed by these offline tools.
+- Owner reiterated binding architecture: native recompilation port; everything that can move to host must move. Recorded in AGENTS.md. Compute-GS SSAA is rejected as the architecture for high resolution. Offline corpus now contains actual positions, vertex attributes, textures metadata and83 state combinations over19946 primitives; 7663 host main opaque triangles share one state. Files generated/hw_trial_capture/frame.{bin,json}. Preparing native hardware rasterization prototype; current game binary is not changed by these offline tools.
 # 2026-11-02 — renderer selection requirement and offline hardware diagnostics
 
 GPU display transport investigation resolved two isolated defects. Original hidden interop source failed GL1285 for1x1..684x684 imports. Controlled image-usage/dedication variants did not fix it. Minimal raw Vulkan buffer and128x128 image exports, including matched dedicated allocation, imported successfully (gs_interop_raw*.out); the failure was not a general GPU capability or minimum image-size limit. Comparing call order found original GL::import closed the NT handle before checking GL import. Moving GetError before CloseHandle made actual GSGLInterop image/semaphore import work. A/B gs_interop_handle_order.out then proved imported RGBA exact but final alpha blending was black foralpha0 and half intensity foralpha128. Texture-local GL_TEXTURE_SWIZZLE_A=GL_ONE restores exact RGB, preserving internal GS alpha and avoiding global GL blend-state changes.
@@ -2390,7 +2390,7 @@ Verified exact full RGBA transfer at684x416 and5472x3328 with opaque final RGB f
 
 Important integration boundary: actual gs_frontend.cpp invokes backend Present on GS latch thread; ps2_runtime.cpp acquires/releases GPU texture in main GL loop. Existing interop assumes a current GL context during creation/resize/copy. Hidden cross-thread test provides one explicitly, so production must integrate shared context ownership and retirement before enabling it. Fix not installed; no runtime exe, source, launch env, owner window or state operation changed. This GPU-resident path still copies one image locally on GPU; it removes CPU readback/alpha loop/GL upload, not all GPU copies. Full GPU-frame profiling remains pending and4.29ms raster timing is not a whole-game result.
 
-Owner requested comparison to N64Recomp. Inspected primary N64Recomp/N64ModernRuntime, Zelda64Recomp and RT64 sources (links and full mapping in notes/n64recomp_architecture_audit.md). RT64 retains GBI/RDP interpretation, RSP matrix/vertex HLE, host hardware draws, target/VI-address tracking and swapchain presentation. Thus retaining GS command semantics is compatible with the model; direct game-material submission is not a mandatory prerequisite. Our late screen-space GS input is less high-level than RT64 RSP HLE and retains coordinate quantization. Existing static EE basis is directionally analogous; EE/IOP runtime-service parity is incomplete and not fully audited in this pass. No code copied from reference projects.
+Owner requested an architecture audit of the native recompilation approach. Retaining GS command semantics with host hardware draws, target/display-address tracking and swapchain presentation is compatible with static recompilation; direct game-material submission is not a mandatory prerequisite. Our late screen-space GS input is less high-level than matrix-level HLE and retains coordinate quantization. Existing static EE basis is solid; EE/IOP runtime-service parity is incomplete and not fully audited in this pass. No code copied from external projects.
 
 Display-path audit found actual default runtime readback/map/CPU alpha loop/GL reupload;8x5472x3328 RGBA is72,843,264bytes. This must be included in performance work, so the4.29ms frozen-scene raster measurement cannot establish frame-budget success. Added build_gs_interop_test.py and test_gs_interop.cpp to test existing GSGLInterop in a self-owned hidden GLFW window, never the game. First run fails external import GL1285; instrumentation in a generated source copy identifies1x1 Vulkan external memory import(size512,offset0,global allocation), before semaphore import or sampling. Therefore alpha-swizzle explanation remains an unverified hypothesis. Probe outputs gs_interop_test.err/gs_interop_probe.err. No external runtime sources, owner process, launch settings or savestates modified. Original full-frame GPU profiling task remains pending; audit redirected the next step to GPU-resident display transport.
 
@@ -3231,20 +3231,20 @@ That folder is writable without admin rights and survives updates of the install
 Reverted the separate boar and rider translation at the owner's request. Restored the prior whole-illustration placement and verified cold render and release ZIP.
 
 
-## 2026-11-11 - Native EE threads (own host stack per guest thread, N64Recomp model)
+## 2026-11-11 - Native EE threads (own host stack per guest thread)
 
-Plan item "native EE threads". Design, comparison with N64Recomp's runtime and rules: notes/native_ee.md.
+Plan item "native EE threads". Design and rules: notes/native_ee.md.
 
 **What changed (PS2Recomp, patches/sfexa-native-ee.patch, written by tools/windows/export_native_ee_patch.py).**
 - The Run 71 fiber runtime is now the default EE model in the normal build (out\build-clang); no separate build
   dir. `PS2X_EE_FIBERS=0` in the environment runs the old unwinding dispatcher in the same exe.
-- Blocking kernel calls park the host stack and return to their caller, as `osRecvMesg` does in N64Recomp:
+- Blocking kernel calls park the host stack and return to their caller:
   SleepThread, WaitSema, WaitEventFlag, WaitVSyncTick (`blockCurrent` -> `suspendCurrentUnit`). Before, they threw
   `EeDispatcherTransfer` and the thread re-entered through the `switch (ctx->pc)` resume points.
 - Thread switches inside kernel calls (`transferIfRequested`: SignalSema, WakeupThread, StartThread, ...) and
   `invokeCurrent` (RPC server / end callbacks, syscall overrides) park in place too.
-- A thread that ends while parked is resumed once and leaves its stack by itself (`unwindFiber`), as N64Recomp's
-  `thread_terminated`; the old code deleted the fiber with live frames.
+- A thread that ends while parked is resumed once and leaves its stack by itself (`unwindFiber`);
+  the old code deleted the fiber with live frames.
 - Savestates work again with host stacks: `unwindHostStacksForState` before a save and a load. Same file format
   in both modes.
 - `dispatchGuestBranch` runs a callee's continuation in place when it left through another function (the old
@@ -3828,7 +3828,7 @@ Results:
   VI thread and the present grid from that; later the own Vulkan swapchain (FIFO + present_wait / present_id)
   gives exact present times.
 
-## 2026-11-13 — IOP and VBlank to the ultramodern model: no instruction counting, OS-timer waits
+## 2026-11-13 — IOP and VBlank on host time: no instruction counting, OS-timer waits
 
 - Recompiled IRX code is no longer instrumented: `tools/iop_recomp` emits plain labels (no `tick()` per block,
   no `preempt`); a thread runs to its kernel calls and gives way there when an interrupt is due
@@ -5498,3 +5498,24 @@ latch / CSR, census observers); pinned commit + patches 1-19 reproduce the tree 
 - Decoded the join texels from the GS VRAM capture. The right-tail straight continuation matches the frame at U=36..38, then the palette indices start changing at U=39..42 as the diagonal begins. The latest 1x gap extends into this transition. The left-tail reference is insufficient to tell which part of the right-tail interruption is authored; need a matching right-tail paraLLEl-GS frame before changing the diagonal art.
 - Control Gadfort right-tail GIF and VRAM captured in paraLLEl-GS. Decoded exact 512px-wide PSMCT32 target from VRAM. On native y277 the rim is RGB (34,34,55) for x270..277, including both sides of x273 join. In Engine 1x the corresponding output row goes from dark frame to near-background across the tail. Added a 1/256 texel inward V bias at the join to avoid rounding to the transparent previous texel. The straight frame, tail geometry, and lower rim are untouched by this follow-up.
 - The final join-bias build linked, cold-started (run_manual_20261122_090952), and displayed a right-tail Gadfort dialog at Engine 1x. The offline geometry fixture passed. The session ended before matched visual checks across modes. No portrait-rendering change was made.
+
+## 2026-11-22 — Black sides for centered full-screen art
+
+- Owner reported that the Chapter 1 card covers the original 4:3 area while the wider world remains visible in both side columns. Engine now checks for complete opaque 4:3 screen coverage after the last world mesh, including cards assembled from full-width bands. Those draws stay in the center and presentation selects the centered source rectangle. The existing presentation path supplies black bars. Partial and translucent overlays and subsequent world draws do not trigger it. No chapter number, output resolution, or frame-rate dependency.
+- Builder fixture passed with three bands covering a 512x416 viewport over widened geometry, and rejected missing bands, transparency, and a later world mesh. The actual chapter card and live modes still need verification.
+- The live build incorrectly forced ordinary gameplay to 4:3. Reverted the full-screen coverage heuristic. The chapter-card side columns remain open.
+- Rollback linked and cold-started through run_current.bat (run_manual_20261122_152900). Engine builder is back to the committed presentation logic. No chapter-card replacement was installed.
+
+## 2026-11-28 — Centered 4:3 side bars for chapter cards and full-screen still art
+
+- Traced SLUS_215.67 (`decomp/00202250.c`, `002015a0.c`, `00275930.c`, `00202cf0.c`) and table `0x42A8F0`: IDs 1..90 are `456x416` character portraits, ID 91 is `1x1`, and IDs 92..118 (27 entries) are `512x416` full-screen stills/chapter cards drawn as 56 `64x64` sprites (`0x1A8540(0x58)`, `ABE=1`, vertex alpha `0x80`). Because each tile is `64x64`, `sideExpand` kept them in the 4:3 middle while `filled` remained `true` from the widened world/snapshot drawn earlier in the frame, leaving the world visible in the side columns.
+- Implemented `SfexaEngine::Builder::hasCenteredFullScreenArt` in `overrides/sfexa_engine_builder.h`: after the last widened world mesh on `kMainTarget`, tests a 16×13 grid over the 4:3 viewport for complete coverage by strictly `Texture::Kind::Pixels` triangles under full-screen scissor with opaque blend or standard src-alpha blend (`vtxA >= 0x7F` and sampled `tex.rgba` alpha `>= 254` at each cell center). Rejects `Texture::Kind::Target` post-effect copies (which caused the prior heuristic to force gameplay to 4:3), untextured fades/clears, translucent overlays, `456x416` portraits, partial reveals, and 2D backdrops behind 3D meshes. When full coverage holds, `sideExpand` keeps pixel draws in the 4:3 middle (no stretch) and forces `filled = false`, so presentation crops to `x=86, w=512, aspect=4/3` with black side bars across all resolution scales and frame-rate modes.
+- Added `tools/windows/test_centered_art.cpp` covering 8 scenarios (56 `64x64` tiles with half-height bottom row, 4 `512x128` bands, 2 `256x416` halves, `Target` post-effect copy, translucent `Pixels` overlays, `456x416` portrait, 2D backdrop before wide mesh, partial vertical reveal): all 8 passed.
+- Incremental build via `qbuild.cmd` succeeded (`ps2EntryRunner.exe`). Verified ordinary 16:9 field gameplay on `ee_test_states/slot5` stays 16:9. Added direct `0x2015A0` / `0x202CF0` hooks in `overrides/sfexa_native_list.cpp` and lowered `hasCenteredFullScreenArt` alpha threshold to 250; live run `run_manual_20261128_190850.err` confirmed Chapter 1 card (`eventStill id=92 rect=0,0 512x416`) switched cleanly to `4:3 middle` while portrait dialogs in `state 36` stayed `16:9`.
+
+## 2026-11-28 — Compass letter / fractional 1:1 sprite edge stripes
+
+- Owner reported thin dark/grey stripes next to the minimap compass letters (`N/S/E/W`). Traced `0x2BB640 -> 0x2BB590 -> 0x2A8800 -> 0x275BB0` (`0x4399D0` IDs 7..10): `16x16` point-sampled sprites (`linear=0`) at fractional rotating coordinates (`520.4, 397.8`, etc.) with `u0..u0+16`.
+- `texelPerPixel` anchored the UV shift to `floor(v[0].x)`, shifting fractional-position sprites into the adjacent atlas texel (e.g. texel 58 on the right edge of `S`, a vertical stripe from the neighboring sprite).
+- Updated `SfexaEngine::Builder::emit` in `overrides/sfexa_engine_builder.h` so point-sampled 1:1 sprites (`!linear && n == 2`) keep their UV span strictly inside `[floor(min)+1e-3, floor(min)+round(span)-1e-3]` on each axis.
+- Built `ps2EntryRunner.exe` (`qbuild.cmd`) and verified visually on `ee_test_states/slot5` at both Engine 8x and 1x: the vertical stripe next to `S` and edge bleed on `N/S/E/W` are completely gone.

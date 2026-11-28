@@ -1,4 +1,4 @@
-// The game's pad library answered on the EE side (N64Recomp style: the controller API is served by the host).
+// The game's pad library answered on the EE side (native HLE: the controller API is served by the host).
 // The game code calls five entry points of libdbc / libpad2 and nothing else (notes/functions.md):
 //   0x11AB80 sceDbcInit           -> 1
 //   0x11BD78 scePad2Init          -> 1

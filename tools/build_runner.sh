@@ -13,19 +13,14 @@ if [ -z "${SFEXA_PULLED:-}" ]; then
   git -C "$PROJ" pull --ff-only -q || echo "[warn] git pull failed"
   SFEXA_PULLED=1 exec "$PROJ/tools/build_runner.sh" "$@"
 fi
-# PS2Recomp = pinned commit + patches/ps2recomp-upstream-prs.patch + patches/sfexa-runtime.patch + patches/sfexa-gs-workload.patch
-# + patches/sfexa-iop-native.patch (recompiled IOP sound drivers) + patches/sfexa-host-menu.patch (settings menu);
-# re-applied only when any of them changes.
+# PS2Recomp = pinned commit + patches/ps2recomp-upstream-prs.patch + patches/sfexa-engine.patch;
+# re-applied only when either patch changes.
 PIN=eb8688b2fd191129f103a39543002c005b33409c
 PATCH="$PROJ/patches/ps2recomp-upstream-prs.patch"
-PATCH2="$PROJ/patches/sfexa-runtime.patch"
-PATCH3="$PROJ/patches/sfexa-gs-workload.patch"
-PATCH4="$PROJ/patches/sfexa-iop-native.patch"
-PATCH5="$PROJ/patches/sfexa-host-menu.patch"
-PATCH6="$PROJ/patches/sfexa-native-ee.patch" # native EE threads (Windows fibers; other hosts keep the unwinding dispatcher)
+PATCH2="$PROJ/patches/sfexa-engine.patch"
 MARK="$RECOMP/.sfexa-applied.patch"
 COMBINED="$(mktemp)"
-cat "$PATCH" "$PATCH2" "$PATCH3" "$PATCH4" "$PATCH5" "$PATCH6" > "$COMBINED"
+cat "$PATCH" "$PATCH2" > "$COMBINED"
 if ! cmp -s "$COMBINED" "$MARK"; then
   echo "applying PS2Recomp patch set"
   git -C "$RECOMP" checkout -q --detach "$PIN"
@@ -34,10 +29,6 @@ if ! cmp -s "$COMBINED" "$MARK"; then
   git -C "$RECOMP" clean -fdq -e ps2xRuntime/src/runner
   git -C "$RECOMP" apply --whitespace=nowarn "$PATCH"
   git -C "$RECOMP" apply --whitespace=nowarn "$PATCH2"
-  git -C "$RECOMP" apply --whitespace=nowarn "$PATCH3"
-  git -C "$RECOMP" apply --whitespace=nowarn "$PATCH4"
-  git -C "$RECOMP" apply --whitespace=nowarn "$PATCH5"
-  git -C "$RECOMP" apply --whitespace=nowarn "$PATCH6"
   cp "$COMBINED" "$MARK"
   cmake --build "$RECOMP/out/build" --target ps2_recomp ps2_analyzer -j"$(nproc)" > /dev/null
 fi

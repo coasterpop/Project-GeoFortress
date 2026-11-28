@@ -3,9 +3,9 @@
 What changed in the time model, and where the code is. Read this before touching `IopSubsystem`,
 `IopEmulator::Impl::runHost`, `iop_native_bridge.inl` or `EeScheduler::viLoop`.
 
-## Model (against N64Recomp / N64ModernRuntime `ultramodern`)
+## Model
 
-| ultramodern | Here |
+| Rule | Here |
 |---|---|
 | Recompiled code is not instrumented: no cycle or instruction counting | Recompiled IRX code has no counter at labels (`tools/iop_recomp` emits plain `L_xxx:;` labels; `tick()` / `preempt()` removed from `iop_native_rt.h`) |
 | Threads switch only at OS calls | An IOP thread runs until a kernel call (import). There it blocks, or gives way when an interrupt is due (`interruptDueAtKernelCall`, see below) |
@@ -71,10 +71,9 @@ a host stall) restarts at now instead of posting a burst.
 
 ## Same rule, different form
 
-- IOP threads are fibers under the HLE IOP kernel on the one IOP host thread (ultramodern: a host thread per
-  guest thread, one running at a time). The scheduling rule is the same: one thread runs, switches happen at
-  kernel calls.
-- The SIF RPC protocol stays: it is the game's interface between the two CPUs, as the PI/SI messages are on N64.
+- IOP threads are fibers under the HLE IOP kernel on the one IOP host thread (one running at a time).
+  The scheduling rule is: one thread runs, switches happen at kernel calls.
+- The SIF RPC protocol stays: it is the game's interface between the two CPUs.
 
 ## Switches
 

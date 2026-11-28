@@ -1,4 +1,4 @@
-// Movies on a host MPEG decoder (N64Recomp style: the game's video library is served by the host, the IPU is not
+// Movies on a host MPEG decoder (native HLE: the game's video library is served by the host, the IPU is not
 // emulated). CRI Sofdec decodes the video of the SFD movies through Sony's libmpeg (guest code 0x113000-0x116800),
 // which drives the IPU over DMA ch.4 (toIPU) / ch.3 (fromIPU). CRI calls eight libmpeg entry points
 // (notes/functions.md, "Movies"):

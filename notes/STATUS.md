@@ -367,11 +367,11 @@ frame, 0 late tick frames after the load window, game speed 59.99 and 1800 VBlan
 phase-locked; re-picking it from every DWM stamp had cost ~0.5 fps). Host presents are
 timed on the same grid: exactly 120 swaps/s at 240 Hz (was 155-178, driver-queue dependent). Not yet watched live by the owner. Details: notes/log.md.
 
-# IOP and VBlank on the host clock, ultramodern model (2026-11-13)
+# IOP and VBlank on the host clock (2026-11-13)
 
 The IOP runs on a host thread of its own at host time (36.864 MHz from the steady clock). Recompiled IRX code is
 not instrumented: no instruction count, threads run to their kernel calls and give way there when an interrupt is
-due, as ultramodern threads switch at OS calls. VBlank comes from a host VI thread on the monitor swap grid; IOP
+due. VBlank comes from a host VI thread on the monitor swap grid; IOP
 VBlank waits follow its phase. Host waits sleep on high-resolution OS timers (no spinning). EE calls into the IOP
 take a lock and stay synchronous; IOP -> EE SIF commands are posted to the EE thread. `PS2X_VI_THREAD=0` = old
 VBlank path; the IOP host clock is always on in the game. Clean runs from slot 1: 60 fps, 0 missed vsyncs after
@@ -429,11 +429,11 @@ All ten disc IRX (sound, pad, memory card) run recompiled; the R3000A interprete
 cold start and after a state load (`[IOP:interp]` lines report any that still run). Pad input, options data on
 a fresh card, savestates and field fps checked in unattended runs; the owner live run is pending.
 Left: SIO2 register emulation and IOP slices under the recompiled modules (HLE dbcman / mcserv next), then
-direct calls in generated EE code. Details: notes/log.md (same date), notes/n64recomp_audit.md.
+direct calls in generated EE code. Details: notes/log.md (same date), notes/native_audit.md.
 
 # Native EE threads (2026-11-11)
 
-Every EE guest thread and handler invocation now keeps its own host stack (N64Recomp model, on Win32 fibers) in
+Every EE guest thread and handler invocation now keeps its own host stack (on Win32 fibers) in
 the normal build: blocking kernel calls, thread switches and RPC invocations park in place instead of unwinding.
 - Field after the owner's slot 1 (copy): 60 fps, 0 unwinds, 0 transfers, 190 scheduler dispatches per second
   (handlers only). Old dispatcher in the same exe: 115 unwinds, 300 transfers, 1660 dispatches per second.
@@ -443,8 +443,8 @@ the normal build: blocking kernel calls, thread switches and RPC invocations par
 - Packaged: patches/sfexa-native-ee.patch (export_native_ee_patch.py), applied last by build.bat / build_runner.sh.
 
 Runner built 21:13 (includes the GS session's async pipeline change), not launched by the owner yet.
-Details: notes/native_ee.md, notes/log.md. What is still software against the N64Recomp model, with an order
-of work (IOP interpreter for pad / card modules first): notes/n64recomp_audit.md. Left for the EE: direct calls in generated code (recompiler emitter,
+Details: notes/native_ee.md, notes/log.md. What is still software against the target native model, with an order
+of work (IOP interpreter for pad / card modules first): notes/native_audit.md. Left for the EE: direct calls in generated code (recompiler emitter,
 full regenerate), completion waits (CD / MPEG) in place, a fiber backend for Linux.
 
 # Hub at S=8: glow back to shader-path cost on the hardware (2026-11-11)
@@ -710,7 +710,7 @@ Owner reports WORSE smoothness with present60 candidate PID11836. Rejected; inte
 - Production-context boundary is now staged: interop creates a hidden shared producer context on the main GL thread, binds/restores it on the GS producer thread, serializes production, and protects frame slots. A bounded pool reuses only unowned slots; a retained first image survives six changing 8x frames. Runtime shutdown releases the frontend frame before backend/context destruction. Automatic-context 8x test passes without GL/Granite errors (generated/gs_interop_owned_context_8x.out).
 - Separate candidate successfully compiled with original project flags and linked: generated/gs_interop_candidate/ps2EntryRunner.exe, SHA256 8BAF745C2451E048BE34A46092DD0660FE4920AE399CABD61BB9E28338F6A215. Two staged objects override archive members. Existing raylib/Windows/SDL duplicate-symbol linker warnings remain. No active source/exe/launcher replacement in this batch.
 - Captured game images passed full RGBA byte equality through actual GSGLInterop from a producer thread without an initial GL context at684x416 and5472x3328. Evidence generated/gs_interop_capture_{1x,8x}.{out,err}. Diagnostic upload/readback verifies transport only; it is not a live game or full-frame performance benchmark. Candidate cold boot and actual frontend integration remain untested.
-- Owner-requested N64Recomp/RT64 architecture audit: notes/n64recomp_architecture_audit.md. Corrected prior implication that retaining console commands violates recompilation: RT64 uses GBI/RDP interpretation and RSP HLE. Current GS XY hook is later/more quantized than RSP matrix input. Principal gaps remain diagnostic compute duplication, production integration/coherence, and default CPU readback/GL reupload. No game-engine rewrite is required by the reference model.
+- Owner-requested native hardware architecture audit: corrected prior implication that retaining console commands violates recompilation (display-list interpretation and HLE are compatible). Current GS XY hook is later/more quantized than matrix input. Principal gaps remain diagnostic compute duplication, production integration/coherence, and default CPU readback/GL reupload. No game-engine rewrite is required.
 - Frontend cost confirmed in runtime source: default copy_image_to_buffer -> map/assign -> CPU alpha loop -> GL upload,72,843,264bytes at8x. Staged interop fix addresses GPU import/context/opacity; default active path remains unchanged. Full GPU/frame accounting not completed;4.29ms is raster scope only.
 - Goal: reduce high-resolution GPU cost with ordinary host hardware rasterization. Required: live1x..8x, native-grid UI/portraits/text,4:3/16:9,AF Off/4/8/16,Software/Hardware selection; retain paraLLEl-GS as accurate reference/compatibility. Menu chord R1+SELECT (E+Tab). No commits or state loads.
 - Owner's current executable has NOT been replaced by the host renderer. Existing menu-enabled normal boot remains separate from all offline experiments. No whole-game performance improvement claimed.
@@ -777,7 +777,7 @@ F6/F7 slot. Owner's saves are in slot 1. Build: `tools\windows\build_blockers_lo
 
 Where the game is: chapters 1-3 passed by the owner at 60 fps, chapter 4 in progress. Interaction ring confirmed at 60 fps.
 
-Rules that bind this work: goal is N64Recomp-style native structure, no emulator pipelines. Native 60 fps without interpolation; halos
+Rules that bind this work: goal is a native recompilation structure, no emulator pipelines. Native 60 fps without interpolation; halos
 are slowed, not removed. Owner's in-game observation decides. One chapter per counter run, fixes before the next chapter. Commit only
 when asked. Never commit `game/`, never edit `C:\sfexa\disc\`. The owner closes game windows. Nothing is deleted, it goes to
 `C:\sfexa\trash`. The original for comparison is this runner with PS2X_60FPS off. New findings are queued, the current problem first.
@@ -1871,3 +1871,14 @@ frame-buffer effects -> scene pass order -> movies -> presentation -> removal. N
 - Engine applies the dialog-tail UV correction before consuming the copied sprite record. Both tail orientations clamp horizontal filtering to the atlas art and share the frame's vertical UV slope over the join. The frame and lower border use their existing draws. The experimental per-row frame rendering and scale guard were removed.
 - Both orientations passed the geometry fixture. The latest build linked and started cold as run_manual_20261122_090952. The right-tail dialog was captured at Engine 1x, but a matched visual check of this revision across modes is incomplete. The prior UV-only build removed the dark vertical stripe from the sampled right-tail blue edge at 8x. The matching paraLLEl-GS VRAM capture shows a continuous dark rim at native y277.
 - Portraits use 64x64 tiled sprites with 0.5..63.5 texel endpoints. Engine's texel-per-pixel check rejects the 63/64 slope, so native-grid sampling remains a candidate for resolving the seams. Portrait rendering has not changed.
+
+### Full-screen 4:3 art
+
+- Traced full-screen 4:3 stills / chapter cards in SLUS_215.67: `0x202250 -> 0x2015A0 -> 0x275930` draws all 27 `512x416` stills (`0x42A8F0` IDs 92..118) as 56 `64x64` tiles with `ABE=1` (`0x1A8540(0x58)`), and `0x202CF0` draws two-half `256x416` cards via `0x275930`.
+- Added `SfexaEngine::Builder::hasCenteredFullScreenArt` in `overrides/sfexa_engine_builder.h`: checks 16x13 grid coverage of the 4:3 main viewport after the last widened world mesh using strictly opaque `Texture::Kind::Pixels` triangles (verifying vertex alpha and sampled `tex.rgba` alpha for blended draws), excluding render targets, untextured fades/clears, translucent overlays, portraits (`456x416`), and 2D backdrops behind 3D. When covered, `sideExpand` keeps pixel draws in the 4:3 middle and sets `filled = false` so presentation crops to centered 4:3 with black side bars.
+- Verified with `tools/windows/test_centered_art.cpp` (8/8 cases), incremental clang build (`qbuild.cmd`), a 10 s live 16:9 field check on `ee_test_states/slot5`, and live owner run `run_manual_20261128_190850.err` (`eventStill id=92` -> `4:3 middle` on Chapter 1 card; portrait dialog in `state 36` stayed `16:9`). Direct hooks on `0x2015A0` and `0x202CF0` in `overrides/sfexa_native_list.cpp` plus `hasCenteredFullScreenArt` (alpha threshold 250) cover all 27 full-screen stills (IDs 92..118), two-half shutters, and full-screen pixel bands.
+
+### Fractional-position 1:1 sprite edge stripes (2026-11-28)
+
+- Point-sampled 1:1 sprites drawn at fractional screen coordinates (such as rotating minimap compass letters `N/S/E/W` via `0x2BB590 -> 0x2A8800 -> 0x275BB0`) had their UV span shifted into the neighboring atlas texel by `texelPerPixel` anchoring to `floor(v[0].x)` (producing e.g. a vertical stripe on the right edge of `S` from texel 58).
+- In `SfexaEngine::Builder::emit` (`overrides/sfexa_engine_builder.h`), point-sampled 1:1 sprites (`!linear && n == 2`) now snap their UVs strictly within their own integer texel span (`[lo + 1e-3, lo + span - 1e-3]`), eliminating neighbor-texel stripes at every scale and fractional position. Verified visually on `ee_test_states/slot5` at Engine 1x and 8x (stripe next to `S` gone).

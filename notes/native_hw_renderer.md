@@ -1,27 +1,27 @@
-# Native hardware renderer — design checked against the N64Recomp model (2026-11-04)
+# Native hardware renderer — design (2026-11-04)
 
 Status: phase 1 (workload capture) implemented and validated on a whole cold-boot stream (2026-11-04); phase 2 renderer running in the replay tool (2026-11-04), comparison against paraLLEl-GS in progress (see Phase 2). The previous native_hw experiment was removed
 at the owner's request (see STATUS.md, 2026-11-04 cleanup); this design starts clean.
 
-## Reference model: N64Recomp + RT64
+## Target architecture: native hardware renderer
 
-N64Recomp recompiles the CPU code only. Graphics go through RT64, a separate renderer:
+Game CPU code is statically recompiled, while graphics go through a dedicated hardware renderer:
 
-| RT64 piece | What it does |
+| Piece | What it does |
 | --- | --- |
-| Display-list interpreter (HLE of the RSP graphics microcode) | Reads GBI commands, does the vertex/matrix work itself, builds host draw calls. No LLE RDP runs next to it. |
+| Display-list / packet frontend | Reads graphics commands, builds host draw calls. No LLE rasterizer runs alongside it. |
 | Workload queue | The game thread only records a frame workload; a separate render thread turns it into GPU commands. The game never waits on the GPU. |
-| Framebuffer manager | Tracks guest framebuffers at native address/size, renders them at a host scale, resolves to guest RDRAM only when the CPU or a texture actually needs the bytes. |
-| Texture cache | Hashes guest texture memory (TMEM) loads, uploads once, reuses; framebuffer-as-texture comes from the framebuffer manager, not RDRAM. |
-| Own shaders | Color combiner/blender emulated in host shaders; resolution, aspect, MSAA, filtering are renderer settings. |
-| Game patches | Widescreen/60 fps handled in recompiled game code or matrix hints, not in the rasterizer. |
+| Framebuffer manager | Tracks guest framebuffers at native address/size, renders them at a host scale, resolves to guest memory only when the CPU or a texture actually needs the bytes. |
+| Texture cache | Hashes guest texture memory loads, uploads once, reuses; framebuffer-as-texture comes from the framebuffer manager, not raw VRAM readback. |
+| Own shaders | Color combiner/blender implemented in host shaders; resolution, aspect, MSAA, filtering are renderer settings. |
+| Game patches | Widescreen/60 fps handled in recompiled game code, not in the rasterizer. |
 
 ## Mapping to Shining Force EXA on PS2Recomp
 
-| RT64 | GeoFortress equivalent |
+| Concept | GeoFortress equivalent |
 | --- | --- |
-| GBI display list | GIF packets (PATH1 from VU1 XGKICK, PATH2/PATH3) reaching the GS. VU1 is already AOT-recompiled, so it plays the "RSP" role; its output has 12.4 sub-pixel XY and 24-bit Z, enough for high resolution without matrix-level input. |
-| LLE RDP (not used by RT64) | paraLLEl-GS compute rasterizer. Kept as a selectable **alternative**, never run alongside the hardware path. |
+| Display list | GIF packets (PATH1 from VU1 XGKICK, PATH2/PATH3) reaching the GS. VU1 is already AOT-recompiled; its output has 12.4 sub-pixel XY and 24-bit Z, enough for high resolution without matrix-level input. |
+| LLE rasterizer (not run alongside) | paraLLEl-GS compute rasterizer. Kept as a selectable **alternative**, never run alongside the hardware path. |
 | Workload queue | GS command ring already exists (single render stream, commit 35e9448). The renderer thread consumes it; the producer (VIF1/EE) only appends. |
 | Framebuffer manager | Per (FBP, FBW, PSM) host color target + per ZBP depth target at native size x scale; valid-rect and dirty tracking; resolve to 4 MiB GS VRAM only on GS→EE transfer or on a texture read of a format the host target cannot alias. |
 | Texture cache | Keyed by TBP0/TBW/PSM/CLUT hash with page-level invalidation from GS local writes; textures keep their asset resolution. |
@@ -846,12 +846,12 @@ glFinish, result PNGs). Built with clang-cl against out/build-clang's raylib.lib
 shell32). Latch 2800: 684x416 FXAA 0.025 ms, SMAA 0.048 ms; 2736x1664 FXAA 0.06 ms, SMAA 0.16 ms per frame;
 orientation kept, alpha 1; FXAA softens edges and some texture detail, SMAA only the stair-step edges.
 
-## Implementation vs the N64Recomp model (2026-11-07)
+## Implementation vs target native architecture (2026-11-07)
 
-Audit of the code as it stands (PS2Recomp tree, patch chain up to sfexa-host-menu) against the RT64 model at the top
+Audit of the code as it stands (PS2Recomp tree, patch chain up to sfexa-host-menu) against the target hardware renderer architecture at the top
 of this file and the render-target design of 2026-11-05.
 
-| RT64 piece | Our plan | Code today | Verdict |
+| Piece | Our plan | Code today | Verdict |
 |---|---|---|---|
 | Display-list HLE (game draws, not hardware registers) | GIF packets are the display list; the frontend turns them into batches | Done: GS frontend -> batches (topology, ROP key, variant) -> native backend | Matches |
 | Workload queue, the game never waits on the GPU | GS thread records, GPU runs behind | GS thread waits in `finishWork` at SIGNAL/FINISH sync, `ensureReadback`, TRXDIR host transfers | Gap |
@@ -868,7 +868,7 @@ of this file and the render-target design of 2026-11-05.
 | Renderer is the default | Native replaces paraLLEl-GS | paraLLEl-GS is the default; native is `PS2X_GS_BACKEND=native` | Not yet |
 
 Summary: the front half (HLE of the GIF stream, batching, settings, game-side 60 fps/widescreen, GPU present) is
-N64Recomp-shaped. The back half is still an emulator-style LLE rasteriser: every GS pixel op is in the shader under
+native hardware-renderer shaped. The back half is still an emulator-style LLE rasteriser: every GS pixel op is in the shader under
 interlock on GS memory, textures are decoded per sample, and the GS thread synchronises with the GPU. That is why
 the speed headroom at S=8 is thin (worst600 54-58 fps in replays) and why MSAA is impossible.
 

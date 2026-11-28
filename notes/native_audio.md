@@ -43,8 +43,8 @@ Key facts from the RE:
 - A. Hand rewrite of SNDF in C++ from the disassembly. Cleanest result, but the engine is ~18k instructions of a
   custom Sega sequencer (the tick body alone is ~4.6k instructions); every command, envelope and sequence opcode
   has to be reproduced exactly. Weeks of work and the highest risk of audible differences.
-- B. Static recompilation of the IRX code (R3000A -> C++, the IOP counterpart of what ps2_recomp does for the EE,
-  like N64Recomp does for RSP microcode). The driver's own code runs natively and exactly; its imports bind to
+- B. Static recompilation of the IRX code (R3000A -> C++, the IOP counterpart of what ps2_recomp does for the EE).
+  The driver's own code runs natively and exactly; its imports bind to
   native implementations (libsd -> layer 2, thbase/timrman -> host fibers + a 200 Hz host timer, sifcmd -> direct
   calls). RPC handlers are called directly. The same tool can then take sdrdrv/CRI and later the pad and memory
   card modules, which removes the IOP interpreter completely (the gate for true vsync).

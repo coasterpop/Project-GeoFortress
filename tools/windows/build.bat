@@ -55,59 +55,23 @@ rem Preserve local source work; never reset the project during a build.
 git -C "%PROJ%" pull --ff-only >>"%LOG%" 2>&1 || echo     [warn] git pull failed, building local version
 
 rem PS2Recomp = pinned commit + patches\ps2recomp-upstream-prs.patch (open upstream PRs we depend on)
-rem + patches\sfexa-runtime.patch (our own runtime fixes and env-gated diagnostics)
-rem + patches\sfexa-gs-workload.patch (native renderer: GS workload recorder/replay)
-rem + patches\sfexa-iop-native.patch (recompiled IOP sound drivers, FIFO IOP thread order)
-rem + patches\sfexa-host-menu.patch (in-game settings menu, R1+Select / F1)
-rem + patches\sfexa-native-ee.patch (native EE threads: own host stack per guest thread, notes/native_ee.md).
-rem + patches\sfexa-perf-overlay.patch (in-game performance overlay).
-rem + patches\sfexa-gs-cross-state.patch (experimental cross-renderer GS import and Esc menu).
-rem + patches\sfexa-host-registers.patch (host-built GS register runs for the native draw path).
-rem + patches\sfexa-engine-renderer.patch (engine renderer) + patches\sfexa-host-io.patch (logs through a pipe, drained before exit)
-rem + patches\sfexa-engine-only.patch (engine renderer as the only own renderer: the native GS front end removed).
-rem + patches\sfexa-no-emulation.patch (engine path without the GS thread / latch, EE clock deadlines, emulation census).
-rem + patches\sfexa-render-opt.patch (engine renderer: one-source blending, one-pass rectangle sets, GPU timing).
-rem + patches\sfexa-engine-pacing.patch (engine path: one present per engine frame).
-rem + patches\sfexa-exit.patch (stamped exit steps, hang watchdog, TerminateProcess exit).
-rem + patches\sfexa-blend-overshoot.patch (engine renderer: blend weight above 1 in two hardware passes).
-rem + patches\sfexa-sub-tick.patch (recompiler: sub-tick coefficients of tick counters in the listed draws).
+rem + patches\sfexa-engine.patch (all GeoFortress runtime, Engine Vulkan renderer, native EE/IOP,
+rem host menu, perf overlay, 60 fps sub-tick and pacing changes, squashed cleanly on top of the PR set).
 rem Re-applied only when either patch changes, so unchanged builds stay incremental.
 set "PS2RECOMP_COMMIT=eb8688b2fd191129f103a39543002c005b33409c"
 set "PATCH=%PROJ%\patches\ps2recomp-upstream-prs.patch"
-set "PATCH2=%PROJ%\patches\sfexa-runtime.patch"
-set "PATCH3=%PROJ%\patches\sfexa-gs-workload.patch"
-set "PATCH4=%PROJ%\patches\sfexa-iop-native.patch"
-set "PATCH5=%PROJ%\patches\sfexa-host-menu.patch"
-set "PATCH6=%PROJ%\patches\sfexa-native-ee.patch"
-set "PATCH7=%PROJ%\patches\sfexa-perf-overlay.patch"
-set "PATCH8=%PROJ%\patches\sfexa-gs-cross-state.patch"
-set "PATCH9=%PROJ%\patches\sfexa-menu-restart.patch"
-set "PATCH10=%PROJ%\patches\sfexa-vu-verify-details.patch"
-set "PATCH11=%PROJ%\patches\sfexa-native-presentation.patch"
-set "PATCH12=%PROJ%\patches\sfexa-host-draw-queue.patch"
-set "PATCH13=%PROJ%\patches\sfexa-native-verify.patch"
-set "PATCH14=%PROJ%\patches\sfexa-test-quiet.patch"
-set "PATCH15=%PROJ%\patches\sfexa-host-registers.patch"
-set "PATCH16=%PROJ%\patches\sfexa-engine-renderer.patch"
-set "PATCH17=%PROJ%\patches\sfexa-host-io.patch"
-set "PATCH18=%PROJ%\patches\sfexa-engine-only.patch"
-set "PATCH19=%PROJ%\patches\sfexa-no-emulation.patch"
-set "PATCH20=%PROJ%\patches\sfexa-render-opt.patch"
-set "PATCH21=%PROJ%\patches\sfexa-engine-pacing.patch"
-set "PATCH22=%PROJ%\patches\sfexa-exit.patch"
-set "PATCH23=%PROJ%\patches\sfexa-blend-overshoot.patch"
-set "PATCH24=%PROJ%\patches\sfexa-sub-tick.patch"
+set "PATCH2=%PROJ%\patches\sfexa-engine.patch"
 set "MARK=%RECOMP%\.sfexa-applied.patch"
 set "COMBINED=%WS%\.sfexa-patches.tmp"
 set "REBUILD_TOOLS="
-copy /y /b "%PATCH%"+"%PATCH2%"+"%PATCH3%"+"%PATCH4%"+"%PATCH5%"+"%PATCH6%"+"%PATCH7%"+"%PATCH8%"+"%PATCH9%"+"%PATCH10%"+"%PATCH11%"+"%PATCH12%"+"%PATCH13%"+"%PATCH14%"+"%PATCH15%"+"%PATCH16%"+"%PATCH17%"+"%PATCH18%"+"%PATCH19%"+"%PATCH20%"+"%PATCH21%"+"%PATCH22%"+"%PATCH23%"+"%PATCH24%" "%COMBINED%" >nul
+copy /y /b "%PATCH%"+"%PATCH2%" "%COMBINED%" >nul
 set "SFEXA_REFRESH_PATCHES="
 fc /b "%COMBINED%" "%MARK%" >nul 2>&1
 if errorlevel 1 set "SFEXA_REFRESH_PATCHES=1"
 findstr /l /c:"perfOverlay.draw(" "%RECOMP%\ps2xRuntime\src\lib\ps2_runtime.cpp" >nul 2>&1
 if errorlevel 1 set "SFEXA_REFRESH_PATCHES=1"
 if defined SFEXA_REFRESH_PATCHES (
-  echo [2/5] Applying upstream PR patch set to PS2Recomp...
+  echo [2/5] Applying PS2Recomp patch set...
   git -C "%RECOMP%" checkout -q --detach %PS2RECOMP_COMMIT% >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" checkout -q -- . >>"%LOG%" 2>&1
   rem checkout does not remove files the previous patch set added; apply would fail on them.
@@ -115,28 +79,6 @@ if defined SFEXA_REFRESH_PATCHES (
   git -C "%RECOMP%" clean -fdq -e ps2xRuntime/src/runner >>"%LOG%" 2>&1
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH%" >>"%LOG%" 2>&1 || goto :fail
   git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH2%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH3%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH4%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH5%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH6%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH7%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH8%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH9%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH10%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH11%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH12%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH13%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH14%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH15%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH16%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH17%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH18%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH19%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH20%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH21%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH22%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH23%" >>"%LOG%" 2>&1 || goto :fail
-  git -C "%RECOMP%" apply --whitespace=nowarn "%PATCH24%" >>"%LOG%" 2>&1 || goto :fail
   copy /y "%COMBINED%" "%MARK%" >nul
   set "REBUILD_TOOLS=1"
 ) else (

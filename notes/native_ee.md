@@ -3,17 +3,17 @@
 How guest EE threads run on the host, what is still the old machinery, and where the code is. Read this
 before touching `EeScheduler.cpp` or `PS2Runtime::dispatchGuestBranch`; it replaces re-reading them.
 
-## Model (checked against N64Recomp / N64ModernRuntime `ultramodern`)
+## Model
 
-| N64Recomp (`ultramodern/src/threads.cpp`, `scheduling.cpp`) | Here (`EeScheduler.cpp`) |
+| Concept | Here (`EeScheduler.cpp`) |
 |---|---|
-| One host thread per guest thread, exactly one runs; hand-off through a per-thread semaphore (`resume_thread_and_wait`, `wait_for_resumed`) | One host fiber per unit, exactly one runs; hand-off is `SwitchToFiber`. Same structure without kernel transitions. Single OS thread ("GameThread"), so runtime code needs no new locks |
-| A blocking kernel call (`osRecvMesg`) parks the host thread in place and returns to its caller | `blockCurrent` -> `suspendCurrentUnit`: SleepThread, WaitSema, WaitEventFlag, WaitVSyncTick park the stack and return to the syscall's caller |
-| A switch to a higher-priority thread happens inside kernel calls (`check_running_queue` -> `swap_to_thread`) | `transferIfRequested` parks in place (SignalSema, WakeupThread, StartThread, ChangeThreadPriority, ...); `invokeCurrent` (RPC server and end callbacks, syscall overrides) parks until the invocation and its onComplete are done |
-| A thread is ended by resuming it so that it throws `thread_terminated` on its own stack | `unwindFiber`: the unit is resumed once with `unwindRequested`; a parked kernel call throws `EeDispatcherTransfer`, a parked checkpoint reports "due" and generated code returns. No stack is dropped with live frames |
-| Generated code calls functions directly; no checkpoints, no resume points | A JAL is `runtime->callGuest(rdram, ctx, target, source, fallthrough)`, inline at the site (2026-11-12, see "Direct calls"). J, JALR and JR still use `dispatchGuestBranch`; generated functions keep their `switch (ctx->pc)` resume entries and loop checkpoints |
-| No guest interrupt handlers (libultra turns interrupts into messages) | PS2 games have real handlers (INTC/DMAC, alarms, GS callback). Each handler invocation is its own unit `(thread id, invocation depth)` on its own fiber; the interrupted unit stays parked at its checkpoint |
-| No savestates | Savestates stay. See below |
+| One host stack per guest thread, one running at a time | One host fiber per unit, exactly one runs; hand-off is `SwitchToFiber`. Same structure without kernel transitions. Single OS thread ("GameThread"), so runtime code needs no new locks |
+| A blocking kernel call parks the host stack in place and returns to its caller | `blockCurrent` -> `suspendCurrentUnit`: SleepThread, WaitSema, WaitEventFlag, WaitVSyncTick park the stack and return to the syscall's caller |
+| A switch to a higher-priority thread happens inside kernel calls | `transferIfRequested` parks in place (SignalSema, WakeupThread, StartThread, ChangeThreadPriority, ...); `invokeCurrent` (RPC server and end callbacks, syscall overrides) parks until the invocation and its onComplete are done |
+| A thread is ended by resuming it so that it unwinds cleanly on its own stack | `unwindFiber`: the unit is resumed once with `unwindRequested`; a parked kernel call throws `EeDispatcherTransfer`, a parked checkpoint reports "due" and generated code returns. No stack is dropped with live frames |
+| Generated code calls functions directly | A JAL is `runtime->callGuest(rdram, ctx, target, source, fallthrough)`, inline at the site (2026-11-12, see "Direct calls"). J, JALR and JR still use `dispatchGuestBranch`; generated functions keep their `switch (ctx->pc)` resume entries and loop checkpoints |
+| Guest interrupt handlers | PS2 games have real handlers (INTC/DMAC, alarms, GS callback). Each handler invocation is its own unit `(thread id, invocation depth)` on its own fiber; the interrupted unit stays parked at its checkpoint |
+| Savestates | Savestates stay. See below |
 
 A unit is `(thread id, invocation depth)`: depth 0 is the thread itself, depth n the n-th nested handler /
 callback invocation on it. `EeFiber::context` points at the unit's `R5900Context` while its frames are on the
