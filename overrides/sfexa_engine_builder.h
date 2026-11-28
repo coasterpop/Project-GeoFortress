@@ -328,6 +328,7 @@ public:
         if (on != overlay_)
             flushDraw(), overlay_ = on;
     }
+    void centeredArt() { centeredArt_ = true; }
 
 private:
     static constexpr uint32_t kBlendPresets = 0x3CF620u; // 4 blend presets (0x198AE0 builds their blocks)
@@ -540,6 +541,7 @@ public:
         frame_ = {};
         overlayDraws_.clear();
         meshWide_.clear();
+        centeredArt_ = false;
         // Every list starts at the last frame's size plus 1/8: growing them while building copied ~3% of the EE thread.
         const auto room = [](auto &v, size_t n) { v.reserve(n + n / 8u); };
         room(frame_.vertices, out->vertices.size());
@@ -1536,6 +1538,149 @@ private:
     // UV displacement: a target's side columns lie beyond its 4:3 texture coordinates.
     // The picture is 16:9 when something filled the main buffer's sides (the widened world, a stretched copy or a
     // coloured fill), else its 4:3 middle (boot art, movies, menus on black).
+    // Does opaque 4:3 pixel artwork (not render targets, not untextured fades/clears) cover the entire 4:3 main
+    // viewport after the last widened world mesh? Covers tiled event stills / chapter cards (0x202250 -> 0x2015A0 ->
+    // 0x275930, 56 tiles of 64x64), two-half cards (0x202CF0), full-width bands (512x128), and single quads, while
+    // rejecting post-effect target copies, translucent overlays, portraits (456x416), and 2D backdrops behind 3D.
+    static bool hasCenteredFullScreenArt(const Frame &f, const std::vector<uint32_t> &narrow,
+                                         const std::vector<uint32_t> &overlayDraws, const std::vector<uint8_t> &meshWide)
+    {
+        const size_t nt = f.targets.size();
+        uint32_t mainTi = kNone;
+        for (uint32_t i = 0; i < nt; ++i)
+            if (f.targets[i].key == kMainTarget && !f.targets[i].depth)
+            {
+                mainTi = i;
+                break;
+            }
+        if (mainTi == kNone || !narrow[mainTi] || !f.targets[mainTi].height)
+            return false;
+        size_t startDraw = 0;
+        for (size_t di = 0; di < f.draws.size(); ++di)
+        {
+            const Draw &d = f.draws[di];
+            if (d.mesh != kNone && d.mesh < meshWide.size() && meshWide[d.mesh] &&
+                f.states[d.state].colorTarget == mainTi)
+                startDraw = di + 1u;
+        }
+        const float mainW = float(narrow[mainTi]), mainH = float(f.targets[mainTi].height);
+        constexpr int kGridX = 16, kGridY = 13;
+        constexpr int kCells = kGridX * kGridY;
+        uint8_t covered[kCells] = {};
+        int coveredCount = 0;
+        const float cellW = mainW / float(kGridX), cellH = mainH / float(kGridY);
+
+        auto wrapCoord = [](float u, uint32_t dim, Wrap mode) -> uint32_t {
+            if (!dim)
+                return 0u;
+            if (mode == Wrap::Repeat)
+            {
+                u = u - std::floor(u);
+                const int i = int(std::floor(u * float(dim)));
+                return uint32_t(std::clamp(i, 0, int(dim) - 1));
+            }
+            const int i = int(std::floor(u * float(dim)));
+            return uint32_t(std::clamp(i, 0, int(dim) - 1));
+        };
+
+        size_t overlayAt = 0;
+        for (size_t di = startDraw; di < f.draws.size() && coveredCount < kCells; ++di)
+        {
+            while (overlayAt < overlayDraws.size() && overlayDraws[overlayAt] < di)
+                ++overlayAt;
+            if (overlayAt < overlayDraws.size() && overlayDraws[overlayAt] == di)
+                continue;
+            const Draw &d = f.draws[di];
+            if (d.mesh != kNone || d.count < 3u)
+                continue;
+            const State &st = f.states[d.state];
+            if (st.colorTarget != mainTi || st.topology != Topology::Triangles)
+                continue;
+            if ((st.colorMask & 7u) != 7u || st.markTest != MarkTest::Any)
+                continue;
+            if (st.alphaTest == Compare::Never)
+                continue;
+            if (st.scissor[0] != 0 || uint32_t(st.scissor[2]) + 1u < narrow[mainTi] ||
+                st.scissor[1] != 0 || uint32_t(st.scissor[3]) + 1u < f.targets[mainTi].height)
+                continue;
+            if (!st.textured || st.texture >= f.textures.size())
+                continue;
+            const Texture &tex = f.textures[st.texture];
+            if (tex.kind != Texture::Kind::Pixels)
+                continue;
+            const bool blendOpaque =
+                !st.blend ||
+                (st.blendOp == BlendOp::Add && st.blendSrc == BlendFactor::One && st.blendDst == BlendFactor::Zero);
+            const bool blendSrcAlpha =
+                st.blend && st.blendOp == BlendOp::Add && st.blendSrc == BlendFactor::Weight &&
+                st.blendDst == BlendFactor::OneMinusWeight && st.blendWeight == BlendWeight::SourceAlpha;
+            if (!blendOpaque && !blendSrcAlpha)
+                continue;
+            const bool needVtxAlpha = blendSrcAlpha && (!st.textureAlpha || st.texFunc == TexFunc::Modulate);
+            const bool needTexAlpha = (blendSrcAlpha || st.alphaTest != Compare::Always) && st.textureAlpha;
+            if (needTexAlpha && (!tex.rgba || !tex.width || !tex.height || tex.rgba->size() < size_t(tex.width) * tex.height * 4u))
+                continue;
+
+            for (uint32_t p = 0; p + 3u <= d.count && coveredCount < kCells; p += 3u)
+            {
+                const Vertex *v = &f.vertices[d.first + p];
+                if (needVtxAlpha && (((v[0].rgba >> 24) < 0x7Fu) || ((v[1].rgba >> 24) < 0x7Fu) || ((v[2].rgba >> 24) < 0x7Fu)))
+                    continue;
+                const float x0 = v[0].x, y0 = v[0].y, x1 = v[1].x, y1 = v[1].y, x2 = v[2].x, y2 = v[2].y;
+                const float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+                if (std::fabs(area) < 1e-4f)
+                    continue;
+                const float invArea = 1.0f / area;
+                const float minX = std::max(0.0f, std::min({x0, x1, x2}));
+                const float maxX = std::min(mainW, std::max({x0, x1, x2}));
+                const float minY = std::max(0.0f, std::min({y0, y1, y2}));
+                const float maxY = std::min(mainH, std::max({y0, y1, y2}));
+                if (minX >= maxX || minY >= maxY)
+                    continue;
+                const int gx0 = std::clamp(int(std::floor(minX / cellW)), 0, kGridX - 1);
+                const int gx1 = std::clamp(int(std::floor(maxX / cellW)), 0, kGridX - 1);
+                const int gy0 = std::clamp(int(std::floor(minY / cellH)), 0, kGridY - 1);
+                const int gy1 = std::clamp(int(std::floor(maxY / cellH)), 0, kGridY - 1);
+                const float u0 = v[0].q != 0.0f ? v[0].s / v[0].q : v[0].s;
+                const float t0 = v[0].q != 0.0f ? v[0].t / v[0].q : v[0].t;
+                const float u1 = v[1].q != 0.0f ? v[1].s / v[1].q : v[1].s;
+                const float t1 = v[1].q != 0.0f ? v[1].t / v[1].q : v[1].t;
+                const float u2 = v[2].q != 0.0f ? v[2].s / v[2].q : v[2].s;
+                const float t2 = v[2].q != 0.0f ? v[2].t / v[2].q : v[2].t;
+
+                for (int gy = gy0; gy <= gy1; ++gy)
+                {
+                    const float cy = (float(gy) + 0.5f) * cellH;
+                    for (int gx = gx0; gx <= gx1; ++gx)
+                    {
+                        const int idx = gy * kGridX + gx;
+                        if (covered[idx])
+                            continue;
+                        const float cx = (float(gx) + 0.5f) * cellW;
+                        const float w0 = ((x1 - cx) * (y2 - cy) - (x2 - cx) * (y1 - cy)) * invArea;
+                        const float w1 = ((x2 - cx) * (y0 - cy) - (x0 - cx) * (y2 - cy)) * invArea;
+                        const float w2 = 1.0f - w0 - w1;
+                        if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f)
+                            continue;
+                        if (needTexAlpha)
+                        {
+                            const float u = w0 * u0 + w1 * u1 + w2 * u2;
+                            const float tv = w0 * t0 + w1 * t1 + w2 * t2;
+                            const uint32_t tx = wrapCoord(u, tex.width, st.wrapU);
+                            const uint32_t ty = wrapCoord(tv, tex.height, st.wrapV);
+                            const uint8_t a = (*tex.rgba)[(size_t(ty) * tex.width + tx) * 4u + 3u];
+                            if (a < 250u)
+                                continue;
+                        }
+                        covered[idx] = 1u;
+                        ++coveredCount;
+                    }
+                }
+            }
+        }
+        return coveredCount == kCells;
+    }
+
     void sideExpand(Frame &f)
     {
         const size_t nt = f.targets.size();
@@ -1547,6 +1692,7 @@ private:
             t.side = float(t.width) * (43.0f / 256.0f);
             t.width += uint32_t(2.0f * t.side + 0.5f);
         }
+        const bool centeredFullArt = centeredArt_ || hasCenteredFullScreenArt(f, narrow, overlayDraws_, meshWide_);
         enum Mode : uint32_t { Middle, Stretch, Wide, Overlay };
         std::vector<State> states;
         states.reserve(f.states.size() + 8);
@@ -1616,7 +1762,8 @@ private:
             // still sample the same region of the atlas. They stretch only over a 16:9 frame: art on black keeps
             // its scale. A draw cut by a narrower scissor (a sweep inside a menu panel) is not a screen layer.
             const bool wholeWidth = st.scissor[0] == 0 && ti < nt && uint32_t(st.scissor[2]) + 1u >= narrow[ti];
-            if (ti < nt && per == 3u && !overlay && wholeWidth && d.count >= 3 && (!tex || tex->kind != Texture::Kind::Pixels || filled))
+            if (ti < nt && per == 3u && !overlay && wholeWidth && d.count >= 3 &&
+                (!tex || tex->kind != Texture::Kind::Pixels || (filled && !centeredFullArt)))
             {
                 float x0 = 1e9f, x1 = -1e9f;
                 for (uint32_t k = 0; k < d.count - d.count % 3u; ++k)
@@ -1763,6 +1910,8 @@ private:
         }
         f.states = std::move(states);
         f.draws = std::move(draws);
+        if (centeredFullArt)
+            filled = false;
         if (f.display.target < nt && f.display.width)
         {
             const Target &t = f.targets[f.display.target];
@@ -1948,6 +2097,33 @@ private:
                     moved[i] = q3_[i];
                     moved[i].s += du / texW_ * moved[i].q;
                     moved[i].t += dv / texH_ * moved[i].q;
+                }
+                // Point-sampled 1:1 sprites at fractional screen positions (e.g. rotating minimap N/S/E/W compass
+                // letters): anchoring to floor(v[0].x) shifts the sprite's UV span into the adjacent atlas texel at
+                // the left or right edge. Keep the sprite strictly within its own integer texel span.
+                if (!linear && n == 2u)
+                {
+                    auto snapAxis = [](float c0, float c1, float dim, float &out0, float &out1) {
+                        const float span = std::fabs(c1 - c0);
+                        const float rounded = std::round(span);
+                        if (rounded >= 1.0f && std::fabs(span - rounded) <= 1.0f / 64.0f)
+                        {
+                            const float lo = std::floor(std::min(c0, c1) + 1e-4f);
+                            const float hi = lo + rounded;
+                            constexpr float kEps = 1e-3f;
+                            if (c0 <= c1)
+                                out0 = (lo + kEps) / dim, out1 = (hi - kEps) / dim;
+                            else
+                                out0 = (hi - kEps) / dim, out1 = (lo + kEps) / dim;
+                            return true;
+                        }
+                        return false;
+                    };
+                    float s0, s1, t0, t1;
+                    if (snapAxis(q3_[0].s / q3_[0].q * texW_, q3_[1].s / q3_[1].q * texW_, texW_, s0, s1))
+                        moved[0].s = s0 * moved[0].q, moved[1].s = s1 * moved[1].q;
+                    if (snapAxis(q3_[0].t / q3_[0].q * texH_, q3_[1].t / q3_[1].q * texH_, texH_, t0, t1))
+                        moved[0].t = t0 * moved[0].q, moved[1].t = t1 * moved[1].q;
                 }
                 q = moved;
                 if (linear)
@@ -2166,6 +2342,7 @@ private:
 
     Frame frame_;
     bool overlay_ = false;
+    bool centeredArt_ = false;
     std::vector<uint32_t> overlayDraws_; // indices into frame_.draws of worldOverlay() draws, ascending
     std::unordered_map<uint64_t, uint32_t> targetIdx_;
     std::unordered_map<uint64_t, TexEntry> textureIdx_;

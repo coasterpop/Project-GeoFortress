@@ -2618,10 +2618,55 @@ void enemyGaugesHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     s_worldOverlay = previous;
 }
 
+// Full-screen 4:3 event stills / chapter cards (0x2015A0, 512x416 IDs 92..118) and closed two-half shutters
+// (0x202CF0, 0x42B6A0): tell the Engine builder to present centered 4:3 with black side bars.
+PS2Runtime::RecompiledFunction s_eventStillOriginal{};
+void eventStillHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (ctx->pc == 0x2015A0u)
+    {
+        const float x = ctx->f[12], y = ctx->f[13], w = ctx->f[14], h = ctx->f[15];
+        const uint32_t id = GPR_U32(ctx, 4), rgba = GPR_U32(ctx, 5);
+        if (x <= 1.0f && y <= 1.0f && w >= 511.0f && h >= 415.0f && (rgba >> 24) >= 0x7Fu)
+        {
+            static uint32_t logs = 0;
+            if (logs++ < 8u)
+                std::fprintf(stderr, "[engine:side] eventStill id=%u rect=%.0f,%.0f %.0fx%.0f rgba=%08x -> 4:3 middle\n", id, x, y, w, h, rgba);
+            s_builder.centeredArt();
+        }
+    }
+    s_eventStillOriginal(rdram, ctx, runtime);
+}
+
+PS2Runtime::RecompiledFunction s_eventShutterOriginal{};
+void eventShutterHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (ctx->pc == 0x202CF0u)
+    {
+        const uint32_t state = load32(rdram, 0x4C4CC8u);
+        const int32_t group = int32_t(load32(rdram, 0x4C4CCCu));
+        const uint32_t table = load32(rdram, 0x4C4CD0u);
+        float progress = -1.0f;
+        std::memcpy(&progress, rdram + 0x4C4CD8u, 4);
+        if (state == 0x10003u && group != -1 && table != 0u && progress >= 0.999f)
+        {
+            static uint32_t logs = 0;
+            if (logs++ < 8u)
+                std::fprintf(stderr, "[engine:side] eventShutter progress=%.3f -> 4:3 middle\n", progress);
+            s_builder.centeredArt();
+        }
+    }
+    s_eventShutterOriginal(rdram, ctx, runtime);
+}
+
 bool registerEngineHooks(PS2Runtime &runtime)
 {
     if ((s_enemyGaugesOriginal = runtime.lookupFunction(0x1D2740u)))
         runtime.registerFunction(0x1D2740u, enemyGaugesHook);
+    if ((s_eventStillOriginal = runtime.lookupFunction(0x2015A0u)))
+        runtime.registerFunction(0x2015A0u, eventStillHook);
+    if ((s_eventShutterOriginal = runtime.lookupFunction(0x202CF0u)))
+        runtime.registerFunction(0x202CF0u, eventShutterHook);
     if ((s_envSetupOriginal = runtime.lookupFunction(0x101CF8u)))
         runtime.registerFunction(0x101CF8u, envSetupHook);
     if ((s_explicitBindOriginal = runtime.lookupFunction(0x1A7C90u)))
