@@ -72,6 +72,27 @@ void digitSize(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     }
     digitSizeOriginal(rdram,ctx,runtime);
 }
+PS2Runtime::RecompiledFunction mapTileOriginal{};
+// 0x2BCD50 tiles the R2 large-map background with 4x4 128px quads (x = 0, 128, 256, 384) via 0x275930.
+// In 16:9, add one extra column on the left (x = -128) and right (x = 512) to cover -86..598 seamlessly.
+void mapTile(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const uint32_t caller=GPR_U32(ctx,31);
+    const uint32_t desc=GPR_U32(ctx,4)&0x1FFFFFFFu;
+    const bool expandTile=(caller==0x2BCDF0u && ps2_host_menu::sideExpansion() && desc && desc+4u<=0x02000000u);
+    const float origX=expandTile?SfexaSideCamera::readFloat(rdram,desc):0.f;
+    const bool extraLeft=expandTile && origX==0.f;
+    const bool extraRight=expandTile && origX==384.f;
+    const uint32_t savedA0=GPR_U32(ctx,4);
+    mapTileOriginal(rdram,ctx,runtime);
+    if(extraLeft || extraRight) {
+        SfexaSideCamera::writeFloat(rdram,desc,extraLeft?-128.f:512.f);
+        SET_GPR_U32(ctx,4,savedA0);
+        SET_GPR_U32(ctx,31,caller);
+        ctx->pc=0x275930u;
+        mapTileOriginal(rdram,ctx,runtime);
+        SfexaSideCamera::writeFloat(rdram,desc,origX);
+    }
+}
 PS2Runtime::RecompiledFunction visibleOriginal{};
 // 0x28FB20 (leaf): a0 = projected point (x, y, z), f12 = radius. 0 visible; 1 behind, 2 above 74, 3 below 416,
 // 4 left of the screen, 5 right of it.
@@ -116,6 +137,8 @@ void apply(PS2Runtime &runtime) {
     if(projectOriginal)runtime.registerFunction(0x1ABF00u,project);
     digitSizeOriginal=runtime.lookupFunction(0x1DD9E0u);
     if(digitSizeOriginal)runtime.registerFunction(0x1DD9E0u,digitSize);
+    mapTileOriginal=runtime.lookupFunction(0x275930u);
+    if(mapTileOriginal)runtime.registerFunction(0x275930u,mapTile);
     visibleOriginal=runtime.lookupFunction(0x28FB20u);
     if(visibleOriginal)runtime.registerFunction(0x28FB20u,visible);
     onScreenOriginal=runtime.lookupFunction(0x286D60u);

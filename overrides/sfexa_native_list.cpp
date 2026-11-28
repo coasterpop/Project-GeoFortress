@@ -2627,6 +2627,15 @@ void damageNumbersHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     s_worldOverlay = previous;
 }
 
+PS2Runtime::RecompiledFunction s_r2MapOriginal{};
+void r2MapHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const bool previous = s_worldOverlay;
+    s_worldOverlay = true;
+    s_r2MapOriginal(rdram, ctx, runtime);
+    s_worldOverlay = previous;
+}
+
 // Full-screen 4:3 event stills / chapter cards (0x2015A0, 512x416 IDs 92..118) and closed two-half shutters
 // (0x202CF0, 0x42B6A0): tell the Engine builder to present centered 4:3 with black side bars.
 PS2Runtime::RecompiledFunction s_eventStillOriginal{};
@@ -2674,6 +2683,8 @@ bool registerEngineHooks(PS2Runtime &runtime)
         runtime.registerFunction(0x1D2740u, enemyGaugesHook);
     if ((s_damageNumbersOriginal = runtime.lookupFunction(0x1E6050u)))
         runtime.registerFunction(0x1E6050u, damageNumbersHook);
+    if ((s_r2MapOriginal = runtime.lookupFunction(0x2BFA40u)))
+        runtime.registerFunction(0x2BFA40u, r2MapHook);
     if ((s_eventStillOriginal = runtime.lookupFunction(0x2015A0u)))
         runtime.registerFunction(0x2015A0u, eventStillHook);
     if ((s_eventShutterOriginal = runtime.lookupFunction(0x202CF0u)))

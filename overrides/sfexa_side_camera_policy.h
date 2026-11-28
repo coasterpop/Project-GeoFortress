@@ -8,17 +8,24 @@
 namespace SfexaSideCamera {
 constexpr uint32_t MainPointer=0x451244u;
 constexpr uint32_t MainCaller=0x1D9CECu;
+constexpr uint32_t MapCamera=0x004D4D00u;
+constexpr uint32_t MapCaller=0x2BFA64u;
 inline float readFloat(const uint8_t *memory,uint32_t address) {
     float value;std::memcpy(&value,memory+address,4);return value;
 }
 inline void writeFloat(uint8_t *memory,uint32_t address,float value) {
     std::memcpy(memory+address,&value,4);
 }
-inline bool expand(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) {
-    if(caller!=MainCaller || size<MainPointer+4 || !camera || camera>size || size-camera<0xC8)return false;
+inline bool isTargetCamera(const uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) {
+    if(!camera || camera>size || size-camera<0xC8)return false;
+    if(caller==MapCaller && camera==MapCamera)return true;
+    if(caller!=MainCaller || size<MainPointer+4)return false;
     uint32_t active=0;std::memcpy(&active,memory+MainPointer,4);
-    if((active&0x1FFFFFFFu)!=camera)return false;
-    // The original full-screen camera only. Partial/radar/GUI cameras stay native.
+    return (active&0x1FFFFFFFu)==camera;
+}
+inline bool expand(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) {
+    if(!isTargetCamera(memory,size,camera,caller))return false;
+    // Full-screen main and R2 large-map cameras only. Partial/minimap/GUI cameras stay native.
     if(readFloat(memory,camera+0xB0)!=0 || readFloat(memory,camera+0xB4)!=0 ||
        readFloat(memory,camera+0xB8)!=512 || readFloat(memory,camera+0xBC)!=416)return false;
     const float aspect=readFloat(memory,camera+0xAC);
@@ -29,9 +36,7 @@ inline bool expand(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) 
 }
 // 16:9 switched off while the game runs (host settings menu): the expanded full-screen camera back to 512.
 inline bool restore(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) {
-    if(caller!=MainCaller || size<MainPointer+4 || !camera || camera>size || size-camera<0xC8)return false;
-    uint32_t active=0;std::memcpy(&active,memory+MainPointer,4);
-    if((active&0x1FFFFFFFu)!=camera)return false;
+    if(!isTargetCamera(memory,size,camera,caller))return false;
     if(readFloat(memory,camera+0xB0)!=0 || readFloat(memory,camera+0xB4)!=0 ||
        readFloat(memory,camera+0xB8)!=684 || readFloat(memory,camera+0xBC)!=416)return false;
     writeFloat(memory,camera+0xAC,readFloat(memory,camera+0xAC)*(512.f/684.f));
