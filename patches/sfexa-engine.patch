@@ -17853,10 +17853,10 @@ index 0000000..758439b
 +}
 diff --git a/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp b/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
 new file mode 100644
-index 0000000..629abb8
+index 0000000..2491fa2
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
-@@ -0,0 +1,1883 @@
+@@ -0,0 +1,1882 @@
 +// sfexa: engine renderer. Draws the typed frames of include/runtime/gs/engine_frame.h on the RHI: host render targets
 +// and textures keyed by the engine's identities, hardware depth / blend / sampling, one dynamic-ROP pipeline per
 +// topology. The engine's pixel marks are the stencil of the depth attachment a colour target is drawn with; blends
@@ -18320,8 +18320,7 @@ index 0000000..629abb8
 +                const uint32_t requested = g_ps2xGsScale.load(std::memory_order_relaxed);
 +                if (requested >= 1u && requested <= 8u)
 +                    scale_ = requested;
-+                // Host settings menu "MSAA" (PS2X_GSN_MSAA, live): 2, 4 or 8 samples up to scale 2;
-+                // above that the S x S supersampling covers the edges.
++                // Host settings menu "MSAA" (PS2X_GSN_MSAA, live): 2, 4 or 8 samples.
 +                uint32_t wantMsaa = ps2xGsMsaaSamples(long(g_ps2xGsMsaa.load(std::memory_order_relaxed)));
 +                if (const char *e = std::getenv("PS2X_GSN_MSAA"))
 +                {
@@ -18329,7 +18328,7 @@ index 0000000..629abb8
 +                    g_ps2xGsMsaa.store(wantMsaa, std::memory_order_relaxed);
 +                }
 +                msaaWant_ = std::min(wantMsaa, std::max(caps.msaaSamples, 1u));
-+                msaa_ = scale_ <= 2u ? msaaWant_ : 1u;
++                msaa_ = msaaWant_;
 +                if (!makePipelines())
 +                    return false;
 +                white_ = device_->createImage(1, 1, "engine.white");
@@ -18760,7 +18759,7 @@ index 0000000..629abb8
 +                const uint32_t wantScale = (rawScale >= 1u && rawScale <= 8u) ? rawScale : scale_;
 +                const uint32_t rawMsaa = ps2xGsMsaaSamples(long(g_ps2xGsMsaa.load(std::memory_order_relaxed)));
 +                const uint32_t wantMsaa = std::min(rawMsaa, std::max(device_->caps().msaaSamples, 1u));
-+                const uint32_t nextMsaa = wantScale <= 2u ? wantMsaa : 1u;
++                const uint32_t nextMsaa = wantMsaa;
 +                if (wantScale == scale_ && nextMsaa == msaa_)
 +                {
 +                    msaaWant_ = wantMsaa;
@@ -25028,7 +25027,7 @@ index 70a0cfd..68b064a 100644
  #endif
 diff --git a/ps2xRuntime/src/lib/ps2_host_menu.cpp b/ps2xRuntime/src/lib/ps2_host_menu.cpp
 new file mode 100644
-index 0000000..60cd339
+index 0000000..aaaf8db
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_host_menu.cpp
 @@ -0,0 +1,651 @@
@@ -25239,8 +25238,8 @@ index 0000000..60cd339
 +            return ps2_post_aa::modeFromText(value);
 +        if (key == "PS2X_60FPS") // sfexa_60fps.cpp: on only for "1..."
 +            return value && value[0] == '1' ? 1 : 0;
-+        if (key == "PS2X_PRESENT_FILTER") // ps2_runtime.cpp: smooth only for "1"
-+            return value && value[0] == '1' ? 1 : 0;
++        if (key == "PS2X_PRESENT_FILTER") // ps2_runtime.cpp: smooth by default unless "0"
++            return value && value[0] == '0' ? 0 : 1;
 +        if (key == "PS2X_AUDIO_MUTE") // ps2_audio.cpp: on for anything but "0"
 +            return value && std::strcmp(value, "0") != 0 ? 1 : 0;
 +        // PS2X_ANTI_BLUR, PS2X_GSN_XCLUT, PS2X_GSN_GPU_PRESENT: on unless "0..."
@@ -25256,8 +25255,8 @@ index 0000000..60cd339
 +            {"Renderer", "PS2X_GS_BACKEND", {"engine", "parallel"}, {"Geo renderer", "paraLLEl-GS"}, Apply::Restart, false},
 +            {"Resolution", "PS2X_GSN_SCALE", scales, scalesShown, Apply::Live, true},
 +            {"Anisotropic filtering", "PS2X_GSN_ANISO", {"1", "4", "8", "16"}, {"off", "4x", "8x", "16x"}, Apply::Live, true},
-+            {"MSAA (resolution x1-x2)", "PS2X_GSN_MSAA", {"1", "2", "4", "8"}, {"off", "2x", "4x", "8x"}, Apply::Live, true},
-+            {"Anti-aliasing", "PS2X_POST_AA", {"off", "fxaa", "smaa"}, {"off", "FXAA", "SMAA"},
++            {"MSAA", "PS2X_GSN_MSAA", {"1", "2", "4", "8"}, {"off", "2x", "4x", "8x"}, Apply::Live, true},
++            {"Post AA", "PS2X_POST_AA", {"off", "fxaa", "smaa"}, {"off", "FXAA", "SMAA"},
 +             Apply::Live, false},
 +            {"Anti-blur (one circuit, sharp)", "PS2X_ANTI_BLUR", offOn, offOnShown, Apply::Live, false},
 +            {"Output filter", "PS2X_PRESENT_FILTER", offOn, {"sharp", "smooth"}, Apply::Live, false},
@@ -25566,7 +25565,7 @@ index 0000000..60cd339
 +    {
 +        static std::atomic<bool> value{[] {
 +            const char *v = std::getenv("PS2X_PRESENT_FILTER");
-+            return v && v[0] == '1';
++            return !(v && v[0] == '0');
 +        }()};
 +        return value;
 +    }
@@ -32609,10 +32608,10 @@ index 0000000..f1c16de
 +}
 diff --git a/ps2xRuntime/src/lib/sfexa_vk_present.cpp b/ps2xRuntime/src/lib/sfexa_vk_present.cpp
 new file mode 100644
-index 0000000..05d529c
+index 0000000..364df97
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/sfexa_vk_present.cpp
-@@ -0,0 +1,1248 @@
+@@ -0,0 +1,1265 @@
 +// sfexa: the runner window's output on the host Vulkan device (sfexa_vk_present.h).
 +//
 +// One command buffer per host frame on the device's output queue (index 1 of the renderer's family):
@@ -33248,7 +33247,24 @@ index 0000000..05d529c
 +            ci.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
 +                                    ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
 +                                    : VkCompositeAlphaFlagBitsKHR(caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha + 1));
-+            ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
++            VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
++            if (const char *pacing = std::getenv("PS2X_PRESENT_PACING"); pacing && pacing[0] == '0')
++            {
++                uint32_t modeCount = 0;
++                s.instanceVk.vkGetPhysicalDeviceSurfacePresentModesKHR(s.physical, s.surface, &modeCount, nullptr);
++                std::vector<VkPresentModeKHR> modes(modeCount);
++                if (modeCount)
++                    s.instanceVk.vkGetPhysicalDeviceSurfacePresentModesKHR(s.physical, s.surface, &modeCount, modes.data());
++                for (VkPresentModeKHR want : {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR})
++                {
++                    if (std::find(modes.begin(), modes.end(), want) != modes.end())
++                    {
++                        presentMode = want;
++                        break;
++                    }
++                }
++            }
++            ci.presentMode = presentMode;
 +            ci.clipped = VK_TRUE;
 +            ci.oldSwapchain = s.swapchain;
 +            VkSwapchainLatencyCreateInfoNV latencyCi{VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV};

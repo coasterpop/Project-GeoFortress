@@ -77,7 +77,7 @@ if (!$RenderOnly -and !$uiLocked) {
  <Window.Resources>
   <Style x:Key="PrimaryButton" TargetType="Button">
    <Setter Property="Height" Value="62"/>
-   <Setter Property="FontFamily" Value="Palatino Linotype, Georgia"/>
+   <Setter Property="FontFamily" Value="Georgia"/>
    <Setter Property="FontSize" Value="24"/>
    <Setter Property="FontWeight" Value="Bold"/>
    <Setter Property="Foreground" Value="#FCF8F0"/>
@@ -124,7 +124,7 @@ if (!$RenderOnly -and !$uiLocked) {
 
   <Style x:Key="SecondaryButton" TargetType="Button">
    <Setter Property="Height" Value="54"/>
-   <Setter Property="FontFamily" Value="Palatino Linotype, Georgia"/>
+   <Setter Property="FontFamily" Value="Georgia"/>
    <Setter Property="FontSize" Value="20"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="Foreground" Value="#1B324A"/>
@@ -294,22 +294,29 @@ if (!$RenderOnly -and !$uiLocked) {
     </Grid.RowDefinitions>
 
     <!-- Brand + Action stack -->
-    <StackPanel Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Center" Width="460">
-     <Image x:Name="Emblem" Height="220" Stretch="Uniform" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,0,14">
-      <Image.Effect>
-       <DropShadowEffect Color="#7A5B32" ShadowDepth="2" BlurRadius="18" Opacity="0.18"/>
-      </Image.Effect>
-     </Image>
-
-     <TextBlock Text="P R O J E C T" FontFamily="Segoe UI" FontSize="15" FontWeight="SemiBold" Foreground="#9A7643" HorizontalAlignment="Center" Margin="0,0,0,2"/>
-     <TextBlock Text="GEO-FORTRESS" FontFamily="Palatino Linotype, Georgia" FontSize="54" FontWeight="Bold" Foreground="#142940" HorizontalAlignment="Center">
-      <TextBlock.Effect>
-       <DropShadowEffect Color="#FFFFFF" ShadowDepth="0" BlurRadius="10" Opacity="0.85"/>
-      </TextBlock.Effect>
-     </TextBlock>
+    <StackPanel Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Center" Width="500">
+     <Grid Height="370" HorizontalAlignment="Center" Margin="0,0,0,10">
+      <Image x:Name="Emblem" Height="370" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality">
+       <Image.Effect>
+        <DropShadowEffect Color="#7A5B32" ShadowDepth="2" BlurRadius="16" Opacity="0.16"/>
+       </Image.Effect>
+      </Image>
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,42,0,0" IsHitTestVisible="False">
+       <TextBlock Text="Project" FontFamily="Georgia" FontSize="48" FontWeight="Bold" Foreground="#1E2B38" HorizontalAlignment="Center" Margin="0,0,0,-6">
+        <TextBlock.Effect>
+         <DropShadowEffect Color="#FFFDF7" ShadowDepth="0" BlurRadius="12" Opacity="1"/>
+        </TextBlock.Effect>
+       </TextBlock>
+       <TextBlock Text="Geo-Fortress" FontFamily="Georgia" FontSize="66" FontWeight="Bold" Foreground="#162638" HorizontalAlignment="Center">
+        <TextBlock.Effect>
+         <DropShadowEffect Color="#FFFDF7" ShadowDepth="0" BlurRadius="14" Opacity="1"/>
+        </TextBlock.Effect>
+       </TextBlock>
+      </StackPanel>
+     </Grid>
 
      <!-- Ornamental gold divider -->
-     <Grid Width="310" Margin="0,8,0,10">
+     <Grid Width="310" Margin="0,2,0,10">
       <Rectangle Height="1.2" VerticalAlignment="Center">
        <Rectangle.Fill>
         <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
@@ -322,11 +329,11 @@ if (!$RenderOnly -and !$uiLocked) {
       <Polygon Points="0,6 6,0 12,6 6,12" Fill="#C49A55" HorizontalAlignment="Center" VerticalAlignment="Center"/>
      </Grid>
 
-     <TextBlock Text="Shining Force EXA  &#x2022;  Recompiled" FontFamily="Palatino Linotype, Georgia" FontSize="22" Foreground="#4A5A6B" HorizontalAlignment="Center" Margin="0,0,0,38"/>
+     <TextBlock Text="Shining Force EXA Recompiled" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#233344" HorizontalAlignment="Center" Margin="0,0,0,34"/>
 
      <!-- Action buttons -->
      <StackPanel Width="340" HorizontalAlignment="Center">
-      <Button x:Name="Play" Content="PLAY" Style="{StaticResource PrimaryButton}" Margin="0,0,0,14" AutomationProperties.Name="Play"/>
+      <Button x:Name="Play" Content="Play" Style="{StaticResource PrimaryButton}" Margin="0,0,0,14" AutomationProperties.Name="Play"/>
       <Grid Margin="0,0,0,14">
        <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
@@ -477,14 +484,10 @@ function Update-OptionAvailability {
     foreach ($spec in $script:optionSpecs) {
         if ($spec.nativeOnly) { $script:optionControls[$spec.key].IsEnabled = $native }
     }
-    $lowResolution = $script:optionControls['PS2X_GSN_SCALE'].SelectedIndex -le 1
-    $script:optionControls['PS2X_GSN_MSAA'].IsEnabled = $native -and $lowResolution
     $controls.OptionsHint.Text = if (!$native) { 'Resolution, AF, MSAA and anti-blur are available with Geo renderer.' }
-        elseif (!$lowResolution) { 'MSAA is available at internal resolution 1x or 2x. Higher resolutions use post anti-aliasing.' }
         else { 'Resolution scales 3D targets; UI and text keep their native pixel grid.' }
 }
 $script:optionControls['PS2X_GS_BACKEND'].Add_SelectionChanged({ Update-OptionAvailability })
-$script:optionControls['PS2X_GSN_SCALE'].Add_SelectionChanged({ Update-OptionAvailability })
 Update-OptionAvailability
 
 function Load-FrozenBitmap([string]$path) {
@@ -499,7 +502,8 @@ function Load-FrozenBitmap([string]$path) {
 $artPath = Join-Path $PSScriptRoot 'assets\launcher-art-boar.png'
 if (!(Test-Path -LiteralPath $artPath)) { $artPath = Join-Path $PSScriptRoot 'assets\launcher-layout.png' }
 $controls.Artwork.Source = Load-FrozenBitmap $artPath
-$emblemPath = Join-Path $PSScriptRoot 'assets\clean-emblem.png'
+$emblemPath = Join-Path $PSScriptRoot 'assets\reference-emblem.png'
+if (!(Test-Path -LiteralPath $emblemPath)) { $emblemPath = Join-Path $PSScriptRoot 'assets\clean-emblem.png' }
 if (Test-Path -LiteralPath $emblemPath) { $controls.Emblem.Source = Load-FrozenBitmap $emblemPath }
 
 function Save-Preferences {
@@ -629,7 +633,6 @@ $controls.SaveSettings.Add_Click({
         foreach ($spec in $script:optionSpecs) {
             $script:settings[$spec.key] = $spec.values[$script:optionControls[$spec.key].SelectedIndex]
         }
-        if ([int]$script:settings['PS2X_GSN_SCALE'] -gt 2) { $script:settings['PS2X_GSN_MSAA'] = '1' }
         $script:settings.hideWhilePlaying = [bool]$controls.HidePlaying.IsChecked
         Save-Preferences
         Update-ReadyStatus

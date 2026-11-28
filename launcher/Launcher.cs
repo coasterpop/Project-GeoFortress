@@ -20,7 +20,7 @@ internal static class Launcher
         try
         {
             if (!File.Exists(script)) throw new FileNotFoundException("launcher.ps1 is missing. Keep the EXE in the launcher folder.");
-            foreach (string asset in new[] { "launcher-art-boar.png", "clean-emblem.png", "project-sword.ico" })
+            foreach (string asset in new[] { "launcher-art-boar.png", "reference-emblem.png", "project-sword.ico" })
                 if (!File.Exists(Path.Combine(directory, "assets", asset))) throw new FileNotFoundException("Launcher asset is missing: " + asset);
             if (args.Length == 1 && args[0] == "--check") return 0;
             var start = new ProcessStartInfo

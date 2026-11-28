@@ -47,13 +47,14 @@ function Get-LaunchReadiness {
 $script:optionSpecs = @(
     @{ key='PS2X_ASPECT'; label='Aspect ratio'; values=@('4:3','16:9'); shown=@('4:3 - Original','16:9 - Widescreen'); default='16:9' },
     @{ key='PS2X_GS_BACKEND'; label='Renderer'; values=@('engine','parallel'); shown=@('Geo renderer','paraLLEl-GS'); default='engine' },
-    @{ key='windowMode'; label='Display mode'; values=@('windowed','borderless'); shown=@('Windowed','Fullscreen (borderless)'); default='windowed' },
+    @{ key='windowMode'; label='Display mode'; values=@('windowed','borderless'); shown=@('Windowed','Windowed fullscreen'); default='borderless' },
     @{ key='PS2X_PRESENT_PACING'; label='VSync'; values=@('vsync','0'); shown=@('On','Off (60 Hz timer)'); default='vsync' },
     @{ key='PS2X_GSN_SCALE'; label='Internal resolution'; values=@('1','2','3','4','5','6','7','8'); shown=@('1x - Native','2x','3x','4x','5x','6x','7x','8x'); default='1'; nativeOnly=$true },
     @{ key='PS2X_GSN_ANISO'; label='Anisotropic filtering'; values=@('1','4','8','16'); shown=@('Off','4x','8x','16x'); default='1'; nativeOnly=$true },
     @{ key='PS2X_GSN_MSAA'; label='MSAA'; values=@('1','2','4','8'); shown=@('Off','2x','4x','8x'); default='1'; nativeOnly=$true },
-    @{ key='PS2X_POST_AA'; label='Post anti-aliasing'; values=@('off','fxaa','smaa'); shown=@('Off','FXAA','SMAA'); default='off' },
+    @{ key='PS2X_POST_AA'; label='Post AA'; values=@('off','fxaa','smaa'); shown=@('Off','FXAA','SMAA'); default='off' },
     @{ key='PS2X_ANTI_BLUR'; label='Anti-blur'; values=@('0','1'); shown=@('Off','On'); default='1'; nativeOnly=$true },
+    @{ key='PS2X_PRESENT_FILTER'; label='Output filter'; values=@('0','1'); shown=@('Sharp','Smooth'); default='1' },
     @{ key='PS2X_60FPS'; label='Frame rate'; values=@('0','1'); shown=@('30 FPS - Original','60 FPS'); default='1' },
     @{ key='PS2X_AUDIO_MUTE'; label='Audio'; values=@('0','1'); shown=@('On','Muted'); default='0' }
 )
@@ -81,7 +82,6 @@ function Write-RunnerSettings([hashtable]$preferences) {
             $values[$spec.key] = [string]$preferences[$spec.key]
         }
     }
-    if ([int]$values['PS2X_GSN_SCALE'] -gt 2) { $values['PS2X_GSN_MSAA'] = '1' }
     $text = @('# Shared launcher / in-game menu settings. R1+SELECT remains available.')
     $text += @($values.Keys | Sort-Object | ForEach-Object { $_ + '=' + $values[$_] })
     [IO.File]::WriteAllLines("$script:runtimeSettingsFile.tmp", [string[]]$text)
