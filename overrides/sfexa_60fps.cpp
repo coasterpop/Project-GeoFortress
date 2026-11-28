@@ -42,6 +42,7 @@ void sfexaEeSamplerDump(int64_t fromNs, int64_t toNs);
 extern std::atomic<uint64_t> g_sfexaEePacingUs; // EeScheduler.cpp
 extern "C" __declspec(dllimport) void *__stdcall GetCurrentThread(void);
 extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
+#include <unordered_set>
 #include <vector>
 
 // Debug (fault report below): an import slot, not a declaration, so a unity batch with windows.h does not clash.
@@ -834,8 +835,60 @@ namespace
     uint8_t *s_subTickRdram = nullptr;
     struct SubTickStats
     {
-        uint64_t windows = 0u, loads = 0u, counters = 0u;
+        uint64_t windows = 0u, loads = 0u, counters = 0u, conversions = 0u;
     } s_subTickStats;
+    // Debug (PS2X_60FPS_FX30): per load site and per conversion site of the sub-tick draws, and a deny list
+    // (hex addresses of load sites, conversion sites or draws; PS2X_60FPS_SUBTICK_DENY, <PS2X_CONTROL>/subtick_deny.txt
+    // reread every second).
+    uint32_t s_subTickDrawAddress[256] = {};
+    uint32_t s_subTickDraw = 0u; // the open window's draw
+    struct SubTickSite
+    {
+        uint64_t n = 0u, moved = 0u;
+        int32_t kMin = 0, kMax = 0;
+        float vMin = 0.0f, vMax = 0.0f;
+        uint32_t draw = 0u, offset = 0u, width = 0u;
+    };
+    std::unordered_map<uint32_t, SubTickSite> s_subTickLoadSites, s_subTickConvertSites;
+    std::unordered_set<uint32_t> s_subTickDeny;
+    bool s_subTickSiteStats = false;
+
+    void subTickReadDeny()
+    {
+        std::string text;
+        if (const char *e = std::getenv("PS2X_60FPS_SUBTICK_DENY"))
+            text = e;
+        if (const char *ctl = std::getenv("PS2X_CONTROL"))
+            if (FILE *f = std::fopen((std::string(ctl) + "/subtick_deny.txt").c_str(), "rb"))
+            {
+                char buf[4096];
+                size_t n;
+                text += ' ';
+                while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
+                    text.append(buf, n);
+                std::fclose(f);
+            }
+        std::unordered_set<uint32_t> deny;
+        for (size_t i = 0; i < text.size();)
+        {
+            char *end = nullptr;
+            const unsigned long v = std::strtoul(text.c_str() + i, &end, 16);
+            const size_t used = size_t(end - (text.c_str() + i));
+            if (used == 0u)
+            {
+                ++i;
+                continue;
+            }
+            if (v)
+                deny.insert(uint32_t(v));
+            i += used;
+        }
+        if (deny != s_subTickDeny)
+        {
+            std::fprintf(stderr, "[fxsub] deny list: %zu entries%c", deny.size(), 10);
+            s_subTickDeny.swap(deny);
+        }
+    }
 
     // Debug (PS2X_60FPS_FX30): per gated update function, why objectHalfStep did or did not half step between ticks.
     struct HalfStepWhy
@@ -939,7 +992,7 @@ namespace
         return width == 4u ? static_cast<int32_t>(d) : width == 2u ? static_cast<int16_t>(d) : static_cast<int8_t>(d);
     }
 
-    int16_t subTickCoefficient(uint32_t address, uint32_t width)
+    int16_t subTickCoefficient(uint32_t pc, uint32_t address, uint32_t width)
     {
         const ObjectHalf *e = s_subTickEntry;
         uint8_t *rdram = s_subTickRdram;
@@ -960,6 +1013,17 @@ namespace
         if (d == 0 || d > 64 || d < -64)
             return 0;
         if (d != 1 && d != -1 && (!e->hasPrevious || i >= e->previous.size() || subTickDelta(e->before[i], e->previous[i], shift, width) != d))
+            return 0;
+        if (s_subTickSiteStats)
+        {
+            SubTickSite &site = s_subTickLoadSites[pc];
+            if (!site.n)
+                site.kMin = site.kMax = d, site.draw = s_subTickDraw, site.offset = address - s_subTickObject, site.width = width;
+            ++site.n;
+            site.kMin = std::min(site.kMin, d);
+            site.kMax = std::max(site.kMax, d);
+        }
+        if (!s_subTickDeny.empty() && s_subTickDeny.count(pc))
             return 0;
         ++s_subTickStats.counters;
         return static_cast<int16_t>(d);
@@ -983,6 +1047,8 @@ namespace
                     entry = &half->second;
             }
         }
+        if (entry && !s_subTickDeny.empty() && s_subTickDeny.count(s_subTickDrawAddress[I]))
+            entry = nullptr;
         if (!entry)
         {
             s_subTickDrawOrig[I](rdram, ctx, runtime);
@@ -995,6 +1061,7 @@ namespace
         s_subTickRdram = rdram;
         g_subTickOn = true;
         ++s_subTickStats.windows;
+        s_subTickDraw = s_subTickDrawAddress[I];
         s_subTickDrawOrig[I](rdram, ctx, runtime);
         g_subTickOn = false;
         s_subTickEntry = nullptr;
@@ -3706,6 +3773,9 @@ namespace
                 ++st.toggles;
             }
         s_fxCurrent.clear();
+        s_subTickSiteStats = true;
+        if (u % 60u == 0u)
+            subTickReadDeny();
         if (u % 300u != 0u)
             return;
         const uint32_t scene = FAST_READ32(0x451234u);
@@ -3718,6 +3788,24 @@ namespace
             std::fprintf(stderr, "[fxsub] u %u sub-tick draw windows %llu, object loads %llu, counts %llu, conversions moved %llu%c", u,
                          (unsigned long long)s_subTickStats.windows, (unsigned long long)s_subTickStats.loads,
                          (unsigned long long)s_subTickStats.counters, (unsigned long long)g_subTickConversions, 10);
+        auto dumpSites = [&](const char *kind, std::unordered_map<uint32_t, SubTickSite> &sites, bool conversions) {
+            std::vector<std::pair<uint32_t, SubTickSite>> list(sites.begin(), sites.end());
+            std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.second.n > b.second.n; });
+            for (size_t i = 0; i < list.size() && i < 80u; ++i)
+            {
+                const SubTickSite &t = list[i].second;
+                if (conversions)
+                    std::fprintf(stderr, "[fxsub:%s] u %u pc %06x draw %06x n %llu moved %llu k %d..%d value %.3f..%.3f%c", kind, u,
+                                 list[i].first, t.draw, (unsigned long long)t.n, (unsigned long long)t.moved, t.kMin, t.kMax,
+                                 t.vMin, t.vMax, 10);
+                else
+                    std::fprintf(stderr, "[fxsub:%s] u %u pc %06x draw %06x n %llu field +0x%x/%u d %d..%d%c", kind, u, list[i].first,
+                                 t.draw, (unsigned long long)t.n, t.offset, t.width, t.kMin, t.kMax, 10);
+            }
+            sites.clear();
+        };
+        dumpSites("load", s_subTickLoadSites, false);
+        dumpSites("cvt", s_subTickConvertSites, true);
         s_subTickStats = {};
         g_subTickConversions = 0u;
         if (s_deathHalfDraws)
@@ -4137,6 +4225,7 @@ namespace
         // Sub-tick windows on the draws of gated classes (overrides/sfexa_sub_tick_draws.h, tools/sub_tick_functions.py).
         if (const char *e = std::getenv("PS2X_60FPS_SUBTICK"))
             s_subTickOn = std::atoi(e) != 0;
+        subTickReadDeny();
         {
             int used = 0;
             for (const uint32_t address : sfexa_sub_tick::kDraws)
@@ -4148,6 +4237,7 @@ namespace
                     continue;
                 }
                 s_subTickDrawOrig[used] = orig;
+                s_subTickDrawAddress[used] = address;
                 install(runtime, address, kSubTickDrawTrampolines[used++]);
             }
         }
@@ -4333,9 +4423,30 @@ int16_t g_subTickGpr[32] = {};
 int16_t g_subTickFpr[32] = {};
 bool g_subTickOn = false;
 uint64_t g_subTickConversions = 0u;
-int16_t sfexaSubTickLoad(uint32_t address, uint32_t width)
+int16_t sfexaSubTickLoad(uint32_t pc, uint32_t address, uint32_t width)
 {
-    return subTickCoefficient(address, width);
+    return subTickCoefficient(pc, address, width);
+}
+// The amount a cvt.s.w at pc adds to its result: half of the integer's change per tick.
+float sfexaSubTickConvert(uint32_t pc, int16_t k, float value)
+{
+    ++g_subTickConversions;
+    if (s_subTickSiteStats)
+    {
+        SubTickSite &site = s_subTickConvertSites[pc];
+        if (!site.n)
+            site.kMin = site.kMax = k, site.vMin = site.vMax = value, site.draw = s_subTickDraw;
+        ++site.n;
+        site.kMin = std::min<int32_t>(site.kMin, k);
+        site.kMax = std::max<int32_t>(site.kMax, k);
+        site.vMin = std::min(site.vMin, value);
+        site.vMax = std::max(site.vMax, value);
+        if (s_subTickDeny.empty() || !s_subTickDeny.count(pc))
+            ++site.moved;
+    }
+    if (!s_subTickDeny.empty() && s_subTickDeny.count(pc))
+        return 0.0f;
+    return 0.5f * float(k);
 }
 
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA 60 fps", "SLUS_215.67", 0x100008u, 0u, &apply)

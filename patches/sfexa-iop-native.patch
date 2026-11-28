@@ -3044,8 +3044,8 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 +        // ---- Host clock ------------------------------------------------------------------------
 +        // IOP time is host time: 36.864 MHz from a steady clock base. Recompiled code is not
 +        // instrumented: a thread runs until a kernel call, where it gives way when an interrupt
-+        // (DMA completion, timer, sound, guest callback, thread wake-up) is due, as ultramodern
-+        // threads do at OS calls. The IOP runs on its own host thread (IopSubsystem) and on the
++        // (DMA completion, timer, sound, guest callback, thread wake-up) is due at kernel calls.
++        // The IOP runs on its own host thread (IopSubsystem) and on the
 +        // EE's host thread while the EE waits in an RPC call. The game runtime turns it on
 +        // (setHostClock); without it (tests, tools) IOP time is EE cycles / 8 as before.
 +        static std::atomic<bool> &hostClockFlag()
@@ -4351,7 +4351,7 @@ diff --git a/ps2xIOP/src/native/iop_native_fiber.cpp b/ps2xIOP/src/native/iop_na
 new file mode 100644
 --- /dev/null
 +++ b/ps2xIOP/src/native/iop_native_fiber.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,255 @@
 +#include "native/iop_native_fiber.h"
 +
 +#include <cstdio>
@@ -4378,6 +4378,16 @@ new file mode 100644
 +        constexpr size_t kFiberStack = 1u << 20;
 +
 +        thread_local FiberPool::Fiber *t_current = nullptr;
++
++        // A Windows fiber can resume on another thread. Resolve the TLS address when storing
++        // the current fiber, so the compiler cannot keep that address across a fiber switch.
++#if defined(_WIN32)
++        __declspec(noinline)
++#endif
++        void setCurrent(FiberPool::Fiber *fiber) noexcept
++        {
++            t_current = fiber;
++        }
 +
 +#if !defined(_WIN32)
 +        struct PosixFiber
@@ -4408,7 +4418,7 @@ new file mode 100644
 +            if (!fiber->ctx.unwinding)
 +                fiber->ctx.cpu->pc = fiber->returnAddress;
 +            fiber->state = FiberPool::State::Idle;
-+            t_current = nullptr;
++            setCurrent(nullptr);
 +            SwitchToFiber(fiber->returnTo);
 +        }
 +    }
@@ -4446,7 +4456,7 @@ new file mode 100644
 +            if (!fiber->ctx.unwinding)
 +                fiber->ctx.cpu->pc = fiber->returnAddress;
 +            fiber->state = FiberPool::State::Idle;
-+            t_current = nullptr;
++            setCurrent(nullptr);
 +            swapcontext(&static_cast<PosixFiber *>(fiber->handle)->context, static_cast<ucontext_t *>(fiber->returnTo));
 +        }
 +    }
@@ -4542,13 +4552,13 @@ new file mode 100644
 +        void *self = currentHost();
 +        fiber->returnTo = self;
 +        fiber->state = State::Running;
-+        t_current = fiber;
++        setCurrent(fiber);
 +#if defined(_WIN32)
 +        SwitchToFiber(fiber->handle);
 +#else
 +        switchTo(previous, &static_cast<PosixFiber *>(fiber->handle)->context);
 +#endif
-+        t_current = previous;
++        setCurrent(previous);
 +    }
 +
 +    void FiberPool::suspend(Fiber *fiber, uint32_t pc, uint32_t sp)
@@ -4556,7 +4566,7 @@ new file mode 100644
 +        fiber->awaitPc = pc;
 +        fiber->awaitSp = sp;
 +        fiber->state = State::Waiting;
-+        t_current = nullptr;
++        setCurrent(nullptr);
 +#if defined(_WIN32)
 +        SwitchToFiber(fiber->returnTo);
 +#else

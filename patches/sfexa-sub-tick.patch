@@ -60,7 +60,7 @@ index 97dc2dd..c6b2341 100644
              config.patchCache = toml::find_or<bool>(general, "patch_cache", config.patchCache);
  
 diff --git a/ps2xRecomp/src/lib/code_generator.cpp b/ps2xRecomp/src/lib/code_generator.cpp
-index 68b0984..06ac49f 100644
+index 68b0984..4e7929b 100644
 --- a/ps2xRecomp/src/lib/code_generator.cpp
 +++ b/ps2xRecomp/src/lib/code_generator.cpp
 @@ -225,12 +225,154 @@ namespace ps2recomp
@@ -96,8 +96,8 @@ index 68b0984..06ac49f 100644
 +            if (!fpu && inst.rt == 0)
 +                return code;
 +            return fmt::format(
-+                "{{ const int16_t subTickK = g_subTickOn ? sfexaSubTickLoad(ADD32(GPR_U32(ctx, {}), {}), {}u) : (int16_t)0; {} {} = subTickK; }}",
-+                inst.rs, inst.simmediate, width, body, fpu ? F(inst.rt) : G(inst.rt));
++                "{{ const int16_t subTickK = g_subTickOn ? sfexaSubTickLoad(0x{:X}u, ADD32(GPR_U32(ctx, {}), {}), {}u) : (int16_t)0; {} {} = subTickK; }}",
++                inst.address, inst.rs, inst.simmediate, width, body, fpu ? F(inst.rt) : G(inst.rt));
 +        };
 +        switch (inst.opcode)
 +        {
@@ -197,8 +197,8 @@ index 68b0984..06ac49f 100644
 +            case COP1_W:
 +                if (inst.function == 0x20) // cvt.s.w
 +                    return fmt::format(
-+                        "{{ const int16_t subTickK = {}; {} if (subTickK) {{ ctx->f[{}] += 0.5f * (float)subTickK; ++g_subTickConversions; }} {} = 0; }}",
-+                        F(inst.rd), body, inst.sa, F(inst.sa));
++                        "{{ const int16_t subTickK = {}; {} if (subTickK) {{ ctx->f[{}] += sfexaSubTickConvert(0x{:X}u, subTickK, ctx->f[{}]); }} {} = 0; }}",
++                        F(inst.rd), body, inst.sa, inst.address, inst.sa, F(inst.sa));
 +                return fmt::format("{{ {} {} = 0; }}", body, F(inst.sa));
 +            default:
 +                return code;
@@ -276,10 +276,10 @@ index 01f302b..91b29f8 100644
              fs::create_directories(m_config.outputPath);
  
 diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
-index c9db233..431ef6b 100644
+index c9db233..40b173e 100644
 --- a/ps2xRuntime/include/ps2_runtime_macros.h
 +++ b/ps2xRuntime/include/ps2_runtime_macros.h
-@@ -1373,6 +1373,14 @@ inline void ps2_mmi_pdivuw(R5900Context *ctx, int rd, __m128i rs, __m128i rt)
+@@ -1373,6 +1373,15 @@ inline void ps2_mmi_pdivuw(R5900Context *ctx, int rd, __m128i rs, __m128i rt)
  #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
  #define FPU_CVT_W_S(a) ps2_fcvt_w((float)(a))
  #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
@@ -290,7 +290,8 @@ index c9db233..431ef6b 100644
 +extern int16_t g_subTickFpr[32];
 +extern bool g_subTickOn;
 +extern uint64_t g_subTickConversions;
-+int16_t sfexaSubTickLoad(uint32_t address, uint32_t width);
++int16_t sfexaSubTickLoad(uint32_t pc, uint32_t address, uint32_t width);
++float sfexaSubTickConvert(uint32_t pc, int16_t k, float value);
  #define FPU_C_F_S(a, b) (0)
  // The R5900 FPU implements only C.F, C.EQ, C.LT and C.LE, on the function codes MIPS gives C.F,
  // C.EQ, C.OLT and C.OLE, so the decoder names a title's c.lt.s / c.le.s FPU_C_OLT_S / FPU_C_OLE_S.
