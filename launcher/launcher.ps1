@@ -258,8 +258,8 @@ if (!$RenderOnly -and !$uiLocked) {
 
  <Viewbox Stretch="Uniform">
   <Grid Width="1584" Height="992" Background="#FAF6EE">
-   <!-- Original watercolor artwork -->
-   <Image x:Name="Artwork" Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+   <!-- Original watercolor artwork with breathing room from the window borders -->
+   <Image x:Name="Artwork" Stretch="Uniform" Height="880" Margin="0,56,42,56" HorizontalAlignment="Right" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
 
    <!-- Subtle warm parchment scrim on the left so typography and controls sit cleanly over the canvas -->
    <Rectangle IsHitTestVisible="False">
@@ -365,25 +365,23 @@ if (!$RenderOnly -and !$uiLocked) {
      </StackPanel>
     </StackPanel>
 
-    <!-- Status pill + Repository & Update links -->
+    <!-- Status pill + Repository & Update links (shared baseline alignment) -->
     <StackPanel Grid.Row="1" Margin="0,0,0,14">
      <Border HorizontalAlignment="Left" Background="#E6FAF5EC" BorderBrush="#D6C6AE" BorderThickness="1" CornerRadius="18" Padding="16,9" Margin="0,0,0,10">
-      <StackPanel Orientation="Horizontal">
-       <Ellipse x:Name="StatusDot" Width="11" Height="11" Fill="#BE3A34" VerticalAlignment="Center" Margin="0,0,10,0"/>
-       <TextBlock x:Name="StatusText" Text="Checking game files..." FontFamily="Segoe UI" FontSize="16" FontWeight="SemiBold" Foreground="#1E3347" VerticalAlignment="Center"/>
-       <TextBlock x:Name="ConfigSummary" Text="" FontFamily="Segoe UI" FontSize="14.5" Foreground="#7A6D5E" VerticalAlignment="Center" Margin="14,0,0,0"/>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+       <Ellipse x:Name="StatusDot" Width="11" Height="11" Fill="#BE3A34" VerticalAlignment="Center" Margin="0,1,10,0"/>
+       <TextBlock FontFamily="Segoe UI" FontSize="15.5" VerticalAlignment="Center">
+        <Run x:Name="StatusText" Text="Checking game files..." FontWeight="SemiBold" Foreground="#1E3347"/>
+        <Run x:Name="ConfigSummary" Text="" Foreground="#7A6D5E"/>
+       </TextBlock>
       </StackPanel>
      </Border>
-     <StackPanel Orientation="Horizontal" Margin="4,0,0,0">
-      <TextBlock FontFamily="Segoe UI" FontSize="13.5" Foreground="#5A4F44">
-       <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/coasterpop/Project-GeoFortress" Foreground="#1B4874" TextDecorations="None">GitHub: coasterpop/Project-GeoFortress</Hyperlink>
-      </TextBlock>
-      <TextBlock Text="  &#x2022;  " FontFamily="Segoe UI" FontSize="13.5" Foreground="#A59580"/>
-      <TextBlock FontFamily="Segoe UI" FontSize="13.5">
-       <Hyperlink x:Name="CheckUpdatesLink" Foreground="#8C6429" TextDecorations="None">Check for updates</Hyperlink>
-      </TextBlock>
-      <TextBlock x:Name="VersionLabel" Text="" FontFamily="Segoe UI" FontSize="13" Foreground="#8E8070" Margin="10,0,0,0"/>
-     </StackPanel>
+     <TextBlock FontFamily="Segoe UI" FontSize="13.5" Margin="2,0,0,0" VerticalAlignment="Center">
+      <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/coasterpop/Project-GeoFortress" Foreground="#1B4874" TextDecorations="None">GitHub: coasterpop/Project-GeoFortress</Hyperlink>
+      <Run Text="  &#x2022;  " Foreground="#A59580"/>
+      <Hyperlink x:Name="CheckUpdatesLink" Foreground="#8C6429" TextDecorations="None">Check for updates</Hyperlink>
+      <Run x:Name="VersionLabel" Text="" Foreground="#8E8070"/>
+     </TextBlock>
     </StackPanel>
 
     <!-- Exact Legal / Rights Footer preserved at bottom -->
@@ -553,7 +551,7 @@ function Update-ReadyStatus {
     $controls.StatusText.Text = $readiness.message
     $rName = if ($script:settings['PS2X_GS_BACKEND'] -eq 'parallel') { 'paraLLEl-GS' } else { 'Geo renderer' }
     $fps = if ($script:settings['PS2X_60FPS'] -eq '0') { '30 FPS' } else { '60 FPS' }
-    $controls.ConfigSummary.Text = "$rName  •  $fps  •  $($script:settings['PS2X_ASPECT'])"
+    $controls.ConfigSummary.Text = "   $rName  •  $fps  •  $($script:settings['PS2X_ASPECT'])"
 }
 function Update-InstallProgress($state) {
     $percent = [Math]::Max(0,[Math]::Min(100,[int]$state.percent))
@@ -703,9 +701,9 @@ if (Test-Path -LiteralPath $releaseManifestPath) {
     } catch {}
 }
 if ($script:localVersion) {
-    $controls.VersionLabel.Text = "v$($script:localVersion.TrimStart('v','V'))"
+    $controls.VersionLabel.Text = "  •  v$($script:localVersion.TrimStart('v','V'))"
 } elseif ($script:localCommit) {
-    $controls.VersionLabel.Text = "($($script:localCommit))"
+    $controls.VersionLabel.Text = "  •  $($script:localCommit)"
 }
 $script:latestRelease = $null
 $script:updateJob = $null

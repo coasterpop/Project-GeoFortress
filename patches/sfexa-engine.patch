@@ -32441,7 +32441,7 @@ index 0000000..078c1a5
 +}
 diff --git a/ps2xRuntime/src/lib/sfexa_perf_overlay.h b/ps2xRuntime/src/lib/sfexa_perf_overlay.h
 new file mode 100644
-index 0000000..f1c16de
+index 0000000..a17e655
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/sfexa_perf_overlay.h
 @@ -0,0 +1,321 @@
@@ -32577,7 +32577,7 @@ index 0000000..f1c16de
 +    public:
 +        Overlay(const char *setting, const char *adapter)
 +            : m_mode(setting && std::strcmp(setting, "0") == 0 ? Mode::Off :
-+                     setting && std::strcmp(setting, "1") == 0 ? Mode::Compact : Mode::Detailed),
++                     setting && std::strcmp(setting, "2") == 0 ? Mode::Detailed : Mode::Compact),
 +              m_adapter(adapter ? adapter : "")
 +        {}
 +        ~Overlay()
