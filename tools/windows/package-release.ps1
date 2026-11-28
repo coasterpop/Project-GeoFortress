@@ -58,6 +58,7 @@ if($upstream.StartsWith('ref: ')){$upstream=([IO.File]::ReadAllText((Join-Path '
 [IO.File]::WriteAllText((Join-Path $destination 'source\RUNTIME-SOURCE.txt'),"PS2Recomp: https://github.com/ran-j/PS2Recomp`r`nCheckout: $upstream`r`nLocal patch copies are in source/patches. No generated game C++ or disc files are included.`r`n")
 $readme=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'release-readme.txt'))
 [IO.File]::WriteAllText((Join-Path $destination 'README.txt'),$readme)
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $destination 'LICENSE.txt') -Force
 $inventory=@(Get-ChildItem -LiteralPath $destination -Recurse -File | Sort-Object FullName | ForEach-Object {
  $relative=$_.FullName.Substring($destination.Length+1).Replace('\','/')
  (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$relative

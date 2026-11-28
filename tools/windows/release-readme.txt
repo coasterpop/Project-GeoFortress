@@ -1,54 +1,72 @@
-Project Geo-Fortress
-Shining Force EXA Recompiled
+Project Geo-Fortress (0.7.0 Beta)
+Static Recompilation & Native Windows PC Port of Shining Force EXA (PS2, 2007)
+Repository: https://github.com/coasterpop/Project-GeoFortress
 
-USING YOUR GAME DISC
+CURRENT STATUS
+Playable on Windows 10/11 (64-bit) at native 60 FPS with the Vulkan 1.3
+Geo renderer. The game has not been fully tested from start to finish yet.
 
-You need your own original USA / NTSC-U Shining Force EXA game disc
-(SLUS-21567). Use only game data you are entitled to use.
+REQUIREMENTS
+- Windows 10 or 11 (64-bit) with a Vulkan 1.3-capable GPU and current drivers
+  (32-bit Windows and Windows 7/8 are not supported)
+- Your own original USA / NTSC-U Shining Force EXA disc (SLUS-21567)
+  Expected SLUS_215.67 SHA-1: 88cb9d8f5fec9a565fff6d38d10defb2b73904df
+- ~4.5 GB of free disk space for the installed game files
+- Gamepad (recommended, with SDL3 rumble support) or keyboard
 
-1. Extract the entire release folder to a writable location.
-2. Run GeoFortress.exe. Select Play or Settings > Install Disc Image / Install Extracted Folder.
-3. Select a local disc backup image (.iso, .chd, .bin, .cue, .img) or a folder containing
-   the extracted files from your own game disc, where permitted by applicable law and your
-   licence. This installer reads your backup files; it does not access an optical drive directly.
-4. Wait for verification and installation, then select Play.
+QUICK START
+1. Extract the entire release folder to a writable directory
+   (for example C:\Games\ProjectGeoFortress -- avoid Program Files).
+2. Run GeoFortress.exe and click Play
+   (or Settings > Install Image (.iso/.chd/.bin/.cue) / Install Folder).
+3. Select your local disc backup image (.iso, .chd, .bin, .cue, .img) or a
+   folder containing the extracted files from your own SLUS-21567 disc.
+   Your original backup files are read-only and never modified.
+4. Wait for hash verification and extraction to finish, then click Play.
 
 Supported disc formats:
 - Standard DVD .iso (2048-byte sectors)
 - Raw .bin / .cue / .img backups (2048, 2336, 2352, or 2448-byte sectors)
 - DVD .chd backups using the bundled GeoChdTool.exe (libchdr)
-- Extracted disc folders containing SLUS_215.67, SYSTEM.CNF, and game data files
-Allow free space for a temporary uncompressed disc plus installed game data.
-Temporary data is removed on success or failure; your backup is never modified.
-Standard DVD streams (including generic 512-byte unit headers) and single
-data-track wrappers with 2352/2448-byte sectors are supported. Sector headers,
-subcode and track padding are removed before game-data validation.
-Parent-dependent CHDs, audio/multitrack layouts and nonzero gaps are unsupported.
-Decoder source and dependency notices: source/third_party/libchdr.
-Retail CHD installation still requires manual validation.
+- Extracted disc folders containing SLUS_215.67, SYSTEM.CNF, and game data
 
-No original disc files or personal saves are supplied. The project does not
-download game files or grant a licence to use them. The source backup file is
-read-only and is never modified. Existing installations are never overwritten.
-The installer validates the USA serial and executable hash; other games,
-regional editions and modified executables are rejected. A failed installation
-removes only its temporary staging directory.
+CONTROLS & HOTKEYS
+- R1 + Select, Esc, or F1 : Open / close in-game settings menu
+                            (renderer, display mode, VSync, resolution, MSAA,
+                             Post AA, AF, anti-blur, output filter, aspect,
+                             60 FPS, audio)
+- Alt + Enter             : Toggle windowed / borderless fullscreen
+- F3                      : Cycle performance overlay (detailed / compact / off)
+- M                       : Toggle audio mute
+- F5 / F9                 : Save / load savestate
+- F6 / F7                 : Previous / next savestate slot
 
-Installed disc files: data/game.
-Your new memory cards: saves/mc0 and saves/mc1.
-Settings: runtime/ps2EntryRunner.settings.ini and generated/launcher/settings.json.
-Logs: generated/launcher. In-game menu: R1+SELECT.
-Integrity inventory: SHA256SUMS.txt. Licences and source references: licenses/, source/.
+FILES & UPGRADING TO A NEWER VERSION
+This release package is portable:
+- Installed game data : data/game/
+- Memory card saves   : saves/mc0 and saves/mc1
+- Settings            : runtime/ps2EntryRunner.settings.ini
+                        and generated/launcher/settings.json
+- Logs                : generated/launcher/
+- File hashes         : SHA256SUMS.txt
+- Licenses & source   : LICENSE.txt, licenses/, source/
 
-Windows x64, .NET Framework / Windows PowerShell 5.1, suitable graphics drivers
-and enough free space for the extracted disc files are required. The existing
-native runner is supplied; installation does not compile the game.
+When upgrading to a newer release, keep your data/, saves/, and
+runtime/ps2EntryRunner.settings.ini when replacing the folder. The launcher
+also checks GitHub for new releases automatically.
 
-ATTRIBUTION
+LEGAL & LICENSE
+Project Geo-Fortress is an independent, non-commercial fan project and is not
+affiliated with, endorsed by, sponsored by, or approved by SEGA Corporation or
+Neverland Co., Ltd. Shining Force EXA (c) 2007 SEGA was developed by Neverland
+Co., Ltd. and published by SEGA. All trademarks, characters, logos, and
+original assets belong to their respective owners.
 
-Project Geo-Fortress is a non-commercial fan project. The original
-game Shining Force EXA (c) 2007 SEGA was developed by Neverland Co., Ltd. and
-published by SEGA. Shining Force, all related characters, logos, and original
-assets are trademarks or registered trademarks of SEGA Corporation. This project
-is not affiliated with, endorsed, sponsored, or specifically approved by SEGA.
-This notice does not constitute permission or a licence from the rights holders.
+This release contains no copyrighted game binaries, disc data, or BIOS files.
+You must supply your own legally obtained USA (SLUS-21567) copy of Shining
+Force EXA. Requests for copyrighted game files or disc images are not supported.
+
+Project Geo-Fortress source code is licensed under GNU GPL-3.0 (LICENSE.txt),
+matching PS2Recomp (https://github.com/ran-j/PS2Recomp). Third-party licenses
+(libchdr BSD-3-Clause, SDL3, FFmpeg, Dear ImGui, paraLLEl-GS, SMAA) are
+included in the licenses/ folder.
