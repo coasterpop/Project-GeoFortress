@@ -17856,10 +17856,10 @@ index 0000000..758439b
 +}
 diff --git a/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp b/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
 new file mode 100644
-index 0000000..ec5de77
+index 0000000..50e8785
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
-@@ -0,0 +1,1914 @@
+@@ -0,0 +1,1930 @@
 +// sfexa: engine renderer. Draws the typed frames of include/runtime/gs/engine_frame.h on the RHI: host render targets
 +// and textures keyed by the engine's identities, hardware depth / blend / sampling, one dynamic-ROP pipeline per
 +// topology. The engine's pixel marks are the stencil of the depth attachment a colour target is drawn with; blends
@@ -18337,18 +18337,34 @@ index 0000000..ec5de77
 +                msaaWant_ = std::min(wantMsaa, std::max(caps.msaaSamples, 1u));
 +                msaa_ = msaaWant_;
 +                {
-+                    std::filesystem::path cachePath = "sfexa_geo_pipeline.cache";
++                    std::filesystem::path cachePath;
++                    if (const char *envDir = std::getenv("PS2X_GSN_PIPELINE_CACHE"); envDir && *envDir)
++                    {
++                        std::filesystem::path p(envDir);
++                        std::error_code ec;
++                        if (std::filesystem::is_directory(p, ec) || p.extension().empty())
++                        {
++                            std::filesystem::create_directories(p, ec);
++                            cachePath = p / "sfexa_geo_pipeline.cache";
++                        }
++                        else
++                            cachePath = p;
++                    }
++                    else
++                    {
++                        cachePath = "sfexa_geo_pipeline.cache";
 +#if defined(_WIN32)
-+                    wchar_t exeBuf[1024];
-+                    const unsigned long n = GetModuleFileNameW(nullptr, exeBuf, 1024);
-+                    if (n > 0 && n < 1024)
-+                        cachePath = std::filesystem::path(std::wstring(exeBuf, n)).parent_path() / "sfexa_geo_pipeline.cache";
++                        wchar_t exeBuf[1024];
++                        const unsigned long n = GetModuleFileNameW(nullptr, exeBuf, 1024);
++                        if (n > 0 && n < 1024)
++                            cachePath = std::filesystem::path(std::wstring(exeBuf, n)).parent_path() / "sfexa_geo_pipeline.cache";
 +#else
-+                    std::error_code ec;
-+                    const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-+                    if (!ec)
-+                        cachePath = exe.parent_path() / "sfexa_geo_pipeline.cache";
++                        std::error_code ec;
++                        const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
++                        if (!ec)
++                            cachePath = exe.parent_path() / "sfexa_geo_pipeline.cache";
 +#endif
++                    }
 +                    device_->loadPipelineCache(cachePath.string());
 +                }
 +                if (!makePipelines())

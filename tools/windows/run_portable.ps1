@@ -14,6 +14,12 @@ if((Get-FileHash -LiteralPath $elf -Algorithm SHA256).Hash -ne '82E4A390A0865699
 if(Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue){throw 'The game is already running.'}
 $run=Join-Path $root 'generated\launcher'
 [void](New-Item -ItemType Directory -Force -Path $run)
+# Keep only the last 5 launch logs / session files so the folder never grows unbounded.
+foreach($pattern in @('game_*.log','game_*.err','game_*.launch.json','session_*.json','session_*.json.log','session_*.json.runner-pid','install_*.json')) {
+ Get-ChildItem -LiteralPath $run -Filter $pattern -File -ErrorAction SilentlyContinue |
+  Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 5 |
+  Remove-Item -Force -ErrorAction SilentlyContinue
+}
 $env:PS2X_MC_ROOT=Join-Path $root 'saves'
 [void](New-Item -ItemType Directory -Force -Path (Join-Path $env:PS2X_MC_ROOT 'mc0'),(Join-Path $env:PS2X_MC_ROOT 'mc1'))
 # Retail boot only; never inherit diagnostic control or savestate/pad playback.
