@@ -146,6 +146,15 @@ Key notes: [native_audit.md](notes/native_audit.md) · [disc.md](notes/disc.md) 
 
 ## Legal & License
 
-Project Geo-Fortress is an independent, non-commercial fan project. _Shining Force EXA_ © 2007 SEGA was developed by Neverland Co., Ltd. and published by SEGA. All trademarks, characters, logos, and original assets belong to their respective owners. This repository does not contain or distribute any copyrighted game data.
+Project Geo-Fortress is an independent, non-commercial fan project and is **not affiliated with, endorsed by, sponsored by, or approved by SEGA Corporation or Neverland Co., Ltd.** _Shining Force EXA_ © 2007 SEGA was developed by Neverland Co., Ltd. and published by SEGA. All trademarks, characters, logos, and original assets belong to their respective owners.
 
-Project source code follows the [PS2Recomp](https://github.com/ran-j/PS2Recomp) license (**GPL-3.0**).
+This repository and its release downloads **do not contain or distribute any copyrighted game binaries, disc data, or BIOS files**. You must provide your own legally obtained USA (`SLUS-21567`) copy of _Shining Force EXA_. Requests for copyrighted game files or disc images will not be supported.
+
+### Licensing & Third-Party Components
+
+- **Project Geo-Fortress** source code is licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)), matching [PS2Recomp](https://github.com/ran-j/PS2Recomp).
+- **Third-party libraries** used in this repository and release builds include:
+  - [PS2Recomp](https://github.com/ran-j/PS2Recomp) (GPL-3.0)
+  - [libchdr](https://github.com/rtissera/libchdr) (`third_party/libchdr/`, BSD-3-Clause)
+  - **SDL3** (zlib), **FFmpeg** (LGPL/GPL), **Dear ImGui** (MIT), **paraLLEl-GS** (MIT), and **SMAA** (MIT)
+- Full license texts for all bundled dependencies are included in the `licenses/` folder of each release package.
