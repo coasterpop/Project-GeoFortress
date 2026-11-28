@@ -10920,10 +10920,10 @@ index 1973036..0ad57db 100644
      struct DecodedSample
 diff --git a/ps2xRuntime/include/runtime/ps2_host_menu.h b/ps2xRuntime/include/runtime/ps2_host_menu.h
 new file mode 100644
-index 0000000..7467a4b
+index 0000000..7d89029
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/ps2_host_menu.h
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,49 @@
 +#ifndef PS2X_HOST_MENU_H
 +#define PS2X_HOST_MENU_H
 +
@@ -10955,6 +10955,7 @@ index 0000000..7467a4b
 +    // draws the menu when it is open; when closed it only checks the open combination. Returns true when Quit or Restart was chosen.
 +    bool frame();
 +    bool restartRequested() noexcept;
++    bool rendererSwitchRequested() noexcept;
 +    inline constexpr int RestartExitCode = 75;
 +
 +    // Options the menu switches while the game runs, for the game overrides (they cannot see the GS headers).
@@ -25027,10 +25028,10 @@ index 70a0cfd..68b064a 100644
  #endif
 diff --git a/ps2xRuntime/src/lib/ps2_host_menu.cpp b/ps2xRuntime/src/lib/ps2_host_menu.cpp
 new file mode 100644
-index 0000000..aaaf8db
+index 0000000..6ec5e75
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_host_menu.cpp
-@@ -0,0 +1,651 @@
+@@ -0,0 +1,664 @@
 +// sfexa: host settings menu of the runner window and its settings file (runtime/ps2_host_menu.h).
 +//
 +// Open / close: R1+Select on the pad (also E+Tab, the keyboard's R1 and Select), Esc, or F1. Up/Down select a line,
@@ -25122,6 +25123,7 @@ index 0000000..aaaf8db
 +    bool s_exitArmed = false;
 +    bool s_quitRequested = false;
 +    bool s_restartRequested = false;
++    bool s_rendererSwitchRequested = false;
 +    uint16_t s_previous = 0;    // menu buttons last host frame, active-high
 +    bool s_comboWasDown = false; // closed: R1+Select seen held last host frame
 +    std::chrono::steady_clock::time_point s_repeatAt{};
@@ -25332,6 +25334,15 @@ index 0000000..aaaf8db
 +        if (!afterRestart(option))
 +            applyLive(option);
 +        saveSettings();
++        if (std::strcmp(option.key, "PS2X_GS_BACKEND") == 0 && option.current != option.atStart)
++        {
++            s_rendererSwitchRequested = true;
++            s_restartRequested = true;
++            s_quitRequested = true;
++            s_open.store(false, std::memory_order_relaxed);
++            std::fprintf(stderr, "[menu] %s=%s (seamless switch)\n", option.key, option.values[option.current]);
++            return;
++        }
 +        std::fprintf(stderr, "[menu] %s=%s%s\n", option.key, option.values[option.current],
 +                     afterRestart(option) && option.current != option.atStart ? " (after restart)" : "");
 +    }
@@ -25505,6 +25516,8 @@ index 0000000..aaaf8db
 +                select(y);
 +                if (disabled)
 +                    feedback = "Available with Geo renderer";
++                else if (std::strcmp(option.key, "PS2X_GS_BACKEND") == 0)
++                    feedback = "Switches seamlessly in place";
 +                else if (restart)
 +                    feedback = "Applies after restart";
 +            }
@@ -25642,6 +25655,7 @@ index 0000000..aaaf8db
 +    }
 +
 +    bool restartRequested() noexcept { return s_restartRequested; }
++    bool rendererSwitchRequested() noexcept { return s_rendererSwitchRequested; }
 +
 +    bool frame()
 +    {
@@ -27705,7 +27719,7 @@ index 0000000..13b9f90
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 4eaf802..d29731e 100644
+index 4eaf802..7391dcc 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -1,34 +1,129 @@
@@ -28108,9 +28122,7 @@ index 4eaf802..d29731e 100644
 +    return width > 0 && height > 0 && pixels.size() >= size_t(width) * height * 4u &&
 +           stbi_write_png(path.c_str(), width, height, 4, pixels.data(), width * 4) != 0;
 +}
- 
--    std::fill(s_uploadBuffer.begin(), s_uploadBuffer.end(), 0u);
--    if (!s_scratch.empty() && width != 0u && height != 0u)
++
 +// sfexa: the frame grid of the VI phase lock (g_sfexaSwapAnchorNs / g_sfexaFrameNs / g_sfexaRefreshNs) on the display's
 +// own clock: the monitor's vblank (hardware event thread) when it runs, else the compositor's stamp, and its refresh
 +// period. The origin is chosen once and then phase-locked: each new stamp nudges it by 1/16 of its error within one
@@ -28120,19 +28132,15 @@ index 4eaf802..d29731e 100644
 +namespace
 +{
 +    struct DisplayClockStats
-     {
--        const uint32_t copyWidth = std::min<uint32_t>(width, FB_WIDTH);
--        const uint32_t copyHeight = std::min<uint32_t>(height, FB_HEIGHT);
--        const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
--        const size_t dstRowBytes = static_cast<size_t>(FB_WIDTH) * 4u;
--        const size_t copyRowBytes = static_cast<size_t>(copyWidth) * 4u;
--        for (uint32_t y = 0; y < copyHeight; ++y)
++    {
 +        uint32_t taken = 0, rejected = 0, relocks = 0;
 +        int64_t maxErrNs = 0, periodNs = 0;
 +        bool hardware = false;
 +    } g_clockStats;
 +}
-+
+ 
+-    std::fill(s_uploadBuffer.begin(), s_uploadBuffer.end(), 0u);
+-    if (!s_scratch.empty() && width != 0u && height != 0u)
 +static void UpdateDisplayClock()
 +{
 +    int64_t hwNs = 0, hwPeriodNs = 0;
@@ -28156,7 +28164,13 @@ index 4eaf802..d29731e 100644
 +    static int64_t originNs = stampNs, lastStampNs = stampNs;
 +    static uint32_t rejectedRun = 0;
 +    if (stampNs != lastStampNs)
-+    {
+     {
+-        const uint32_t copyWidth = std::min<uint32_t>(width, FB_WIDTH);
+-        const uint32_t copyHeight = std::min<uint32_t>(height, FB_HEIGHT);
+-        const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
+-        const size_t dstRowBytes = static_cast<size_t>(FB_WIDTH) * 4u;
+-        const size_t copyRowBytes = static_cast<size_t>(copyWidth) * 4u;
+-        for (uint32_t y = 0; y < copyHeight; ++y)
 +        lastStampNs = stampNs;
 +        int64_t err = ((stampNs - originNs) % period + period) % period;
 +        if (err > period / 2)
@@ -28175,17 +28189,17 @@ index 4eaf802..d29731e 100644
 +            rejectedRun = 0;
 +            ++g_clockStats.taken;
 +            g_clockStats.maxErrNs = std::max<int64_t>(g_clockStats.maxErrNs, err < 0 ? -err : err);
-+        }
+         }
 +        else if (hw && ++rejectedRun >= 30)
 +        {
 +            originNs += err;
 +            rejectedRun = 0;
 +            ++g_clockStats.relocks;
 +            ++g_clockStats.rejected;
-         }
++        }
 +        else
 +            ++g_clockStats.rejected;
-+    }
+     }
 +    constexpr int64_t kGuestFrameNs = 16683333; // NTSC field, 59.94 Hz
 +    const int64_t perFrame = std::max<int64_t>(1, (kGuestFrameNs + period / 2) / period);
 +    const int64_t frameNs = perFrame * period;
@@ -28193,7 +28207,7 @@ index 4eaf802..d29731e 100644
 +    {
 +        g_sfexaFrameNs.store(0, std::memory_order_relaxed);
 +        return;
-     }
++    }
 +    // Keep the origin near now, moved by whole frames (the grid stays where it is): from an origin fixed at start-up
 +    // a 0.1 us error of the measured period grows to 1 ms after 10000 refreshes.
 +    if (stampNs - originNs > 64 * frameNs)
@@ -28879,7 +28893,7 @@ index 4eaf802..d29731e 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2540,6 +3215,117 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+@@ -2540,6 +3215,118 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
      raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
  }
  
@@ -28992,12 +29006,13 @@ index 4eaf802..d29731e 100644
 +    }
 +}
 +
++bool ps2HasRendererSwitchState();
 +void sfexaShutdownStep(const char *what); // runner: sfexa_host_log.cpp (stamped exit steps, hang watchdog)
 +
  void PS2Runtime::run()
  {
      m_stopRequested.store(false, std::memory_order_relaxed);
-@@ -2558,10 +3344,15 @@ void PS2Runtime::run()
+@@ -2558,10 +3345,15 @@ void PS2Runtime::run()
  
      RUNTIME_LOG("Starting execution at address 0x" << std::hex << m_cpuContext.pc << std::dec);
  
@@ -29017,16 +29032,18 @@ index 4eaf802..d29731e 100644
  
      std::atomic<bool> gameThreadFinished{false};
  
-@@ -2571,6 +3362,8 @@ void PS2Runtime::run()
+@@ -2571,6 +3363,10 @@ void PS2Runtime::run()
          try
          {
              m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
-+            if (const char *slot = std::getenv("PS2X_STATE_LOAD"); slot && *slot)
++            if (ps2HasRendererSwitchState())
++                requestStateLoad(99);
++            else if (const char *slot = std::getenv("PS2X_STATE_LOAD"); slot && *slot)
 +                requestStateLoad(std::atoi(slot));
              m_eeScheduler->run();
              uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
              RUNTIME_LOG("Game thread returned. PC=0x" << std::hex << pc
-@@ -2586,9 +3379,126 @@ void PS2Runtime::run()
+@@ -2586,9 +3382,126 @@ void PS2Runtime::run()
          }
          gameThreadFinished.store(true, std::memory_order_release); });
  
@@ -29153,7 +29170,7 @@ index 4eaf802..d29731e 100644
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
              if ((tick % 120) == 0)
-@@ -2621,53 +3531,942 @@ void PS2Runtime::run()
+@@ -2621,53 +3534,951 @@ void PS2Runtime::run()
  
              }
          });
@@ -29913,7 +29930,7 @@ index 4eaf802..d29731e 100644
  
 -        if (WindowShouldClose())
 +        // sfexa: the 5 s log lines and the long-frame trap.
-+        {
+         {
 +            const auto hitchEnd = std::chrono::steady_clock::now();
 +            const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
 +            // A host frame that takes more than 50 ms (a hitch on screen) is logged by step.
@@ -30064,7 +30081,16 @@ index 4eaf802..d29731e 100644
 +        }
 +        gapMark(2);
 +        if (ps2_host_window::closeRequested() || menuQuit)
-         {
++        {
++            if (menuQuit && ps2_host_menu::rendererSwitchRequested())
++            {
++                requestStateSave(99);
++                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
++                while (m_stateRequest.load(std::memory_order_acquire) != 0 &&
++                       !gameThreadFinished.load(std::memory_order_acquire) &&
++                       std::chrono::steady_clock::now() < deadline)
++                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
++            }
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
 +            sfexaShutdownStep("close requested");
              requestStop();
@@ -30121,10 +30147,10 @@ index 4eaf802..d29731e 100644
 +}
 diff --git a/ps2xRuntime/src/lib/ps2_savestate.cpp b/ps2xRuntime/src/lib/ps2_savestate.cpp
 new file mode 100644
-index 0000000..aef038f
+index 0000000..bfecec0
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_savestate.cpp
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,313 @@
 +// Savestates. The EE thread takes them at the top of the scheduler's dispatch loop: guest threads resume
 +// from context.pc there, so the host stack holds no guest code and everything is data. Only the VIF1 and
 +// GS threads run beside it; both are drained first, and the IOP runs on the EE thread itself.
@@ -30161,12 +30187,16 @@ index 0000000..aef038f
 +    constexpr uint32_t kStateVersion = 1u;
 +    constexpr auto kStateRetryLimit = std::chrono::seconds(5);
 +
++    constexpr int kRendererSwitchSlot = 99;
++
 +    std::string statePath(int slot)
 +    {
 +        const char *dir = std::getenv("PS2X_STATE_DIR");
 +        std::filesystem::path path = dir && *dir ? dir : "states";
 +        std::error_code error;
 +        std::filesystem::create_directories(path, error);
++        if (slot == kRendererSwitchSlot)
++            return (path / "renderer_switch.state").string();
 +        return (path / ("slot" + std::to_string(slot) + ".state")).string();
 +    }
 +
@@ -30175,6 +30205,12 @@ index 0000000..aef038f
 +        const auto *begin = static_cast<const uint8_t *>(data);
 +        out.insert(out.end(), begin, begin + size);
 +    }
++}
++
++bool ps2HasRendererSwitchState()
++{
++    std::error_code error;
++    return std::filesystem::exists(statePath(kRendererSwitchSlot), error);
 +}
 +
 +void PS2Runtime::addStateSection(const char *name, StateSection section)
@@ -30411,6 +30447,20 @@ index 0000000..aef038f
 +        m_iopSubsystem->resumeHost();
 +    }
 +    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
++    if (slot == kRendererSwitchSlot)
++    {
++        if (kind == 2)
++        {
++            std::error_code err;
++            std::filesystem::remove(path, err);
++            setStateNotice(std::string(done ? "renderer switched" : "renderer switch FAILED") + " (" + std::to_string(ms) + " ms)");
++        }
++        else
++        {
++            setStateNotice(std::string(done ? "switching renderer..." : "renderer switch save FAILED"));
++        }
++        return;
++    }
 +    setStateNotice(std::string(kind == 1 ? "state saved" : "state loaded") + (done ? "" : " FAILED") + ", slot " +
 +                   std::to_string(slot) + ", " + std::to_string(ms) + " ms");
 +}
@@ -49578,7 +49628,7 @@ index 0000000..79e5c6b
 +    return it == programs().end() ? nullptr : it->second;
 +}
 diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
-index 563bcbd..c842ec6 100644
+index 563bcbd..8bc884d 100644
 --- a/ps2xRuntime/src/main.cpp
 +++ b/ps2xRuntime/src/main.cpp
 @@ -1,4 +1,5 @@
@@ -49587,17 +49637,21 @@ index 563bcbd..c842ec6 100644
  #include "games_database.h"
  #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
  #include "ps2_debug_panel.h"
-@@ -164,6 +165,9 @@ namespace
+@@ -164,6 +165,13 @@ namespace
      }
  }
  
++#if defined(_WIN32)
++#include <windows.h>
++#endif
++
 +void sfexaHostLogDrain(); // runner: sfexa_host_log.cpp (logs written through a pipe; flushed before exit)
 +[[noreturn]] void sfexaHostExit(int code); // runner: sfexa_host_log.cpp (drain, then TerminateProcess: no DLL detach)
 +
  int main(int argc, char *argv[])
  {
  #if defined(__ANDROID__)
-@@ -179,7 +183,7 @@ int main(int argc, char *argv[])
+@@ -179,7 +187,7 @@ int main(int argc, char *argv[])
          std::string elfName = pathObj.filename().string();
          std::string normalizedId = normalizeGameId(elfName);
  
@@ -49606,16 +49660,34 @@ index 563bcbd..c842ec6 100644
          const char *gameName = getGameName(normalizedId);
  
  #if !defined(PLATFORM_VITA)
-@@ -233,7 +237,7 @@ int main(int argc, char *argv[])
+@@ -233,7 +241,25 @@ int main(int argc, char *argv[])
  #endif
          std::cout.flush();
          std::cerr.flush();
 -        std::_Exit(0);
-+        sfexaHostExit(ps2_host_menu::restartRequested() ? ps2_host_menu::RestartExitCode : 0);
++        const bool wantRestart = ps2_host_menu::restartRequested();
++#if defined(_WIN32)
++        // When launched directly (e.g. run_current.bat without run_portable.ps1 watching exit 75),
++        // relaunch ourselves so seamless renderer switch / restart works standalone too.
++        if (wantRestart && !std::getenv("SFEXA_LAUNCHER_HANDOFF"))
++        {
++            std::wstring cmd = GetCommandLineW();
++            STARTUPINFOW si{};
++            si.cb = sizeof(si);
++            PROCESS_INFORMATION pi{};
++            if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
++            {
++                CloseHandle(pi.hThread);
++                CloseHandle(pi.hProcess);
++                sfexaHostExit(0);
++            }
++        }
++#endif
++        sfexaHostExit(wantRestart ? ps2_host_menu::RestartExitCode : 0);
      }
      catch (const std::exception &e)
      {
-@@ -246,5 +250,5 @@ int main(int argc, char *argv[])
+@@ -246,5 +272,5 @@ int main(int argc, char *argv[])
  
      std::cout.flush();
      std::cerr.flush();
