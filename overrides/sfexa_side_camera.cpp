@@ -32,7 +32,11 @@ void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
 // projected gauges (0x28FB20: x - r past 512 / x + r below 0 hides it) takes the widened bounds, so a gauge follows
 // its enemy into the side columns.
 PS2Runtime::RecompiledFunction projectOriginal{};
+PS2Runtime::RecompiledFunction digitSizeOriginal{};
 constexpr float kSide=(684.f-512.f)*0.5f;
+thread_local uint32_t s_damageOut=0u;
+thread_local float s_damageRealX=0.f;
+thread_local bool s_damagePatched=false;
 bool widened(const uint8_t *rdram,uint32_t camera) {
     camera&=0x1FFFFFFFu;
     if(!camera || camera+0xC0u>0x02000000u)return false;
@@ -42,13 +46,31 @@ bool widened(const uint8_t *rdram,uint32_t camera) {
 void project(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const uint32_t out=GPR_U32(ctx,4)&0x1FFFFFFFu, caller=GPR_U32(ctx,31);
     const bool wide=widened(rdram,GPR_U32(ctx,6));
+    s_damagePatched=false;
     projectOriginal(rdram,ctx,runtime);
     if(!wide || out+4u>0x02000000u)return;
-    SfexaSideCamera::writeFloat(rdram,out,SfexaSideCamera::readFloat(rdram,out)-kSide);
+    const float x=SfexaSideCamera::readFloat(rdram,out)-kSide;
+    SfexaSideCamera::writeFloat(rdram,out,x);
+    // 0x1E6050 (damage numbers) rejects x <= 0 or x >= 512 right after 0x1ABF00, then calls 0x1DD9E0 before reading
+    // x again at 0x1E6290. Let points in the 16:9 side columns pass the 4:3 clip and restore the real x in 0x1DD9E0.
+    if(caller==0x1E61CCu && ps2_host_menu::sideExpansion() &&
+       ((x>-kSide && x<=0.f) || (x>=512.f && x<512.f+kSide))) {
+        s_damageOut=out;
+        s_damageRealX=x;
+        s_damagePatched=true;
+        SfexaSideCamera::writeFloat(rdram,out,256.f);
+    }
     // Always on: each caller once, so every screen element placed through the widened camera is named.
     static uint32_t seen[64];static unsigned count=0;
     for(unsigned i=0;i<count;++i)if(seen[i]==caller)return;
     if(count<64){seen[count++]=caller;std::fprintf(stderr,"[sfexa:side-camera] screen point of the widened camera for %08x: x back to 4:3 (-%.0f)%c",caller,kSide,10);}
+}
+void digitSize(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(s_damagePatched && GPR_U32(ctx,31)==0x1E6278u && s_damageOut+4u<=0x02000000u) {
+        SfexaSideCamera::writeFloat(rdram,s_damageOut,s_damageRealX);
+        s_damagePatched=false;
+    }
+    digitSizeOriginal(rdram,ctx,runtime);
 }
 PS2Runtime::RecompiledFunction visibleOriginal{};
 // 0x28FB20 (leaf): a0 = projected point (x, y, z), f12 = radius. 0 visible; 1 behind, 2 above 74, 3 below 416,
@@ -92,6 +114,8 @@ void apply(PS2Runtime &runtime) {
     if(original)runtime.registerFunction(0x1ABE00u,camera);
     projectOriginal=runtime.lookupFunction(0x1ABF00u);
     if(projectOriginal)runtime.registerFunction(0x1ABF00u,project);
+    digitSizeOriginal=runtime.lookupFunction(0x1DD9E0u);
+    if(digitSizeOriginal)runtime.registerFunction(0x1DD9E0u,digitSize);
     visibleOriginal=runtime.lookupFunction(0x28FB20u);
     if(visibleOriginal)runtime.registerFunction(0x28FB20u,visible);
     onScreenOriginal=runtime.lookupFunction(0x286D60u);

@@ -343,17 +343,48 @@ if (!$RenderOnly -and !$uiLocked) {
        <Button x:Name="Settings" Grid.Column="0" Content="Settings" Style="{StaticResource SecondaryButton}" AutomationProperties.Name="Settings"/>
        <Button x:Name="Exit" Grid.Column="2" Content="Exit" Style="{StaticResource SecondaryButton}" AutomationProperties.Name="Exit"/>
       </Grid>
+      <!-- Update available banner (shown when a newer GitHub release is detected) -->
+      <Button x:Name="UpdateBanner" Visibility="Collapsed" Cursor="Hand" Margin="0,2,0,0" AutomationProperties.Name="Update Available">
+       <Button.Template>
+        <ControlTemplate TargetType="Button">
+         <Border x:Name="Bd" CornerRadius="9" Background="#FFF6E2" BorderBrush="#C89B54" BorderThickness="1.25" Padding="14,9">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+           <Ellipse Width="9" Height="9" Fill="#C89B54" VerticalAlignment="Center" Margin="0,0,9,0"/>
+           <TextBlock x:Name="UpdateBannerText" Text="Update available" FontFamily="Segoe UI" FontSize="15" FontWeight="SemiBold" Foreground="#1B324A" VerticalAlignment="Center"/>
+          </StackPanel>
+         </Border>
+         <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+           <Setter TargetName="Bd" Property="Background" Value="#FFFDF5"/>
+           <Setter TargetName="Bd" Property="BorderBrush" Value="#A87A32"/>
+          </Trigger>
+         </ControlTemplate.Triggers>
+        </ControlTemplate>
+       </Button.Template>
+      </Button>
      </StackPanel>
     </StackPanel>
 
-    <!-- Status pill -->
-    <Border Grid.Row="1" HorizontalAlignment="Left" Background="#E6FAF5EC" BorderBrush="#D6C6AE" BorderThickness="1" CornerRadius="18" Padding="16,9" Margin="0,0,0,18">
-     <StackPanel Orientation="Horizontal">
-      <Ellipse x:Name="StatusDot" Width="11" Height="11" Fill="#BE3A34" VerticalAlignment="Center" Margin="0,0,10,0"/>
-      <TextBlock x:Name="StatusText" Text="Checking game files..." FontFamily="Segoe UI" FontSize="16" FontWeight="SemiBold" Foreground="#1E3347" VerticalAlignment="Center"/>
-      <TextBlock x:Name="ConfigSummary" Text="" FontFamily="Segoe UI" FontSize="14.5" Foreground="#7A6D5E" VerticalAlignment="Center" Margin="14,0,0,0"/>
+    <!-- Status pill + Repository & Update links -->
+    <StackPanel Grid.Row="1" Margin="0,0,0,14">
+     <Border HorizontalAlignment="Left" Background="#E6FAF5EC" BorderBrush="#D6C6AE" BorderThickness="1" CornerRadius="18" Padding="16,9" Margin="0,0,0,10">
+      <StackPanel Orientation="Horizontal">
+       <Ellipse x:Name="StatusDot" Width="11" Height="11" Fill="#BE3A34" VerticalAlignment="Center" Margin="0,0,10,0"/>
+       <TextBlock x:Name="StatusText" Text="Checking game files..." FontFamily="Segoe UI" FontSize="16" FontWeight="SemiBold" Foreground="#1E3347" VerticalAlignment="Center"/>
+       <TextBlock x:Name="ConfigSummary" Text="" FontFamily="Segoe UI" FontSize="14.5" Foreground="#7A6D5E" VerticalAlignment="Center" Margin="14,0,0,0"/>
+      </StackPanel>
+     </Border>
+     <StackPanel Orientation="Horizontal" Margin="4,0,0,0">
+      <TextBlock FontFamily="Segoe UI" FontSize="13.5" Foreground="#5A4F44">
+       <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/coasterpop/Project-GeoFortress" Foreground="#1B4874" TextDecorations="None">GitHub: coasterpop/Project-GeoFortress</Hyperlink>
+      </TextBlock>
+      <TextBlock Text="  &#x2022;  " FontFamily="Segoe UI" FontSize="13.5" Foreground="#A59580"/>
+      <TextBlock FontFamily="Segoe UI" FontSize="13.5">
+       <Hyperlink x:Name="CheckUpdatesLink" Foreground="#8C6429" TextDecorations="None">Check for updates</Hyperlink>
+      </TextBlock>
+      <TextBlock x:Name="VersionLabel" Text="" FontFamily="Segoe UI" FontSize="13" Foreground="#8E8070" Margin="10,0,0,0"/>
      </StackPanel>
-    </Border>
+    </StackPanel>
 
     <!-- Exact Legal / Rights Footer preserved at bottom -->
     <TextBlock x:Name="LegalFooter" Grid.Row="2" xml:space="preserve" Width="640" FontFamily="Georgia" FontSize="11" LineHeight="15" Foreground="#877E73" TextWrapping="Wrap" IsHitTestVisible="False"><Italic>Project Geo-Fortress </Italic><Run Text="is a non-commercial fan project. The original game "/><Italic>Shining Force EXA</Italic><Run Text=" (&#169; 2007 SEGA) was developed by Neverland Co., Ltd. and published by SEGA. "/><Italic>Shining Force</Italic><Run Text=", all related characters, logos, and original assets are trademarks or registered trademarks of SEGA Corporation. This project is not affiliated with, endorsed, sponsored, or specifically approved by SEGA."/></TextBlock>
@@ -448,7 +479,7 @@ function Set-LauncherShellIcon($targetWindow) {
 $window.Add_SourceInitialized({ Set-LauncherShellIcon $window })
 $window.Add_ContentRendered({ Set-LauncherShellIcon $window })
 $controls = @{}
-foreach ($name in 'Artwork','Emblem','Play','Settings','Exit','Minimize','Close','DragBar','SettingsPanel','OptionsGrid','OptionsHint','HidePlaying','Logs','Saves','InstallGame','InstallFolder','CancelSettings','SaveSettings','InstallSourcePanel','PickDiscImage','PickDiscFolder','CancelInstallSource','BusyPanel','SessionText','ProgressHint','InstallProgress','StatusDot','StatusText','ConfigSummary','LegalFooter') {
+foreach ($name in 'Artwork','Emblem','Play','Settings','Exit','Minimize','Close','DragBar','SettingsPanel','OptionsGrid','OptionsHint','HidePlaying','Logs','Saves','InstallGame','InstallFolder','CancelSettings','SaveSettings','InstallSourcePanel','PickDiscImage','PickDiscFolder','CancelInstallSource','BusyPanel','SessionText','ProgressHint','InstallProgress','StatusDot','StatusText','ConfigSummary','LegalFooter','UpdateBanner','RepoLink','CheckUpdatesLink','VersionLabel') {
     $controls[$name] = $window.FindName($name)
 }
 $script:optionControls = @{}
@@ -656,6 +687,133 @@ $controls.Minimize.Add_Click({ $window.WindowState = 'Minimized' })
 $controls.Close.Add_Click({ $window.Close() })
 $controls.Exit.Add_Click({ $window.Close() })
 $controls.DragBar.Add_MouseLeftButtonDown({ if ($_.ButtonState -eq 'Pressed') { $window.DragMove() } })
+
+# Repository link & GitHub release update check
+$script:repoUrl = 'https://github.com/coasterpop/Project-GeoFortress'
+$script:releasesApiUrl = 'https://api.github.com/repos/coasterpop/Project-GeoFortress/releases/latest'
+$script:localVersion = '0.7.0 Beta'
+$script:localCommit = ''
+$releaseManifestPath = Join-Path $root 'release.json'
+if (Test-Path -LiteralPath $releaseManifestPath) {
+    try {
+        $rel = Get-Content -LiteralPath $releaseManifestPath -Raw | ConvertFrom-Json
+        if ($rel.version) { $script:localVersion = [string]$rel.version }
+        if ($rel.commit) { $script:localCommit = [string]$rel.commit }
+        if ($rel.repository) { $script:repoUrl = [string]$rel.repository }
+    } catch {}
+}
+if ($script:localVersion) {
+    $controls.VersionLabel.Text = "v$($script:localVersion.TrimStart('v','V'))"
+} elseif ($script:localCommit) {
+    $controls.VersionLabel.Text = "($($script:localCommit))"
+}
+$script:latestRelease = $null
+$script:updateJob = $null
+$script:updateManual = $false
+
+function Compare-ReleaseTag([string]$localTag, [string]$remoteTag) {
+    if (!$remoteTag) { return $false }
+    $a = $localTag.Trim().TrimStart('v','V')
+    $b = $remoteTag.Trim().TrimStart('v','V')
+    if (!$a) { return $true }
+    if ($a -eq $b) { return $false }
+    try {
+        $va = [Version]($a -replace '[^0-9.].*$','')
+        $vb = [Version]($b -replace '[^0-9.].*$','')
+        if ($vb -ne $va) { return $vb -gt $va }
+        $aPre = $a -match '(?i)(alpha|beta|rc|pre)'
+        $bPre = $b -match '(?i)(alpha|beta|rc|pre)'
+        return ($aPre -and !$bPre)
+    } catch {
+        return $a -ne $b
+    }
+}
+
+function Show-UpdatePrompt {
+    if (!$script:latestRelease) { return }
+    $tag = [string]$script:latestRelease.tag
+    $url = if ($script:latestRelease.url) { [string]$script:latestRelease.url } else { "$($script:repoUrl)/releases/latest" }
+    $body = [string]$script:latestRelease.notes
+    if ($body.Length -gt 320) { $body = $body.Substring(0, 320).Trim() + '...' }
+    $msg = "A new release of Project GeoFortress is available: $tag"
+    if ($script:localVersion) { $msg += " (installed: $($script:localVersion))" }
+    if ($body) { $msg += "`r`n`r`n$body" }
+    $msg += "`r`n`r`nOpen the GitHub release page to download the update?"
+    $res = [Windows.MessageBox]::Show($window, $msg, 'Update Available — Project Geo-Fortress', 'YesNo', 'Information')
+    if ($res -eq 'Yes') { Start-Process $url }
+}
+
+function Start-UpdateCheck([bool]$manual = $false) {
+    if ($script:updateJob) { return }
+    $script:updateManual = $manual
+    if ($manual) { $controls.CheckUpdatesLink.Inlines.Clear(); $controls.CheckUpdatesLink.Inlines.Add('Checking...') }
+    $ps = [PowerShell]::Create()
+    [void]$ps.AddScript({
+        param($apiUrl)
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $req = [Net.HttpWebRequest]::Create($apiUrl)
+            $req.Method = 'GET'
+            $req.UserAgent = 'ProjectGeoFortress-Launcher'
+            $req.Accept = 'application/vnd.github+json'
+            $req.Timeout = 6000
+            $req.ReadWriteTimeout = 6000
+            $resp = $req.GetResponse()
+            try {
+                $sr = New-Object IO.StreamReader($resp.GetResponseStream())
+                $json = $sr.ReadToEnd() | ConvertFrom-Json
+                return @{ ok=$true; status=200; tag=[string]$json.tag_name; name=[string]$json.name; url=[string]$json.html_url; notes=[string]$json.body }
+            } finally { $resp.Close() }
+        } catch [Net.WebException] {
+            $code = 0
+            if ($_.Exception.Response) { try { $code = [int]$_.Exception.Response.StatusCode } catch {} }
+            return @{ ok=$false; status=$code; error=$_.Exception.Message }
+        } catch {
+            return @{ ok=$false; status=0; error=$_.Exception.Message }
+        }
+    }).AddArgument($script:releasesApiUrl)
+    $script:updateJob = @{ ps=$ps; async=$ps.BeginInvoke() }
+}
+
+function Poll-UpdateCheck {
+    if (!$script:updateJob -or !$script:updateJob.async.IsCompleted) { return }
+    $job = $script:updateJob
+    $script:updateJob = $null
+    $manual = $script:updateManual
+    $script:updateManual = $false
+    $controls.CheckUpdatesLink.Inlines.Clear()
+    $controls.CheckUpdatesLink.Inlines.Add('Check for updates')
+    $result = $null
+    try { $result = $job.ps.EndInvoke($job.async) | Select-Object -First 1 } catch {} finally { $job.ps.Dispose() }
+    if (!$result -or !$result.ok) {
+        if ($manual) {
+            if ($result -and $result.status -eq 404) {
+                [void][Windows.MessageBox]::Show($window, "No published GitHub releases were found yet.`r`n`r`nRepository: $($script:repoUrl)", 'Project Geo-Fortress', 'OK', 'Information')
+            } else {
+                [void][Windows.MessageBox]::Show($window, "Could not reach GitHub to check for updates. Check your internet connection or visit:`r`n$($script:repoUrl)/releases", 'Project Geo-Fortress', 'OK', 'Warning')
+            }
+        }
+        return
+    }
+    $isNewer = Compare-ReleaseTag $script:localVersion $result.tag
+    if ($isNewer) {
+        $script:latestRelease = $result
+        $controls.UpdateBanner.Visibility = 'Visible'
+        $controls.UpdateBanner.ApplyTemplate()
+        $tb = $controls.UpdateBanner.Template.FindName('UpdateBannerText', $controls.UpdateBanner)
+        if ($tb) { $tb.Text = "Update available: $($result.tag)  •  Click to download" }
+        if ($manual) { Show-UpdatePrompt }
+    } elseif ($manual) {
+        [void][Windows.MessageBox]::Show($window, "You are up to date ($($result.tag)).", 'Project Geo-Fortress', 'OK', 'Information')
+    }
+}
+
+$controls.RepoLink.Add_RequestNavigate({
+    Start-Process $script:repoUrl
+    $_.Handled = $true
+})
+$controls.CheckUpdatesLink.Add_Click({ Start-UpdateCheck $true })
+$controls.UpdateBanner.Add_Click({ Show-UpdatePrompt })
 $window.Add_KeyDown({
     if ($_.Key -eq 'Escape') {
         if ($controls.SettingsPanel.Visibility -eq 'Visible') { $controls.SettingsPanel.Visibility = 'Collapsed' }
@@ -710,7 +868,7 @@ function Poll-Session {
         elseif ($null -ne $state.exitCode -and $state.exitCode -ne 0) { Show-Error "The game exited with code $($state.exitCode). See the latest run_manual log." }
     }
 }
-$timer.Add_Tick({ Poll-Session })
+$timer.Add_Tick({ Poll-Session; Poll-UpdateCheck })
 $timer.Start()
 $window.Add_Closed({
     if($script:shellSmallIcon -ne [IntPtr]::Zero){[void][GeoFortress.ShellIdentity]::DestroyIcon($script:shellSmallIcon)}
@@ -752,6 +910,7 @@ try {
             } catch { continue }
         }
         if ($AutoPlay -and !$script:sessionFile) { $window.Add_ContentRendered({ Start-Game }) }
+        $window.Add_ContentRendered({ Start-UpdateCheck $false })
         # ShowDialog returns on Hide; keep a dispatcher alive so we can return after gameplay.
         $window.Show()
         [Windows.Threading.Dispatcher]::Run()

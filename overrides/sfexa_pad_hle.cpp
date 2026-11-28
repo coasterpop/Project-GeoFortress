@@ -12,6 +12,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "runtime/ps2_pad_sdl.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +20,8 @@ namespace SfexaPadHle
 {
     constexpr uint32_t kStateCallsBeforeStable = 8u; // as measured on the IRX path
     uint32_t stateCallsLeft = 0u;
+    bool rumbleSmall = false;
+    uint8_t rumbleLarge = 0u;
 
     void finish(R5900Context *ctx, uint32_t value)
     {
@@ -60,6 +63,52 @@ namespace SfexaPadHle
         finish(ctx, 6u);
     }
 
+    // 0x11C630 sceVibGetProfile(socket, buf): DualShock 2 exposes both small (bit 0) and large (bit 1) motors.
+    void vibGetProfile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *)
+    {
+        const uint32_t buf = GPR_U32(ctx, 5);
+        if (GPR_U32(ctx, 4) != 0u || buf == 0u)
+        {
+            finish(ctx, 0u);
+            return;
+        }
+        rdram[buf & PS2_RAM_MASK] = 0x03u;
+        finish(ctx, 1u);
+    }
+
+    // 0x11C6B0 sceVibSetActParam(socket, mode, maskPtr, count, dataPtr): decode packed DualShock 2 actuator bits
+    // written by 0x1AD590 and forward to SDL3 gamepad rumble.
+    void vibSetActParam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *)
+    {
+        const uint32_t maskAddr = GPR_U32(ctx, 6);
+        const uint32_t dataAddr = GPR_U32(ctx, 8);
+        if (GPR_U32(ctx, 4) != 0u || maskAddr == 0u || dataAddr == 0u)
+        {
+            finish(ctx, 0u);
+            return;
+        }
+        const uint8_t mask = rdram[maskAddr & PS2_RAM_MASK];
+        const uint8_t d0 = rdram[dataAddr & PS2_RAM_MASK];
+        const uint8_t d1 = rdram[(dataAddr + 1u) & PS2_RAM_MASK];
+        const bool hasSmall = (mask & 0x01u) != 0u;
+        const bool hasLarge = (mask & 0x02u) != 0u;
+        if (hasSmall && hasLarge)
+        {
+            rumbleSmall = (d0 & 0x01u) != 0u;
+            rumbleLarge = static_cast<uint8_t>((d0 >> 1) | ((d1 & 0x01u) << 7));
+        }
+        else if (hasLarge)
+        {
+            rumbleLarge = d0;
+        }
+        else if (hasSmall)
+        {
+            rumbleSmall = (d0 & 0x01u) != 0u;
+        }
+        ps2_sdl_pad::setRumble(0, rumbleSmall, rumbleLarge);
+        finish(ctx, 1u);
+    }
+
     void apply(PS2Runtime &runtime)
     {
         const char *value = std::getenv("PS2X_PAD_HLE");
@@ -73,8 +122,10 @@ namespace SfexaPadHle
         runtime.registerFunction(0x11BE20u, pad2CreateSocket);
         runtime.registerFunction(0x11C128u, pad2GetState);
         runtime.registerFunction(0x11BF80u, pad2Read);
+        runtime.registerFunction(0x11C630u, vibGetProfile);
+        runtime.registerFunction(0x11C6B0u, vibSetActParam);
         runtime.setHostServedIopModules({"sio2man", "sio2d", "Dbc_Manager", "ds1o_d", "mcman", "mcserv"});
-        std::fprintf(stderr, "[sfexa] pad: host pad library, pad and memory card IRX not loaded\n");
+        std::fprintf(stderr, "[sfexa] pad: host pad library + rumble, pad and memory card IRX not loaded\n");
     }
 }
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA host pad library", "SLUS_215.67", 0x100008u, 0u, &SfexaPadHle::apply)

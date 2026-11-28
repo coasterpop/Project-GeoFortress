@@ -82,6 +82,9 @@ function Write-RunnerSettings([hashtable]$preferences) {
             $values[$spec.key] = [string]$preferences[$spec.key]
         }
     }
+    if (@('windowed','borderless') -contains [string]$preferences['windowMode']) {
+        $values['PS2X_WINDOW_MODE'] = [string]$preferences['windowMode']
+    }
     $text = @('# Shared launcher / in-game menu settings. R1+SELECT remains available.')
     $text += @($values.Keys | Sort-Object | ForEach-Object { $_ + '=' + $values[$_] })
     [IO.File]::WriteAllLines("$script:runtimeSettingsFile.tmp", [string[]]$text)
