@@ -31994,10 +31994,9 @@ index 0000000..3cb222e
 +#endif
 diff --git a/ps2xRuntime/src/lib/sfexa_perf_overlay.cpp b/ps2xRuntime/src/lib/sfexa_perf_overlay.cpp
 new file mode 100644
-index 0000000..078c1a5
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/sfexa_perf_overlay.cpp
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,594 @@
 +#include "sfexa_perf_overlay.h"
 +#if defined(_WIN32)
 +#ifndef NOMINMAX
@@ -32118,6 +32117,8 @@ index 0000000..078c1a5
 +    class ProcessVideoMemory
 +    {
 +        Microsoft::WRL::ComPtr<IDXGIAdapter3> m_adapter;
++        LUID m_luid{};
++        bool m_hasLuid = false;
 +
 +    public:
 +        explicit ProcessVideoMemory(const std::string &name)
@@ -32136,22 +32137,171 @@ index 0000000..078c1a5
 +                char description[512]{};
 +                if (FAILED(adapter->GetDesc1(&desc)) ||
 +                    !WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, description, sizeof(description), nullptr, nullptr) ||
-+                    name != description || !desc.DedicatedVideoMemory)
++                    name != description)
 +                    continue;
 +                if (m_adapter)
 +                {
 +                    m_adapter.Reset();
++                    m_hasLuid = false;
 +                    return;
 +                }
-+                adapter.As(&m_adapter);
++                if (SUCCEEDED(adapter.As(&m_adapter)))
++                {
++                    m_luid = desc.AdapterLuid;
++                    m_hasLuid = true;
++                }
 +            }
 +        }
++
++        bool hasLuid() const { return m_hasLuid; }
++        LUID luid() const { return m_luid; }
 +
 +        void sample(Hardware &hardware) const
 +        {
 +            DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
 +            if (m_adapter && SUCCEEDED(m_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory)))
 +                hardware.gameVram = static_cast<float>(memory.CurrentUsage / kBytesPerGiB);
++        }
++    };
++
++    // Universal Windows 10/11 GPU utilization and dedicated VRAM via PDH (works on AMD, Intel, and NVIDIA).
++    class PdhGpuTelemetry
++    {
++        PDH_HQUERY m_query = nullptr;
++        PDH_HCOUNTER m_utilization = nullptr;
++        PDH_HCOUNTER m_dedicatedMemory = nullptr;
++        std::wstring m_luidTag;
++        std::vector<PDH_FMT_COUNTERVALUE_ITEM_W> m_items;
++        bool m_primed = false;
++
++        bool matchesLuid(const wchar_t *instanceName) const
++        {
++            if (!instanceName || m_luidTag.empty())
++                return false;
++            for (const wchar_t *p = instanceName; *p; ++p)
++            {
++                if (_wcsnicmp(p, m_luidTag.c_str(), m_luidTag.size()) == 0)
++                    return true;
++            }
++            return false;
++        }
++
++        bool fetchArray(PDH_HCOUNTER counter, DWORD &count)
++        {
++            count = 0;
++            if (!counter)
++                return false;
++            constexpr DWORD format = PDH_FMT_DOUBLE | PDH_FMT_NOCAP100;
++            DWORD bytes = static_cast<DWORD>(m_items.size() * sizeof(m_items[0]));
++            auto status = PdhGetFormattedCounterArrayW(counter, format, &bytes, &count,
++                                                       m_items.empty() ? nullptr : m_items.data());
++            if (status == PDH_MORE_DATA)
++            {
++                m_items.resize((bytes + sizeof(m_items[0]) - 1) / sizeof(m_items[0]));
++                bytes = static_cast<DWORD>(m_items.size() * sizeof(m_items[0]));
++                status = PdhGetFormattedCounterArrayW(counter, format, &bytes, &count, m_items.data());
++            }
++            return status == ERROR_SUCCESS;
++        }
++
++    public:
++        PdhGpuTelemetry(bool hasLuid, LUID luid)
++        {
++            if (!hasLuid)
++                return;
++            wchar_t tag[64]{};
++            std::swprintf(tag, sizeof(tag) / sizeof(tag[0]), L"luid_0x%08X_0x%08X_",
++                          static_cast<unsigned>(luid.HighPart), static_cast<unsigned>(luid.LowPart));
++            m_luidTag = tag;
++            if (PdhOpenQueryW(nullptr, 0, &m_query) != ERROR_SUCCESS)
++            {
++                m_query = nullptr;
++                return;
++            }
++            if (PdhAddEnglishCounterW(m_query, LR"(\GPU Engine(*)\Utilization Percentage)", 0, &m_utilization) != ERROR_SUCCESS)
++                m_utilization = nullptr;
++            if (PdhAddEnglishCounterW(m_query, LR"(\GPU Adapter Memory(*)\Dedicated Usage)", 0, &m_dedicatedMemory) != ERROR_SUCCESS)
++                m_dedicatedMemory = nullptr;
++            if (!m_utilization && !m_dedicatedMemory)
++            {
++                PdhCloseQuery(m_query);
++                m_query = nullptr;
++            }
++        }
++
++        ~PdhGpuTelemetry()
++        {
++            if (m_query)
++                PdhCloseQuery(m_query);
++        }
++
++        void sample(Hardware &hardware)
++        {
++            if (!m_query || (hardware.gpu >= 0.0f && hardware.vram >= 0.0f))
++                return;
++            if (PdhCollectQueryData(m_query) != ERROR_SUCCESS)
++                return;
++            if (!m_primed)
++            {
++                m_primed = true;
++                return;
++            }
++            if (hardware.gpu < 0.0f && m_utilization)
++            {
++                DWORD count = 0;
++                if (fetchArray(m_utilization, count))
++                {
++                    // Sum utilization per engine type (e.g. 3D, Copy, Compute) and take the max, matching Task Manager.
++                    struct EngineBucket { std::wstring type; double sum = 0.0; };
++                    std::vector<EngineBucket> buckets;
++                    for (DWORD i = 0; i < count; ++i)
++                    {
++                        const auto &item = m_items[i];
++                        if (!matchesLuid(item.szName) || item.FmtValue.CStatus > 1 ||
++                            !std::isfinite(item.FmtValue.doubleValue) || item.FmtValue.doubleValue < 0.0)
++                            continue;
++                        const wchar_t *engType = std::wcsstr(item.szName, L"engtype_");
++                        const wchar_t *key = engType ? engType + 8 : L"";
++                        bool found = false;
++                        for (auto &b : buckets)
++                        {
++                            if (_wcsicmp(b.type.c_str(), key) == 0)
++                            {
++                                b.sum += item.FmtValue.doubleValue;
++                                found = true;
++                                break;
++                            }
++                        }
++                        if (!found)
++                            buckets.push_back({key, item.FmtValue.doubleValue});
++                    }
++                    double maxUtil = -1.0;
++                    for (const auto &b : buckets)
++                        maxUtil = std::max(maxUtil, b.sum);
++                    if (maxUtil >= 0.0)
++                        hardware.gpu = static_cast<float>(std::clamp(maxUtil, 0.0, 100.0));
++                }
++            }
++            if (hardware.vram < 0.0f && m_dedicatedMemory)
++            {
++                DWORD count = 0;
++                if (fetchArray(m_dedicatedMemory, count))
++                {
++                    double totalBytes = 0.0;
++                    bool matched = false;
++                    for (DWORD i = 0; i < count; ++i)
++                    {
++                        const auto &item = m_items[i];
++                        if (!matchesLuid(item.szName) || item.FmtValue.CStatus > 1 ||
++                            !std::isfinite(item.FmtValue.doubleValue) || item.FmtValue.doubleValue < 0.0)
++                            continue;
++                        totalBytes += item.FmtValue.doubleValue;
++                        matched = true;
++                    }
++                    if (matched && totalBytes > 0.0)
++                        hardware.vram = static_cast<float>(totalBytes / kBytesPerGiB);
++                }
++            }
 +        }
 +    };
 +
@@ -32383,6 +32533,7 @@ index 0000000..078c1a5
 +#if defined(_WIN32)
 +        NvidiaTelemetry gpu(m_adapter);
 +        ProcessVideoMemory videoMemory(m_adapter);
++        PdhGpuTelemetry pdhGpu(videoMemory.hasLuid(), videoMemory.luid());
 +        CpuPackagePower cpuPower;
 +        CpuClock cpuClock;
 +        const auto ticks = [](FILETIME time) {
@@ -32430,6 +32581,7 @@ index 0000000..078c1a5
 +            hardware.cpuWatts = cpuPower.sample();
 +            videoMemory.sample(hardware);
 +            gpu.sample(hardware);
++            pdhGpu.sample(hardware);
 +#endif
 +            lock.lock();
 +            m_shared = hardware;
@@ -32441,10 +32593,9 @@ index 0000000..078c1a5
 +}
 diff --git a/ps2xRuntime/src/lib/sfexa_perf_overlay.h b/ps2xRuntime/src/lib/sfexa_perf_overlay.h
 new file mode 100644
-index 0000000..a17e655
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/sfexa_perf_overlay.h
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,414 @@
 +#pragma once
 +
 +#include "imgui.h"
@@ -32672,9 +32823,37 @@ index 0000000..a17e655
 +                    m_low = *percentile > 0.0f ? 1000.0f / *percentile : 0.0f;
 +                }
 +            }
-+            const bool gpuAvailable = detailed && (m_hardware.gpu >= 0 || m_hardware.vram >= 0 || m_hardware.gameVram >= 0 ||
-+                m_hardware.temperature >= 0 || m_hardware.clock >= 0 || m_hardware.watts >= 0);
-+            const float panelHeight = detailed ? (gpuAvailable ? 414.0f : 312.0f) : 99.0f;
++            const bool gpuTelemetry = detailed && (m_hardware.gpu >= 0 || m_hardware.clock >= 0 || m_hardware.temperature >= 0);
++            const bool hasGpuChart = detailed && m_hardware.gpu >= 0;
++            const bool hasCpuMetrics = detailed && (m_hardware.cpuClock >= 0 || m_hardware.cpuWatts >= 0);
++            const bool hasRam = detailed && (m_hardware.gameRam >= 0 || m_hardware.ram >= 0);
++            const bool hasVram = detailed && (m_hardware.gameVram >= 0 || m_hardware.vram >= 0);
++            const bool hasGpuPower = detailed && m_hardware.watts >= 0;
++            const bool gpuAvailable = detailed && (gpuTelemetry || hasVram || hasGpuPower);
++
++            float panelHeight = 99.0f;
++            if (detailed)
++            {
++                panelHeight = 96.0f + 23.0f + 8.0f;   // compact + 1% Low/Max + rule
++                panelHeight += 22.0f + 52.0f + 10.0f; // FRAMETIME + chart + rule
++                panelHeight += 19.0f + 3.0f + 28.0f;  // CPU header + chart
++                if (hasCpuMetrics)
++                    panelHeight += 19.0f;             // Clock / Power row
++                if (hasRam)
++                    panelHeight += 22.0f;             // RAM row
++                if (gpuAvailable)
++                {
++                    panelHeight += 8.0f + 20.0f;      // rule + GPU header
++                    if (hasGpuChart)
++                        panelHeight += 30.0f;         // GPU chart
++                    if (hasVram)
++                        panelHeight += 22.0f;         // VRAM row
++                    if (hasGpuPower)
++                        panelHeight += 22.0f;         // GPU Power row
++                }
++                panelHeight += 6.0f;                  // bottom padding
++            }
++
 +            const float factor = std::min({std::clamp(screen.y / 900.0f, 0.85f, 1.4f),
 +                (screen.x - 24.0f) / 284.0f, (screen.y - 24.0f) / panelHeight});
 +            Canvas c{ImGui::GetBackgroundDrawList(), font, {screen.x - 12.0f - 284.0f * factor, 12.0f}, factor};
@@ -32685,83 +32864,148 @@ index 0000000..a17e655
 +            char value[80];
 +            std::snprintf(value, sizeof(value), "%.1f", gameFps);
 +            c.text(14, 23, 37, kText, value);
-+            std::snprintf(value, sizeof(value), "%.0f window FPS", m_outputRate);
++            std::snprintf(value, sizeof(value), "Output %.0f FPS", m_outputRate);
 +            c.right(269, 25, 14, kOutput, value);
-+            std::snprintf(value, sizeof(value), "GS %u x %u px", width, height);
++            const char *resPrefix = backend == Backend::Engine ? "Render" : "GS";
++            std::snprintf(value, sizeof(value), "%s %ux%u", resPrefix, width, height);
 +            c.right(269, 47, 13, kMuted, value);
 +            c.rule(66);
 +            const char *renderer = backend == Backend::Engine ? "Geo renderer" : backend == Backend::Parallel ? "paraLLEl-GS" : "Software GS";
-+            std::snprintf(value, sizeof(value), "%s  %ux", renderer, selectedScale);
++            std::snprintf(value, sizeof(value), "%s | %ux", renderer, selectedScale);
 +            c.text(15, 75, 14, kMuted, value);
-+            c.right(269, 75, 14, kMuted, sixtyFps ? "60 FPS mode" : "30 FPS mode");
++            c.right(269, 75, 14, kMuted, sixtyFps ? "60 FPS" : "30 FPS");
 +            if (!detailed)
 +                return;
-+            c.origin.y += 28.0f * factor;
++
++            float y = 96.0f;
 +            if (m_low > 0)
-+                std::snprintf(value, sizeof(value), "1%% low %.0f FPS", m_low);
++                std::snprintf(value, sizeof(value), "1%% Low %.0f FPS", m_low);
 +            else
-+                std::snprintf(value, sizeof(value), "1%% low --");
-+            c.text(15, 68, 13, kMuted, value);
++                std::snprintf(value, sizeof(value), "1%% Low --");
++            c.text(15, y, 13, kMuted, value);
 +            if (m_peak > 0)
 +            {
-+                std::snprintf(value, sizeof(value), "peak %.1f ms", m_peak);
-+                c.right(269, 68, 13, m_peak > 50 ? kSpike : kMuted, value);
++                std::snprintf(value, sizeof(value), "Max %.1f ms", m_peak);
++                c.right(269, y, 13, m_peak > 50 ? kSpike : kMuted, value);
 +            }
-+            c.rule(91);
-+            c.text(15, 99, 14, kGame, "Frametime");
++            y += 23.0f;
++            c.rule(y);
++            y += 8.0f;
++
++            c.text(15, y, 14, kGame, "FRAMETIME");
 +            if (m_game.count > 0)
 +                std::snprintf(value, sizeof(value), "%.1f ms", m_game.at(m_game.count - 1));
 +            else
 +                std::snprintf(value, sizeof(value), "--");
-+            c.right(269, 99, 14, kText, value);
-+            c.chart(m_game, 121, 43, 50, kGame, true);
-+            c.rule(173);
-+            c.text(15, 183, 14, kCpu, "CPU");
-+            if (m_hardware.cpu >= 0)
++            c.right(269, y, 14, kText, value);
++            y += 22.0f;
++            c.chart(m_game, y, 43, 50, kGame, true);
++            y += 52.0f;
++            c.rule(y);
++            y += 10.0f;
++
++            c.text(15, y, 14, kCpu, "CPU");
++            if (m_hardware.processCpu >= 0 && m_hardware.cpu >= 0)
 +            {
-+                if (m_hardware.processCpu >= 0)
-+                    std::snprintf(value, sizeof(value), "%.0f%% system  /  %.1f%% game", m_hardware.cpu, m_hardware.processCpu);
-+                else
-+                    std::snprintf(value, sizeof(value), "%.0f%% system", m_hardware.cpu);
-+                c.right(269, 183, 13, kText, value);
++                std::snprintf(value, sizeof(value), "%.1f%% game / %.0f%% total", m_hardware.processCpu, m_hardware.cpu);
++                c.right(269, y, 13, kText, value);
 +            }
-+            char cpuClock[24] = "--", cpuPower[24] = "--";
-+            if (m_hardware.cpuClock >= 0)
-+                std::snprintf(cpuClock, sizeof(cpuClock), "%d MHz", m_hardware.cpuClock);
-+            if (m_hardware.cpuWatts >= 0)
-+                std::snprintf(cpuPower, sizeof(cpuPower), "%.0f W", m_hardware.cpuWatts);
-+            std::snprintf(value, sizeof(value), "%s  /  %s", cpuClock, cpuPower);
-+            c.row(200, "Peak / Power", value);
-+            c.chart(m_cpuHistory, 224, 22, 100, kCpu);
-+            const auto memoryRow = [&](float y, const char *label, float game, float used) {
-+                char gameText[16] = "--", usedText[16] = "--";
-+                if (game >= 0)
-+                    std::snprintf(gameText, sizeof(gameText), "%.1f", game);
-+                if (used >= 0)
-+                    std::snprintf(usedText, sizeof(usedText), "%.1f", used);
-+                std::snprintf(value, sizeof(value), "%s game / %s used", gameText, usedText);
-+                c.row(y, label, value);
++            else if (m_hardware.cpu >= 0)
++            {
++                std::snprintf(value, sizeof(value), "%.0f%% total", m_hardware.cpu);
++                c.right(269, y, 13, kText, value);
++            }
++            else if (m_hardware.processCpu >= 0)
++            {
++                std::snprintf(value, sizeof(value), "%.1f%% game", m_hardware.processCpu);
++                c.right(269, y, 13, kText, value);
++            }
++            y += 19.0f;
++            if (hasCpuMetrics)
++            {
++                if (m_hardware.cpuClock >= 0 && m_hardware.cpuWatts >= 0)
++                {
++                    std::snprintf(value, sizeof(value), "%d MHz / %.0f W", m_hardware.cpuClock, m_hardware.cpuWatts);
++                    c.row(y, "Clock / Power", value);
++                }
++                else if (m_hardware.cpuClock >= 0)
++                {
++                    std::snprintf(value, sizeof(value), "%d MHz", m_hardware.cpuClock);
++                    c.row(y, "Clock", value);
++                }
++                else
++                {
++                    std::snprintf(value, sizeof(value), "%.0f W", m_hardware.cpuWatts);
++                    c.row(y, "Power", value);
++                }
++                y += 19.0f;
++            }
++            y += 3.0f;
++            c.chart(m_cpuHistory, y, 22, 100, kCpu);
++            y += 28.0f;
++
++            const auto memoryRow = [&](float rowY, const char *label, float game, float total) {
++                if (game >= 0 && total >= 0)
++                    std::snprintf(value, sizeof(value), "%.1f game / %.1f total", game, total);
++                else if (game >= 0)
++                    std::snprintf(value, sizeof(value), "%.1f game", game);
++                else
++                    std::snprintf(value, sizeof(value), "%.1f total", total);
++                c.row(rowY, label, value);
 +            };
-+            memoryRow(255, "RAM GiB", m_hardware.gameRam, m_hardware.ram);
++            if (hasRam)
++            {
++                memoryRow(y, "RAM (GB)", m_hardware.gameRam, m_hardware.ram);
++                y += 22.0f;
++            }
 +            if (!gpuAvailable)
 +                return;
-+            c.rule(277);
-+            c.text(15, 285, 14, kGpu, "GPU");
++
++            c.rule(y);
++            y += 8.0f;
++            c.text(15, y, 14, kGpu, "GPU");
 +            char gpuLine[80]{};
 +            size_t len = 0;
++            const auto appendGpu = [&](const char *fmt, auto arg) {
++                if (len > 0)
++                    len += std::snprintf(gpuLine + len, sizeof(gpuLine) - len, " | ");
++                len += std::snprintf(gpuLine + len, sizeof(gpuLine) - len, fmt, arg);
++            };
++            const bool hasDegreeGlyph = font && font->IsGlyphInFont(0x00B0);
 +            if (m_hardware.gpu >= 0)
-+                len += std::snprintf(gpuLine + len, sizeof(gpuLine) - len, "%.0f%%  ", m_hardware.gpu);
++                appendGpu("%.0f%%", m_hardware.gpu);
 +            if (m_hardware.clock >= 0)
-+                len += std::snprintf(gpuLine + len, sizeof(gpuLine) - len, "%d MHz  ", m_hardware.clock);
++                appendGpu("%d MHz", m_hardware.clock);
 +            if (m_hardware.temperature >= 0)
-+                std::snprintf(gpuLine + len, sizeof(gpuLine) - len, "%d C", m_hardware.temperature);
-+            c.right(269, 285, 13, kText, gpuLine);
-+            c.chart(m_gpuHistory, 304, 23, 100, kGpu);
-+            memoryRow(335, "VRAM GiB", m_hardware.gameVram, m_hardware.vram);
-+            if (m_hardware.watts >= 0)
++                appendGpu(hasDegreeGlyph ? "%d\xC2\xB0""C" : "%d C", m_hardware.temperature);
++            if (len > 0)
++            {
++                c.right(269, y, 13, kText, gpuLine);
++                if (m_hardware.temperature >= 0 && !hasDegreeGlyph)
++                {
++                    const float cWidth = font->CalcTextSizeA(13.0f * factor, 10000.0f, 0.0f, "C").x / factor;
++                    const float spWidth = font->CalcTextSizeA(13.0f * factor, 10000.0f, 0.0f, " ").x / factor;
++                    const float cx = 269.0f - cWidth - spWidth * 0.45f;
++                    const float cy = y + 3.2f;
++                    c.draw->AddCircle(c.p(cx + 0.8f, cy + 1.0f), 1.6f * factor, IM_COL32(3, 9, 17, 200), 12, 1.2f * factor);
++                    c.draw->AddCircle(c.p(cx, cy), 1.6f * factor, kText, 12, 1.1f * factor);
++                }
++            }
++            y += 20.0f;
++            if (hasGpuChart)
++            {
++                c.chart(m_gpuHistory, y, 23, 100, kGpu);
++                y += 30.0f;
++            }
++            if (hasVram)
++            {
++                memoryRow(y, "VRAM (GB)", m_hardware.gameVram, m_hardware.vram);
++                y += 22.0f;
++            }
++            if (hasGpuPower)
 +            {
 +                std::snprintf(value, sizeof(value), "%.0f W", m_hardware.watts);
-+                c.row(357, "Power", value);
++                c.row(y, "Power", value);
 +            }
 +        }
 +    };
