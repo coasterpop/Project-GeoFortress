@@ -12,6 +12,10 @@
 [![Target](https://img.shields.io/badge/Disc-SLUS--21567%20(NTSC--U)-2E7D32?style=flat-square)](https://github.com/coasterpop/Project-GeoFortress)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
 
+<p>
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+</p>
+
 </div>
 
 ---
@@ -111,7 +115,7 @@ Set before launching (menu settings in `ps2EntryRunner.settings.ini` override ma
 | `PS2X_60FPS=0` | Run at original 30 FPS |
 | `PS2X_ASPECT=21:9` | Set aspect ratio (`4:3`, `16:10`, `16:9`, `21:9`, `32:9`) |
 | `PS2X_DRAW_DISTANCE=1` | Set draw distance scale (`1` = PS2 default, `1.5`, `2`, `3`) |
-| `PS2X_SPRITE_FILTER=0` | Sprite texture filtering (`0` = crisp unfiltered default, `1` = bilinear) |
+| `PS2X_GSN_SPRITE_FILTER=0` | Sprite texture filtering (`0` = crisp unfiltered default, `1` = bilinear) |
 | `PS2X_GS_BACKEND=parallel` | Use `paraLLEl-GS` instead of the default Vulkan **Geo renderer** |
 | `PS2X_WINDOW_MODE=borderless` | Start in windowed fullscreen (`windowed` for windowed mode) |
 | `PS2X_PRESENT_PACING=0` | Disable VSync and use the 60 Hz software timer |

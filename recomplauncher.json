@@ -1,0 +1,301 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Project Geo-Fortress",
+  "repo": "coasterpop/Project-GeoFortress",
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "vulkan": "1.3"
+      }
+    }
+  },
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your copy of Shining Force EXA (USA, SLUS-21567): a .iso, .chd, .bin/.cue disc image, or an extracted disc folder.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["iso", "chd", "bin", "cue", "img"]
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "iso9660": "SLUS_215.67",
+        "file": "SLUS_215.67",
+        "ids": ["SLUS-21567"]
+      },
+      "dumps": [
+        {
+          "name": "USA",
+          "size": 3133505536,
+          "crc32": "54abcca3"
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["GeoFortress.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Verifying and extracting Shining Force EXA disc data",
+    "done": [
+      "{data}/game/install.json",
+      "{data}/game/SLUS_215.67"
+    ],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["GeoFortress.exe"],
+    "args": ["--play"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        { "path": "{data}/ps2EntryRunner.settings.ini" }
+      ],
+      "new": {
+        "PS2X_GS_BACKEND": "engine",
+        "PS2X_WINDOW_MODE": "borderless",
+        "PS2X_ASPECT": "16:9",
+        "PS2X_PRESENT_PACING": "vsync",
+        "PS2X_PRESENT_FILTER": "1",
+        "PS2X_GSN_SCALE": "1",
+        "PS2X_GSN_MSAA": "1",
+        "PS2X_POST_AA": "off",
+        "PS2X_GSN_ANISO": "1",
+        "PS2X_GSN_SPRITE_FILTER": "0",
+        "PS2X_ANTI_BLUR": "1",
+        "PS2X_DRAW_DISTANCE": "1",
+        "PS2X_60FPS": "1",
+        "PS2X_AUDIO_MUTE": "0"
+      }
+    }
+  ],
+  "saves": [
+    "{data}/saves"
+  ],
+  "folders": {
+    "game": [
+      { "path": "{data}/game" }
+    ],
+    "saves": [
+      { "path": "{data}/saves" }
+    ],
+    "logs": [
+      { "path": "{data}/logs" }
+    ],
+    "data": [
+      { "path": "{data}" }
+    ]
+  },
+  "looks": {
+    "graphics": "vulkan",
+    "lines": 480
+  },
+  "exit_codes": {
+    "2": "Shining Force EXA disc files (SLUS_215.67) were not found or failed verification. Set up your disc copy again."
+  },
+  "settings": [
+    {
+      "id": "window_mode",
+      "label": "Display mode",
+      "group": "Display",
+      "help": "Borderless fullscreen fills your screen and lets you switch apps quickly. Windowed runs in a resizable window.",
+      "choices": [
+        { "label": "Windowed fullscreen", "set": { "PS2X_WINDOW_MODE": "borderless" } },
+        { "label": "Windowed", "set": { "PS2X_WINDOW_MODE": "windowed" } }
+      ],
+      "defaults": { "PS2X_WINDOW_MODE": "borderless" }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "help": "Expands the 3D view horizontally without stretching while keeping HUD and FMVs properly framed.",
+      "choices": [
+        { "label": "4:3 (Original)", "set": { "PS2X_ASPECT": "4:3" } },
+        { "label": "16:10", "set": { "PS2X_ASPECT": "16:10" } },
+        { "label": "16:9", "set": { "PS2X_ASPECT": "16:9" } },
+        { "label": "21:9 (Ultrawide)", "set": { "PS2X_ASPECT": "21:9" } },
+        { "label": "32:9 (Super Ultrawide)", "set": { "PS2X_ASPECT": "32:9" } }
+      ],
+      "defaults": { "PS2X_ASPECT": "16:9" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Display",
+      "help": "Syncs presentation to your display refresh rate. Off uses a 60 Hz software timer.",
+      "choices": [
+        { "label": "On", "set": { "PS2X_PRESENT_PACING": "vsync" } },
+        { "label": "Off (60 Hz timer)", "set": { "PS2X_PRESENT_PACING": "0" } }
+      ],
+      "defaults": { "PS2X_PRESENT_PACING": "vsync" }
+    },
+    {
+      "id": "output_filter",
+      "label": "Output filter",
+      "group": "Display",
+      "help": "Smooth uses area filtering when scaling to your display; Sharp uses nearest-neighbor pixels.",
+      "choices": [
+        { "label": "Smooth", "set": { "PS2X_PRESENT_FILTER": "1" } },
+        { "label": "Sharp", "set": { "PS2X_PRESENT_FILTER": "0" } }
+      ],
+      "defaults": { "PS2X_PRESENT_FILTER": "1" }
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Graphics",
+      "help": "Native Vulkan Geo renderer for full HD scaling and enhancements, or paraLLEl-GS as a reference PS2 backend.",
+      "choices": [
+        { "label": "Geo renderer (Vulkan)", "set": { "PS2X_GS_BACKEND": "engine" } },
+        { "label": "paraLLEl-GS", "set": { "PS2X_GS_BACKEND": "parallel" } }
+      ],
+      "defaults": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "group": "Graphics",
+      "help": "3D render target multiplier for the Geo renderer. 1x matches original PS2 resolution.",
+      "choices": [
+        { "label": "1x (Native)", "set": { "PS2X_GSN_SCALE": "1" } },
+        { "label": "2x", "set": { "PS2X_GSN_SCALE": "2" } },
+        { "label": "3x", "set": { "PS2X_GSN_SCALE": "3" } },
+        { "label": "4x", "set": { "PS2X_GSN_SCALE": "4" } },
+        { "label": "5x", "set": { "PS2X_GSN_SCALE": "5" } },
+        { "label": "6x", "set": { "PS2X_GSN_SCALE": "6" } },
+        { "label": "7x", "set": { "PS2X_GSN_SCALE": "7" } },
+        { "label": "8x", "set": { "PS2X_GSN_SCALE": "8" } }
+      ],
+      "defaults": { "PS2X_GSN_SCALE": "1", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "msaa",
+      "label": "MSAA",
+      "group": "Graphics",
+      "help": "Hardware multisample anti-aliasing for 3D geometry in the Geo renderer.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_GSN_MSAA": "1" } },
+        { "label": "2x", "set": { "PS2X_GSN_MSAA": "2" } },
+        { "label": "4x", "set": { "PS2X_GSN_MSAA": "4" } },
+        { "label": "8x", "set": { "PS2X_GSN_MSAA": "8" } }
+      ],
+      "defaults": { "PS2X_GSN_MSAA": "1", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "post_aa",
+      "label": "Post AA",
+      "group": "Graphics",
+      "help": "Post-process edge anti-aliasing pass.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_POST_AA": "off" } },
+        { "label": "FXAA", "set": { "PS2X_POST_AA": "fxaa" } },
+        { "label": "SMAA", "set": { "PS2X_POST_AA": "smaa" } }
+      ],
+      "defaults": { "PS2X_POST_AA": "off" }
+    },
+    {
+      "id": "aniso",
+      "label": "Anisotropic filtering",
+      "group": "Graphics",
+      "help": "Improves 3D texture sharpness at shallow angles.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_GSN_ANISO": "1" } },
+        { "label": "4x", "set": { "PS2X_GSN_ANISO": "4" } },
+        { "label": "8x", "set": { "PS2X_GSN_ANISO": "8" } },
+        { "label": "16x", "set": { "PS2X_GSN_ANISO": "16" } }
+      ],
+      "defaults": { "PS2X_GSN_ANISO": "1", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "sprite_filter",
+      "label": "Sprite filtering",
+      "group": "Graphics",
+      "help": "Off keeps portraits, HUD, and 2D sprites crisp and unfiltered; On enables bilinear filtering.",
+      "choices": [
+        { "label": "Off (Sharp)", "set": { "PS2X_GSN_SPRITE_FILTER": "0" } },
+        { "label": "On (Bilinear)", "set": { "PS2X_GSN_SPRITE_FILTER": "1" } }
+      ],
+      "defaults": { "PS2X_GSN_SPRITE_FILTER": "0", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "anti_blur",
+      "label": "Anti-blur",
+      "group": "Graphics",
+      "help": "Removes PS2 interlace and half-pixel anti-flicker softening.",
+      "choices": [
+        { "label": "On", "set": { "PS2X_ANTI_BLUR": "1" } },
+        { "label": "Off", "set": { "PS2X_ANTI_BLUR": "0" } }
+      ],
+      "defaults": { "PS2X_ANTI_BLUR": "1", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "draw_distance",
+      "label": "Draw distance",
+      "group": "Graphics",
+      "help": "Extends character and object visibility distance without changing enemy AI or aggro range.",
+      "choices": [
+        { "label": "1x (Original PS2)", "set": { "PS2X_DRAW_DISTANCE": "1" } },
+        { "label": "1.5x", "set": { "PS2X_DRAW_DISTANCE": "1.5" } },
+        { "label": "2x", "set": { "PS2X_DRAW_DISTANCE": "2" } },
+        { "label": "3x", "set": { "PS2X_DRAW_DISTANCE": "3" } }
+      ],
+      "defaults": { "PS2X_DRAW_DISTANCE": "1" }
+    },
+    {
+      "id": "fps60",
+      "label": "Frame rate",
+      "group": "Gameplay",
+      "help": "Native 60 FPS rendering, camera and animations while preserving original game logic. 30 FPS matches the PS2 original.",
+      "choices": [
+        { "label": "60 FPS", "set": { "PS2X_60FPS": "1" } },
+        { "label": "30 FPS (Original)", "set": { "PS2X_60FPS": "0" } }
+      ],
+      "defaults": { "PS2X_60FPS": "1" }
+    },
+    {
+      "id": "audio_mute",
+      "label": "Audio",
+      "group": "Gameplay",
+      "help": "Enable or mute game audio (can also be toggled in-game with M).",
+      "choices": [
+        { "label": "On", "set": { "PS2X_AUDIO_MUTE": "0" } },
+        { "label": "Muted", "set": { "PS2X_AUDIO_MUTE": "1" } }
+      ],
+      "defaults": { "PS2X_AUDIO_MUTE": "0" }
+    }
+  ],
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Saves",
+      "help": "Your PS2 memory cards and savestates.",
+      "open": "saves"
+    },
+    {
+      "id": "logs",
+      "label": "Logs",
+      "help": "Recent game session logs for troubleshooting.",
+      "open": "logs"
+    },
+    {
+      "id": "cache",
+      "label": "Shader cache",
+      "help": "Cached Vulkan pipelines. Clear only if graphics look wrong after an update.",
+      "clear": "data/cache"
+    }
+  ]
+}
