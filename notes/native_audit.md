@@ -1,56 +1,38 @@
-# Native architecture audit: what is still software (2026-11-11, re-checked 2026-11-12)
+# Native Architecture Audit (Updated 2026-11-29)
 
-Target native recompilation shape: game code recompiled to C++ and called directly; the OS replaced by a host runtime
-with one host stack per guest thread; microcode recompiled ahead of time; graphics by a hardware renderer that
-reads the game's display lists; no CPU interpreter, no cycle counting, no hardware register emulation in
-the steady state.
+This document tracks what runs natively in **Project Geo-Fortress** (default **Geo renderer** path) versus what remains in the binary solely as an interface layer or behind optional fallback switches.
 
-"Checked" = read in the code or seen in a run log on 2026-11-11 / 2026-11-12. "Notes" = taken from notes/*.md, not re-read.
+## Target Architecture
 
-| Subsystem | Target shape | Here now | Still software / emulator-shaped | Source |
-|---|---|---|---|---|
-| EE game code | C++ functions, direct calls | Recompiled C++; no EE interpreter | JAL, J, JALR and JR through a register are direct inline transfers since 2026-11-12 (`callGuest` / `jumpGuest` / `callGuestIndirect` / `jumpGuestIndirect`, notes/native_ee.md); kept by decision for savestates: `ctx->pc` stores (~400k), `in_delay_slot` / `branch_pc` flags, `switch (ctx->pc)` resume entries, loop checkpoints with cycle accounting | Checked |
-| EE threads | Host stack per thread, park in place | Same on Win32 fibers (notes/native_ee.md) | Waits with a host completion (CD stream, MPEG picture), exit handlers and savestates unwind; Windows only | Checked |
-| EE kernel (threads, semaphores, alarms, INTC/DMAC handlers) | HLE | HLE (`EeScheduler`, `Kernel/Syscalls`) | Nothing to change in kind; handlers are real guest code, run as invocations | Checked |
-| EE clock, timers, VBlank | Host time, VI thread | Host-time EE clock (`PS2X_EE_CYCLE_SCALE=0`); since 2026-11-13 VBlank comes from a host VI thread (`EeScheduler::viLoop`, monitor swap grid) and the IOP runs on a host thread of its own at host time (notes/native_iop_time.md) | EE timers (the game runs T0, T1, T2) and alarms are served from the EE cycle count, which is host time with `PS2X_EE_CYCLE_SCALE=0`; `PS2X_VI_THREAD=0` keeps the old VBlank path. Host waits sleep on OS timers, no spinning | Checked 2026-11-13 (runs iopss1, iopss2, iopfinal) |
-| VU0 macro mode (COP2 ops) | Inline translated | Translated inline by the recompiler | - | Notes |
-| VU0 micro programs (VCALLMS) | Recompiled microcode | Not used by this game | None in the steady state. The ELF has no VCALLMS and one VCALLMSR word at 0x444E4C, past the last mapped function (0x43EF10), i.e. data; generated code contains no `vu0StartMicroProgram` call. The VU0 interpreter is dead code here | Checked 2026-11-12 (ELF scan, generated code) |
-| VU1 micro programs | Recompiled microcode | Static recompiler `tools/vu1recomp` (780 images, per pipeline state) | Every image seen so far has a compiled program (`noProgram=0` over 18-19.5M runs). The interpreter still runs a slice when the compiled code exports (2^24 backward jumps), when a run starts in a branch / E-bit state, or with register writes still in flight (`ps2_vu1_core.cpp` run entry); that share is not measured (`PS2X_VU1_STATS=1` counts it). In release builds | Checked 2026-11-12 (code) / Notes |
-| VIF1 | Display-list walker | `ps2_vif1_interpreter.cpp` on its own host thread: unpacks VIF packets into VU1 memory, runs MSCNT | A packet walker, not CPU emulation. The D1 channel registers around it are emulated | Checked (exists) / Notes |
-| GIF / GS | Native hardware renderer | Native hardware renderer (typed targets, fixed-function depth/blend, texture cache), default | `GSCpuBackend` is only the placeholder from the `GS` constructor until `PS2Runtime::initialize` swaps in the native backend (`setRasterBackend`), and the fallback for `PS2X_GS_BACKEND=cpu` / no Vulkan: it draws nothing in the steady state. GS local memory is a 4 MiB hand-off buffer for uploads and readbacks; paraLLEl-GS kept as an alternative backend | Checked 2026-11-12 (code) |
-| DMAC, INTC, SIF registers | Not emulated | Register-level emulation in `ps2_memory.cpp` drives VIF1 / GIF / SIF | The game's own DMA kicks are the interface, so the registers stay; only the cost matters | Notes |
-| IOP sound drivers (libsd, sdrdrv, CRI ADX, SNDF) | Native / recompiled | Recompiled to C++ (`tools/iop_recomp`), fibers, HLE IOP kernel; since 2026-11-13 on an IOP host thread at host time; generated code has no instruction count, threads switch at kernel calls (a due interrupt takes over there) | None in kind: IOP threads are fibers on the one host thread (one-runs-at-a-time cooperative scheduling at kernel calls); the SIF protocol is the game's CPU-to-CPU interface | Checked (log: 4 modules bound) |
-| IOP pad and memory card modules (sio2man, sio2d, dbcman, ds1o_d, mcman, mcserv) | HLE controller / pak | Not loaded since 2026-11-12: the game's five pad calls are served on the EE side (overrides/sfexa_pad_hle.cpp), the card API by the runtime stubs. `PS2X_PAD_HLE=0` loads the recompiled IRX | Nothing in a default run; the recompiled modules, `iop_sio2.cpp` and the interpreter stay in the build for the switches and the difftest | Checked (IRX ids 1-5 loaded, `[IOP] slice ended` lines) / Notes |
-| SIO2 (pad / card bus) | - | `iop_sio2.cpp` hardware emulation under those modules | Not reached in a default run since 2026-11-12 (modules not loaded) | Checked (exists) |
-| SPU2 | Audio is PCM from recompiled code to the host device | Since 2026-11-13: `ps2xIOP/src/audio` host voice mixer driven by calls from a native libsd, following the host audio device; the libsd IRX is not loaded | `iop_spu2.cpp` is reached only with `PS2X_SOUND_NATIVE=0` / `shadow` and by older savestates | Checked (shadow: 0 differing samples) |
-| CD / files | HLE | HLE file reads from the disc folder | - | Checked (log) |
-| Movies | - | Since 2026-11-13: the eight libmpeg entry points CRI Sofdec calls (sceMpegInit/Create/AddCallback/GetPicture/GetPictureRAW8/end/Reset/Delete) are served by a host MPEG decoder (FFmpeg, `overrides/sfexa_movie_hle.cpp`); the elementary stream still comes through CRI's vibuf and DMA ch.4, the NoData callback runs as guest code. The IPU reads idle and takes no writes in this mode | `ps2_ipu.cpp` is reached only with `PS2X_MOVIE_HLE=0` (kept for comparison). DMA ch.4 stays: it is how the game hands over the stream | Checked 2026-11-13 (dump compare: 1535 pictures within 6 levels of the IPU path, mean 0.035; 0.8-0.9 ms per picture vs 9.3 ms) |
-| Memory card files | HLE | `Stubs/MemoryCard.cpp` serves files (`[MC]` lines) | None: all 21 `sceMc*` entry points are stubs in config/sfexa.toml, so card file I/O never reaches mcman / mcserv on the IOP. Those two modules are loaded (recompiled) but idle for files | Checked 2026-11-12 (config, run log) |
-| Savestates | None | Kept | Needs the resume entries in generated code | Checked |
+- Emotion Engine (EE) game code and IOP sound drivers statically recompiled to C++ with direct calls and zero CPU interpretation in steady state.
+- Guest threads backed by native host fibers (one host stack per guest thread), sleeping on OS timers with no cycle-counting spin loops.
+- Graphics rendered directly from game-level meshes, skinning, textures, and screen producers through a native Vulkan 1.3 renderer (**Geo renderer**), with zero VU / VIF / GIF / GS hardware emulation in the default path.
+- Audio, FMVs, controller input/rumble, disc reads, and memory cards served by host-native HLE libraries.
 
-## Order of work (largest structural gap first)
+---
 
-1. **IOP interpreter out** (done: six IRX recompiled 2026-11-11, then not loaded at all 2026-11-12 with a host pad library; cycle charging and the per-block instruction count under the four sound modules gone 2026-11-13: IOP host thread on the host clock, switches at kernel calls): pad and memory card modules through `tools/iop_recomp` (the tool already takes any
-   IRX) or HLE RPC servers straight to SDL input and the card files. Removes `iop_cpu.cpp`, `iop_sio2.cpp` and
-   the slice scheduler from the steady state; this is the gate for true vsync named in STATUS.
-2. **Direct calls in generated EE code** (done 2026-11-12 for JAL, J, JALR, JR; pc stores kept by decision, savestates resume from them): JAL to a known function becomes `func(rdram, ctx, runtime)` with the
-   rewritten-word compare inline; `dispatchGuestBranch` stays for indirect targets. Recompiler emitter change,
-   full regenerate, ~45 min runner build. Then drop `ctx->pc` stores that only fed the unwind.
-3. **VU1 interpreter out of release** (already in the plan): first measure the interpreted share with
-   `PS2X_VU1_STATS=1` (exported / branchState / pipelinesPending), then make the compiled code handle those
-   entries. VCALLMS checked 2026-11-12: the game has no VU0 micro programs; the VU0 interpreter can leave the build.
-4. **Host voice mixer** (done 2026-11-13, notes/log.md) instead of SPU2 register emulation (notes/native_audio.md layers 1-2), paced by the
-   host audio clock.
-5. **Movies through an HLE decoder** (done 2026-11-13: libmpeg entry points on FFmpeg, `PS2X_MOVIE_HLE=0` = IPU) instead of IPU emulation (sceMpeg* calls to a host MPEG-2 decoder), since
-   the IPU path is in use. `GSCpuBackend` checked 2026-11-12: only a placeholder and fallback, can stay out of
-   release once the native backend is the only one.
-6. Fiber backend for Linux / Android (ucontext or a small context switch), completion waits in place.
+## Subsystem Breakdown (Default Geo Renderer Path)
 
-## Where it stands (2026-11-12)
+| Subsystem | Default Runtime Implementation | Still Hardware-Shaped / Optional Fallback |
+| --- | --- | --- |
+| **EE Game Code** | Full static C++ recompilation with inline direct calls (`JAL`, `J`, `JALR`, `JR`); no EE interpreter | `ctx->pc` stores, `switch (ctx->pc)` resume entries, and loop checkpoints are kept intentionally so **savestates** (`F5`/`F9`) can unwind and resume cleanly |
+| **EE Threads** | Native host Win32 fiber per guest thread and interrupt handler invocation | Windows fiber backend (portable `ucontext` / context-switch backend not yet implemented) |
+| **EE Kernel & Timing** | HLE kernel (`EeScheduler`, `Kernel/Syscalls`), host-clocked EE (`PS2X_EE_CYCLE_SCALE=0`), dedicated VI VBlank thread on OS timers | EE timers (`T0`–`T2`) and alarms are served from host-time EE ticks; `PS2X_VI_THREAD=0` keeps the legacy VBlank path |
+| **EE RAM & MMIO** | 32 MiB guest RDRAM + thin MMIO interface (`DMAC`, `INTC`, `SIF`) | Kept as the game's own internal ABI for SIF RPCs, CRI video DMA ch.4, and timers |
+| **VU0** | Macro mode (`COP2`) translated inline by the recompiler | *Shining Force EXA* has no VU0 microprograms (`VCALLMS`); VU0 micro interpreter is unused |
+| **Graphics (VU1 / VIF1 / GIF / GS)** | **Vulkan 1.3 Geo renderer** (`overrides/sfexa_native_list.cpp`, `overrides/sfexa_engine_builder.h`, `engine_renderer.cpp`) — draws directly from engine meshes, skinning, textures, and screen producers with live `1×–8×` scaling, MSAA, AF, FXAA/SMAA, ultrawide (`16:10`, `16:9`, `21:9`, `32:9`), and persistent pipeline cache. **Zero VU1 / VIF1 / GIF / GS emulation in the default path** | `paraLLEl-GS` + `VIF1` + `VU1` (**7,125** statically recompiled VU1 images + interpreter fallback for unseen images) is kept in the binary only as an optional reference backend with seamless live switching (`PS2X_GS_BACKEND=parallel` or in-game menu). `GSCpuBackend` is only a fallback for `PS2X_GS_BACKEND=cpu` |
+| **IOP Sound Drivers** | Recompiled to C++ (`SNDF`, `CRI ADX`, `sdrdrv`) running cooperatively on a dedicated host IOP thread at host time with zero instruction counting | `PS2X_IOP_NATIVE=0` keeps the IOP interpreter (`iop_cpu.cpp`) for diagnostics |
+| **Audio / SPU2** | Native `libsd` HLE driving a 48 kHz stereo host voice mixer (`ps2xIOP/src/audio/host_mixer.cpp`, `native_libsd.cpp`) with 2×24 ADPCM voices and **full 2-core PS2 reverb** (all 10 `libsd` effect presets) | `iop_spu2.cpp` register emulation is unused by default (`PS2X_SOUND_NATIVE=0` / `shadow` only) |
+| **FMVs / Movies** | `libmpeg` HLE decoded on the host via **FFmpeg** (`overrides/sfexa_movie_hle.cpp`), fed directly from CRI's stream ring | `ps2_ipu.cpp` IPU hardware emulation is unused by default (`PS2X_MOVIE_HLE=0` only) |
+| **Controller & Rumble** | Host pad HLE (`libdbc` / `libpad2` / `libvib` in `overrides/sfexa_pad_hle.cpp`) backed by **SDL3** with DualShock 4 / DualSense / Xbox rumble; pad IRX modules are not loaded | `iop_sio2.cpp` and recompiled pad IRX modules are unused by default (`PS2X_PAD_HLE=0` only) |
+| **Memory Cards & Saves** | Host file-backed HLE (`Stubs/MemoryCard.cpp`) storing native PS2 / PCSX2 folder-format saves (`saves/mc0/BASLUS-21567-*`); `mcman`/`mcserv` are not loaded | Launcher includes a built-in `.ps2` / `.mcd` / `.psu` / folder save importer |
+| **Disc / CDVD** | Host HLE file reads directly from the installed game data folder | No optical drive or sector-timing emulation |
+| **Savestates** | Cross-renderer savestates (`F5`/`F9`, slots 1–9) | Relies on EE resume entries in generated code |
 
-Already in the native shape: EE game code (recompiled, direct JAL calls), EE threads (host stack per thread),
-EE kernel (HLE), VU0 macro ops (inline), VU1 (ahead-of-time; interpreter only for leftover slices), all IOP drivers
-(recompiled, 0 interpreted instructions), graphics (native hardware renderer), CD and memory card files (HLE).
+---
 
-Still emulator-shaped, by size: pc stores / resume entries / loop checkpoints in generated code; DMAC / VIF1 register emulation (kept on
-purpose: the game's DMA kicks are its interface).
+## Summary
+
+- **Default gameplay (`Geo renderer`)**: 0 interpreted EE instructions, 0 interpreted IOP instructions, 0 VU1/VIF1/GIF/GS emulation, 0 SPU2/IPU/SIO2 hardware emulation.
+- **Remaining emulator-shaped layers in default runs**: the 32 MiB RDRAM + thin `DMAC`/`INTC`/`SIF`/timer register interface that the game's own code writes to, and `ctx->pc` resume entries kept for savestate support.
+- **Optional fallback code kept in the binary**: `paraLLEl-GS` + `VIF1`/`VU1` (for live A/B comparison and edge-case fallback), `iop_spu2.cpp`, `ps2_ipu.cpp`, `iop_sio2.cpp`, `iop_cpu.cpp`, and `GSCpuBackend`.

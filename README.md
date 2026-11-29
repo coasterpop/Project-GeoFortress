@@ -26,11 +26,11 @@
 
 ## Key Features
 
-- **Native Geo Renderer (Vulkan 1.3 + SDL3)** — Renders directly from game-level meshes, skinning, textures, and screen producers with zero VU / VIF / GIF / GS emulation. Includes live **1×–8×** internal resolution scaling, live **MSAA (2×/4×/8×)**, **Anisotropic Filtering (4×/8×/16×)**, **Post AA (FXAA / SMAA)**, **Anti-Blur**, **Smooth / Sharp** output filtering, and **seamless in-place switching** to `paraLLEl-GS` without restarting your session.
-- **True 16:9 Widescreen** — Expands the 3D viewport horizontally without stretching, extends world-space overlays (enemy health gauges and floating damage numbers) into the 16:9 side areas, keeps HUD/portraits/text on their crisp native grid, and preserves 4:3 framing for event illustrations and chapter cards.
+- **Native Geo Renderer (Vulkan 1.3 + SDL3)** — Renders directly from game-level meshes, skinning, textures, and screen producers with zero VU / VIF / GIF / GS emulation. Includes live **1×–8×** internal resolution scaling, live **MSAA (2×/4×/8×)**, **Anisotropic Filtering (4×/8×/16×)**, **Post AA (FXAA / SMAA)**, **Anti-Blur**, **Smooth / Sharp** output filtering, a **persistent Vulkan shader cache**, and **seamless in-place switching** to `paraLLEl-GS` without restarting your session.
+- **True Widescreen & Ultrawide (`16:10`, `16:9`, `21:9`, `32:9`)** — Expands the 3D viewport horizontally with live aspect switching and no stretching, extends world-space overlays (enemy health gauges, floating damage numbers, and the large `R2` map) into the wider frame, keeps HUD/portraits/text on their crisp native grid, and preserves 4:3 framing for FMVs, event illustrations, and chapter cards.
 - **Native 60 FPS & Frame Pacing** — Rewritten game timers, camera, particles, material interpolation, and sub-tick effects running at real 60 Hz with display-locked pacing and live VSync toggle (original 30 FPS and 4:3 remain available in Settings).
-- **Host-Native Audio, Video & Input** — Recompiled IOP sound drivers on a 48 kHz host voice mixer (`libsd` HLE), FFmpeg-decoded FMVs (`libmpeg` HLE), SDL3 controller support (Xbox, DualShock 4, DualSense, etc.) with **gamepad rumble**, file-backed memory cards, and cross-renderer savestates.
-- **Launcher & Disc Installer** — `GeoFortress.exe` verifies and extracts your local `.iso`, `.chd`, `.bin`/`.cue`, or extracted disc folder without modifying your original files, and checks GitHub for new releases automatically.
+- **Host-Native Audio, Video & Input** — Recompiled IOP sound drivers on a 48 kHz host voice mixer with full PS2 reverb (`libsd` HLE), FFmpeg-decoded FMVs (`libmpeg` HLE), SDL3 controller support (Xbox, DualShock 4, DualSense, etc.) with **gamepad rumble**, file-backed memory cards, and cross-renderer savestates.
+- **Launcher, Disc Installer & PS2 Save Import** — `GeoFortress.exe` verifies and extracts your local `.iso`, `.chd`, `.bin`/`.cue`, or extracted disc folder without modifying your original files, imports **PS2 / PCSX2 saves** (`.ps2`, `.mcd`, `.psu`, or PCSX2 Folder Memory Cards with automatic backups), and checks GitHub for new releases automatically.
 
 ---
 
@@ -60,7 +60,7 @@
 | --- | --- |
 | **R1 + Select**, **Esc**, or **F1** | Open / close in-game settings menu (renderer, display mode, VSync, resolution, MSAA, Post AA, AF, anti-blur, output filter, aspect, 60 FPS, audio) |
 | **Alt + Enter** | Toggle windowed / borderless fullscreen |
-| **F3** | Cycle performance overlay (detailed / compact / hidden) |
+| **F3** | Cycle performance overlay (compact / detailed / hidden; cross-vendor NVIDIA, AMD & Intel GPU telemetry) |
 | **M** | Toggle audio mute |
 | **F5** / **F9** | Save / load savestate |
 | **F6** / **F7** | Previous / next savestate slot |
@@ -105,6 +105,7 @@ Set before launching (menu settings in `ps2EntryRunner.settings.ini` override ma
 | Variable | Effect |
 | --- | --- |
 | `PS2X_60FPS=0` | Run at original 30 FPS |
+| `PS2X_ASPECT=21:9` | Set aspect ratio (`4:3`, `16:10`, `16:9`, `21:9`, `32:9`) |
 | `PS2X_GS_BACKEND=parallel` | Use `paraLLEl-GS` instead of the default Vulkan **Geo renderer** |
 | `PS2X_WINDOW_MODE=borderless` | Start in windowed fullscreen (`windowed` for windowed mode) |
 | `PS2X_PRESENT_PACING=0` | Disable VSync and use the 60 Hz software timer |
@@ -138,7 +139,7 @@ Key notes: [native_audit.md](notes/native_audit.md) · [disc.md](notes/disc.md) 
 
 - **HD HUD**
 - **HD textures**
-- **Ultrawide screens (21:9, etc.)**
+- ~~**Ultrawide screens (21:9, etc.)**~~ ✅ *(added `16:10`, `21:9`, and `32:9` in v0.7.1 Beta)*
 - **Japanese version support**
 - **Undub**
 
