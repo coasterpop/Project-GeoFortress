@@ -29,6 +29,9 @@ using System.Xml;
 [assembly: AssemblyProduct("Project Geo-Fortress")]
 [assembly: AssemblyDescription("Native Windows launcher for Project Geo-Fortress (Shining Force EXA Recompiled)")]
 [assembly: AssemblyCompany("Project Geo-Fortress")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 Project Geo-Fortress")]
+[assembly: ComVisible(false)]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 [assembly: AssemblyVersion("0.7.2.0")]
 [assembly: AssemblyFileVersion("0.7.2.0")]
 
