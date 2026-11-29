@@ -50,6 +50,8 @@
 3. Point the installer to your `SLUS-21567` disc image or extracted folder, wait for hash verification and extraction, then click **Play**.
 
 > [!TIP]
+> **Undub support:** Community Undub patches applied to a clean USA (`SLUS-21567`) Redump ISO (keeping the original `SLUS_215.67` executable intact) work out of the box with `GeoFortress.exe`.
+>
 > **Upgrading to a newer release:** Releases are self-contained. Keep your `data/` (installed game files), `saves/` (memory cards), and `runtime/ps2EntryRunner.settings.ini` (preferences) when replacing the folder with a newer build.
 
 ---
@@ -141,7 +143,7 @@ Key notes: [native_audit.md](notes/native_audit.md) · [disc.md](notes/disc.md) 
 - **HD textures**
 - ~~**Ultrawide screens (21:9, etc.)**~~ ✅ *(added `16:10`, `21:9`, and `32:9` in v0.7.1 Beta)*
 - **Japanese version support**
-- **Undub**
+- ~~**Undub**~~ ✅ *(Undub-patched USA `SLUS-21567` images work out of the box)*
 
 ---
 
