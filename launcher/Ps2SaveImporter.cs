@@ -1,0 +1,442 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+public sealed class Ps2SaveImportResult
+{
+    public List<string> ImportedSaves = new List<string>();
+    public List<string> BackedUpSaves = new List<string>();
+    public string BackupDirectory = "";
+    public string TargetDirectory = "";
+}
+
+public static class Ps2SaveImporter
+{
+    private const string SavePrefix = "BASLUS-21567";
+    private const string McMagic = "Sony PS2 Memory Card Format ";
+    private const ushort DfFile = 0x0010;
+    private const ushort DfDirectory = 0x0020;
+    private const ushort DfExists = 0x8000;
+
+    public static List<string> InspectSource(string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+            throw new ArgumentException("No save source was selected.");
+        if (Directory.Exists(sourcePath))
+        {
+            var found = FindSaveDirectories(sourcePath);
+            var names = new List<string>();
+            foreach (string dir in found)
+                names.Add(Path.GetFileName(dir));
+            return names;
+        }
+        if (!File.Exists(sourcePath))
+            throw new FileNotFoundException("Selected save file was not found.", sourcePath);
+
+        string ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (ext == ".psu")
+            return InspectPsu(sourcePath);
+        return InspectMemoryCard(sourcePath);
+    }
+
+    public static Ps2SaveImportResult Import(string sourcePath, string mc0Directory, bool allowOverwrite)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+            throw new ArgumentException("No save source was selected.");
+        if (string.IsNullOrWhiteSpace(mc0Directory))
+            throw new ArgumentException("Target memory card folder is not configured.");
+
+        Dictionary<string, Dictionary<string, byte[]>> saves;
+        if (Directory.Exists(sourcePath))
+            saves = ReadSavesFromDirectory(sourcePath);
+        else if (File.Exists(sourcePath))
+        {
+            string ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+            saves = ext == ".psu" ? ReadSavesFromPsu(sourcePath) : ReadSavesFromMemoryCard(sourcePath);
+        }
+        else
+            throw new FileNotFoundException("Selected save source was not found.", sourcePath);
+
+        if (saves.Count == 0)
+            throw new InvalidDataException("No Shining Force EXA (USA / SLUS-21567) saves were found in the selected source.");
+
+        Directory.CreateDirectory(mc0Directory);
+
+        var result = new Ps2SaveImportResult { TargetDirectory = mc0Directory };
+        string backupRoot = null;
+
+        foreach (var kv in saves)
+        {
+            string saveName = kv.Key;
+            ValidateSafeName(saveName);
+            string destDir = Path.Combine(mc0Directory, saveName);
+            if (Directory.Exists(destDir))
+            {
+                if (!allowOverwrite)
+                    throw new IOException("Save already exists: " + saveName);
+                if (backupRoot == null)
+                {
+                    string parent = Path.GetDirectoryName(mc0Directory);
+                    if (string.IsNullOrEmpty(parent)) parent = mc0Directory;
+                    backupRoot = Path.Combine(parent, "mc0_backup_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                    Directory.CreateDirectory(backupRoot);
+                    result.BackupDirectory = backupRoot;
+                }
+                CopyDirectoryRecursive(destDir, Path.Combine(backupRoot, saveName));
+                result.BackedUpSaves.Add(saveName);
+            }
+
+            Directory.CreateDirectory(destDir);
+            foreach (var fileKv in kv.Value)
+            {
+                ValidateSafeName(fileKv.Key);
+                File.WriteAllBytes(Path.Combine(destDir, fileKv.Key), fileKv.Value);
+            }
+            result.ImportedSaves.Add(saveName);
+        }
+
+        result.ImportedSaves.Sort(StringComparer.OrdinalIgnoreCase);
+        result.BackedUpSaves.Sort(StringComparer.OrdinalIgnoreCase);
+        return result;
+    }
+
+    private static bool IsExaSaveName(string name)
+    {
+        return !string.IsNullOrEmpty(name) &&
+               name.StartsWith(SavePrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void ValidateSafeName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) ||
+            name == "." || name == ".." ||
+            name.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidDataException("Invalid save entry name: " + name);
+    }
+
+    private static string ReadAsciiZ(byte[] buffer, int offset, int maxLen)
+    {
+        int len = 0;
+        while (len < maxLen && offset + len < buffer.Length && buffer[offset + len] != 0)
+            len++;
+        return Encoding.ASCII.GetString(buffer, offset, len).Trim();
+    }
+
+    private static ushort ReadU16(byte[] b, int o)
+    {
+        return (ushort)(b[o] | (b[o + 1] << 8));
+    }
+
+    private static uint ReadU32(byte[] b, int o)
+    {
+        return (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24));
+    }
+
+    private static void CopyDirectoryRecursive(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string file in Directory.GetFiles(src))
+            File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), true);
+        foreach (string sub in Directory.GetDirectories(src))
+            CopyDirectoryRecursive(sub, Path.Combine(dst, Path.GetFileName(sub)));
+    }
+
+    // ---- Directory (PCSX2 Folder Memory Card or single BASLUS-21567-* folder) ----
+
+    private static List<string> FindSaveDirectories(string rootDir)
+    {
+        var matches = new List<string>();
+        string leaf = Path.GetFileName(rootDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (IsExaSaveName(leaf) && Directory.GetFiles(rootDir).Length > 0)
+        {
+            matches.Add(rootDir);
+            return matches;
+        }
+
+        string[] searchRoots = new[] { rootDir, Path.Combine(rootDir, "mc0") };
+        foreach (string candidateRoot in searchRoots)
+        {
+            if (!Directory.Exists(candidateRoot)) continue;
+            foreach (string sub in Directory.GetDirectories(candidateRoot))
+            {
+                string name = Path.GetFileName(sub);
+                if (IsExaSaveName(name) && Directory.GetFiles(sub).Length > 0)
+                    matches.Add(sub);
+            }
+            if (matches.Count > 0) break;
+        }
+        return matches;
+    }
+
+    private static Dictionary<string, Dictionary<string, byte[]>> ReadSavesFromDirectory(string rootDir)
+    {
+        var result = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
+        foreach (string dir in FindSaveDirectories(rootDir))
+        {
+            string saveName = Path.GetFileName(dir);
+            var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (string file in Directory.GetFiles(dir))
+                files[Path.GetFileName(file)] = File.ReadAllBytes(file);
+            if (files.Count > 0)
+                result[saveName] = files;
+        }
+        return result;
+    }
+
+    // ---- PSU (EMS / uLaunchELF single-save archive) ----
+
+    private static List<string> InspectPsu(string path)
+    {
+        var saves = ReadSavesFromPsu(path);
+        return new List<string>(saves.Keys);
+    }
+
+    private static Dictionary<string, Dictionary<string, byte[]>> ReadSavesFromPsu(string path)
+    {
+        byte[] data = File.ReadAllBytes(path);
+        if (data.Length < 512)
+            throw new InvalidDataException("The selected .psu file is too small or corrupted.");
+
+        ushort dirMode = ReadU16(data, 0x00);
+        uint entryCount = ReadU32(data, 0x04);
+        string saveName = ReadAsciiZ(data, 0x40, 32);
+
+        if ((dirMode & DfDirectory) == 0 || entryCount < 2 || entryCount > 256)
+            throw new InvalidDataException("The selected file is not a valid PS2 .psu save archive.");
+        if (!IsExaSaveName(saveName))
+            throw new InvalidDataException("This .psu save is for '" + saveName + "', not Shining Force EXA (USA / SLUS-21567).");
+
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        int pos = 512;
+        for (uint i = 0; i < entryCount; i++)
+        {
+            if (pos + 512 > data.Length)
+                throw new InvalidDataException("Unexpected end of .psu file while reading entry header.");
+            ushort mode = ReadU16(data, pos + 0x00);
+            uint size = ReadU32(data, pos + 0x04);
+            string name = ReadAsciiZ(data, pos + 0x40, 32);
+            pos += 512;
+
+            if ((mode & DfDirectory) != 0 || name == "." || name == "..")
+                continue;
+            if ((mode & DfFile) == 0)
+                continue;
+
+            int padded = (int)(((size + 1023u) / 1024u) * 1024u);
+            if (pos + (long)size > data.Length)
+                throw new InvalidDataException("Unexpected end of .psu file while reading '" + name + "'.");
+
+            byte[] content = new byte[size];
+            Buffer.BlockCopy(data, pos, content, 0, (int)size);
+            files[name] = content;
+            pos += padded;
+        }
+
+        var result = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
+        if (files.Count > 0)
+            result[saveName] = files;
+        return result;
+    }
+
+    // ---- PS2 MCFS (.ps2 / .mcd / .bin memory card image) ----
+
+    private sealed class McfsReader : IDisposable
+    {
+        private readonly FileStream _stream;
+        private readonly int _pageLen;
+        private readonly int _rawPageLen;
+        private readonly int _pagesPerCluster;
+        private readonly int _clusterSize;
+        private readonly uint _clustersPerCard;
+        private readonly uint _allocOffset;
+        private readonly uint _rootDirCluster;
+        private readonly uint[] _ifcList = new uint[32];
+        private readonly int _fatEntriesPerCluster;
+
+        public McfsReader(string path)
+        {
+            _stream = File.OpenRead(path);
+            if (_stream.Length < 512)
+                throw new InvalidDataException("File is too small to be a PS2 memory card image.");
+
+            byte[] sb = new byte[512];
+            if (_stream.Read(sb, 0, 512) != 512)
+                throw new InvalidDataException("Could not read PS2 memory card superblock.");
+
+            string magic = Encoding.ASCII.GetString(sb, 0, McMagic.Length);
+            if (magic != McMagic)
+                throw new InvalidDataException("Not a valid PS2 memory card image (.ps2 / .mcd).");
+
+            _pageLen = ReadU16(sb, 0x28);
+            _pagesPerCluster = ReadU16(sb, 0x2A);
+            _clustersPerCard = ReadU32(sb, 0x30);
+            _allocOffset = ReadU32(sb, 0x34);
+            _rootDirCluster = ReadU32(sb, 0x3C);
+            byte cardFlags = sb[0x152];
+
+            if (_pageLen < 256 || _pageLen > 4096 || _pagesPerCluster < 1 || _pagesPerCluster > 16)
+                throw new InvalidDataException("Unsupported PS2 memory card geometry.");
+
+            _clusterSize = _pageLen * _pagesPerCluster;
+            _fatEntriesPerCluster = _clusterSize / 4;
+
+            for (int i = 0; i < 32; i++)
+                _ifcList[i] = ReadU32(sb, 0x50 + i * 4);
+
+            int eccBytes = (_pageLen / 128) * 4;
+            long totalPages = (long)_clustersPerCard * _pagesPerCluster;
+            long expectedNoEcc = totalPages * _pageLen;
+            long expectedWithEcc = totalPages * (_pageLen + eccBytes);
+
+            if (_stream.Length == expectedWithEcc)
+                _rawPageLen = _pageLen + eccBytes;
+            else if (_stream.Length == expectedNoEcc)
+                _rawPageLen = _pageLen;
+            else
+                _rawPageLen = (cardFlags & 0x01) != 0 ? _pageLen + eccBytes : _pageLen;
+        }
+
+        public void Dispose() { _stream.Dispose(); }
+
+        private byte[] ReadAbsoluteCluster(uint absCluster)
+        {
+            if (absCluster >= _clustersPerCard)
+                throw new InvalidDataException("PS2 memory card cluster out of range: " + absCluster);
+
+            byte[] data = new byte[_clusterSize];
+            long firstPage = (long)absCluster * _pagesPerCluster;
+            for (int p = 0; p < _pagesPerCluster; p++)
+            {
+                _stream.Seek((firstPage + p) * _rawPageLen, SeekOrigin.Begin);
+                int read = _stream.Read(data, p * _pageLen, _pageLen);
+                if (read != _pageLen)
+                    throw new InvalidDataException("Unexpected end of PS2 memory card image.");
+            }
+            return data;
+        }
+
+        private uint NextRelativeCluster(uint relCluster)
+        {
+            uint fatClusterIndex = relCluster / (uint)_fatEntriesPerCluster;
+            int fatOffset = (int)(relCluster % (uint)_fatEntriesPerCluster);
+            uint ifcIndex = fatClusterIndex / (uint)_fatEntriesPerCluster;
+            int ifcOffset = (int)(fatClusterIndex % (uint)_fatEntriesPerCluster);
+
+            if (ifcIndex >= 32) return 0xFFFFFFFFu;
+            uint ifcCluster = _ifcList[ifcIndex];
+            if (ifcCluster == 0 || ifcCluster == 0xFFFFFFFFu) return 0xFFFFFFFFu;
+
+            byte[] ifcData = ReadAbsoluteCluster(ifcCluster);
+            uint fatCluster = ReadU32(ifcData, ifcOffset * 4);
+            if (fatCluster == 0 || fatCluster == 0xFFFFFFFFu) return 0xFFFFFFFFu;
+
+            byte[] fatData = ReadAbsoluteCluster(fatCluster);
+            return ReadU32(fatData, fatOffset * 4);
+        }
+
+        private byte[] ReadChain(uint startRelCluster, long byteLength)
+        {
+            byte[] output = new byte[byteLength];
+            long written = 0;
+            uint current = startRelCluster;
+            var visited = new HashSet<uint>();
+
+            while (written < byteLength)
+            {
+                if (!visited.Add(current))
+                    throw new InvalidDataException("Detected FAT loop in PS2 memory card image.");
+
+                byte[] clusterData = ReadAbsoluteCluster(_allocOffset + current);
+                int toCopy = (int)Math.Min(clusterData.Length, byteLength - written);
+                Buffer.BlockCopy(clusterData, 0, output, (int)written, toCopy);
+                written += toCopy;
+
+                if (written >= byteLength) break;
+                uint fatEntry = NextRelativeCluster(current);
+                if (fatEntry == 0xFFFFFFFFu || (fatEntry & 0x80000000u) == 0)
+                    break;
+                current = fatEntry & 0x7FFFFFFFu;
+            }
+            return output;
+        }
+
+        private struct DirEntry
+        {
+            public ushort Mode;
+            public uint Length;
+            public uint Cluster;
+            public string Name;
+        }
+
+        private List<DirEntry> ReadDirectory(uint startRelCluster, uint expectedCount)
+        {
+            uint count = expectedCount;
+            if (count == 0)
+            {
+                byte[] first = ReadChain(startRelCluster, 512);
+                count = ReadU32(first, 0x04);
+            }
+            if (count == 0 || count > 2048)
+                return new List<DirEntry>();
+
+            byte[] raw = ReadChain(startRelCluster, (long)count * 512L);
+            var entries = new List<DirEntry>();
+            for (uint i = 0; i < count; i++)
+            {
+                int o = (int)(i * 512);
+                if (o + 512 > raw.Length) break;
+                ushort mode = ReadU16(raw, o + 0x00);
+                if ((mode & DfExists) == 0) continue;
+                entries.Add(new DirEntry
+                {
+                    Mode = mode,
+                    Length = ReadU32(raw, o + 0x04),
+                    Cluster = ReadU32(raw, o + 0x10),
+                    Name = ReadAsciiZ(raw, o + 0x40, 32)
+                });
+            }
+            return entries;
+        }
+
+        public Dictionary<string, Dictionary<string, byte[]>> ExtractExaSaves()
+        {
+            var result = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
+            var rootEntries = ReadDirectory(_rootDirCluster, 0);
+            foreach (var dir in rootEntries)
+            {
+                if ((dir.Mode & DfDirectory) == 0 || dir.Name == "." || dir.Name == "..")
+                    continue;
+                if (!IsExaSaveName(dir.Name))
+                    continue;
+
+                var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                var subEntries = ReadDirectory(dir.Cluster, dir.Length);
+                foreach (var f in subEntries)
+                {
+                    if ((f.Mode & DfFile) == 0 || f.Name == "." || f.Name == "..")
+                        continue;
+                    if (f.Length > 8 * 1024 * 1024)
+                        throw new InvalidDataException("Save file '" + f.Name + "' exceeds 8 MB.");
+                    files[f.Name] = ReadChain(f.Cluster, f.Length);
+                }
+                if (files.Count > 0)
+                    result[dir.Name] = files;
+            }
+            return result;
+        }
+    }
+
+    private static List<string> InspectMemoryCard(string path)
+    {
+        using (var reader = new McfsReader(path))
+            return new List<string>(reader.ExtractExaSaves().Keys);
+    }
+
+    private static Dictionary<string, Dictionary<string, byte[]>> ReadSavesFromMemoryCard(string path)
+    {
+        using (var reader = new McfsReader(path))
+            return reader.ExtractExaSaves();
+    }
+}

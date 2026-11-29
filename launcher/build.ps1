@@ -11,5 +11,5 @@ $arguments = @('/nologo', '/target:winexe', '/optimize+', '/reference:System.Win
 & $compiler @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed.' }
 Write-Output (Join-Path $PSScriptRoot 'GeoFortress.exe')
-& $compiler /nologo /target:library /optimize+ /reference:System.Web.Extensions.dll (('/out:' + (Join-Path $PSScriptRoot 'DiscInstaller.dll'))) (Join-Path $PSScriptRoot 'DiscInstaller.cs')
+& $compiler /nologo /target:library /optimize+ /reference:System.Web.Extensions.dll (('/out:' + (Join-Path $PSScriptRoot 'DiscInstaller.dll'))) (Join-Path $PSScriptRoot 'DiscInstaller.cs') (Join-Path $PSScriptRoot 'Ps2SaveImporter.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Disc installer compilation failed.' }

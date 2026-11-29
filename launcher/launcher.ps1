@@ -417,6 +417,7 @@ if (!$RenderOnly -and !$uiLocked) {
       <WrapPanel>
        <Button x:Name="InstallGame" Content="Install Image (.iso/.chd/.bin/.cue)" Style="{StaticResource ModalActionButton}"/>
        <Button x:Name="InstallFolder" Content="Install Folder" Style="{StaticResource ModalActionButton}"/>
+       <Button x:Name="ImportSaves" Content="Import PS2 / PCSX2 Saves" Style="{StaticResource ModalActionButton}"/>
        <Button x:Name="Logs" Content="Open Logs" Style="{StaticResource ModalActionButton}"/>
        <Button x:Name="Saves" Content="Save Folder" Style="{StaticResource ModalActionButton}" Margin="0,0,0,8"/>
       </WrapPanel>
@@ -441,6 +442,23 @@ if (!$RenderOnly -and !$uiLocked) {
       <Button x:Name="PickDiscImage" Content="Select Disc Image  (.iso, .chd, .bin, .cue)" Style="{StaticResource PrimaryButton}" Height="56" FontSize="20" Margin="0,0,0,12"/>
       <Button x:Name="PickDiscFolder" Content="Select Extracted Game Folder" Style="{StaticResource SecondaryButton}" Height="52" FontSize="19" Margin="0,0,0,20"/>
       <Button x:Name="CancelInstallSource" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="110" Margin="0"/>
+     </StackPanel>
+    </Border>
+   </Grid>
+
+   <!-- Import PS2 / PCSX2 Save Modal -->
+   <Grid x:Name="ImportSavePanel" Visibility="Collapsed" Background="#66101B28">
+    <Border Width="640" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,32" VerticalAlignment="Center">
+     <Border.Effect>
+      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
+     </Border.Effect>
+     <StackPanel>
+      <TextBlock Text="SAVE DATA IMPORT" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
+      <TextBlock Text="Import PS2 / PCSX2 Saves" FontFamily="Palatino Linotype, Georgia" FontSize="30" FontWeight="Bold" Foreground="#142940" Margin="0,2,0,12"/>
+      <TextBlock Text="Import Shining Force EXA (USA / SLUS-21567) saves from a PCSX2 memory card image (.ps2, .mcd), a uLaunchELF/GameFAQs archive (.psu), or a PCSX2 Folder Memory Card / save folder. Existing saves are backed up automatically before overwriting." FontSize="15.5" TextWrapping="Wrap" Foreground="#5A4F44" LineHeight="22" Margin="0,0,0,22"/>
+      <Button x:Name="PickSaveFile" Content="Select Memory Card / Save File  (.ps2, .psu, .mcd)" Style="{StaticResource PrimaryButton}" Height="56" FontSize="19" Margin="0,0,0,12"/>
+      <Button x:Name="PickSaveFolder" Content="Select PCSX2 / PS2 Save Folder" Style="{StaticResource SecondaryButton}" Height="52" FontSize="19" Margin="0,0,0,20"/>
+      <Button x:Name="CancelImportSave" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="110" Margin="0"/>
      </StackPanel>
     </Border>
    </Grid>
@@ -477,7 +495,7 @@ function Set-LauncherShellIcon($targetWindow) {
 $window.Add_SourceInitialized({ Set-LauncherShellIcon $window })
 $window.Add_ContentRendered({ Set-LauncherShellIcon $window })
 $controls = @{}
-foreach ($name in 'Artwork','Emblem','Play','Settings','Exit','Minimize','Close','DragBar','SettingsPanel','OptionsGrid','OptionsHint','HidePlaying','Logs','Saves','InstallGame','InstallFolder','CancelSettings','SaveSettings','InstallSourcePanel','PickDiscImage','PickDiscFolder','CancelInstallSource','BusyPanel','SessionText','ProgressHint','InstallProgress','StatusDot','StatusText','ConfigSummary','LegalFooter','UpdateBanner','RepoLink','CheckUpdatesLink','VersionLabel') {
+foreach ($name in 'Artwork','Emblem','Play','Settings','Exit','Minimize','Close','DragBar','SettingsPanel','OptionsGrid','OptionsHint','HidePlaying','Logs','Saves','InstallGame','InstallFolder','ImportSaves','CancelSettings','SaveSettings','InstallSourcePanel','PickDiscImage','PickDiscFolder','CancelInstallSource','ImportSavePanel','PickSaveFile','PickSaveFolder','CancelImportSave','BusyPanel','SessionText','ProgressHint','InstallProgress','StatusDot','StatusText','ConfigSummary','LegalFooter','UpdateBanner','RepoLink','CheckUpdatesLink','VersionLabel') {
     $controls[$name] = $window.FindName($name)
 }
 $script:optionControls = @{}
@@ -671,13 +689,72 @@ $controls.SaveSettings.Add_Click({
 })
 $controls.CancelSettings.Add_Click({ $controls.SettingsPanel.Visibility = 'Collapsed'; [void]$controls.Settings.Focus() })
 $controls.Logs.Add_Click({ Start-Process explorer.exe -ArgumentList ('"' + $data + '"') })
-$controls.Saves.Add_Click({
+function Get-SaveCardRoot {
     $cards = $env:PS2X_MC_ROOT
     if ($script:portable) { $cards = Join-Path $root 'saves' }
     if (!$cards) {
         $cards = Join-Path $root 'generated\mc_blockers_reference'
         if (!(Test-Path (Join-Path $cards 'mc0'))) { $cards = Join-Path $root 'generated\mc_blockers' }
     }
+    return $cards
+}
+
+function Import-Ps2SavesFromPath([string]$sourcePath) {
+    $controls.ImportSavePanel.Visibility = 'Collapsed'
+    if (Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue) {
+        Show-Error 'Close the game before importing save data.'
+        return
+    }
+    try {
+        $found = [Ps2SaveImporter]::InspectSource($sourcePath)
+        if (!$found -or $found.Count -eq 0) {
+            [void][Windows.MessageBox]::Show($window, "No Shining Force EXA (USA / SLUS-21567) saves were found in the selected source.", 'Import PS2 / PCSX2 Saves', 'OK', 'Information')
+            return
+        }
+        $mc0Dir = Join-Path (Get-SaveCardRoot) 'mc0'
+        $conflicts = @($found | Where-Object { Test-Path -LiteralPath (Join-Path $mc0Dir $_) })
+        if ($conflicts.Count -gt 0) {
+            $conflictList = ($conflicts | Sort-Object) -join ', '
+            $confirm = [Windows.MessageBox]::Show($window, "The following save(s) already exist in your memory card and will be replaced (an automatic backup will be created first):`r`n`r`n$conflictList`r`n`r`nContinue with import?", 'Overwrite Existing Saves?', 'YesNo', 'Question')
+            if ($confirm -ne 'Yes') { return }
+        }
+        $res = [Ps2SaveImporter]::Import($sourcePath, $mc0Dir, $true)
+        $list = ($res.ImportedSaves -join "`r`n  - ")
+        $msg = "Imported $($res.ImportedSaves.Count) save(s) into:`r`n$($res.TargetDirectory)`r`n`r`n  - $list"
+        if ($res.BackupDirectory) {
+            $msg += "`r`n`r`nPrevious saves were backed up to:`r`n$($res.BackupDirectory)"
+        }
+        [void][Windows.MessageBox]::Show($window, $msg, 'Import Complete — Project Geo-Fortress', 'OK', 'Information')
+    } catch {
+        Show-Error $_.Exception.Message
+    }
+}
+
+$controls.ImportSaves.Add_Click({
+    if ($script:sessionFile) { return }
+    $controls.SettingsPanel.Visibility = 'Collapsed'
+    $controls.ImportSavePanel.Visibility = 'Visible'
+})
+$controls.CancelImportSave.Add_Click({
+    $controls.ImportSavePanel.Visibility = 'Collapsed'
+    $controls.SettingsPanel.Visibility = 'Visible'
+})
+$controls.PickSaveFile.Add_Click({
+    $dialog = New-Object Microsoft.Win32.OpenFileDialog
+    $dialog.Title = 'Select a PS2 / PCSX2 Memory Card or Save File (SLUS-21567)'
+    $dialog.Filter = 'All supported PS2 saves (*.ps2;*.psu;*.mcd;*.bin)|*.ps2;*.psu;*.mcd;*.bin|PCSX2 Memory Card (*.ps2;*.mcd)|*.ps2;*.mcd|PS2 Save Archive (*.psu)|*.psu|All files (*.*)|*.*'
+    if (!$dialog.ShowDialog($window)) { return }
+    Import-Ps2SavesFromPath $dialog.FileName
+})
+$controls.PickSaveFolder.Add_Click({
+    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dialog.Description = 'Select a PCSX2 Folder Memory Card (e.g. Mcd001.ps2) or a BASLUS-21567-* save folder'
+    $dialog.ShowNewFolderButton = $false
+    if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+    Import-Ps2SavesFromPath $dialog.SelectedPath
+})
+$controls.Saves.Add_Click({
+    $cards = Get-SaveCardRoot
     if (Test-Path -LiteralPath $cards) { Start-Process explorer.exe -ArgumentList ('"' + $cards + '"') }
     else { Show-Error 'The save folder has not been created yet.' }
 })
@@ -816,6 +893,7 @@ $window.Add_KeyDown({
     if ($_.Key -eq 'Escape') {
         if ($controls.SettingsPanel.Visibility -eq 'Visible') { $controls.SettingsPanel.Visibility = 'Collapsed' }
         if ($controls.InstallSourcePanel.Visibility -eq 'Visible') { $controls.InstallSourcePanel.Visibility = 'Collapsed' }
+        if ($controls.ImportSavePanel.Visibility -eq 'Visible') { $controls.ImportSavePanel.Visibility = 'Collapsed' }
     }
 })
 $timer = New-Object Windows.Threading.DispatcherTimer
