@@ -1,0 +1,399 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+ Title="Project Geo-Fortress" Width="1200" Height="752" MinWidth="960" MinHeight="601"
+ WindowStyle="None" ResizeMode="CanResize" BorderThickness="1" BorderBrush="#D6C7B0"
+ WindowStartupLocation="CenterScreen" Background="#FAF6EE"
+ FontFamily="Segoe UI" FontWeight="Normal" Foreground="#172B40"
+ TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="ClearType">
+ <shell:WindowChrome.WindowChrome>
+  <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+ </shell:WindowChrome.WindowChrome>
+ <Window.Resources>
+  <Style x:Key="PrimaryButton" TargetType="Button">
+   <Setter Property="Height" Value="62"/>
+   <Setter Property="FontFamily" Value="Georgia"/>
+   <Setter Property="FontSize" Value="24"/>
+   <Setter Property="FontWeight" Value="Bold"/>
+   <Setter Property="Foreground" Value="#FCF8F0"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="10" BorderThickness="1.5" BorderBrush="#C89B54" Padding="24,0">
+       <Border.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+         <GradientStop Color="#1B3552" Offset="0"/>
+         <GradientStop Color="#13263C" Offset="1"/>
+        </LinearGradientBrush>
+       </Border.Background>
+       <Border.Effect>
+        <DropShadowEffect Color="#3A2510" ShadowDepth="3" BlurRadius="14" Opacity="0.24" Direction="270"/>
+       </Border.Effect>
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#E3BA72"/>
+        <Setter TargetName="Bd" Property="Background">
+         <Setter.Value>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+           <GradientStop Color="#25476D" Offset="0"/>
+           <GradientStop Color="#1A3350" Offset="1"/>
+          </LinearGradientBrush>
+         </Setter.Value>
+        </Setter>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#0F1F30"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Bd" Property="Opacity" Value="0.55"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <Style x:Key="SecondaryButton" TargetType="Button">
+   <Setter Property="Height" Value="54"/>
+   <Setter Property="FontFamily" Value="Georgia"/>
+   <Setter Property="FontSize" Value="20"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="#1B324A"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="10" Background="#EBFAF5EC" BorderBrush="#CBB696" BorderThickness="1.25" Padding="20,0">
+       <Border.Effect>
+        <DropShadowEffect Color="#5E4A32" ShadowDepth="2" BlurRadius="10" Opacity="0.10" Direction="270"/>
+       </Border.Effect>
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#FFFDF9"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#B68740"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#EFE4D2"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <Style x:Key="ModalActionButton" TargetType="Button">
+   <Setter Property="Height" Value="42"/>
+   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontSize" Value="16"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="#1B324A"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Margin" Value="0,0,10,8"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="7" Background="#F4EDE0" BorderBrush="#CEBC9F" BorderThickness="1" Padding="16,0">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#FFFBF2"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#B68740"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#E9DEC9"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <Style x:Key="ModalPrimaryButton" TargetType="Button">
+   <Setter Property="Height" Value="44"/>
+   <Setter Property="MinWidth" Value="120"/>
+   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontSize" Value="17"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="#FCF8F0"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="8" Background="#19334E" BorderBrush="#C89B54" BorderThickness="1.2" Padding="24,0">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#24466A"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#E3BA72"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#102235"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <Style x:Key="WindowChromeBtn" TargetType="Button">
+   <Setter Property="Width" Value="42"/>
+   <Setter Property="Height" Value="42"/>
+   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontSize" Value="18"/>
+   <Setter Property="Foreground" Value="#3E362E"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="21" Background="#CCFAF6EE" BorderBrush="#D6C6AE" BorderThickness="1">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#FFFDF9"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#B68740"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <Style x:Key="WindowCloseBtn" TargetType="Button" BasedOn="{StaticResource WindowChromeBtn}">
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="21" Background="#CCFAF6EE" BorderBrush="#D6C6AE" BorderThickness="1">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#C43B35"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#A52E28"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+ </Window.Resources>
+
+ <Viewbox Stretch="Uniform">
+  <Grid Width="1584" Height="992" Background="#FAF6EE">
+   <Image x:Name="Artwork" Stretch="Uniform" Height="880" Margin="0,56,42,56" HorizontalAlignment="Right" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+
+   <Rectangle IsHitTestVisible="False">
+    <Rectangle.Fill>
+     <LinearGradientBrush StartPoint="0,0.5" EndPoint="0.62,0.5">
+      <GradientStop Color="#F4FAF6EE" Offset="0.0"/>
+      <GradientStop Color="#E6FAF6EE" Offset="0.58"/>
+      <GradientStop Color="#99FAF6EE" Offset="0.80"/>
+      <GradientStop Color="#00FAF6EE" Offset="1.0"/>
+     </LinearGradientBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+
+   <Border BorderBrush="#CBB89C" BorderThickness="1" IsHitTestVisible="False"/>
+   <Border x:Name="DragBar" VerticalAlignment="Top" Height="74" Background="Transparent"/>
+
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,24,0">
+    <Button x:Name="Minimize" Content="&#x2013;" Style="{StaticResource WindowChromeBtn}" Margin="0,0,10,0" AutomationProperties.Name="Minimize"/>
+    <Button x:Name="Close" Content="&#x2715;" Style="{StaticResource WindowCloseBtn}" AutomationProperties.Name="Close"/>
+   </StackPanel>
+
+   <Grid HorizontalAlignment="Left" Width="640" Margin="68,46,0,34">
+    <Grid.RowDefinitions>
+     <RowDefinition Height="*"/>
+     <RowDefinition Height="Auto"/>
+     <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <StackPanel Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Center" Width="500">
+     <Grid Height="370" HorizontalAlignment="Center" Margin="0,0,0,10">
+      <Image x:Name="Emblem" Height="370" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality">
+       <Image.Effect>
+        <DropShadowEffect Color="#7A5B32" ShadowDepth="2" BlurRadius="16" Opacity="0.16"/>
+       </Image.Effect>
+      </Image>
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,42,0,0" IsHitTestVisible="False">
+       <TextBlock Text="Project" FontFamily="Georgia" FontSize="48" FontWeight="Bold" Foreground="#1E2B38" HorizontalAlignment="Center" Margin="0,0,0,-6">
+        <TextBlock.Effect>
+         <DropShadowEffect Color="#FFFDF7" ShadowDepth="0" BlurRadius="12" Opacity="1"/>
+        </TextBlock.Effect>
+       </TextBlock>
+       <TextBlock Text="Geo-Fortress" FontFamily="Georgia" FontSize="66" FontWeight="Bold" Foreground="#162638" HorizontalAlignment="Center">
+        <TextBlock.Effect>
+         <DropShadowEffect Color="#FFFDF7" ShadowDepth="0" BlurRadius="14" Opacity="1"/>
+        </TextBlock.Effect>
+       </TextBlock>
+      </StackPanel>
+     </Grid>
+
+     <Grid Width="310" Margin="0,2,0,10">
+      <Rectangle Height="1.2" VerticalAlignment="Center">
+       <Rectangle.Fill>
+        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+         <GradientStop Color="#00C49A55" Offset="0"/>
+         <GradientStop Color="#C49A55" Offset="0.5"/>
+         <GradientStop Color="#00C49A55" Offset="1"/>
+        </LinearGradientBrush>
+       </Rectangle.Fill>
+      </Rectangle>
+      <Polygon Points="0,6 6,0 12,6 6,12" Fill="#C49A55" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Grid>
+
+     <TextBlock Text="Shining Force EXA Recompiled" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#233344" HorizontalAlignment="Center" Margin="0,0,0,34"/>
+
+     <StackPanel Width="340" HorizontalAlignment="Center">
+      <Button x:Name="Play" Content="Play" Style="{StaticResource PrimaryButton}" Margin="0,0,0,14" AutomationProperties.Name="Play"/>
+      <Grid Margin="0,0,0,14">
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="12"/>
+        <ColumnDefinition Width="*"/>
+       </Grid.ColumnDefinitions>
+       <Button x:Name="Settings" Grid.Column="0" Content="Settings" Style="{StaticResource SecondaryButton}" AutomationProperties.Name="Settings"/>
+       <Button x:Name="Exit" Grid.Column="2" Content="Exit" Style="{StaticResource SecondaryButton}" AutomationProperties.Name="Exit"/>
+      </Grid>
+      <Button x:Name="UpdateBanner" Visibility="Collapsed" Cursor="Hand" Margin="0,2,0,0" AutomationProperties.Name="Update Available">
+       <Button.Template>
+        <ControlTemplate TargetType="Button">
+         <Border x:Name="Bd" CornerRadius="9" Background="#FFF6E2" BorderBrush="#C89B54" BorderThickness="1.25" Padding="14,9">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+           <Ellipse Width="9" Height="9" Fill="#C89B54" VerticalAlignment="Center" Margin="0,0,9,0"/>
+           <TextBlock x:Name="UpdateBannerText" Text="Update available" FontFamily="Segoe UI" FontSize="15" FontWeight="SemiBold" Foreground="#1B324A" VerticalAlignment="Center"/>
+          </StackPanel>
+         </Border>
+         <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+           <Setter TargetName="Bd" Property="Background" Value="#FFFDF5"/>
+           <Setter TargetName="Bd" Property="BorderBrush" Value="#A87A32"/>
+          </Trigger>
+         </ControlTemplate.Triggers>
+        </ControlTemplate>
+       </Button.Template>
+      </Button>
+     </StackPanel>
+    </StackPanel>
+
+    <StackPanel Grid.Row="1" Margin="0,0,0,14">
+     <Border HorizontalAlignment="Left" Background="#E6FAF5EC" BorderBrush="#D6C6AE" BorderThickness="1" CornerRadius="18" Padding="16,9" Margin="0,0,0,10">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+       <Ellipse x:Name="StatusDot" Width="11" Height="11" Fill="#BE3A34" VerticalAlignment="Center" Margin="0,1,10,0"/>
+       <TextBlock FontFamily="Segoe UI" FontSize="15.5" VerticalAlignment="Center">
+        <Run x:Name="StatusText" Text="Checking game files..." FontWeight="SemiBold" Foreground="#1E3347"/>
+        <Run x:Name="ConfigSummary" Text="" Foreground="#7A6D5E"/>
+       </TextBlock>
+      </StackPanel>
+     </Border>
+     <TextBlock FontFamily="Segoe UI" FontSize="13.5" Margin="2,0,0,0" VerticalAlignment="Center">
+      <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/coasterpop/Project-GeoFortress" Foreground="#1B4874" TextDecorations="None">GitHub: coasterpop/Project-GeoFortress</Hyperlink>
+      <Run Text="  &#x2022;  " Foreground="#A59580"/>
+      <Hyperlink x:Name="CheckUpdatesLink" Foreground="#8C6429" TextDecorations="None">Check for updates</Hyperlink>
+      <Run x:Name="VersionLabel" Text="" Foreground="#8E8070"/>
+     </TextBlock>
+    </StackPanel>
+
+    <TextBlock x:Name="LegalFooter" Grid.Row="2" xml:space="preserve" Width="640" FontFamily="Georgia" FontSize="11" LineHeight="15" Foreground="#877E73" TextWrapping="Wrap" IsHitTestVisible="False"><Italic>Project Geo-Fortress </Italic><Run Text="is a non-commercial fan project. The original game "/><Italic>Shining Force EXA</Italic><Run Text=" (&#169; 2007 SEGA) was developed by Neverland Co., Ltd. and published by SEGA. "/><Italic>Shining Force</Italic><Run Text=", all related characters, logos, and original assets are trademarks or registered trademarks of SEGA Corporation. This project is not affiliated with, endorsed, sponsored, or specifically approved by SEGA."/></TextBlock>
+   </Grid>
+
+   <Grid x:Name="SettingsPanel" Visibility="Collapsed" Background="#66101B28">
+    <Border Width="880" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,32,38,30" VerticalAlignment="Center">
+     <Border.Effect>
+      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
+     </Border.Effect>
+     <StackPanel>
+      <Grid Margin="0,0,0,18">
+       <StackPanel>
+        <TextBlock Text="SETTINGS" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
+        <TextBlock Text="Graphics, Audio &amp; Game Data" FontFamily="Palatino Linotype, Georgia" FontSize="32" FontWeight="Bold" Foreground="#142940"/>
+       </StackPanel>
+      </Grid>
+      <Rectangle Height="1" Fill="#DFD3C0" Margin="0,0,0,18"/>
+      <ScrollViewer MaxHeight="510" VerticalScrollBarVisibility="Auto" Margin="0,0,0,14">
+       <Grid x:Name="OptionsGrid">
+        <Grid.ColumnDefinitions>
+         <ColumnDefinition Width="340"/>
+         <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+       </Grid>
+      </ScrollViewer>
+      <TextBlock x:Name="OptionsHint" FontSize="15.5" TextWrapping="Wrap" Foreground="#6E6254" Margin="0,0,0,12"/>
+      <CheckBox x:Name="HidePlaying" Content="Hide launcher while playing" FontSize="17" Foreground="#1E3347" Margin="0,0,0,8"/>
+      <TextBlock Text="In-game settings menu: R1 + SELECT (or F1)  &#x2022;  Performance overlay: F3" FontSize="15" Foreground="#7A6D5E" Margin="0,0,0,14"/>
+      <Rectangle Height="1" Fill="#DFD3C0" Margin="0,0,0,16"/>
+      <WrapPanel>
+       <Button x:Name="InstallGame" Content="Install Image (.iso/.chd/.bin/.cue)" Style="{StaticResource ModalActionButton}"/>
+       <Button x:Name="InstallFolder" Content="Install Folder" Style="{StaticResource ModalActionButton}"/>
+       <Button x:Name="ImportSaves" Content="Import PS2 / PCSX2 Saves" Style="{StaticResource ModalActionButton}"/>
+       <Button x:Name="Logs" Content="Open Logs" Style="{StaticResource ModalActionButton}"/>
+       <Button x:Name="Saves" Content="Save Folder" Style="{StaticResource ModalActionButton}" Margin="0,0,0,8"/>
+      </WrapPanel>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+       <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource ModalActionButton}" Height="44" MinWidth="110" Margin="0,0,12,0"/>
+       <Button x:Name="SaveSettings" Content="Save" Style="{StaticResource ModalPrimaryButton}"/>
+      </StackPanel>
+     </StackPanel>
+    </Border>
+   </Grid>
+
+   <Grid x:Name="InstallSourcePanel" Visibility="Collapsed" Background="#66101B28">
+    <Border Width="640" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,32" VerticalAlignment="Center">
+     <Border.Effect>
+      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
+     </Border.Effect>
+     <StackPanel>
+      <TextBlock Text="GAME DATA REQUIRED" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
+      <TextBlock Text="Install Shining Force EXA (NTSC-U)" FontFamily="Palatino Linotype, Georgia" FontSize="30" FontWeight="Bold" Foreground="#142940" Margin="0,2,0,12"/>
+      <TextBlock Text="Choose your own USA (SLUS-21567) disc backup image or a folder containing the extracted disc files. Your original files are never modified." FontSize="16" TextWrapping="Wrap" Foreground="#5A4F44" LineHeight="23" Margin="0,0,0,24"/>
+      <Button x:Name="PickDiscImage" Content="Select Disc Image  (.iso, .chd, .bin, .cue)" Style="{StaticResource PrimaryButton}" Height="56" FontSize="20" Margin="0,0,0,12"/>
+      <Button x:Name="PickDiscFolder" Content="Select Extracted Game Folder" Style="{StaticResource SecondaryButton}" Height="52" FontSize="19" Margin="0,0,0,20"/>
+      <Button x:Name="CancelInstallSource" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="110" Margin="0"/>
+     </StackPanel>
+    </Border>
+   </Grid>
+
+   <Grid x:Name="ImportSavePanel" Visibility="Collapsed" Background="#66101B28">
+    <Border Width="640" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,32" VerticalAlignment="Center">
+     <Border.Effect>
+      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
+     </Border.Effect>
+     <StackPanel>
+      <TextBlock Text="SAVE DATA IMPORT" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
+      <TextBlock Text="Import PS2 / PCSX2 Saves" FontFamily="Palatino Linotype, Georgia" FontSize="30" FontWeight="Bold" Foreground="#142940" Margin="0,2,0,12"/>
+      <TextBlock Text="Import Shining Force EXA (USA / SLUS-21567) saves from a PCSX2 memory card image (.ps2, .mcd), a uLaunchELF/GameFAQs archive (.psu), or a PCSX2 Folder Memory Card / save folder. Existing saves are backed up automatically before overwriting." FontSize="15.5" TextWrapping="Wrap" Foreground="#5A4F44" LineHeight="22" Margin="0,0,0,22"/>
+      <Button x:Name="PickSaveFile" Content="Select Memory Card / Save File  (.ps2, .psu, .mcd)" Style="{StaticResource PrimaryButton}" Height="56" FontSize="19" Margin="0,0,0,12"/>
+      <Button x:Name="PickSaveFolder" Content="Select PCSX2 / PS2 Save Folder" Style="{StaticResource SecondaryButton}" Height="52" FontSize="19" Margin="0,0,0,20"/>
+      <Button x:Name="CancelImportSave" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="110" Margin="0"/>
+     </StackPanel>
+    </Border>
+   </Grid>
+
+   <Grid x:Name="BusyPanel" Visibility="Collapsed" Background="#66101B28">
+    <Border Width="580" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,34" VerticalAlignment="Center">
+     <Border.Effect>
+      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
+     </Border.Effect>
+     <StackPanel>
+      <TextBlock x:Name="SessionText" Text="Starting game..." FontFamily="Palatino Linotype, Georgia" FontSize="28" FontWeight="Bold" Foreground="#142940" TextWrapping="Wrap" Margin="0,0,0,18"/>
+      <ProgressBar x:Name="InstallProgress" Minimum="0" Maximum="100" Height="14" Margin="0,0,0,16" Visibility="Collapsed" Foreground="#B98A42" Background="#E7DDD0"/>
+      <TextBlock x:Name="ProgressHint" Text="Close the game window to return to the launcher." FontSize="17" TextWrapping="Wrap" Foreground="#6A5F52"/>
+     </StackPanel>
+    </Border>
+   </Grid>
+  </Grid>
+ </Viewbox>
+</Window>
