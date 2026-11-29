@@ -13,13 +13,13 @@ bool enabled(const char *name) { const char *value=std::getenv(name);return valu
 void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     if(ctx->pc==0x1ABE00u) {
         const auto address=GPR_U32(ctx,4)&0x1FFFFFFFu;
-        // 16:9 follows the host settings menu while the game runs (ps2_host_menu::sideExpansion).
-        if(!ps2_host_menu::sideExpansion()) {
+        const float targetWidth=ps2_host_menu::expandedWidth();
+        if(!ps2_host_menu::sideExpansion() || targetWidth<=512.f) {
             if(SfexaSideCamera::restore(rdram,0x02000000u,address,GPR_U32(ctx,31)))
                 std::fprintf(stderr,"[sfexa:side-camera] main=%08x back to width=512 (4:3)\n",address);
-        } else if(SfexaSideCamera::expand(rdram,0x02000000u,address,GPR_U32(ctx,31))) {
+        } else if(SfexaSideCamera::expand(rdram,0x02000000u,address,GPR_U32(ctx,31),targetWidth)) {
             static unsigned reports=0;
-            if(reports++<4)std::fprintf(stderr,"[sfexa:side-camera] main=%08x width=684 height=416\n",address);
+            if(reports++<8)std::fprintf(stderr,"[sfexa:side-camera] main=%08x width=%.0f height=416\n",address,targetWidth);
         }
     }
     original(rdram,ctx,runtime);
@@ -33,28 +33,28 @@ void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
 // its enemy into the side columns.
 PS2Runtime::RecompiledFunction projectOriginal{};
 PS2Runtime::RecompiledFunction digitSizeOriginal{};
-constexpr float kSide=(684.f-512.f)*0.5f;
 thread_local uint32_t s_damageOut=0u;
 thread_local float s_damageRealX=0.f;
 thread_local bool s_damagePatched=false;
-bool widened(const uint8_t *rdram,uint32_t camera) {
+float widenedSide(const uint8_t *rdram,uint32_t camera) {
     camera&=0x1FFFFFFFu;
-    if(!camera || camera+0xC0u>0x02000000u)return false;
-    return SfexaSideCamera::readFloat(rdram,camera+0xB8)==684.f && SfexaSideCamera::readFloat(rdram,camera+0xB0)==0.f &&
-           SfexaSideCamera::readFloat(rdram,camera+0xBC)==416.f;
+    if(!camera || camera+0xC0u>0x02000000u)return 0.f;
+    if(SfexaSideCamera::readFloat(rdram,camera+0xB0)!=0.f || SfexaSideCamera::readFloat(rdram,camera+0xBC)!=416.f)return 0.f;
+    const float w=SfexaSideCamera::readFloat(rdram,camera+0xB8);
+    return (w>512.f && w<=1600.f)?(w-512.f)*0.5f:0.f;
 }
 void project(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const uint32_t out=GPR_U32(ctx,4)&0x1FFFFFFFu, caller=GPR_U32(ctx,31);
-    const bool wide=widened(rdram,GPR_U32(ctx,6));
+    const float side=widenedSide(rdram,GPR_U32(ctx,6));
     s_damagePatched=false;
     projectOriginal(rdram,ctx,runtime);
-    if(!wide || out+4u>0x02000000u)return;
-    const float x=SfexaSideCamera::readFloat(rdram,out)-kSide;
+    if(side<=0.f || out+4u>0x02000000u)return;
+    const float x=SfexaSideCamera::readFloat(rdram,out)-side;
     SfexaSideCamera::writeFloat(rdram,out,x);
     // 0x1E6050 (damage numbers) rejects x <= 0 or x >= 512 right after 0x1ABF00, then calls 0x1DD9E0 before reading
-    // x again at 0x1E6290. Let points in the 16:9 side columns pass the 4:3 clip and restore the real x in 0x1DD9E0.
+    // x again at 0x1E6290. Let points in the side columns pass the 4:3 clip and restore the real x in 0x1DD9E0.
     if(caller==0x1E61CCu && ps2_host_menu::sideExpansion() &&
-       ((x>-kSide && x<=0.f) || (x>=512.f && x<512.f+kSide))) {
+       ((x>-side && x<=0.f) || (x>=512.f && x<512.f+side))) {
         s_damageOut=out;
         s_damageRealX=x;
         s_damagePatched=true;
@@ -63,7 +63,7 @@ void project(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     // Always on: each caller once, so every screen element placed through the widened camera is named.
     static uint32_t seen[64];static unsigned count=0;
     for(unsigned i=0;i<count;++i)if(seen[i]==caller)return;
-    if(count<64){seen[count++]=caller;std::fprintf(stderr,"[sfexa:side-camera] screen point of the widened camera for %08x: x back to 4:3 (-%.0f)%c",caller,kSide,10);}
+    if(count<64){seen[count++]=caller;std::fprintf(stderr,"[sfexa:side-camera] screen point of the widened camera for %08x: x back to 4:3 (-%.0f)%c",caller,side,10);}
 }
 void digitSize(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     if(s_damagePatched && GPR_U32(ctx,31)==0x1E6278u && s_damageOut+4u<=0x02000000u) {
@@ -74,22 +74,27 @@ void digitSize(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
 }
 PS2Runtime::RecompiledFunction mapTileOriginal{};
 // 0x2BCD50 tiles the R2 large-map background with 4x4 128px quads (x = 0, 128, 256, 384) via 0x275930.
-// In 16:9, add one extra column on the left (x = -128) and right (x = 512) to cover -86..598 seamlessly.
+// In wide/ultrawide modes, add enough 128px columns on the left and right to cover -side..512+side seamlessly.
 void mapTile(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const uint32_t caller=GPR_U32(ctx,31);
     const uint32_t desc=GPR_U32(ctx,4)&0x1FFFFFFFu;
-    const bool expandTile=(caller==0x2BCDF0u && ps2_host_menu::sideExpansion() && desc && desc+4u<=0x02000000u);
+    const float side=ps2_host_menu::sideColumns();
+    const bool expandTile=(caller==0x2BCDF0u && ps2_host_menu::sideExpansion() && side>0.f && desc && desc+4u<=0x02000000u);
     const float origX=expandTile?SfexaSideCamera::readFloat(rdram,desc):0.f;
     const bool extraLeft=expandTile && origX==0.f;
     const bool extraRight=expandTile && origX==384.f;
     const uint32_t savedA0=GPR_U32(ctx,4);
     mapTileOriginal(rdram,ctx,runtime);
     if(extraLeft || extraRight) {
-        SfexaSideCamera::writeFloat(rdram,desc,extraLeft?-128.f:512.f);
-        SET_GPR_U32(ctx,4,savedA0);
-        SET_GPR_U32(ctx,31,caller);
-        ctx->pc=0x275930u;
-        mapTileOriginal(rdram,ctx,runtime);
+        const int cols=int(std::ceil(side/128.f));
+        for(int c=1;c<=cols;++c) {
+            const float tileX=extraLeft?(-128.f*float(c)):(384.f+128.f*float(c));
+            SfexaSideCamera::writeFloat(rdram,desc,tileX);
+            SET_GPR_U32(ctx,4,savedA0);
+            SET_GPR_U32(ctx,31,caller);
+            ctx->pc=0x275930u;
+            mapTileOriginal(rdram,ctx,runtime);
+        }
         SfexaSideCamera::writeFloat(rdram,desc,origX);
     }
 }
@@ -98,6 +103,7 @@ PS2Runtime::RecompiledFunction visibleOriginal{};
 // 4 left of the screen, 5 right of it.
 void visible(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     if(!ps2_host_menu::sideExpansion())return visibleOriginal(rdram,ctx,runtime);
+    const float side=ps2_host_menu::sideColumns();
     const uint32_t p=GPR_U32(ctx,4)&0x1FFFFFFFu;
     const float x=SfexaSideCamera::readFloat(rdram,p),y=SfexaSideCamera::readFloat(rdram,p+4),z=SfexaSideCamera::readFloat(rdram,p+8);
     const float r=ctx->f[12];
@@ -105,22 +111,23 @@ void visible(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     if(z<0.f)code=1;
     else if(y<74.f)code=2;
     else if(!(y<=416.f))code=3;
-    else if(x+r<-kSide)code=4;
-    else if(!(x-r<=512.f+kSide))code=5;
+    else if(x+r<-side)code=4;
+    else if(!(x-r<=512.f+side))code=5;
     SET_GPR_U64(ctx,2,code);
     ctx->pc=GPR_U32(ctx,31);
 }
 PS2Runtime::RecompiledFunction onScreenOriginal{};
 // 0x286D60: is a point (a0) within radius f12 of the main camera's screen (-r..512+r, -r..416+r, z 0..16777215)?
 // Callers 0x286E50 / 0x2C5AC0 / 0x2C91E0 draw an object only when it is. The projected point is left in the
-// function's frame (sp - 0x40 + 0x30 at entry); with 16:9 the x bounds take the widened view.
+// function's frame (sp - 0x40 + 0x30 at entry); with wide/ultrawide the x bounds take the widened view.
 void onScreen(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const uint32_t point=(GPR_U32(ctx,29)-0x40u+0x30u)&0x1FFFFFFFu;
     const float r=ctx->f[12];
     onScreenOriginal(rdram,ctx,runtime);
     if(!ps2_host_menu::sideExpansion() || point+12u>0x02000000u)return;
+    const float side=ps2_host_menu::sideColumns();
     const float x=SfexaSideCamera::readFloat(rdram,point),y=SfexaSideCamera::readFloat(rdram,point+4),z=SfexaSideCamera::readFloat(rdram,point+8);
-    const bool in=x>=-r-kSide && x<=512.f+kSide+r && y>=-r && y<=416.f+r && z>=0.f && z<=16777215.f;
+    const bool in=x>=-r-side && x<=512.f+side+r && y>=-r && y<=416.f+r && z>=0.f && z<=16777215.f;
     SET_GPR_U64(ctx,2,in?1u:0u);
 }
 void apply(PS2Runtime &runtime) {

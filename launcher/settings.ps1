@@ -45,7 +45,7 @@ function Get-LaunchReadiness {
     return @{ ready=$true; message='Ready to play' }
 }
 $script:optionSpecs = @(
-    @{ key='PS2X_ASPECT'; label='Aspect ratio'; values=@('4:3','16:9'); shown=@('4:3 - Original','16:9 - Widescreen'); default='16:9' },
+    @{ key='PS2X_ASPECT'; label='Aspect ratio'; values=@('4:3','16:10','16:9','21:9','32:9'); shown=@('4:3 - Original','16:10 - Widescreen','16:9 - Widescreen','21:9 - Ultrawide','32:9 - Super Ultrawide'); default='16:9' },
     @{ key='PS2X_GS_BACKEND'; label='Renderer'; values=@('engine','parallel'); shown=@('Geo renderer','paraLLEl-GS'); default='engine' },
     @{ key='windowMode'; label='Display mode'; values=@('windowed','borderless'); shown=@('Windowed','Windowed fullscreen'); default='borderless' },
     @{ key='PS2X_PRESENT_PACING'; label='VSync'; values=@('vsync','0'); shown=@('On','Off (60 Hz timer)'); default='vsync' },
@@ -106,7 +106,7 @@ function Get-RunnerLaunchEnvironment {
     $values['PS2X_CIRCUIT_SCANOUT']='1'
     $values['PS2X_FORCE_POINT']='0'
     $values['PS2X_WIDESCREEN']='0'
-    $wide = $values['PS2X_ASPECT'] -eq '16:9'
+    $wide = $values['PS2X_ASPECT'] -ne '4:3'
     $values['PS2X_SIDE_EXPANSION']=if($wide){'1'}else{'0'}
     $values['PS2X_SIDE_GS_READY']=if($wide){'1'}else{'0'}
     $values['PS2X_ORIGINAL_43']=if($wide){'0'}else{'1'}

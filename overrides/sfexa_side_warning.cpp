@@ -19,9 +19,11 @@ void draw(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
         ~Restore(){if(active)for(unsigned i=0;i<4;++i)std::memcpy(memory+pointer+i*48+32,&values[i],4);}
     } restore{rdram,pointer,{},adjust};
     if(adjust) {
+        const int64_t expW=int64_t(ps2_host_menu::expandedWidth());
+        const int64_t side=int64_t(ps2_host_menu::sideColumns());
         for(unsigned i=0;i<4;++i) {
             restore.values[i]=READ32(pointer+i*48+32);
-            WRITE32(pointer+i*48+32,uint32_t(SfexaSideWarning::x(int32_t(restore.values[i]))));
+            WRITE32(pointer+i*48+32,uint32_t(SfexaSideWarning::x(int32_t(restore.values[i]),expW,side)));
         }
         static unsigned reports=0;
         if(reports++<6)std::fprintf(stderr,"[sfexa:side-warning] caller=%08x expanded surround\n",GPR_U32(ctx,31));

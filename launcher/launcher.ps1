@@ -766,7 +766,7 @@ $controls.DragBar.Add_MouseLeftButtonDown({ if ($_.ButtonState -eq 'Pressed') { 
 # Repository link & GitHub release update check
 $script:repoUrl = 'https://github.com/coasterpop/Project-GeoFortress'
 $script:releasesApiUrl = 'https://api.github.com/repos/coasterpop/Project-GeoFortress/releases/latest'
-$script:localVersion = '0.7.0 Beta'
+$script:localVersion = '0.7.1 Beta'
 $script:localCommit = ''
 $releaseManifestPath = Join-Path $root 'release.json'
 if (Test-Path -LiteralPath $releaseManifestPath) {

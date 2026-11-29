@@ -2075,10 +2075,15 @@ void meshSegment(const Gen::Segment &sg, const Gen::Program *p, uint32_t mesh, u
     }
     md.consts = constBlock();
     md.bones = p->bones ? boneBlock() : md.consts;
-    // The widened main camera's viewport (sfexa_side_camera.cpp, 16:9; scale in row 0x2DA x / y, offset in row
-    // 0x2DB x / y): its x covers the full 684 columns.
-    const bool wide = asFloat(s_vu.vu[0x2DA][0]) == 342.0f && asFloat(s_vu.vu[0x2DA][1]) == -208.0f &&
-                      asFloat(s_vu.vu[0x2DB][0]) == 2134.0f && asFloat(s_vu.vu[0x2DB][1]) == 2048.0f;
+    // The widened main camera's viewport (sfexa_side_camera.cpp; scale in row 0x2DA x / y, offset in row
+    // 0x2DB x / y): its x covers the full expanded width (e.g. 614, 684, 910, 1366).
+    const float targetW = ps2_host_menu::expandedWidth();
+    const float targetSide = (targetW - 512.0f) * 0.5f;
+    const bool wide = targetSide > 0.0f &&
+                      std::fabs(asFloat(s_vu.vu[0x2DA][0]) - targetW * 0.5f) < 0.5f &&
+                      asFloat(s_vu.vu[0x2DA][1]) == -208.0f &&
+                      std::fabs(asFloat(s_vu.vu[0x2DB][0]) - (2048.0f + targetSide)) < 0.5f &&
+                      asFloat(s_vu.vu[0x2DB][1]) == 2048.0f;
     s_builder.meshDraw(topo, md, first, made, wide);
     ++s_eng.meshDraws;
     s_eng.corners += made;

@@ -1683,13 +1683,14 @@ private:
 
     void sideExpand(Frame &f)
     {
+        const float sideRatio = ps2_host_menu::sideColumns() / 512.0f;
         const size_t nt = f.targets.size();
         std::vector<uint32_t> narrow(nt);
         for (size_t i = 0; i < nt; ++i)
         {
             Target &t = f.targets[i];
             narrow[i] = t.width;
-            t.side = float(t.width) * (43.0f / 256.0f);
+            t.side = float(t.width) * sideRatio;
             t.width += uint32_t(2.0f * t.side + 0.5f);
         }
         const bool centeredFullArt = centeredArt_ || hasCenteredFullScreenArt(f, narrow, overlayDraws_, meshWide_);
@@ -1916,7 +1917,7 @@ private:
         {
             const Target &t = f.targets[f.display.target];
             if (filled)
-                f.display.width = std::min(t.width, f.display.width + uint32_t(2.0f * t.side + 0.5f)), f.display.aspect = 16.0f / 9.0f;
+                f.display.width = std::min(t.width, f.display.width + uint32_t(2.0f * t.side + 0.5f)), f.display.aspect = ps2_host_menu::targetAspect();
             else
                 f.display.x = uint32_t(t.side + 0.5f);
         }

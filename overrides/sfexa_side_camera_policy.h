@@ -23,23 +23,27 @@ inline bool isTargetCamera(const uint8_t *memory,size_t size,uint32_t camera,uin
     uint32_t active=0;std::memcpy(&active,memory+MainPointer,4);
     return (active&0x1FFFFFFFu)==camera;
 }
-inline bool expand(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) {
+inline bool expand(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller,float targetWidth=684.f) {
     if(!isTargetCamera(memory,size,camera,caller))return false;
     // Full-screen main and R2 large-map cameras only. Partial/minimap/GUI cameras stay native.
     if(readFloat(memory,camera+0xB0)!=0 || readFloat(memory,camera+0xB4)!=0 ||
-       readFloat(memory,camera+0xB8)!=512 || readFloat(memory,camera+0xBC)!=416)return false;
+       readFloat(memory,camera+0xBC)!=416)return false;
+    const float currentWidth=readFloat(memory,camera+0xB8);
+    if(currentWidth<512.f || currentWidth>1600.f || std::fabs(currentWidth-targetWidth)<0.5f)return false;
     const float aspect=readFloat(memory,camera+0xAC);
-    if(!std::isfinite(aspect) || aspect<0.5f || aspect>4.f)return false;
-    writeFloat(memory,camera+0xAC,aspect*(684.f/512.f));
-    writeFloat(memory,camera+0xB8,684.f);
+    if(!std::isfinite(aspect) || aspect<0.5f || aspect>8.f)return false;
+    writeFloat(memory,camera+0xAC,aspect*(targetWidth/currentWidth));
+    writeFloat(memory,camera+0xB8,targetWidth);
     return true;
 }
-// 16:9 switched off while the game runs (host settings menu): the expanded full-screen camera back to 512.
+// Aspect switched back to 4:3 while the game runs (host settings menu): restore the full-screen camera to 512.
 inline bool restore(uint8_t *memory,size_t size,uint32_t camera,uint32_t caller) {
     if(!isTargetCamera(memory,size,camera,caller))return false;
     if(readFloat(memory,camera+0xB0)!=0 || readFloat(memory,camera+0xB4)!=0 ||
-       readFloat(memory,camera+0xB8)!=684 || readFloat(memory,camera+0xBC)!=416)return false;
-    writeFloat(memory,camera+0xAC,readFloat(memory,camera+0xAC)*(512.f/684.f));
+       readFloat(memory,camera+0xBC)!=416)return false;
+    const float currentWidth=readFloat(memory,camera+0xB8);
+    if(currentWidth<=512.f || currentWidth>1600.f)return false;
+    writeFloat(memory,camera+0xAC,readFloat(memory,camera+0xAC)*(512.f/currentWidth));
     writeFloat(memory,camera+0xB8,512.f);
     return true;
 }

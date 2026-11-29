@@ -9,9 +9,9 @@ inline bool caller(uint32_t pc) {
     default:return false;
     }
 }
-inline int32_t x(int32_t packed) {
-    // Native XYOFFSET28672. Host GS adds86px after this transform.
-    return int32_t((int64_t(packed)-28672)*684/512+28672-86*16);
+inline int32_t x(int32_t packed,int64_t expandedWidth=684,int64_t side=86) {
+    // Native XYOFFSET 28672. Host renderer adds side px after this transform.
+    return int32_t((int64_t(packed)-28672)*expandedWidth/512+28672-side*16);
 }
 inline bool color(uint32_t rgba) {
     const auto rgb=rgba&0xFFFFFFu;
