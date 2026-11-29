@@ -2571,6 +2571,8 @@ namespace
     bool s_cameraZoom = false;
     float s_cameraNonTickStep2 = 0.0f; // squared position + target step of the last update between ticks
 
+    void recordZonesView(uint8_t *rdram, uint32_t camera);
+
     void cameraView60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t camera = FAST_READ32(ADD32(GPR_U32(ctx, 28), 0xFFFF92D4u));
@@ -2619,11 +2621,13 @@ namespace
                 }
                 // A camera that already moves on the update between ticks (it follows the half-stepped player) walks
                 // evenly by itself; the zoom walk would hold it half a tick behind and every switch in or out of it
-                // showed as a 0 or double step (height +0x158 changes on ticks while running, about every 5 s).
+                // showed as a 0 or double step (height +0x158 changes on ticks while running or fighting).
+                // Keep halfFollowFov out of s_cameraZoom: when the follow camera is already moving, lines below
+                // smooth followFov independently without pulling position/target back to s_cameraTick.
                 const float tickStep2 = position + target;
-                const bool evenAlready = tickStep2 > 1e-4f && s_cameraNonTickStep2 >= 0.64f * tickStep2; // within 0.8 of the tick step
+                const bool evenAlready = tickStep2 > 1e-4f && s_cameraNonTickStep2 >= 0.25f * tickStep2; // within 0.5 of the tick step
                 s_cameraZoom = s_cameraValid &&
-                               (halfFollowFov || (!evenAlready && (fov != s_cameraTickFov || height != s_cameraTickHeight))) &&
+                               !evenAlready && (fov != s_cameraTickFov || height != s_cameraTickHeight) &&
                                tickPosition < kCameraCut * kCameraCut && tickTarget < kCameraCut * kCameraCut;
             }
             if (!s_tick)
@@ -2692,6 +2696,8 @@ namespace
             if (++camLines % 120u == 0u)
                 std::fflush(camLog);
         }
+        if (s_requested == 2u && s_tick && camera)
+            recordZonesView(rdram, camera);
         s_cameraView(rdram, ctx, runtime);
     }
 
@@ -2774,17 +2780,32 @@ namespace
         uint16_t yaw, pitch, fov;
     };
     CameraParams s_zonesSet = {};
+    CameraParams s_zonesPrevSet = {};
     CameraParams s_zonesBase = {};
+    CameraParams s_zonesViewParams = {};
     uint32_t s_zonesSetUpdate = 0xFFFFFFFFu;
+    uint32_t s_zonesPrevSetUpdate = 0xFFFFFFFFu;
+    uint32_t s_zonesViewUpdate = 0xFFFFFFFFu;
     uint32_t s_zonesHeld = 0u; // camera holding the zones result until frameEnd
     bool s_zonesHalfEval = false;
     uint32_t s_zonesHalfSourceUpdate = 0xFFFFFFFFu;
-    uint8_t s_zonesTickCloseup = 0u;
+    std::array<uint32_t, 12> s_zonesTickManager{};
+
+    bool cameraParamsEqual(const CameraParams &a, const CameraParams &b)
+    {
+        return a.roll == b.roll && a.height == b.height && a.yaw == b.yaw && a.pitch == b.pitch && a.fov == b.fov;
+    }
 
     CameraParams cameraParams(uint8_t *rdram, uint32_t camera)
     {
         return {readFloat(rdram, camera + 0x184u), readFloat(rdram, camera + 0x158u), static_cast<uint16_t>(FAST_READ16(camera + 0x188u)),
                 static_cast<uint16_t>(FAST_READ16(camera + 0x18Au)), static_cast<uint16_t>(FAST_READ16(camera + 0x18Eu))};
+    }
+
+    void recordZonesView(uint8_t *rdram, uint32_t camera)
+    {
+        s_zonesViewParams = cameraParams(rdram, camera);
+        s_zonesViewUpdate = s_update;
     }
 
     void cameraParamsWrite(uint8_t *rdram, uint32_t camera, const CameraParams &params)
@@ -2823,6 +2844,8 @@ namespace
         const uint32_t values = GPR_U32(ctx, 4);
         const auto angle = [&](uint32_t offset)
         { return static_cast<uint16_t>(static_cast<int32_t>(readFloat(rdram, values + offset) * kToAngle)); };
+        s_zonesPrevSet = s_zonesSet;
+        s_zonesPrevSetUpdate = s_zonesSetUpdate;
         s_zonesSet = {readFloat(rdram, values), readFloat(rdram, values + 0x10u), angle(4u), angle(8u), angle(0xCu)};
         s_zonesSetUpdate = s_update;
         s_cameraZonesSet(rdram, ctx, runtime);
@@ -2836,15 +2859,19 @@ namespace
             if (camera != 0u && s_zonesSetUpdate + 1u == s_update && FAST_READ32(camera + 0x140u) != 2u)
             {
                 s_zonesBase = cameraParams(rdram, camera);
-                cameraParamsWrite(rdram, camera, s_zonesSet);
+                const bool overriddenAfterZones = s_zonesViewUpdate + 1u == s_update &&
+                                                  !cameraParamsEqual(s_zonesViewParams, s_zonesSet);
+                cameraParamsWrite(rdram, camera, overriddenAfterZones ? s_zonesViewParams : s_zonesSet);
                 s_zonesHeld = camera;
-                if (s_zonesHalfSourceUpdate + 1u == s_update)
+                const bool zonesAngleMoving = s_zonesPrevSetUpdate + 2u == s_zonesSetUpdate &&
+                                              (s_zonesSet.yaw != s_zonesPrevSet.yaw || s_zonesSet.pitch != s_zonesPrevSet.pitch);
+                if (!overriddenAfterZones && zonesAngleMoving && s_zonesHalfSourceUpdate + 1u == s_update)
                 {
-                    // Zone contributions are accumulated for the original tick. Evaluate the
-                    // native angular solver without consuming them or its one-tick close-up request.
+                    // Replay the tick's pre-consumption zone manager snapshot (0x4D2AC0..0x4D2AEF) so the
+                    // native angular solver sees the active zone contributions rather than the cleared post-tick state.
                     std::array<uint32_t, 12> manager{};
                     std::memcpy(manager.data(), rdram + 0x4D2AC0u, 0x30u);
-                    rdram[0x4D2AD8u] = s_zonesTickCloseup;
+                    std::memcpy(rdram + 0x4D2AC0u, s_zonesTickManager.data(), 0x30u);
                     s_zonesHalfEval = true;
                     callToReturn(s_cameraZones, 0x295CF0u, rdram, ctx, runtime);
                     s_zonesHalfEval = false;
@@ -2856,7 +2883,7 @@ namespace
         }
         if (s_requested == 2u && s_tick)
         {
-            s_zonesTickCloseup = rdram[0x4D2AD8u];
+            std::memcpy(s_zonesTickManager.data(), rdram + 0x4D2AC0u, 0x30u);
             s_zonesHalfSourceUpdate = s_update;
         }
         s_cameraZones(rdram, ctx, runtime);
