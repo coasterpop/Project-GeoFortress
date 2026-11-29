@@ -34,7 +34,7 @@
 - **Native Geo Renderer (Vulkan 1.3 + SDL3)** — Renders directly from game-level meshes, skinning, textures, and screen producers with zero VU / VIF / GIF / GS emulation. Includes live **1×–8×** internal resolution scaling, live **MSAA (2×/4×/8×)**, **Anisotropic Filtering (4×/8×/16×)**, **Post AA (FXAA / SMAA)**, **Anti-Blur**, **Output & Sprite Filtering** (crisp unfiltered sprites by default), **Draw Distance** (`1× PS2` default up to `3×`), a **persistent Vulkan shader cache**, and **seamless in-place switching** to `paraLLEl-GS` without restarting your session.
 - **True Widescreen & Ultrawide (`16:10`, `16:9`, `21:9`, `32:9`)** — Expands the 3D viewport horizontally with live aspect switching and no stretching, extends world-space overlays (enemy health gauges, floating damage numbers, and the large `R2` map) into the wider frame, keeps HUD/portraits/text on their crisp native grid, and preserves 4:3 framing for FMVs, event illustrations, and chapter cards.
 - **Native 60 FPS & Frame Pacing** — Native 60 FPS rendering, camera & animations while preserving original game logic, with smooth slope camera follow, display-locked pacing, and live VSync toggle (original 30 FPS and 4:3 remain available in Settings).
-- **In-Game Overlay & Save States Manager** — Redesigned 5-tab settings overlay (**Display**, **Graphics**, **Gameplay**, **States**, **System**) with a built-in PCSX2-style **Save States manager** (slots 1–9 with timestamps, sizes, save/load, and two-step delete).
+- **In-Game Overlay & Save States Manager** — Redesigned 5-tab settings overlay (**Display**, **Graphics**, **Gameplay**, **States**, **System**) with a built-in **Save States manager** (slots 1–9 with timestamps, sizes, save/load, and two-step delete).
 - **Host-Native Audio, Video & Input** — Recompiled IOP sound drivers on a 48 kHz host voice mixer with full PS2 reverb (`libsd` HLE), FFmpeg-decoded FMVs (`libmpeg` HLE), SDL3 controller support (Xbox, DualShock 4, DualSense, etc.) with **gamepad rumble**, file-backed memory cards, and cross-renderer savestates.
 - **Native WPF Launcher, Disc Installer & PS2 Save Import** — `GeoFortress.exe` verifies and extracts your local `.iso`, `.chd`, `.bin`/`.cue`, or extracted disc folder without modifying your original files, imports **PS2 / PCSX2 saves** (`.ps2`, `.mcd`, `.psu`, or PCSX2 Folder Memory Cards with automatic backups), offers tabbed settings including a **Debug** tab for hidden `PS2X_*` variables, and checks GitHub for new releases automatically.
 
@@ -51,7 +51,7 @@
 
 ### Playing a Release Build
 
-1. Grab `ProjectGeoFortress-Win.zip` from [Releases](https://github.com/coasterpop/Project-GeoFortress/releases) and extract it to a writable directory (e.g. `C:\Games\ProjectGeoFortress`).
+1. Grab the Windows x64 `.zip` from [Releases](https://github.com/coasterpop/Project-GeoFortress/releases) and extract it to a writable directory (e.g. `C:\Games\ProjectGeoFortress`).
 2. Launch **`GeoFortress.exe`** and click **Play** (or **Settings → Install Image / Install Folder**).
 3. Point the installer to your `SLUS-21567` disc image or extracted folder, wait for hash verification and extraction, then click **Play**.
 

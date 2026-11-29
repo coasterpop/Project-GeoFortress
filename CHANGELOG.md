@@ -8,7 +8,7 @@ All notable changes to **Project Geo-Fortress** are documented in this file.
 
 ### Added
 - **Redesigned 5-Tab In-Game Menu (`R1 + Select`, `Esc`, `F1`)**: Reorganized into **Display**, **Graphics**, **Gameplay**, **States**, and **System** tabs for faster navigation and cleaner layout.
-- **Save States Manager (`States` tab)**: PCSX2-style slot manager for slots 1–9 showing slot status, timestamp, and file size, with one-click **Save**, **Load**, and two-step **Delete** directly inside the overlay.
+- **Save States Manager (`States` tab)**: Built-in slot manager for slots 1–9 showing slot status, timestamp, and file size, with one-click **Save**, **Load**, and two-step **Delete** directly inside the overlay.
 - **Draw Distance (`Graphics`)**: Live draw distance scaling (`1× (PS2)`, `1.5×`, `2×`, `3×`), defaulting to **`1× (PS2)`** for original hardware parity (`PS2X_DRAW_DISTANCE`).
 - **Sprite Filtering (`Graphics`)**: Live toggle between **Off** (crisp unfiltered pixels, now default) and **On** (bilinear filtered sprites) in the Vulkan Geo renderer (`PS2X_SPRITE_FILTER`).
 - **Redesigned Launcher Settings (`GeoFortress.exe`)**:
