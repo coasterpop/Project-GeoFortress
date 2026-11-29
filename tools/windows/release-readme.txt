@@ -1,4 +1,4 @@
-Project Geo-Fortress (0.7.0 Beta)
+Project Geo-Fortress (0.7.2 Beta)
 Static Recompilation & Native Windows PC Port of Shining Force EXA (PS2, 2007)
 Repository: https://github.com/coasterpop/Project-GeoFortress
 
@@ -32,9 +32,11 @@ Supported disc formats:
 
 CONTROLS & HOTKEYS
 - R1 + Select, Esc, or F1 : Open / close in-game settings menu
-                            (renderer, display mode, VSync, resolution, MSAA,
-                             Post AA, AF, anti-blur, output filter, aspect,
-                             60 FPS, audio)
+                            (Display, Graphics, Gameplay, Save States manager,
+                             and System tabs — renderer, display mode, VSync,
+                             resolution, MSAA, Post AA, AF, anti-blur, output &
+                             sprite filtering, draw distance, aspect, 60 FPS,
+                             audio, and slot 1-9 savestates)
 - Alt + Enter             : Toggle windowed / borderless fullscreen
 - F3                      : Cycle performance overlay (detailed / compact / off)
 - M                       : Toggle audio mute

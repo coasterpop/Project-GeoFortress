@@ -2572,6 +2572,8 @@ namespace
     float s_cameraNonTickStep2 = 0.0f; // squared position + target step of the last update between ticks
 
     void recordZonesView(uint8_t *rdram, uint32_t camera);
+    bool zonesTickMidpointActive(uint32_t camera);
+    float zonesSetHeight();
 
     void cameraView60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
@@ -2626,8 +2628,9 @@ namespace
                 // smooth followFov independently without pulling position/target back to s_cameraTick.
                 const float tickStep2 = position + target;
                 const bool evenAlready = tickStep2 > 1e-4f && s_cameraNonTickStep2 >= 0.25f * tickStep2; // within 0.5 of the tick step
+                const bool heightChanged = height != s_cameraTickHeight && !zonesTickMidpointActive(camera);
                 s_cameraZoom = s_cameraValid &&
-                               !evenAlready && (fov != s_cameraTickFov || height != s_cameraTickHeight) &&
+                               !evenAlready && (fov != s_cameraTickFov || heightChanged) &&
                                tickPosition < kCameraCut * kCameraCut && tickTarget < kCameraCut * kCameraCut;
             }
             if (!s_tick)
@@ -2648,7 +2651,7 @@ namespace
             {
                 std::memcpy(s_cameraTick, now, sizeof(now));
                 s_cameraTickFov = fov;
-                s_cameraTickHeight = height;
+                s_cameraTickHeight = zonesTickMidpointActive(camera) ? zonesSetHeight() : height;
             }
             if (!s_cameraZoom && moved && s_cameraValid && !s_cameraMoved && position < kCameraCut * kCameraCut &&
                 target < kCameraCut * kCameraCut)
@@ -2783,13 +2786,23 @@ namespace
     CameraParams s_zonesPrevSet = {};
     CameraParams s_zonesBase = {};
     CameraParams s_zonesViewParams = {};
+    CameraParams s_zonesTickShown = {};
     uint32_t s_zonesSetUpdate = 0xFFFFFFFFu;
     uint32_t s_zonesPrevSetUpdate = 0xFFFFFFFFu;
     uint32_t s_zonesViewUpdate = 0xFFFFFFFFu;
+    uint32_t s_zonesTickShownUpdate = 0xFFFFFFFFu;
     uint32_t s_zonesHeld = 0u; // camera holding the zones result until frameEnd
-    bool s_zonesHalfEval = false;
-    uint32_t s_zonesHalfSourceUpdate = 0xFFFFFFFFu;
-    std::array<uint32_t, 12> s_zonesTickManager{};
+    uint32_t s_zonesTickHalf = 0u; // camera holding the midpoint on a tick until frameEnd
+
+    bool zonesTickMidpointActive(uint32_t camera)
+    {
+        return s_zonesTickHalf != 0u && s_zonesTickHalf == camera;
+    }
+
+    float zonesSetHeight()
+    {
+        return s_zonesSet.height;
+    }
 
     bool cameraParamsEqual(const CameraParams &a, const CameraParams &b)
     {
@@ -2819,28 +2832,8 @@ namespace
 
     void cameraZonesSet60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        if (s_zonesHalfEval)
-        {
-            // 0x295CF0 has computed the native gain and rate clamps from the current zone target.
-            // Take half its angular step, before float-to-angle quantization. Keep the existing
-            // zoom/height path at its exact tick values; this is the missing yaw/pitch update.
-            const uint32_t values = GPR_U32(ctx, 4);
-            std::array<uint32_t, 5> exact{};
-            std::memcpy(exact.data(), rdram + (values & 0x1FFFFFFu), 0x14u);
-            constexpr float kToDegrees = 0.0054931640625f; // native getter: 0x3BB40000
-            const float yaw = FPU_MUL_S(static_cast<float>(static_cast<int16_t>(s_zonesSet.yaw)), kToDegrees);
-            const float pitch = FPU_MUL_S(static_cast<float>(static_cast<int16_t>(s_zonesSet.pitch)), kToDegrees);
-            writeFloat(rdram, values, s_zonesSet.roll);
-            writeFloat(rdram, values + 4u, FPU_ADD_S(yaw, FPU_MUL_S(FPU_SUB_S(readFloat(rdram, values + 4u), yaw), 0.5f)));
-            writeFloat(rdram, values + 8u, FPU_ADD_S(pitch, FPU_MUL_S(FPU_SUB_S(readFloat(rdram, values + 8u), pitch), 0.5f)));
-            writeFloat(rdram, values + 0xCu, FPU_MUL_S(static_cast<float>(static_cast<int16_t>(s_zonesSet.fov)), kToDegrees));
-            writeFloat(rdram, values + 0x10u, s_zonesSet.height);
-            callToReturn(s_cameraZonesSet, 0x295AC0u, rdram, ctx, runtime);
-            std::memcpy(rdram + (values & 0x1FFFFFFu), exact.data(), 0x14u);
-            ctx->pc = GPR_U32(ctx, 31);
-            return;
-        }
         constexpr float kToAngle = 182.0444488525390625f; // native 0x43360B61
+        constexpr float kToDegrees = 0.0054931640625f;    // native getter: 0x3BB40000
         const uint32_t values = GPR_U32(ctx, 4);
         const auto angle = [&](uint32_t offset)
         { return static_cast<uint16_t>(static_cast<int32_t>(readFloat(rdram, values + offset) * kToAngle)); };
@@ -2848,6 +2841,40 @@ namespace
         s_zonesPrevSetUpdate = s_zonesSetUpdate;
         s_zonesSet = {readFloat(rdram, values), readFloat(rdram, values + 0x10u), angle(4u), angle(8u), angle(0xCu)};
         s_zonesSetUpdate = s_update;
+
+        // Exact midpoint interpolation on tick frames (t=1): show (prev + cur)/2 for roll/height/yaw/pitch on t=1,
+        // and show exact cur on t=0. Eliminates 30 Hz sawtooth on slopes and zone transitions with zero extrapolation.
+        const uint32_t camera = FAST_READ32(0x451244u);
+        const bool consecutive = s_requested == 2u && s_tick && camera != 0u &&
+                                 FAST_READ32(camera + 0x140u) != 2u &&
+                                 s_zonesPrevSetUpdate + 2u == s_update;
+        const int16_t dYaw = static_cast<int16_t>(s_zonesSet.yaw - s_zonesPrevSet.yaw);
+        const int16_t dPitch = static_cast<int16_t>(s_zonesSet.pitch - s_zonesPrevSet.pitch);
+        const float dRoll = s_zonesSet.roll - s_zonesPrevSet.roll;
+        const float dHeight = s_zonesSet.height - s_zonesPrevSet.height;
+        const bool changed = dYaw != 0 || dPitch != 0 || dRoll != 0.0f || dHeight != 0.0f;
+        const bool smooth = std::fabs(dRoll) < 200.0f && std::fabs(dHeight) < 200.0f &&
+                            std::abs(int(dYaw)) < 4096 && std::abs(int(dPitch)) < 4096;
+        if (consecutive && changed && smooth)
+        {
+            std::array<uint32_t, 5> exact{};
+            std::memcpy(exact.data(), rdram + (values & 0x1FFFFFFu), 0x14u);
+            const float midRoll = (s_zonesPrevSet.roll + s_zonesSet.roll) * 0.5f;
+            const float midHeight = (s_zonesPrevSet.height + s_zonesSet.height) * 0.5f;
+            const uint16_t midYawU = static_cast<uint16_t>(s_zonesPrevSet.yaw + (dYaw / 2));
+            const uint16_t midPitchU = static_cast<uint16_t>(s_zonesPrevSet.pitch + (dPitch / 2));
+            writeFloat(rdram, values, midRoll);
+            writeFloat(rdram, values + 4u, static_cast<float>(static_cast<int16_t>(midYawU)) * kToDegrees);
+            writeFloat(rdram, values + 8u, static_cast<float>(static_cast<int16_t>(midPitchU)) * kToDegrees);
+            writeFloat(rdram, values + 0x10u, midHeight);
+            callToReturn(s_cameraZonesSet, 0x295AC0u, rdram, ctx, runtime);
+            std::memcpy(rdram + (values & 0x1FFFFFFu), exact.data(), 0x14u);
+            s_zonesTickShown = cameraParams(rdram, camera);
+            s_zonesTickShownUpdate = s_update;
+            s_zonesTickHalf = camera;
+            ctx->pc = GPR_U32(ctx, 31);
+            return;
+        }
         s_cameraZonesSet(rdram, ctx, runtime);
     }
 
@@ -2860,31 +2887,13 @@ namespace
             {
                 s_zonesBase = cameraParams(rdram, camera);
                 const bool overriddenAfterZones = s_zonesViewUpdate + 1u == s_update &&
-                                                  !cameraParamsEqual(s_zonesViewParams, s_zonesSet);
+                                                  !cameraParamsEqual(s_zonesViewParams, s_zonesSet) &&
+                                                  !(s_zonesTickShownUpdate + 1u == s_update && cameraParamsEqual(s_zonesViewParams, s_zonesTickShown));
                 cameraParamsWrite(rdram, camera, overriddenAfterZones ? s_zonesViewParams : s_zonesSet);
                 s_zonesHeld = camera;
-                const bool zonesAngleMoving = s_zonesPrevSetUpdate + 2u == s_zonesSetUpdate &&
-                                              (s_zonesSet.yaw != s_zonesPrevSet.yaw || s_zonesSet.pitch != s_zonesPrevSet.pitch);
-                if (!overriddenAfterZones && zonesAngleMoving && s_zonesHalfSourceUpdate + 1u == s_update)
-                {
-                    // Replay the tick's pre-consumption zone manager snapshot (0x4D2AC0..0x4D2AEF) so the
-                    // native angular solver sees the active zone contributions rather than the cleared post-tick state.
-                    std::array<uint32_t, 12> manager{};
-                    std::memcpy(manager.data(), rdram + 0x4D2AC0u, 0x30u);
-                    std::memcpy(rdram + 0x4D2AC0u, s_zonesTickManager.data(), 0x30u);
-                    s_zonesHalfEval = true;
-                    callToReturn(s_cameraZones, 0x295CF0u, rdram, ctx, runtime);
-                    s_zonesHalfEval = false;
-                    std::memcpy(rdram + 0x4D2AC0u, manager.data(), 0x30u);
-                }
             }
             ctx->pc = GPR_U32(ctx, 31);
             return;
-        }
-        if (s_requested == 2u && s_tick)
-        {
-            std::memcpy(s_zonesTickManager.data(), rdram + 0x4D2AC0u, 0x30u);
-            s_zonesHalfSourceUpdate = s_update;
         }
         s_cameraZones(rdram, ctx, runtime);
     }
@@ -2907,6 +2916,12 @@ namespace
 
     void cameraZonesRestore(uint8_t *rdram)
     {
+        if (s_zonesTickHalf != 0u)
+        {
+            if (cameraParamsEqual(cameraParams(rdram, s_zonesTickHalf), s_zonesTickShown))
+                cameraParamsWrite(rdram, s_zonesTickHalf, s_zonesSet);
+            s_zonesTickHalf = 0u;
+        }
         if (s_zonesHeld == 0u)
             return;
         cameraParamsWrite(rdram, s_zonesHeld, s_zonesBase);
@@ -4150,8 +4165,9 @@ namespace
         {
             s_effectModelPoses.clear();
             s_hudHalf = {};
-            s_zonesHalfEval = false;
-            s_zonesHalfSourceUpdate = 0xFFFFFFFFu;
+            s_zonesPrevSetUpdate = 0xFFFFFFFFu;
+            s_zonesTickShownUpdate = 0xFFFFFFFFu;
+            s_zonesTickHalf = 0u;
         }
         s.io(s_requested);
         s.io(s_update);

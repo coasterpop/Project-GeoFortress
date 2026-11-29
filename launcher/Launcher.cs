@@ -29,8 +29,8 @@ using System.Xml;
 [assembly: AssemblyProduct("Project Geo-Fortress")]
 [assembly: AssemblyDescription("Native Windows launcher for Project Geo-Fortress (Shining Force EXA Recompiled)")]
 [assembly: AssemblyCompany("Project Geo-Fortress")]
-[assembly: AssemblyVersion("0.7.11.0")]
-[assembly: AssemblyFileVersion("0.7.11.0")]
+[assembly: AssemblyVersion("0.7.2.0")]
+[assembly: AssemblyFileVersion("0.7.2.0")]
 
 namespace GeoFortress
 {
@@ -68,8 +68,10 @@ namespace GeoFortress
 
     internal sealed class OptionSpec
     {
+        public string Tab; // Display, Graphics, Gameplay
         public string Key;
         public string Label;
+        public string Description;
         public string[] Values;
         public string[] Shown;
         public string Default;
@@ -94,18 +96,29 @@ namespace GeoFortress
 
         private static readonly OptionSpec[] OptionSpecs = new[]
         {
-            new OptionSpec { Key="PS2X_ASPECT", Label="Aspect ratio", Values=new[]{"4:3","16:10","16:9","21:9","32:9"}, Shown=new[]{"4:3 - Original","16:10 - Widescreen","16:9 - Widescreen","21:9 - Ultrawide","32:9 - Super Ultrawide"}, Default="16:9" },
-            new OptionSpec { Key="PS2X_GS_BACKEND", Label="Renderer", Values=new[]{"engine","parallel"}, Shown=new[]{"Geo renderer","paraLLEl-GS"}, Default="engine" },
-            new OptionSpec { Key="windowMode", Label="Display mode", Values=new[]{"windowed","borderless"}, Shown=new[]{"Windowed","Windowed fullscreen"}, Default="borderless" },
-            new OptionSpec { Key="PS2X_PRESENT_PACING", Label="VSync", Values=new[]{"vsync","0"}, Shown=new[]{"On","Off (60 Hz timer)"}, Default="vsync" },
-            new OptionSpec { Key="PS2X_GSN_SCALE", Label="Internal resolution", Values=new[]{"1","2","3","4","5","6","7","8"}, Shown=new[]{"1x - Native","2x","3x","4x","5x","6x","7x","8x"}, Default="1", NativeOnly=true },
-            new OptionSpec { Key="PS2X_GSN_ANISO", Label="Anisotropic filtering", Values=new[]{"1","4","8","16"}, Shown=new[]{"Off","4x","8x","16x"}, Default="1", NativeOnly=true },
-            new OptionSpec { Key="PS2X_GSN_MSAA", Label="MSAA", Values=new[]{"1","2","4","8"}, Shown=new[]{"Off","2x","4x","8x"}, Default="1", NativeOnly=true },
-            new OptionSpec { Key="PS2X_POST_AA", Label="Post AA", Values=new[]{"off","fxaa","smaa"}, Shown=new[]{"Off","FXAA","SMAA"}, Default="off" },
-            new OptionSpec { Key="PS2X_ANTI_BLUR", Label="Anti-blur", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="1", NativeOnly=true },
-            new OptionSpec { Key="PS2X_PRESENT_FILTER", Label="Output filter", Values=new[]{"0","1"}, Shown=new[]{"Sharp","Smooth"}, Default="1" },
-            new OptionSpec { Key="PS2X_60FPS", Label="Frame rate", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
-            new OptionSpec { Key="PS2X_AUDIO_MUTE", Label="Audio", Values=new[]{"0","1"}, Shown=new[]{"On","Muted"}, Default="0" },
+            // Display
+            new OptionSpec { Tab="Display", Key="PS2X_GS_BACKEND", Label="Renderer", Description="Native Vulkan Geo renderer or software-accurate paraLLEl-GS.", Values=new[]{"engine","parallel"}, Shown=new[]{"Geo renderer","paraLLEl-GS"}, Default="engine" },
+            new OptionSpec { Tab="Display", Key="windowMode", Label="Display mode", Description="Borderless fullscreen or resizable desktop window.", Values=new[]{"windowed","borderless"}, Shown=new[]{"Windowed","Windowed fullscreen"}, Default="borderless" },
+            new OptionSpec { Tab="Display", Key="PS2X_ASPECT", Label="Aspect ratio", Description="Native widescreen & ultrawide camera expansion (no stretching).", Values=new[]{"4:3","16:10","16:9","21:9","32:9"}, Shown=new[]{"4:3 - Original","16:10 - Widescreen","16:9 - Widescreen","21:9 - Ultrawide","32:9 - Super Ultrawide"}, Default="16:9" },
+            new OptionSpec { Tab="Display", Key="PS2X_PRESENT_PACING", Label="VSync", Description="Synchronize presentation to display refresh rate.", Values=new[]{"vsync","0"}, Shown=new[]{"On","Off (60 Hz timer)"}, Default="vsync" },
+            new OptionSpec { Tab="Display", Key="PS2X_PRESENT_FILTER", Label="Output filter", Description="Nearest-neighbor (sharp) or area-filtered (smooth) window scaling.", Values=new[]{"0","1"}, Shown=new[]{"Sharp","Smooth"}, Default="1" },
+            // Graphics
+            new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SCALE", Label="Internal resolution", Description="3D render target scale multiplier (Geo renderer).", Values=new[]{"1","2","3","4","5","6","7","8"}, Shown=new[]{"1x - Native","2x","3x","4x","5x","6x","7x","8x"}, Default="1", NativeOnly=true },
+            new OptionSpec { Tab="Graphics", Key="PS2X_GSN_MSAA", Label="MSAA", Description="Hardware multisample anti-aliasing for 3D geometry.", Values=new[]{"1","2","4","8"}, Shown=new[]{"Off","2x","4x","8x"}, Default="1", NativeOnly=true },
+            new OptionSpec { Tab="Graphics", Key="PS2X_POST_AA", Label="Post AA", Description="Post-process edge anti-aliasing pass.", Values=new[]{"off","fxaa","smaa"}, Shown=new[]{"Off","FXAA","SMAA"}, Default="off" },
+            new OptionSpec { Tab="Graphics", Key="PS2X_GSN_ANISO", Label="Anisotropic filtering", Description="Improves 3D texture sharpness at oblique angles.", Values=new[]{"1","4","8","16"}, Shown=new[]{"Off","4x","8x","16x"}, Default="1", NativeOnly=true },
+            new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SPRITE_FILTER", Label="Sprite filtering", Description="Sharp unfiltered (Off) or bilinear (On) for portraits, HUD & 2D sprites.", Values=new[]{"0","1"}, Shown=new[]{"Off - Sharp (Unfiltered)","On - Bilinear"}, Default="0", NativeOnly=true },
+            new OptionSpec { Tab="Graphics", Key="PS2X_ANTI_BLUR", Label="Anti-blur", Description="Removes PS2 interlace / half-pixel anti-flicker softening.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="1", NativeOnly=true },
+            new OptionSpec { Tab="Graphics", Key="PS2X_DRAW_DISTANCE", Label="Draw distance", Description="Extends character & object visibility without changing AI or aggro.", Values=new[]{"1","1.5","2","3"}, Shown=new[]{"1x - Original PS2","1.5x","2x","3x"}, Default="1" },
+            // Gameplay
+            new OptionSpec { Tab="Gameplay", Key="PS2X_60FPS", Label="Frame rate", Description="Native 60 FPS rendering, camera & animations while preserving original game logic.", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
+            new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_MUTE", Label="Audio", Description="Mute all game audio output (in-game shortcut: M).", Values=new[]{"0","1"}, Shown=new[]{"On","Muted"}, Default="0" },
+            // Debug (hidden environment knobs)
+            new OptionSpec { Tab="Debug", Key="PS2X_STATE_LOAD", Label="Auto-load savestate", Description="Load a savestate slot immediately on game boot (PS2X_STATE_LOAD).", Values=new[]{"","1","2","3","4","5","6","7","8","9"}, Shown=new[]{"Off (Normal boot)","Slot 1","Slot 2","Slot 3","Slot 4","Slot 5","Slot 6","Slot 7","Slot 8","Slot 9"}, Default="" },
+            new OptionSpec { Tab="Debug", Key="PS2X_EE_CYCLE_SCALE", Label="EE cycle scale", Description="CPU timing throttle: 0 = unlimited host speed, 1 = native EE (PS2X_EE_CYCLE_SCALE).", Values=new[]{"0","1"}, Shown=new[]{"0 - Unlimited (Default)","1 - Native EE"}, Default="0" },
+            new OptionSpec { Tab="Debug", Key="PS2X_FORCE_POINT", Label="Force point sampling", Description="Force nearest-neighbor sampling on all textures including 3D (PS2X_FORCE_POINT).", Values=new[]{"0","1"}, Shown=new[]{"Off (Default)","On"}, Default="0" },
+            new OptionSpec { Tab="Debug", Key="PS2X_DRAWSTATS", Label="Draw statistics", Description="Log per-frame draw call statistics to stderr (PS2X_DRAWSTATS).", Values=new[]{"0","1"}, Shown=new[]{"Off (Default)","On"}, Default="0" },
+            new OptionSpec { Tab="Debug", Key="PS2X_DIALOG_TRACE", Label="Dialog trace", Description="Log 60 FPS dialog & camera script trace to stderr (PS2X_DIALOG_TRACE).", Values=new[]{"0","1"}, Shown=new[]{"Off (Default)","On"}, Default="0" },
         };
 
         private readonly string _root;
@@ -121,8 +134,9 @@ namespace GeoFortress
 
         private readonly Dictionary<string, string> _settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private bool _hideWhilePlaying = true;
+        private string _debugEnvText = "";
         private string _repoUrl = "https://github.com/coasterpop/Project-GeoFortress";
-        private string _localVersion = "0.7.11 Beta";
+        private string _localVersion = "0.7.2 Beta";
         private string _localCommit = "";
 
         private Window _window;
@@ -132,10 +146,14 @@ namespace GeoFortress
 
         private Image _artwork, _emblem;
         private Button _play, _settingsBtn, _exitBtn, _minimize, _close, _installGame, _installFolder, _importSaves, _logsBtn, _savesBtn;
-        private Button _cancelSettings, _saveSettings, _pickDiscImage, _pickDiscFolder, _cancelInstallSource;
+        private Button _cancelSettings, _saveSettings, _resetDefaults, _pickDiscImage, _pickDiscFolder, _cancelInstallSource;
         private Button _pickSaveFile, _pickSaveFolder, _cancelImportSave, _updateBanner;
+        private Button _tabDisplay, _tabGraphics, _tabGameplay, _tabData, _tabDebug;
         private Border _dragBar;
-        private Grid _settingsPanel, _optionsGrid, _installSourcePanel, _importSavePanel, _busyPanel;
+        private Grid _settingsPanel, _displayOptionsGrid, _graphicsOptionsGrid, _gameplayOptionsGrid, _debugOptionsGrid, _installSourcePanel, _importSavePanel, _busyPanel;
+        private ScrollViewer _displayTabView, _graphicsTabView, _gameplayTabView, _debugTabView;
+        private StackPanel _dataTabView;
+        private TextBox _debugEnvBox;
         private TextBlock _optionsHint, _sessionText, _progressHint;
         private CheckBox _hidePlaying;
         private ProgressBar _installProgress;
@@ -210,6 +228,8 @@ namespace GeoFortress
                     {
                         if (map.ContainsKey("hideWhilePlaying") && map["hideWhilePlaying"] is bool)
                             _hideWhilePlaying = (bool)map["hideWhilePlaying"];
+                        if (map.ContainsKey("debugEnv") && map["debugEnv"] != null)
+                            _debugEnvText = Convert.ToString(map["debugEnv"]);
                         foreach (var spec in OptionSpecs)
                         {
                             if (!map.ContainsKey(spec.Key) || map[spec.Key] == null) continue;
@@ -274,6 +294,7 @@ namespace GeoFortress
             var jsonMap = new Dictionary<string, object>();
             jsonMap["frameRate"] = _settings["PS2X_60FPS"] == "1" ? 60 : 30;
             jsonMap["hideWhilePlaying"] = _hideWhilePlaying;
+            jsonMap["debugEnv"] = _debugEnvText ?? "";
             foreach (var spec in OptionSpecs)
                 jsonMap[spec.Key] = _settings[spec.Key];
 
@@ -286,7 +307,7 @@ namespace GeoFortress
             var ini = ReadRunnerSettings();
             foreach (var spec in OptionSpecs)
             {
-                if (spec.Key.StartsWith("PS2X_", StringComparison.OrdinalIgnoreCase))
+                if (spec.Tab != "Debug" && spec.Key.StartsWith("PS2X_", StringComparison.OrdinalIgnoreCase))
                     ini[spec.Key] = _settings[spec.Key];
             }
             if (_settings.ContainsKey("windowMode"))
@@ -454,8 +475,22 @@ namespace GeoFortress
                 if (spec.NativeOnly) _optionControls[spec.Key].IsEnabled = native;
             }
             _optionsHint.Text = native
-                ? "Resolution scales 3D targets; UI and text keep their native pixel grid."
-                : "Resolution, AF, MSAA and anti-blur are available with Geo renderer.";
+                ? "Resolution scales 3D targets; sprite filtering controls 2D portraits, HUD & sprites."
+                : "Resolution, MSAA, AF, sprite filtering and anti-blur require Geo renderer.";
+        }
+
+        private void SelectSettingsTab(int tab)
+        {
+            var buttons = new[] { _tabDisplay, _tabGraphics, _tabGameplay, _tabData, _tabDebug };
+            UIElement[] views = new UIElement[] { _displayTabView, _graphicsTabView, _gameplayTabView, _dataTabView, _debugTabView };
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                bool active = i == tab;
+                views[i].Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                buttons[i].Background = BrushFromHex(active ? "#19334E" : "#00EFE6D7");
+                buttons[i].Foreground = BrushFromHex(active ? "#FCF8F0" : "#1F3347");
+                buttons[i].BorderBrush = BrushFromHex(active ? "#C89B54" : "#00EFE6D7");
+            }
         }
 
         private string GetSaveCardRoot()
@@ -788,17 +823,24 @@ namespace GeoFortress
             SyncFromRunnerIni();
             foreach (var spec in OptionSpecs)
             {
-                if (spec.Key.StartsWith("PS2X_", StringComparison.OrdinalIgnoreCase))
+                if (spec.Tab != "Debug" && spec.Key.StartsWith("PS2X_", StringComparison.OrdinalIgnoreCase))
                     psi.EnvironmentVariables[spec.Key] = _settings[spec.Key];
             }
             psi.EnvironmentVariables["PS2X_WINDOW_MODE"] = _settings["windowMode"];
             psi.EnvironmentVariables["PS2X_480P"] = "0";
             psi.EnvironmentVariables["PS2X_PROGRESSIVE_TEST"] = "1";
             psi.EnvironmentVariables["PS2X_CIRCUIT_SCANOUT"] = "1";
-            psi.EnvironmentVariables["PS2X_FORCE_POINT"] = "0";
+            psi.EnvironmentVariables["PS2X_FORCE_POINT"] = _settings.ContainsKey("PS2X_FORCE_POINT") ? _settings["PS2X_FORCE_POINT"] : "0";
             psi.EnvironmentVariables["PS2X_WIDESCREEN"] = "0";
-            psi.EnvironmentVariables["PS2X_EE_CYCLE_SCALE"] = "0";
+            psi.EnvironmentVariables["PS2X_EE_CYCLE_SCALE"] = _settings.ContainsKey("PS2X_EE_CYCLE_SCALE") ? _settings["PS2X_EE_CYCLE_SCALE"] : "0";
             psi.EnvironmentVariables["PS2X_NATIVE_DRAW"] = _settings["PS2X_GS_BACKEND"] == "parallel" ? "0" : "1";
+
+            if (_settings.ContainsKey("PS2X_STATE_LOAD") && !string.IsNullOrEmpty(_settings["PS2X_STATE_LOAD"]))
+                psi.EnvironmentVariables["PS2X_STATE_LOAD"] = _settings["PS2X_STATE_LOAD"];
+            if (_settings.ContainsKey("PS2X_DRAWSTATS") && _settings["PS2X_DRAWSTATS"] == "1")
+                psi.EnvironmentVariables["PS2X_DRAWSTATS"] = "1";
+            if (_settings.ContainsKey("PS2X_DIALOG_TRACE") && _settings["PS2X_DIALOG_TRACE"] == "1")
+                psi.EnvironmentVariables["PS2X_DIALOG_TRACE"] = "1";
 
             bool wide = _settings["PS2X_ASPECT"] != "4:3";
             psi.EnvironmentVariables["PS2X_SIDE_EXPANSION"] = wide ? "1" : "0";
@@ -806,6 +848,22 @@ namespace GeoFortress
             psi.EnvironmentVariables["PS2X_ORIGINAL_43"] = wide ? "0" : "1";
             if (wide) psi.EnvironmentVariables["PS2X_GIF_VIEWPORT_QWORD"] = "0x2DA";
             else psi.EnvironmentVariables.Remove("PS2X_GIF_VIEWPORT_QWORD");
+
+            if (!string.IsNullOrWhiteSpace(_debugEnvText))
+            {
+                foreach (string rawLine in _debugEnvText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string line = rawLine.Trim();
+                    if (line.Length == 0 || line.StartsWith("#")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    string v = line.Substring(eq + 1).Trim();
+                    if (k.Length == 0) continue;
+                    if (v.Length == 0) psi.EnvironmentVariables.Remove(k);
+                    else psi.EnvironmentVariables[k] = v;
+                }
+            }
 
             try
             {
@@ -1115,7 +1173,21 @@ namespace GeoFortress
             _close = (Button)_window.FindName("Close");
             _dragBar = (Border)_window.FindName("DragBar");
             _settingsPanel = (Grid)_window.FindName("SettingsPanel");
-            _optionsGrid = (Grid)_window.FindName("OptionsGrid");
+            _tabDisplay = (Button)_window.FindName("TabDisplay");
+            _tabGraphics = (Button)_window.FindName("TabGraphics");
+            _tabGameplay = (Button)_window.FindName("TabGameplay");
+            _tabData = (Button)_window.FindName("TabData");
+            _tabDebug = (Button)_window.FindName("TabDebug");
+            _displayTabView = (ScrollViewer)_window.FindName("DisplayTabView");
+            _graphicsTabView = (ScrollViewer)_window.FindName("GraphicsTabView");
+            _gameplayTabView = (ScrollViewer)_window.FindName("GameplayTabView");
+            _dataTabView = (StackPanel)_window.FindName("DataTabView");
+            _debugTabView = (ScrollViewer)_window.FindName("DebugTabView");
+            _displayOptionsGrid = (Grid)_window.FindName("DisplayOptionsGrid");
+            _graphicsOptionsGrid = (Grid)_window.FindName("GraphicsOptionsGrid");
+            _gameplayOptionsGrid = (Grid)_window.FindName("GameplayOptionsGrid");
+            _debugOptionsGrid = (Grid)_window.FindName("DebugOptionsGrid");
+            _debugEnvBox = (TextBox)_window.FindName("DebugEnvBox");
             _optionsHint = (TextBlock)_window.FindName("OptionsHint");
             _hidePlaying = (CheckBox)_window.FindName("HidePlaying");
             _installGame = (Button)_window.FindName("InstallGame");
@@ -1123,6 +1195,7 @@ namespace GeoFortress
             _importSaves = (Button)_window.FindName("ImportSaves");
             _logsBtn = (Button)_window.FindName("Logs");
             _savesBtn = (Button)_window.FindName("Saves");
+            _resetDefaults = (Button)_window.FindName("ResetDefaults");
             _cancelSettings = (Button)_window.FindName("CancelSettings");
             _saveSettings = (Button)_window.FindName("SaveSettings");
             _installSourcePanel = (Grid)_window.FindName("InstallSourcePanel");
@@ -1153,28 +1226,48 @@ namespace GeoFortress
             else if (!string.IsNullOrEmpty(_localCommit))
                 _versionLabel.Text = "  \u2022  " + _localCommit;
 
-            int row = 0;
+            var rowCounts = new Dictionary<string, int> { { "Display", 0 }, { "Graphics", 0 }, { "Gameplay", 0 }, { "Debug", 0 } };
             foreach (var spec in OptionSpecs)
             {
-                _optionsGrid.RowDefinitions.Add(new RowDefinition());
-                var lbl = new TextBlock
+                Grid targetGrid = spec.Tab == "Graphics" ? _graphicsOptionsGrid :
+                                  spec.Tab == "Gameplay" ? _gameplayOptionsGrid :
+                                  spec.Tab == "Debug" ? _debugOptionsGrid : _displayOptionsGrid;
+                int row = rowCounts[spec.Tab];
+                rowCounts[spec.Tab] = row + 1;
+                targetGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                var labelStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 7, 18, 9) };
+                labelStack.Children.Add(new TextBlock
                 {
                     Text = spec.Label,
                     FontFamily = new FontFamily("Segoe UI"),
-                    FontSize = 18,
-                    Foreground = BrushFromHex("#1F3347"),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 6, 14, 8)
-                };
-                Grid.SetRow(lbl, row);
-                _optionsGrid.Children.Add(lbl);
+                    FontSize = 16.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = BrushFromHex("#182D42")
+                });
+                if (!string.IsNullOrEmpty(spec.Description))
+                {
+                    labelStack.Children.Add(new TextBlock
+                    {
+                        Text = spec.Description,
+                        FontFamily = new FontFamily("Segoe UI"),
+                        FontSize = 12.5,
+                        Foreground = BrushFromHex("#6E6254"),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 2, 0, 0)
+                    });
+                }
+                Grid.SetRow(labelStack, row);
+                Grid.SetColumn(labelStack, 0);
+                targetGrid.Children.Add(labelStack);
 
                 var combo = new ComboBox
                 {
                     FontFamily = new FontFamily("Segoe UI"),
-                    FontSize = 17,
+                    FontSize = 15.5,
                     Padding = new Thickness(10, 6, 10, 6),
-                    Margin = new Thickness(0, 4, 14, 8)
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 6, 4, 8)
                 };
                 AutomationProperties.SetName(combo, spec.Label);
                 foreach (string s in spec.Shown) combo.Items.Add(s);
@@ -1182,10 +1275,28 @@ namespace GeoFortress
                 combo.SelectedIndex = idx >= 0 ? idx : 0;
                 Grid.SetRow(combo, row);
                 Grid.SetColumn(combo, 1);
-                _optionsGrid.Children.Add(combo);
+                targetGrid.Children.Add(combo);
                 _optionControls[spec.Key] = combo;
-                row++;
             }
+            _tabDisplay.Click += (s, e) => SelectSettingsTab(0);
+            _tabGraphics.Click += (s, e) => SelectSettingsTab(1);
+            _tabGameplay.Click += (s, e) => SelectSettingsTab(2);
+            _tabData.Click += (s, e) => SelectSettingsTab(3);
+            _tabDebug.Click += (s, e) => SelectSettingsTab(4);
+            SelectSettingsTab(0);
+
+            _resetDefaults.Click += (s, e) =>
+            {
+                foreach (var spec in OptionSpecs)
+                {
+                    int idx = Array.IndexOf(spec.Values, spec.Default);
+                    _optionControls[spec.Key].SelectedIndex = idx >= 0 ? idx : 0;
+                }
+                _hidePlaying.IsChecked = true;
+                _debugEnvBox.Text = "";
+                UpdateOptionAvailability();
+            };
+
             _optionControls["PS2X_GS_BACKEND"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             UpdateOptionAvailability();
             UpdateReadyStatus();
@@ -1238,6 +1349,7 @@ namespace GeoFortress
                 }
                 UpdateOptionAvailability();
                 _hidePlaying.IsChecked = _hideWhilePlaying;
+                _debugEnvBox.Text = _debugEnvText ?? "";
                 _settingsPanel.Visibility = Visibility.Visible;
                 _optionControls["PS2X_ASPECT"].Focus();
             };
@@ -1248,6 +1360,7 @@ namespace GeoFortress
                     foreach (var spec in OptionSpecs)
                         _settings[spec.Key] = spec.Values[_optionControls[spec.Key].SelectedIndex];
                     _hideWhilePlaying = _hidePlaying.IsChecked == true;
+                    _debugEnvText = _debugEnvBox.Text ?? "";
                     SavePreferences();
                     UpdateReadyStatus();
                     _settingsPanel.Visibility = Visibility.Collapsed;

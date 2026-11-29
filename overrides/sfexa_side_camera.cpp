@@ -130,7 +130,36 @@ void onScreen(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const bool in=x>=-r-side && x<=512.f+side+r && y>=-r && y<=416.f+r && z>=0.f && z<=16777215.f;
     SET_GPR_U64(ctx,2,in?1u:0u);
 }
+PS2Runtime::RecompiledFunction drawRadiusOriginal{};
+// 0x1DAE30(pos, extraRadius): checks whether pos is within 2 * camera->+0x1E0 of camera->+0x1D0.
+// Used by 0x1C5380 (character fade-in/out), 0x1C52E0, and 0x286E50 (world object fade-in/out).
+// Scaling camera->+0x1E0 temporarily extends character and prop draw distance without affecting AI or aggro.
+void withinDrawRadius(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const float scale=ps2_host_menu::drawDistanceScale();
+    if(scale<=1.f) {
+        drawRadiusOriginal(rdram,ctx,runtime);
+        return;
+    }
+    const uint32_t camPtrAddr=ADD32(GPR_U32(ctx,28),0xFFFF92D4u)&0x1FFFFFFFu;
+    const uint32_t cam=(camPtrAddr+4u<=0x02000000u)?(FAST_READ32(camPtrAddr)&0x1FFFFFFFu):0u;
+    const bool canScale=cam!=0u && cam+0x1E4u<=0x02000000u;
+    const float origRadius=canScale?SfexaSideCamera::readFloat(rdram,cam+0x1E0u):0.f;
+    if(canScale)SfexaSideCamera::writeFloat(rdram,cam+0x1E0u,origRadius*scale);
+    drawRadiusOriginal(rdram,ctx,runtime);
+    if(canScale)SfexaSideCamera::writeFloat(rdram,cam+0x1E0u,origRadius);
+}
+PS2Runtime::RecompiledFunction charaVisOriginal{};
+// 0x294F70(state, playerPos, charaPos, maxDist): per-area character draw distance + LOS check called by 0x1C5380.
+void charaVisibilityDist(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const float scale=ps2_host_menu::drawDistanceScale();
+    if(scale>1.f)ctx->f[12]*=scale;
+    charaVisOriginal(rdram,ctx,runtime);
+}
 void apply(PS2Runtime &runtime) {
+    drawRadiusOriginal=runtime.lookupFunction(0x1DAE30u);
+    if(drawRadiusOriginal)runtime.registerFunction(0x1DAE30u,withinDrawRadius);
+    charaVisOriginal=runtime.lookupFunction(0x294F70u);
+    if(charaVisOriginal)runtime.registerFunction(0x294F70u,charaVisibilityDist);
     // Installed on every start: the host settings menu switches 16:9 while the game runs (engine renderer only;
     // paraLLEl-GS keeps the aspect it started with), and the hook expands the camera only while it is on.
     if(enabled("PS2X_WIDESCREEN")) {

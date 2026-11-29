@@ -147,6 +147,36 @@
    </Setter>
   </Style>
 
+  <Style x:Key="SettingsTabButton" TargetType="Button">
+   <Setter Property="Height" Value="40"/>
+   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontSize" Value="15.5"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Margin" Value="3,2"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Foreground" Value="#1F3347"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="BorderThickness" Value="1.2"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="10,0">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Opacity" Value="0.92"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Opacity" Value="0.82"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
   <Style x:Key="WindowChromeBtn" TargetType="Button">
    <Setter Property="Width" Value="42"/>
    <Setter Property="Height" Value="42"/>
@@ -311,41 +341,118 @@
    </Grid>
 
    <Grid x:Name="SettingsPanel" Visibility="Collapsed" Background="#66101B28">
-    <Border Width="880" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,32,38,30" VerticalAlignment="Center">
+    <Border Width="920" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,30,38,28" VerticalAlignment="Center">
      <Border.Effect>
       <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
      </Border.Effect>
      <StackPanel>
-      <Grid Margin="0,0,0,18">
+      <Grid Margin="0,0,0,16">
        <StackPanel>
         <TextBlock Text="SETTINGS" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
-        <TextBlock Text="Graphics, Audio &amp; Game Data" FontFamily="Palatino Linotype, Georgia" FontSize="32" FontWeight="Bold" Foreground="#142940"/>
+        <TextBlock Text="Display, Graphics &amp; Game Data" FontFamily="Palatino Linotype, Georgia" FontSize="30" FontWeight="Bold" Foreground="#142940"/>
+       </StackPanel>
+       <TextBlock Text="In-game menu: R1 + SELECT / F1  &#x2022;  Overlay: F3" FontSize="13.5" Foreground="#7A6D5E" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
+      </Grid>
+
+      <Border Background="#EFE6D7" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="11" Padding="4" Margin="0,0,0,18">
+       <UniformGrid Columns="5">
+        <Button x:Name="TabDisplay" Content="Display" Style="{StaticResource SettingsTabButton}"/>
+        <Button x:Name="TabGraphics" Content="Graphics" Style="{StaticResource SettingsTabButton}"/>
+        <Button x:Name="TabGameplay" Content="Gameplay" Style="{StaticResource SettingsTabButton}"/>
+        <Button x:Name="TabData" Content="Game Data" Style="{StaticResource SettingsTabButton}"/>
+        <Button x:Name="TabDebug" Content="Debug" Style="{StaticResource SettingsTabButton}"/>
+       </UniformGrid>
+      </Border>
+
+      <Grid Height="430">
+       <ScrollViewer x:Name="DisplayTabView" VerticalScrollBarVisibility="Auto">
+        <Grid x:Name="DisplayOptionsGrid">
+         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="320"/>
+         </Grid.ColumnDefinitions>
+        </Grid>
+       </ScrollViewer>
+
+       <ScrollViewer x:Name="GraphicsTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+         <Grid x:Name="GraphicsOptionsGrid">
+          <Grid.ColumnDefinitions>
+           <ColumnDefinition Width="*"/>
+           <ColumnDefinition Width="320"/>
+          </Grid.ColumnDefinitions>
+         </Grid>
+         <Border Background="#F3EBDD" BorderBrush="#DFD0B8" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,12,0,0">
+          <TextBlock x:Name="OptionsHint" FontSize="14.5" TextWrapping="Wrap" Foreground="#5E5245"/>
+         </Border>
+        </StackPanel>
+       </ScrollViewer>
+
+       <ScrollViewer x:Name="GameplayTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+         <Grid x:Name="GameplayOptionsGrid">
+          <Grid.ColumnDefinitions>
+           <ColumnDefinition Width="*"/>
+           <ColumnDefinition Width="320"/>
+          </Grid.ColumnDefinitions>
+         </Grid>
+         <Border Background="#F3EBDD" BorderBrush="#DFD0B8" BorderThickness="1" CornerRadius="8" Padding="16,12" Margin="0,14,0,0">
+          <CheckBox x:Name="HidePlaying" Content="Hide launcher window while playing" FontSize="16.5" Foreground="#1E3347"/>
+         </Border>
+        </StackPanel>
+       </ScrollViewer>
+
+       <StackPanel x:Name="DataTabView" Visibility="Collapsed">
+        <Border Background="#F4EDE0" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="10" Padding="20,16" Margin="0,0,0,14">
+         <StackPanel>
+          <TextBlock Text="GAME INSTALLATION" FontSize="12.5" FontWeight="SemiBold" Foreground="#9A7643" Margin="0,0,0,4"/>
+          <TextBlock Text="Install or reinstall Shining Force EXA (NTSC-U / SLUS-21567) from a disc image or extracted folder." FontSize="14.5" Foreground="#5A4F44" TextWrapping="Wrap" Margin="0,0,0,12"/>
+          <WrapPanel>
+           <Button x:Name="InstallGame" Content="Install Image (.iso/.chd/.bin/.cue)" Style="{StaticResource ModalActionButton}"/>
+           <Button x:Name="InstallFolder" Content="Install Folder" Style="{StaticResource ModalActionButton}"/>
+          </WrapPanel>
+         </StackPanel>
+        </Border>
+        <Border Background="#F4EDE0" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="10" Padding="20,16" Margin="0,0,0,14">
+         <StackPanel>
+          <TextBlock Text="SAVES &amp; DIAGNOSTICS" FontSize="12.5" FontWeight="SemiBold" Foreground="#9A7643" Margin="0,0,0,4"/>
+          <TextBlock Text="Import existing PS2 / PCSX2 saves (automatic backup) or open local save and log directories." FontSize="14.5" Foreground="#5A4F44" TextWrapping="Wrap" Margin="0,0,0,12"/>
+          <WrapPanel>
+           <Button x:Name="ImportSaves" Content="Import PS2 / PCSX2 Saves" Style="{StaticResource ModalActionButton}"/>
+           <Button x:Name="Saves" Content="Open Save Folder" Style="{StaticResource ModalActionButton}"/>
+           <Button x:Name="Logs" Content="Open Logs Folder" Style="{StaticResource ModalActionButton}" Margin="0,0,0,8"/>
+          </WrapPanel>
+         </StackPanel>
+        </Border>
+       </StackPanel>
+
+       <ScrollViewer x:Name="DebugTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+         <Grid x:Name="DebugOptionsGrid">
+          <Grid.ColumnDefinitions>
+           <ColumnDefinition Width="*"/>
+           <ColumnDefinition Width="320"/>
+          </Grid.ColumnDefinitions>
+         </Grid>
+         <Border Background="#F4EDE0" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="9" Padding="14,12" Margin="0,10,4,4">
+          <StackPanel>
+           <TextBlock Text="CUSTOM ENVIRONMENT VARIABLES (KEY=VALUE, ONE PER LINE)" FontSize="12" FontWeight="SemiBold" Foreground="#9A7643" Margin="0,0,0,4"/>
+           <TextBlock Text="Overrides any hidden PS2X_* knob on launch (e.g. PS2X_60FPS_CAMLOG=C:\sfexa\cam.log or PS2X_60FPS_FADEHALF=0)." FontSize="12.5" Foreground="#6E6254" TextWrapping="Wrap" Margin="0,0,0,8"/>
+           <TextBox x:Name="DebugEnvBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="74" FontFamily="Consolas" FontSize="13.5" Padding="8,6" Background="#FFFDF9" BorderBrush="#CBB89C" Foreground="#172B40"/>
+          </StackPanel>
+         </Border>
+        </StackPanel>
+       </ScrollViewer>
+      </Grid>
+
+      <Rectangle Height="1" Fill="#DFD3C0" Margin="0,12,0,16"/>
+      <Grid>
+       <Button x:Name="ResetDefaults" Content="Reset Defaults" Style="{StaticResource ModalActionButton}" Height="44" MinWidth="140" Margin="0" HorizontalAlignment="Left"/>
+       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource ModalActionButton}" Height="44" MinWidth="110" Margin="0,0,12,0"/>
+        <Button x:Name="SaveSettings" Content="Save" Style="{StaticResource ModalPrimaryButton}"/>
        </StackPanel>
       </Grid>
-      <Rectangle Height="1" Fill="#DFD3C0" Margin="0,0,0,18"/>
-      <ScrollViewer MaxHeight="510" VerticalScrollBarVisibility="Auto" Margin="0,0,0,14">
-       <Grid x:Name="OptionsGrid">
-        <Grid.ColumnDefinitions>
-         <ColumnDefinition Width="340"/>
-         <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-       </Grid>
-      </ScrollViewer>
-      <TextBlock x:Name="OptionsHint" FontSize="15.5" TextWrapping="Wrap" Foreground="#6E6254" Margin="0,0,0,12"/>
-      <CheckBox x:Name="HidePlaying" Content="Hide launcher while playing" FontSize="17" Foreground="#1E3347" Margin="0,0,0,8"/>
-      <TextBlock Text="In-game settings menu: R1 + SELECT (or F1)  &#x2022;  Performance overlay: F3" FontSize="15" Foreground="#7A6D5E" Margin="0,0,0,14"/>
-      <Rectangle Height="1" Fill="#DFD3C0" Margin="0,0,0,16"/>
-      <WrapPanel>
-       <Button x:Name="InstallGame" Content="Install Image (.iso/.chd/.bin/.cue)" Style="{StaticResource ModalActionButton}"/>
-       <Button x:Name="InstallFolder" Content="Install Folder" Style="{StaticResource ModalActionButton}"/>
-       <Button x:Name="ImportSaves" Content="Import PS2 / PCSX2 Saves" Style="{StaticResource ModalActionButton}"/>
-       <Button x:Name="Logs" Content="Open Logs" Style="{StaticResource ModalActionButton}"/>
-       <Button x:Name="Saves" Content="Save Folder" Style="{StaticResource ModalActionButton}" Margin="0,0,0,8"/>
-      </WrapPanel>
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
-       <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource ModalActionButton}" Height="44" MinWidth="110" Margin="0,0,12,0"/>
-       <Button x:Name="SaveSettings" Content="Save" Style="{StaticResource ModalPrimaryButton}"/>
-      </StackPanel>
      </StackPanel>
     </Border>
    </Grid>

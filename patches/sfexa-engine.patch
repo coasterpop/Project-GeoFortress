@@ -10601,10 +10601,10 @@ index 0000000..4d940f9
 +std::unique_ptr<GSRasterBackend> CreateParallelGSBackend(GSRegisters &registers);
 diff --git a/ps2xRuntime/include/runtime/gs/gs_scanout_options.h b/ps2xRuntime/include/runtime/gs/gs_scanout_options.h
 new file mode 100644
-index 0000000..937d97c
+index 0000000..f82477e
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/gs/gs_scanout_options.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,47 @@
 +#ifndef PS2X_GS_SCANOUT_OPTIONS_H
 +#define PS2X_GS_SCANOUT_OPTIONS_H
 +
@@ -10642,6 +10642,13 @@ index 0000000..937d97c
 +inline std::atomic<uint32_t> g_ps2xGsMsaa{[] {
 +    const char *e = std::getenv("PS2X_GSN_MSAA");
 +    return ps2xGsMsaaSamples(e ? std::strtol(e, nullptr, 10) : 1);
++}()};
++
++//   sprite_filter: native backend 2D sprite / UI / portrait texture filtering (true = game's bilinear, false = sharp nearest).
++//                  Default off (unfiltered); PS2X_GSN_SPRITE_FILTER=1 or the menu turns it on.
++inline std::atomic<bool> g_ps2xGsSpriteFilter{[] {
++    const char *e = std::getenv("PS2X_GSN_SPRITE_FILTER");
++    return e && e[0] == '1';
 +}()};
 +
 +#endif
@@ -10920,9 +10927,10 @@ index 1973036..0ad57db 100644
      struct DecodedSample
 diff --git a/ps2xRuntime/include/runtime/ps2_host_menu.h b/ps2xRuntime/include/runtime/ps2_host_menu.h
 new file mode 100644
+index 0000000..c87c586
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/ps2_host_menu.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,64 @@
 +#ifndef PS2X_HOST_MENU_H
 +#define PS2X_HOST_MENU_H
 +
@@ -10974,6 +10982,16 @@ new file mode 100644
 +    // smooth (area filter: coverage-weighted average of the texels under the pixel). PS2X_PRESENT_FILTER at start
 +    // ("1" smooth), then the menu; ps2_runtime.cpp reads it every host frame.
 +    std::atomic<bool> &presentSmooth();
++    // Character and world-object draw distance multiplier (1.0 = original PS2, 1.5, 2.0, 3.0). PS2X_DRAW_DISTANCE.
++    float drawDistanceScale() noexcept;
++    // PCSX2-style savestate manager bridge between the F1 menu and PS2Runtime.
++    struct StateCommand
++    {
++        int type = 0; // 0 = none, 1 = save, 2 = load
++        int slot = 1;
++    };
++    StateCommand consumeStateCommand() noexcept;
++    std::atomic<int> &activeStateSlot() noexcept;
 +}
 +
 +#endif
@@ -12420,6 +12438,7 @@ index 0000000..4a8ee32
 +}
 diff --git a/ps2xRuntime/include/sfexa_side_presentation.h b/ps2xRuntime/include/sfexa_side_presentation.h
 new file mode 100644
+index 0000000..81275f3
 --- /dev/null
 +++ b/ps2xRuntime/include/sfexa_side_presentation.h
 @@ -0,0 +1,12 @@
@@ -17859,9 +17878,10 @@ index 0000000..758439b
 +}
 diff --git a/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp b/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
 new file mode 100644
+index 0000000..a32f17e
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/native/engine_renderer.cpp
-@@ -0,0 +1,1941 @@
+@@ -0,0 +1,1947 @@
 +// sfexa: engine renderer. Draws the typed frames of include/runtime/gs/engine_frame.h on the RHI: host render targets
 +// and textures keyed by the engine's identities, hardware depth / blend / sampling, one dynamic-ROP pipeline per
 +// topology. The engine's pixel marks are the stencil of the depth attachment a colour target is drawn with; blends
@@ -19217,6 +19237,12 @@ new file mode 100644
 +                    rhi::SamplerDesc sampler{};
 +                    sampler.linearMag = s.linearMag;
 +                    sampler.linearMin = s.linearMin;
++                    if (!md && t && t->kind == Texture::Kind::Pixels &&
++                        !g_ps2xGsSpriteFilter.load(std::memory_order_relaxed))
++                    {
++                        sampler.linearMag = false;
++                        sampler.linearMin = false;
++                    }
 +                    sampler.u = s.wrapU == Wrap::Repeat ? rhi::AddressMode::Repeat : rhi::AddressMode::ClampToEdge;
 +                    sampler.v = s.wrapV == Wrap::Repeat ? rhi::AddressMode::Repeat : rhi::AddressMode::ClampToEdge;
 +                    // Anisotropic filtering (host settings menu / PS2X_GSN_ANISO), as the GS renderer applies it: the
@@ -25091,9 +25117,10 @@ index 70a0cfd..68b064a 100644
  #endif
 diff --git a/ps2xRuntime/src/lib/ps2_host_menu.cpp b/ps2xRuntime/src/lib/ps2_host_menu.cpp
 new file mode 100644
+index 0000000..4e11941
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_host_menu.cpp
-@@ -0,0 +1,731 @@
+@@ -0,0 +1,1252 @@
 +// sfexa: host settings menu of the runner window and its settings file (runtime/ps2_host_menu.h).
 +//
 +// Open / close: R1+Select on the pad (also E+Tab, the keyboard's R1 and Select), Esc, or F1. Up/Down select a line,
@@ -25115,6 +25142,7 @@ new file mode 100644
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#include <ctime>
 +#include <filesystem>
 +#include <fstream>
 +#include <map>
@@ -25132,7 +25160,8 @@ new file mode 100644
 +{
 +    constexpr uint16_t kPadLeft = 0x0080u, kPadDown = 0x0040u, kPadRight = 0x0020u, kPadUp = 0x0010u;
 +    constexpr uint16_t kPadStart = 0x0008u, kPadSelect = 0x0001u, kPadCross = 0x4000u, kPadCircle = 0x2000u;
-+    constexpr uint16_t kPadR1 = 0x0800u;
++    constexpr uint16_t kPadTriangle = 0x1000u, kPadSquare = 0x8000u;
++    constexpr uint16_t kPadL1 = 0x0400u, kPadR1 = 0x0800u;
 +    constexpr uint16_t kCombo = kPadR1 | kPadSelect;
 +
 +    std::atomic<bool> s_open{false};
@@ -25147,9 +25176,86 @@ new file mode 100644
 +        Restart,
 +    };
 +
++    enum Tab
++    {
++        kTabDisplay = 0,
++        kTabGraphics = 1,
++        kTabGameplay = 2,
++        kTabStates = 3,
++        kTabSystem = 4,
++        kTabCount = 5,
++    };
++    const char *const kTabLabels[kTabCount] = {"Display", "Graphics", "Gameplay", "States", "System"};
++
++    constexpr int kStateSlotCount = 9;
++    struct StateSlotInfo
++    {
++        bool exists = false;
++        std::string timestamp;
++        std::string sizeText;
++    };
++    StateSlotInfo s_stateSlots[kStateSlotCount] = {};
++    std::chrono::steady_clock::time_point s_stateRefreshAt{};
++    int s_deleteArmedSlot = 0; // 1..9 when delete confirmation is pending
++    std::atomic<int> s_activeStateSlot{1};
++    std::atomic<int> s_pendingStateType{0}; // 0=none, 1=save, 2=load
++    std::atomic<int> s_pendingStateSlot{1};
++
++    std::filesystem::path stateSlotPath(int slot)
++    {
++        const char *dir = std::getenv("PS2X_STATE_DIR");
++        std::filesystem::path path = dir && *dir ? dir : "states";
++        return path / ("slot" + std::to_string(slot) + ".state");
++    }
++
++    void refreshStateSlots(bool force = false)
++    {
++        const auto now = std::chrono::steady_clock::now();
++        if (!force && now < s_stateRefreshAt)
++            return;
++        s_stateRefreshAt = now + std::chrono::milliseconds(500);
++        for (int i = 0; i < kStateSlotCount; ++i)
++        {
++            StateSlotInfo info{};
++            const auto p = stateSlotPath(i + 1);
++            std::error_code ec;
++            if (std::filesystem::exists(p, ec) && !ec)
++            {
++                info.exists = true;
++                const auto bytes = std::filesystem::file_size(p, ec);
++                if (!ec)
++                {
++                    char buf[32];
++                    std::snprintf(buf, sizeof(buf), "%.1f MB", double(bytes) / (1024.0 * 1024.0));
++                    info.sizeText = buf;
++                }
++                const auto ftime = std::filesystem::last_write_time(p, ec);
++                if (!ec)
++                {
++                    const auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
++                        ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
++                    const std::time_t tt = std::chrono::system_clock::to_time_t(sctp);
++                    std::tm tm{};
++#if defined(_WIN32)
++                    localtime_s(&tm, &tt);
++#else
++                    localtime_r(&tt, &tm);
++#endif
++                    char tbuf[32];
++                    std::snprintf(tbuf, sizeof(tbuf), "%04d-%02d-%02d  %02d:%02d",
++                                  tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
++                    info.timestamp = tbuf;
++                }
++            }
++            s_stateSlots[i] = std::move(info);
++        }
++    }
++
 +    struct Option
 +    {
++        Tab tab;
 +        const char *label;
++        const char *desc;
 +        const char *key;                 // environment knob and settings-file key
 +        std::vector<const char *> values; // as written to the environment / file
 +        std::vector<const char *> shown;
@@ -25171,18 +25277,26 @@ new file mode 100644
 +        return option.apply == Apply::Restart || (option.apply == Apply::LiveEngine && !s_engineRenderer);
 +    }
 +
-+    // Menu lines after the options.
++    // System tab actions.
 +    enum Action
 +    {
-+        kActionReset,
 +        kActionClose,
++        kActionReset,
 +        kActionRestart,
 +        kActionQuit,
 +        kActionCount,
 +    };
-+    const char *const kActionLabels[kActionCount] = {"Reset to defaults", "Close menu", "Restart game", "Quit game"};
++    const char *const kActionLabels[kActionCount] = {"Resume game", "Reset to defaults", "Restart game", "Quit game"};
++    const char *const kActionDescs[kActionCount] = {
++        "Close settings and return to the game.",
++        "Restore all settings to built-in defaults.",
++        "Restart the runner with the current settings.",
++        "Exit Project Geo-Fortress.",
++    };
 +
++    int s_tab = kTabDisplay;
 +    int s_selected = 0;
++    ImVec2 s_lastMouse{-1.0f, -1.0f};
 +    bool s_exitArmed = false;
 +    bool s_quitRequested = false;
 +    bool s_restartRequested = false;
@@ -25241,6 +25355,7 @@ new file mode 100644
 +    }
 +
 +    std::atomic<int> s_aspectIndex{2}; // 0=4:3, 1=16:10, 2=16:9, 3=21:9, 4=32:9
++    std::atomic<float> s_drawDistance{1.0f}; // 1.0 (PS2 default), 1.5, 2.0, 3.0
 +
 +    // PS2X_ASPECT=4:3|16:10|16:9|21:9|32:9 stands for the side-expansion knobs (4:3 = original, wider = extra
 +    // rasterized columns). A menu change while the game runs updates s_aspectIndex and SfexaSideRaster::live().
@@ -25309,6 +25424,14 @@ new file mode 100644
 +            return value && std::strcmp(value, "parallel") == 0 ? 1 : 0;
 +        if (key == "PS2X_POST_AA") // ps2_post_aa.h modeFromText: "fxaa" / "1", "smaa" / "2", else off
 +            return ps2_post_aa::modeFromText(value);
++        if (key == "PS2X_GSN_SPRITE_FILTER") // gs_scanout_options.h: off (unfiltered) by default unless "1..."
++            return value && value[0] == '1' ? 1 : 0;
++        if (key == "PS2X_DRAW_DISTANCE") // 1x (PS2 default), 1.5x, 2x, 3x
++        {
++            if (!value || !value[0]) return 0;
++            const double v = std::atof(value);
++            return v >= 2.75 ? 3 : v >= 1.75 ? 2 : v >= 1.25 ? 1 : 0;
++        }
 +        if (key == "PS2X_60FPS") // sfexa_60fps.cpp: on only for "1..."
 +            return value && value[0] == '1' ? 1 : 0;
 +        if (key == "PS2X_PRESENT_FILTER") // ps2_runtime.cpp: smooth by default unless "0"
@@ -25319,7 +25442,7 @@ new file mode 100644
 +            return value && value[0] == '0' ? 1 : 0;
 +        if (key == "PS2X_AUDIO_MUTE") // ps2_audio.cpp: on for anything but "0"
 +            return value && std::strcmp(value, "0") != 0 ? 1 : 0;
-+        // PS2X_ANTI_BLUR, PS2X_GSN_XCLUT, PS2X_GSN_GPU_PRESENT: on unless "0..."
++        // PS2X_ANTI_BLUR, PS2X_GSN_SPRITE_FILTER, PS2X_GSN_XCLUT, PS2X_GSN_GPU_PRESENT: on unless "0..."
 +        return value && value[0] == '0' ? 0 : 1;
 +    }
 +
@@ -25329,20 +25452,56 @@ new file mode 100644
 +        const std::vector<const char *> scales{"1", "2", "3", "4", "5", "6", "7", "8"},
 +            scalesShown{"x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"};
 +        s_options = {
-+            {"Renderer", "PS2X_GS_BACKEND", {"engine", "parallel"}, {"Geo renderer", "paraLLEl-GS"}, Apply::Restart, false},
-+            {"Display mode", "PS2X_WINDOW_MODE", {"windowed", "borderless"}, {"Windowed", "Fullscreen"}, Apply::Live, false},
-+            {"VSync", "PS2X_PRESENT_PACING", {"vsync", "0"}, {"on", "off (60 Hz)"}, Apply::Live, false},
-+            {"Resolution", "PS2X_GSN_SCALE", scales, scalesShown, Apply::Live, true},
-+            {"Anisotropic filtering", "PS2X_GSN_ANISO", {"1", "4", "8", "16"}, {"off", "4x", "8x", "16x"}, Apply::Live, true},
-+            {"MSAA", "PS2X_GSN_MSAA", {"1", "2", "4", "8"}, {"off", "2x", "4x", "8x"}, Apply::Live, true},
-+            {"Post AA", "PS2X_POST_AA", {"off", "fxaa", "smaa"}, {"off", "FXAA", "SMAA"},
-+             Apply::Live, false},
-+            {"Anti-blur", "PS2X_ANTI_BLUR", offOn, offOnShown, Apply::Live, false},
-+            {"Output filter", "PS2X_PRESENT_FILTER", offOn, {"sharp", "smooth"}, Apply::Live, false},
-+            {"Aspect ratio", "PS2X_ASPECT", {"4:3", "16:10", "16:9", "21:9", "32:9"}, {"4:3", "16:10", "16:9", "21:9", "32:9"}, Apply::LiveEngine, false},
-+            {"60 fps", "PS2X_60FPS", offOn, offOnShown, Apply::Live, false},
-+            {"Mute audio (M)", "PS2X_AUDIO_MUTE", offOn, offOnShown, Apply::Live, false},
++            // Display
++            {kTabDisplay, "Renderer", "Switch seamlessly between native Vulkan Geo renderer and paraLLEl-GS.",
++             "PS2X_GS_BACKEND", {"engine", "parallel"}, {"Geo renderer", "paraLLEl-GS"}, Apply::Restart, false},
++            {kTabDisplay, "Display mode", "Toggle between borderless fullscreen and resizable window.",
++             "PS2X_WINDOW_MODE", {"windowed", "borderless"}, {"Windowed", "Fullscreen"}, Apply::Live, false},
++            {kTabDisplay, "Aspect ratio", "Native widescreen & ultrawide camera expansion (no stretching).",
++             "PS2X_ASPECT", {"4:3", "16:10", "16:9", "21:9", "32:9"}, {"4:3", "16:10", "16:9", "21:9", "32:9"}, Apply::LiveEngine, false},
++            {kTabDisplay, "VSync", "Synchronize frame presentation to display refresh rate.",
++             "PS2X_PRESENT_PACING", {"vsync", "0"}, {"on", "off (60 Hz)"}, Apply::Live, false},
++            {kTabDisplay, "Output filter", "Sharp nearest-neighbor or smooth area-filtered window scaling.",
++             "PS2X_PRESENT_FILTER", offOn, {"sharp", "smooth"}, Apply::Live, false},
++            // Graphics
++            {kTabGraphics, "Resolution", "Internal rendering scale multiplier (Geo renderer).",
++             "PS2X_GSN_SCALE", scales, scalesShown, Apply::Live, true},
++            {kTabGraphics, "MSAA", "Hardware multisample anti-aliasing for 3D geometry.",
++             "PS2X_GSN_MSAA", {"1", "2", "4", "8"}, {"off", "2x", "4x", "8x"}, Apply::Live, true},
++            {kTabGraphics, "Post AA", "Post-process edge anti-aliasing pass.",
++             "PS2X_POST_AA", {"off", "fxaa", "smaa"}, {"off", "FXAA", "SMAA"}, Apply::Live, false},
++            {kTabGraphics, "Anisotropic filtering", "Improves 3D ground and wall texture sharpness at oblique angles.",
++             "PS2X_GSN_ANISO", {"1", "4", "8", "16"}, {"off", "4x", "8x", "16x"}, Apply::Live, true},
++            {kTabGraphics, "Sprite filtering", "Sharp nearest (off) or bilinear (on) filtering for portraits, HUD & 2D art.",
++             "PS2X_GSN_SPRITE_FILTER", offOn, offOnShown, Apply::Live, true},
++            {kTabGraphics, "Anti-blur", "Removes PS2 interlace / half-pixel anti-flicker softening.",
++             "PS2X_ANTI_BLUR", offOn, offOnShown, Apply::Live, false},
++            {kTabGraphics, "Draw distance", "Extends character & world-object visibility without changing AI or aggro.",
++             "PS2X_DRAW_DISTANCE", {"1", "1.5", "2", "3"}, {"1x (PS2)", "1.5x", "2x", "3x"}, Apply::Live, false},
++            // Gameplay
++            {kTabGameplay, "60 fps", "Native 60 FPS rendering, camera & animations while preserving original game logic.",
++             "PS2X_60FPS", offOn, offOnShown, Apply::Live, false},
++            {kTabGameplay, "Mute audio (M)", "Mute all game audio output (keyboard shortcut: M).",
++             "PS2X_AUDIO_MUTE", offOn, offOnShown, Apply::Live, false},
 +        };
++    }
++
++    std::vector<size_t> tabOptionIndices(int tab)
++    {
++        std::vector<size_t> out;
++        for (size_t i = 0; i < s_options.size(); ++i)
++            if (static_cast<int>(s_options[i].tab) == tab)
++                out.push_back(i);
++        return out;
++    }
++
++    int tabRowCount(int tab)
++    {
++        if (tab == kTabStates)
++            return kStateSlotCount;
++        if (tab == kTabSystem)
++            return kActionCount;
++        return static_cast<int>(tabOptionIndices(tab).size());
 +    }
 +
 +    void saveSettings()
@@ -25380,6 +25539,8 @@ new file mode 100644
 +            g_ps2xGsAntiBlur.store(on, std::memory_order_relaxed);
 +        else if (std::strcmp(option.key, "PS2X_GSN_ANISO") == 0)
 +            g_ps2xGsAniso.store(ps2xGsAnisoTaps(std::atol(option.values[option.current])), std::memory_order_relaxed);
++        else if (std::strcmp(option.key, "PS2X_GSN_SPRITE_FILTER") == 0)
++            g_ps2xGsSpriteFilter.store(on, std::memory_order_relaxed);
 +        else if (std::strcmp(option.key, "PS2X_GSN_SCALE") == 0) // engine renderer, at its next frame
 +            g_ps2xGsScale.store(uint32_t(option.current) + 1u, std::memory_order_relaxed);
 +        else if (std::strcmp(option.key, "PS2X_GSN_MSAA") == 0) // engine renderer, at its next frame
@@ -25396,6 +25557,11 @@ new file mode 100644
 +            sfexa_vk_present::setVsync(!on); // index 0 = "vsync" (on), index 1 = "0" (off)
 +        else if (std::strcmp(option.key, "PS2X_60FPS") == 0) // sfexa_60fps.cpp, at the end of a game frame
 +            ps2_host_menu::want60fps().store(on, std::memory_order_relaxed);
++        else if (std::strcmp(option.key, "PS2X_DRAW_DISTANCE") == 0)
++        {
++            static constexpr float kScales[4] = {1.0f, 1.5f, 2.0f, 3.0f};
++            s_drawDistance.store(kScales[std::clamp(option.current, 0, 3)], std::memory_order_relaxed);
++        }
 +        else if (std::strcmp(option.key, "PS2X_ASPECT") == 0 && s_engineRenderer) // engine renderer: next frame
 +        {
 +            s_aspectIndex.store(option.current, std::memory_order_relaxed);
@@ -25411,6 +25577,8 @@ new file mode 100644
 +
 +    void change(Option &option, int step)
 +    {
++        if (option.engineOnly && !s_engineRenderer)
++            return;
 +        const int count = static_cast<int>(option.values.size());
 +        option.current = (option.current + step + count) % count;
 +        s_saved[option.key] = option.values[option.current];
@@ -25462,6 +25630,67 @@ new file mode 100644
 +        return pressed;
 +    }
 +
++    void runAction(int action)
++    {
++        switch (action)
++        {
++        case kActionClose:
++            close();
++            break;
++        case kActionReset:
++            resetToDefaults();
++            break;
++        case kActionRestart:
++        case kActionQuit:
++            if (s_exitArmed)
++            {
++                s_restartRequested = action == kActionRestart;
++                s_quitRequested = true;
++            }
++            s_exitArmed = true;
++            break;
++        }
++    }
++
++    void requestMenuStateSave(int slot)
++    {
++        s_deleteArmedSlot = 0;
++        s_activeStateSlot.store(slot, std::memory_order_relaxed);
++        s_pendingStateSlot.store(slot, std::memory_order_relaxed);
++        s_pendingStateType.store(1, std::memory_order_release);
++        notice("Saved state to Slot " + std::to_string(slot));
++        s_stateRefreshAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
++    }
++
++    void requestMenuStateLoad(int slot)
++    {
++        if (slot < 1 || slot > kStateSlotCount || !s_stateSlots[slot - 1].exists)
++            return;
++        s_deleteArmedSlot = 0;
++        s_activeStateSlot.store(slot, std::memory_order_relaxed);
++        s_pendingStateSlot.store(slot, std::memory_order_relaxed);
++        s_pendingStateType.store(2, std::memory_order_release);
++        close();
++    }
++
++    void requestMenuStateDelete(int slot)
++    {
++        if (slot < 1 || slot > kStateSlotCount || !s_stateSlots[slot - 1].exists)
++            return;
++        if (s_deleteArmedSlot == slot)
++        {
++            std::error_code ec;
++            std::filesystem::remove(stateSlotPath(slot), ec);
++            s_deleteArmedSlot = 0;
++            refreshStateSlots(true);
++            notice(ec ? "Failed to delete Slot " + std::to_string(slot) : "Deleted Slot " + std::to_string(slot));
++        }
++        else
++        {
++            s_deleteArmedSlot = slot;
++        }
++    }
++
 +    void handleInput()
 +    {
 +        const uint16_t now = menuButtons();
@@ -25479,12 +25708,12 @@ new file mode 100644
 +        }
 +        s_previous = now;
 +        const uint16_t act = edge | repeat;
-+        const int lines = static_cast<int>(s_options.size()) + kActionCount;
 +
-+        // Same combination again, F1, Circle or Backspace: close.
++        // Same combination again, F1, Esc: close.
 +        if (((now & kCombo) == kCombo && (edge & kCombo)) || ps2_host_window::keyPressed(ps2_host_window::Key::F1) ||
 +            ps2_host_window::keyPressed(ps2_host_window::Key::Escape))
 +        {
++            s_deleteArmedSlot = 0;
 +            close();
 +            return;
 +        }
@@ -25492,45 +25721,76 @@ new file mode 100644
 +        {
 +            if (s_exitArmed)
 +                s_exitArmed = false;
++            else if (s_deleteArmedSlot != 0)
++                s_deleteArmedSlot = 0;
 +            else
 +                close();
 +            return;
 +        }
++        // L1 / R1 (Q / E on keyboard) switch tabs when Select is not held.
++        if (!(now & kPadSelect))
++        {
++            if (edge & kPadL1)
++            {
++                s_tab = (s_tab + kTabCount - 1) % kTabCount;
++                s_selected = s_tab == kTabStates ? std::clamp(s_activeStateSlot.load(std::memory_order_relaxed) - 1, 0, kStateSlotCount - 1) : 0;
++                s_exitArmed = false;
++                s_deleteArmedSlot = 0;
++                if (s_tab == kTabStates)
++                    refreshStateSlots(true);
++                return;
++            }
++            if (edge & kPadR1)
++            {
++                s_tab = (s_tab + 1) % kTabCount;
++                s_selected = s_tab == kTabStates ? std::clamp(s_activeStateSlot.load(std::memory_order_relaxed) - 1, 0, kStateSlotCount - 1) : 0;
++                s_exitArmed = false;
++                s_deleteArmedSlot = 0;
++                if (s_tab == kTabStates)
++                    refreshStateSlots(true);
++                return;
++            }
++        }
++
++        const int lines = std::max(1, tabRowCount(s_tab));
++        s_selected = std::clamp(s_selected, 0, lines - 1);
 +        if (act & kPadUp)
-+            s_selected = (s_selected + lines - 1) % lines, s_exitArmed = false;
++            s_selected = (s_selected + lines - 1) % lines, s_exitArmed = false, s_deleteArmedSlot = 0;
 +        if (act & kPadDown)
-+            s_selected = (s_selected + 1) % lines, s_exitArmed = false;
++            s_selected = (s_selected + 1) % lines, s_exitArmed = false, s_deleteArmedSlot = 0;
 +
 +        const bool confirm = (edge & (kPadCross | kPadStart)) != 0;
-+        if (s_selected < static_cast<int>(s_options.size()))
++        if (s_tab == kTabStates)
 +        {
-+            Option &option = s_options[s_selected];
-+            if (act & kPadLeft)
-+                change(option, -1);
-+            else if ((act & kPadRight) || confirm)
-+                change(option, +1);
-+            return;
-+        }
-+        if (!confirm)
-+            return;
-+        switch (s_selected - static_cast<int>(s_options.size()))
-+        {
-+        case kActionReset:
-+            resetToDefaults();
-+            break;
-+        case kActionClose:
-+            close();
-+            break;
-+        case kActionRestart:
-+        case kActionQuit:
-+            if (s_exitArmed)
++            const int slot = s_selected + 1;
++            if (edge & kPadSquare)
++                requestMenuStateSave(slot);
++            else if (edge & kPadTriangle)
++                requestMenuStateDelete(slot);
++            else if (confirm)
 +            {
-+                s_restartRequested = s_selected - static_cast<int>(s_options.size()) == kActionRestart;
-+                s_quitRequested = true;
++                if (s_stateSlots[s_selected].exists)
++                    requestMenuStateLoad(slot);
++                else
++                    requestMenuStateSave(slot);
 +            }
-+            s_exitArmed = true;
-+            break;
++            return;
 +        }
++        if (s_tab != kTabSystem)
++        {
++            const auto indices = tabOptionIndices(s_tab);
++            if (s_selected < static_cast<int>(indices.size()))
++            {
++                Option &option = s_options[indices[s_selected]];
++                if (act & kPadLeft)
++                    change(option, -1);
++                else if ((act & kPadRight) || confirm)
++                    change(option, +1);
++            }
++            return;
++        }
++        if (confirm)
++            runAction(s_selected);
 +    }
 +
 +    // Colours of the menu (RGBA).
@@ -25538,23 +25798,26 @@ new file mode 100644
 +    {
 +        return IM_COL32(r, g, b, int(a * 255.0f + 0.5f));
 +    }
-+    // Foreground UI shares the performance overlay's translucent Clear palette.
++    // Tabbed foreground UI sharing the performance overlay's translucent Clear palette, with full gamepad/keyboard/mouse support.
 +    void draw()
 +    {
 +        ImDrawList *list = ImGui::GetForegroundDrawList();
 +        ImFont *font = ps2_host_window::overlayFont();
-+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
++        const ImGuiIO &io = ImGui::GetIO();
++        const ImVec2 screen = io.DisplaySize;
 +        if (screen.x < 100.0f || screen.y < 100.0f)
 +            return;
 +
-+        constexpr float width = 530.0f, rowHeight = 33.0f;
-+        const float height = 208.0f + rowHeight * float(s_options.size() + kActionCount);
-+        const float scale = std::min({std::clamp(screen.y / 800.0f, 0.8f, 1.6f),
++        constexpr float width = 660.0f, height = 516.0f, rowHeight = 42.0f;
++        const float scale = std::min({std::clamp(screen.y / 820.0f, 0.85f, 1.55f),
 +                                      (screen.x - 24.0f) / width, (screen.y - 24.0f) / height});
 +        const ImVec2 origin{(screen.x - width * scale) * 0.5f, (screen.y - height * scale) * 0.5f};
 +        const auto pos = [&](float x, float y) { return ImVec2(origin.x + x * scale, origin.y + y * scale); };
 +        const auto box = [&](float x0, float y0, float x1, float y1, ImU32 colour, float radius) {
 +            list->AddRectFilled(pos(x0, y0), pos(x1, y1), colour, radius * scale);
++        };
++        const auto rect = [&](float x0, float y0, float x1, float y1, ImU32 colour, float radius, float thickness = 1.0f) {
++            list->AddRect(pos(x0, y0), pos(x1, y1), colour, radius * scale, 0, thickness * scale);
 +        };
 +        const auto text = [&](float x, float y, float size, ImU32 colour, const char *value) {
 +            list->AddText(font, size * scale, pos(x, y), colour, value);
@@ -25563,77 +25826,341 @@ new file mode 100644
 +            const float textWidth = font->CalcTextSizeA(size * scale, FLT_MAX, 0.0f, value).x / scale;
 +            text(x - textWidth, y, size, colour, value);
 +        };
++        const auto center = [&](float x0, float x1, float y, float size, ImU32 colour, const char *value) {
++            const float textWidth = font->CalcTextSizeA(size * scale, FLT_MAX, 0.0f, value).x / scale;
++            text((x0 + x1 - textWidth) * 0.5f, y, size, colour, value);
++        };
 +        const auto rule = [&](float y) {
-+            list->AddLine(pos(24, y), pos(width - 24, y), rgba(165, 191, 228, 0.22f), scale);
-+        };
-+        constexpr ImU32 white = rgba(243, 247, 255), muted = rgba(177, 192, 210);
-+        constexpr ImU32 cyan = rgba(128, 215, 230), green = rgba(165, 244, 173);
-+        constexpr ImU32 amber = rgba(255, 181, 121);
-+        const auto select = [&](float y) {
-+            box(14, y, width - 14, y + 30, rgba(128, 215, 230, 0.13f), 7);
-+            box(14, y + 6, 17, y + 24, cyan, 1.5f);
++            list->AddLine(pos(24, y), pos(width - 24, y), rgba(165, 191, 228, 0.18f), scale);
 +        };
 +
-+        list->AddRectFilled({0, 0}, screen, rgba(3, 8, 15, 0.30f));
-+        box(3, 7, width + 3, height + 7, rgba(3, 8, 15, 0.42f), 20);
-+        box(0, 0, width, height, rgba(13, 24, 39, 0.87f), 18);
-+        list->AddRect(pos(0, 0), pos(width, height), rgba(183, 209, 240, 0.30f), 18 * scale);
-+        text(24, 19, 34, white, "Settings");
-+        right(width - 24, 31, 14, muted, "R1+Select / Esc / F1");
-+        rule(64);
++        // Mouse hit testing in logical card coordinates.
++        const ImVec2 mouse = io.MousePos;
++        const bool mouseMoved = (mouse.x != s_lastMouse.x || mouse.y != s_lastMouse.y) && mouse.x >= 0.0f && mouse.y >= 0.0f;
++        s_lastMouse = mouse;
++        const float mx = (mouse.x - origin.x) / scale;
++        const float my = (mouse.y - origin.y) / scale;
++        const bool mouseClick = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
++        const auto hit = [&](float x0, float y0, float x1, float y1) {
++            return mx >= x0 && mx <= x1 && my >= y0 && my <= y1;
++        };
 +
-+        float y = 77.0f;
++        // Clicking outside the card closes the menu.
++        if (mouseClick && !hit(0.0f, 0.0f, width, height))
++        {
++            close();
++            return;
++        }
++
++        constexpr ImU32 white = rgba(244, 248, 255), muted = rgba(162, 179, 202), dim = rgba(124, 142, 166);
++        constexpr ImU32 cyan = rgba(122, 214, 234), green = rgba(154, 240, 168);
++        constexpr ImU32 amber = rgba(255, 186, 118), red = rgba(255, 128, 122);
++
++        // Backdrop + card shadow + glass card.
++        list->AddRectFilled({0, 0}, screen, rgba(3, 8, 15, 0.42f));
++        box(4, 10, width + 4, height + 10, rgba(2, 6, 12, 0.52f), 20);
++        box(0, 0, width, height, rgba(11, 21, 35, 0.92f), 18);
++        // Subtle top cyan accent bar.
++        list->AddRectFilledMultiColor(pos(20, 0), pos(width - 20, 2.5f),
++                                      rgba(122, 214, 234, 0.0f), rgba(122, 214, 234, 0.55f),
++                                      rgba(122, 214, 234, 0.55f), rgba(122, 214, 234, 0.0f));
++        rect(0, 0, width, height, rgba(183, 209, 240, 0.28f), 18);
++
++        // Header.
++        text(26, 17, 30, white, "Settings");
++        const float titleW = font->CalcTextSizeA(30.0f * scale, FLT_MAX, 0.0f, "Settings").x / scale;
++        const float badgeX0 = 26.0f + titleW + 14.0f;
++        const float badgeX1 = badgeX0 + 114.0f;
++        box(badgeX0, 22, badgeX1, 44, rgba(122, 214, 234, 0.12f), 6);
++        rect(badgeX0, 22, badgeX1, 44, rgba(122, 214, 234, 0.30f), 6);
++        center(badgeX0, badgeX1, 26, 12.5f, cyan, "GEO-FORTRESS");
++        right(width - 26, 26, 13.5f, muted, "R1+Select  /  Esc  /  F1");
++
++        // Tab bar.
++        constexpr float tabY0 = 60.0f, tabY1 = 96.0f;
++        box(24, tabY0, width - 24, tabY1, rgba(5, 11, 20, 0.50f), 10);
++        rect(24, tabY0, width - 24, tabY1, rgba(165, 191, 228, 0.14f), 10);
++        constexpr float tabPad = 36.0f;
++        text(33, tabY0 + 11, 12.5f, dim, "L1");
++        right(width - 33, tabY0 + 11, 12.5f, dim, "R1");
++        const float tabsLeft = 24.0f + tabPad, tabsRight = width - 24.0f - tabPad;
++        const float tabW = (tabsRight - tabsLeft) / float(kTabCount);
++        for (int t = 0; t < kTabCount; ++t)
++        {
++            const float tx0 = tabsLeft + t * tabW + 3.0f;
++            const float tx1 = tabsLeft + (t + 1) * tabW - 3.0f;
++            const bool active = t == s_tab;
++            const bool hovered = hit(tx0, tabY0 + 3.0f, tx1, tabY1 - 3.0f);
++            if (hovered && mouseClick && !active)
++            {
++                s_tab = t;
++                s_selected = s_tab == kTabStates ? std::clamp(s_activeStateSlot.load(std::memory_order_relaxed) - 1, 0, kStateSlotCount - 1) : 0;
++                s_exitArmed = false;
++                s_deleteArmedSlot = 0;
++                if (s_tab == kTabStates)
++                    refreshStateSlots(true);
++            }
++            if (active)
++            {
++                box(tx0, tabY0 + 3.0f, tx1, tabY1 - 3.0f, rgba(122, 214, 234, 0.18f), 8);
++                box(tx0 + 18.0f, tabY1 - 5.5f, tx1 - 18.0f, tabY1 - 3.0f, cyan, 1.5f);
++            }
++            else if (hovered)
++            {
++                box(tx0, tabY0 + 3.0f, tx1, tabY1 - 3.0f, rgba(183, 209, 240, 0.08f), 8);
++            }
++            center(tx0, tx1, tabY0 + 9.0f, 15.5f, active ? white : hovered ? rgba(215, 228, 245) : muted, kTabLabels[t]);
++        }
++
++        // Content rows.
++        const float listTop = 112.0f;
 +        const char *feedback = nullptr;
-+        for (size_t i = 0; i < s_options.size(); ++i)
++        ImU32 feedbackColour = muted;
++
++        if (s_tab == kTabStates)
 +        {
-+            const Option &option = s_options[i];
-+            if (i == 0 || std::strcmp(option.key, "PS2X_ASPECT") == 0)
++            refreshStateSlots(false);
++            constexpr float slotRowH = 32.0f;
++            const int activeQuick = s_activeStateSlot.load(std::memory_order_relaxed);
++            s_selected = std::clamp(s_selected, 0, kStateSlotCount - 1);
++            for (int i = 0; i < kStateSlotCount; ++i)
 +            {
-+                text(24, y, 13, cyan, i == 0 ? "GRAPHICS" : "GAME");
-+                y += 23;
++                const int slot = i + 1;
++                const StateSlotInfo &info = s_stateSlots[i];
++                const float y = listTop - 4.0f + i * slotRowH;
++                const bool hoveredRow = hit(18.0f, y, width - 18.0f, y + slotRowH - 3.0f);
++                if (hoveredRow && mouseMoved)
++                    s_selected = i, s_deleteArmedSlot = 0;
++                const bool selected = i == s_selected;
++
++                if (selected)
++                {
++                    box(18, y, width - 18, y + slotRowH - 3.0f, rgba(122, 214, 234, 0.13f), 7);
++                    box(18, y + 5, 21.5f, y + slotRowH - 8.0f, cyan, 1.5f);
++                    if (s_deleteArmedSlot == slot)
++                        feedback = "Press Triangle or Click 'Sure?' again to delete this slot.", feedbackColour = amber;
++                    else if (info.exists)
++                        feedback = "X: Load  |  Square: Save  |  Triangle: Delete  (Quick: F5/F9)", feedbackColour = rgba(204, 220, 238);
++                    else
++                        feedback = "Empty slot - press X or Square (or click Save) to save here.", feedbackColour = rgba(204, 220, 238);
++                }
++                else
++                {
++                    box(18, y, width - 18, y + slotRowH - 3.0f, rgba(5, 11, 20, 0.28f), 7);
++                }
++
++                // Slot badge (1..9).
++                const bool isQuick = slot == activeQuick;
++                box(28, y + 4, 56, y + slotRowH - 7.0f, isQuick ? rgba(122, 214, 234, 0.24f) : rgba(165, 191, 228, 0.10f), 5);
++                if (isQuick)
++                    rect(28, y + 4, 56, y + slotRowH - 7.0f, rgba(122, 214, 234, 0.50f), 5);
++                char numBuf[8];
++                std::snprintf(numBuf, sizeof(numBuf), "%d", slot);
++                center(28, 56, y + 6.5f, 14.5f, isQuick ? cyan : white, numBuf);
++
++                // Timestamp + size or Empty.
++                if (info.exists)
++                {
++                    text(68, y + 6.5f, 15.0f, white, info.timestamp.empty() ? "Saved state" : info.timestamp.c_str());
++                    if (!info.sizeText.empty())
++                        text(248, y + 7.5f, 13.5f, muted, info.sizeText.c_str());
++                }
++                else
++                {
++                    text(68, y + 6.5f, 14.5f, dim, "Empty slot");
++                }
++
++                // Inline buttons: [ Load ]  [ Save ]  [ Del ]
++                const float btnY0 = y + 3.5f, btnY1 = y + slotRowH - 6.5f;
++                constexpr float loadX0 = 408.0f, loadX1 = 478.0f;
++                constexpr float saveX0 = 486.0f, saveX1 = 556.0f;
++                constexpr float delX0 = 564.0f, delX1 = width - 26.0f;
++
++                const bool loadHov = info.exists && hit(loadX0, btnY0, loadX1, btnY1);
++                const bool saveHov = hit(saveX0, btnY0, saveX1, btnY1);
++                const bool delHov = info.exists && hit(delX0, btnY0, delX1, btnY1);
++
++                box(loadX0, btnY0, loadX1, btnY1,
++                    !info.exists ? rgba(5, 11, 20, 0.25f) : loadHov ? rgba(154, 240, 168, 0.28f) : rgba(154, 240, 168, 0.12f), 6);
++                rect(loadX0, btnY0, loadX1, btnY1,
++                     !info.exists ? rgba(165, 191, 228, 0.08f) : rgba(154, 240, 168, loadHov ? 0.65f : 0.30f), 6);
++                center(loadX0, loadX1, btnY0 + 3.0f, 13.5f, info.exists ? green : dim, "Load");
++
++                box(saveX0, btnY0, saveX1, btnY1,
++                    saveHov ? rgba(122, 214, 234, 0.28f) : rgba(122, 214, 234, 0.12f), 6);
++                rect(saveX0, btnY0, saveX1, btnY1, rgba(122, 214, 234, saveHov ? 0.65f : 0.30f), 6);
++                center(saveX0, saveX1, btnY0 + 3.0f, 13.5f, cyan, "Save");
++
++                const bool armed = s_deleteArmedSlot == slot;
++                box(delX0, btnY0, delX1, btnY1,
++                    !info.exists ? rgba(5, 11, 20, 0.25f) : armed ? rgba(255, 128, 122, 0.34f) : delHov ? rgba(255, 128, 122, 0.24f) : rgba(255, 128, 122, 0.10f), 6);
++                rect(delX0, btnY0, delX1, btnY1,
++                     !info.exists ? rgba(165, 191, 228, 0.08f) : rgba(255, 128, 122, armed || delHov ? 0.70f : 0.28f), 6);
++                center(delX0, delX1, btnY0 + 3.0f, 13.5f, !info.exists ? dim : armed ? amber : red, armed ? "Sure?" : "Del");
++
++                if (mouseClick)
++                {
++                    if (loadHov)
++                    {
++                        s_selected = i;
++                        requestMenuStateLoad(slot);
++                        return;
++                    }
++                    if (saveHov)
++                    {
++                        s_selected = i;
++                        requestMenuStateSave(slot);
++                    }
++                    else if (delHov)
++                    {
++                        s_selected = i;
++                        requestMenuStateDelete(slot);
++                    }
++                    else if (hoveredRow)
++                    {
++                        s_selected = i;
++                        s_activeStateSlot.store(slot, std::memory_order_relaxed);
++                    }
++                }
 +            }
-+            const bool selected = static_cast<int>(i) == s_selected;
-+            const bool disabled = option.engineOnly && !s_engineRenderer;
-+            const bool restart = afterRestart(option) && option.current != option.atStart;
-+            if (selected)
-+            {
-+                select(y);
-+                if (disabled)
-+                    feedback = "Available with Geo renderer";
-+                else if (std::strcmp(option.key, "PS2X_GS_BACKEND") == 0)
-+                    feedback = "Switches seamlessly in place";
-+                else if (restart)
-+                    feedback = "Applies after restart";
-+            }
-+            text(24, y + 4, 18, disabled ? muted : white, option.label);
-+            const ImU32 valueColour = disabled ? muted : restart ? amber : green;
-+            box(344, y + 2, width - 24, y + 27, rgba(5, 11, 20, 0.43f), 6);
-+            if (selected && !disabled)
-+            {
-+                text(352, y + 5, 16, cyan, "<");
-+                text(width - 40, y + 5, 16, cyan, ">");
-+            }
-+            right(width - 48, y + 4, 17, valueColour, option.shown[option.current]);
-+            y += rowHeight;
 +        }
-+        rule(y + 4);
-+        y += 14;
-+        for (int action = 0; action < kActionCount; ++action)
++        else if (s_tab != kTabSystem)
 +        {
-+            if (s_selected == static_cast<int>(s_options.size()) + action)
-+                select(y);
-+            text(24, y + 4, 17, action >= kActionRestart ? amber : white, kActionLabels[action]);
-+            if (action >= kActionRestart && s_exitArmed && s_selected == static_cast<int>(s_options.size()) + action)
-+                right(width - 24, y + 6, 14, amber, "Press X again");
-+            y += rowHeight;
++            const auto indices = tabOptionIndices(s_tab);
++            const int count = static_cast<int>(indices.size());
++            s_selected = std::clamp(s_selected, 0, std::max(0, count - 1));
++            for (int r = 0; r < count; ++r)
++            {
++                Option &option = s_options[indices[r]];
++                const float y = listTop + r * rowHeight;
++                const bool hoveredRow = hit(18.0f, y, width - 18.0f, y + rowHeight - 4.0f);
++                if (hoveredRow && mouseMoved)
++                    s_selected = r, s_exitArmed = false;
++                const bool selected = r == s_selected;
++                const bool disabled = option.engineOnly && !s_engineRenderer;
++                const bool restart = afterRestart(option) && option.current != option.atStart;
++
++                if (selected)
++                {
++                    box(18, y, width - 18, y + rowHeight - 4.0f, rgba(122, 214, 234, 0.12f), 9);
++                    box(18, y + 8, 21.5f, y + rowHeight - 12.0f, cyan, 2.0f);
++                    if (disabled)
++                        feedback = "Available only with Geo renderer.", feedbackColour = amber;
++                    else if (restart)
++                        feedback = "Change saved — applies after restart.", feedbackColour = amber;
++                    else
++                        feedback = option.desc, feedbackColour = rgba(204, 220, 238);
++                }
++
++                text(32, y + 10, 17.5f, disabled ? dim : white, option.label);
++
++                // Value pill on the right.
++                constexpr float pillX0 = 414.0f, pillX1 = width - 28.0f;
++                const float pillY0 = y + 5.0f, pillY1 = y + rowHeight - 9.0f;
++                const bool pillHover = hit(pillX0, pillY0, pillX1, pillY1);
++                box(pillX0, pillY0, pillX1, pillY1,
++                    pillHover && !disabled ? rgba(16, 32, 52, 0.85f) : rgba(5, 11, 20, 0.56f), 8);
++                rect(pillX0, pillY0, pillX1, pillY1,
++                     selected && !disabled ? rgba(122, 214, 234, 0.36f) : rgba(165, 191, 228, 0.14f), 8);
++
++                if (mouseClick && !disabled && (pillHover || hoveredRow))
++                {
++                    s_selected = r;
++                    if (option.values.size() == 2u)
++                        change(option, +1);
++                    else if (mx < (pillX0 + pillX1) * 0.5f && pillHover)
++                        change(option, -1);
++                    else
++                        change(option, +1);
++                }
++
++                const bool isOffOn = option.values.size() == 2u &&
++                                     std::strcmp(option.shown[0], "off") == 0 && std::strcmp(option.shown[1], "on") == 0;
++                const ImU32 valCol = disabled ? dim : restart ? amber : (isOffOn && option.current == 0) ? muted : green;
++
++                if (selected && !disabled)
++                {
++                    text(pillX0 + 10.0f, pillY0 + 6.0f, 16.0f, cyan, "<");
++                    right(pillX1 - 10.0f, pillY0 + 6.0f, 16.0f, cyan, ">");
++                }
++                if (isOffOn)
++                {
++                    const ImU32 dotCol = disabled ? dim : (option.current == 1 ? green : rgba(130, 148, 170, 0.55f));
++                    list->AddCircleFilled(pos((pillX0 + pillX1) * 0.5f - 24.0f, (pillY0 + pillY1) * 0.5f), 4.2f * scale, dotCol);
++                    center(pillX0 + 10.0f, pillX1, pillY0 + 5.0f, 16.5f, valCol, option.current == 1 ? "ON" : "OFF");
++                }
++                else
++                {
++                    center(pillX0 + 18.0f, pillX1 - 18.0f, pillY0 + 4.5f, 16.5f, valCol, option.shown[option.current]);
++                    // Subtle step dots for multi-choice options (3..8 values).
++                    const int n = static_cast<int>(option.values.size());
++                    if (n >= 3 && n <= 8)
++                    {
++                        const float dotGap = 9.0f;
++                        const float totalW = float(n - 1) * dotGap;
++                        const float startX = (pillX0 + pillX1 - totalW) * 0.5f;
++                        const float dotY = pillY1 - 4.0f;
++                        for (int k = 0; k < n; ++k)
++                        {
++                            const ImU32 dc = (k == option.current) ? (disabled ? dim : cyan) : rgba(165, 191, 228, 0.24f);
++                            list->AddCircleFilled(pos(startX + k * dotGap, dotY), (k == option.current ? 2.2f : 1.5f) * scale, dc);
++                        }
++                    }
++                }
++            }
 +        }
-+        rule(y + 2);
++        else
++        {
++            s_selected = std::clamp(s_selected, 0, kActionCount - 1);
++            for (int action = 0; action < kActionCount; ++action)
++            {
++                const float y = listTop + action * (rowHeight + 4.0f);
++                const bool hoveredRow = hit(18.0f, y, width - 18.0f, y + rowHeight - 2.0f);
++                if (hoveredRow && mouseMoved)
++                    s_selected = action, s_exitArmed = false;
++                const bool selected = action == s_selected;
++                const bool danger = action >= kActionRestart;
++
++                if (selected)
++                {
++                    box(18, y, width - 18, y + rowHeight - 2.0f,
++                        danger ? rgba(255, 140, 110, 0.14f) : rgba(122, 214, 234, 0.12f), 9);
++                    box(18, y + 8, 21.5f, y + rowHeight - 10.0f, danger ? amber : cyan, 2.0f);
++                    feedback = kActionDescs[action];
++                    feedbackColour = danger ? amber : rgba(204, 220, 238);
++                }
++                else
++                {
++                    box(18, y, width - 18, y + rowHeight - 2.0f, rgba(5, 11, 20, 0.32f), 9);
++                }
++
++                text(34, y + 11, 18.0f, action == kActionQuit ? red : danger ? amber : white, kActionLabels[action]);
++                if (danger && s_exitArmed && selected)
++                    right(width - 34, y + 12, 14.5f, amber, "Press X or Click again to confirm");
++                else if (selected)
++                    right(width - 34, y + 12, 14.5f, muted, "X / Click");
++
++                if (hoveredRow && mouseClick)
++                {
++                    s_selected = action;
++                    runAction(action);
++                }
++            }
++        }
++
++        // Info / Description strip at bottom of content area.
++        const float infoY0 = height - 88.0f, infoY1 = height - 48.0f;
++        box(24, infoY0, width - 24, infoY1, rgba(5, 11, 20, 0.48f), 8);
++        rect(24, infoY0, width - 24, infoY1, rgba(165, 191, 228, 0.14f), 8);
 +        if (!s_notice.empty() && std::chrono::steady_clock::now() < s_noticeUntil)
-+            feedback = s_notice.c_str();
++            feedback = s_notice.c_str(), feedbackColour = green;
 +        if (feedback)
-+            text(24, y + 12, 14, amber, feedback);
-+        text(24, height - 31, 13, muted, "D-pad  Select / Change");
-+        right(width - 24, height - 31, 13, muted, "X  Apply     O  Close");
++            text(36, infoY0 + 12.0f, 14.0f, feedbackColour, feedback);
++
++        // Footer bar.
++        rule(height - 38.0f);
++        text(26, height - 28.0f, 13.0f, dim, "L1 / R1  Tabs     D-pad / Mouse  Navigate & Change");
++        right(width - 26, height - 28.0f, 13.0f, dim, "X  Apply     O  Close");
 +    }
 +}
 +
@@ -25704,6 +26231,24 @@ new file mode 100644
 +            return !(v && v[0] == '0');
 +        }()};
 +        return value;
++    }
++
++    float drawDistanceScale() noexcept
++    {
++        return s_drawDistance.load(std::memory_order_relaxed);
++    }
++
++    StateCommand consumeStateCommand() noexcept
++    {
++        const int type = s_pendingStateType.exchange(0, std::memory_order_acq_rel);
++        if (type == 0)
++            return {};
++        return {type, s_pendingStateSlot.load(std::memory_order_relaxed)};
++    }
++
++    std::atomic<int> &activeStateSlot() noexcept
++    {
++        return s_activeStateSlot;
 +    }
 +
 +    void loadSettings()
@@ -25799,6 +26344,9 @@ new file mode 100644
 +            s_open.store(true, std::memory_order_relaxed);
 +            s_previous = menuButtons(); // the held combination is not a first press
 +            s_exitArmed = false;
++            s_deleteArmedSlot = 0;
++            if (s_tab == kTabStates)
++                refreshStateSlots(true);
 +            std::fprintf(stderr, "[menu] opened\n");
 +        }
 +        else
@@ -27883,10 +28431,10 @@ index 0000000..93a9d1e
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 45cb9d2..47e556d 100644
+index 4eaf802..1e3daab 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -1,32 +1,129 @@
+@@ -1,34 +1,129 @@
  #include "ps2_runtime.h"
 +#include "runtime/ps2_host_menu.h"
 +#include "runtime/ps2_post_aa.h"
@@ -27906,7 +28454,7 @@ index 45cb9d2..47e556d 100644
 +#endif
  #include "runtime/ee_scheduler.h"
 +#include "runtime/sfexa_hitch.h"
-+#include "StackSizedThread.h"
+ #include "StackSizedThread.h"
  #include "ThreadNaming.h"
  #include "Kernel/Stubs/Audio.h"
  #include "Kernel/Stubs/GS.h"
@@ -27927,7 +28475,7 @@ index 45cb9d2..47e556d 100644
 +#include "sfexa_present_size.h"
 +
 +#include <cfloat>
-+#include <cstdio>
+ #include <cstdio>
  #include <iostream>
 +
 +#ifdef _WIN32
@@ -28018,7 +28566,7 @@ index 45cb9d2..47e556d 100644
  namespace ps2_stubs
  {
      void resetSifState();
-@@ -46,9 +143,150 @@ static constexpr uint32_t DEFAULT_FB_ADDR = (PS2_RAM_SIZE - DEFAULT_FB_SIZE - 0x
+@@ -48,9 +143,150 @@ static constexpr uint32_t DEFAULT_FB_ADDR = (PS2_RAM_SIZE - DEFAULT_FB_SIZE - 0x
  static constexpr int HOST_WINDOW_WIDTH = 960;
  static constexpr int HOST_WINDOW_HEIGHT = 544;
  #else
@@ -28171,20 +28719,7 @@ index 45cb9d2..47e556d 100644
  struct ElfHeader
  {
      uint32_t magic;
-@@ -91,6 +329,12 @@ namespace
-     constexpr uint32_t kGuestHeapDefaultAlignment = 16u;
-     constexpr uint32_t kGuestHeapSafetyPad = 0x1000u;
-     constexpr uint32_t kGuestHeapHardLimit = 0x01F00000u;
-+    // Interrupt/callback (async invocation) stacks normally live between the end of the EE
-+    // kernel area and the ELF load address. Games own all RAM from their ELF up to the top of
-+    // their own stack, which usually sits at the very top of RAM, and many use it right up to
-+    // that stack, so stacks carved from the top of RAM land on live game data.
-+    constexpr uint32_t kAsyncCallbackStackTop = 0x000F0000u;
-+    constexpr uint32_t kAsyncCallbackStackFloor = 0x00090000u;
- 
-     constexpr uint32_t COP0_CAUSE_EXCCODE_MASK = 0x0000007Cu;
-     constexpr uint32_t COP0_CAUSE_BD = 0x80000000u;
-@@ -373,33 +617,17 @@ namespace
+@@ -381,33 +617,17 @@ namespace
      }
  }
  
@@ -28222,7 +28757,7 @@ index 45cb9d2..47e556d 100644
  
      s_scratch.clear();
      uint32_t width = 0u;
-@@ -407,24 +635,39 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -415,24 +635,39 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      uint32_t displayFbp = 0u;
      uint32_t sourceFbp = 0u;
      bool usedPreferredDisplaySource = false;
@@ -28275,7 +28810,7 @@ index 45cb9d2..47e556d 100644
      PS2_IF_AGRESSIVE_LOGS({
          static uint32_t s_uploadDebugCount = 0u;
          if (s_uploadDebugCount < 128u ||
-@@ -435,7 +678,7 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -443,7 +678,7 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
              height != s_lastHeight)
          {
              std::cout << "[frame:upload] idx=" << s_uploadDebugCount
@@ -28284,7 +28819,7 @@ index 45cb9d2..47e556d 100644
                        << " displayFbp=" << displayFbp
                        << " sourceFbp=" << sourceFbp
                        << " size=" << width << "x" << height
-@@ -449,40 +692,123 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -457,40 +692,123 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
      s_lastPreferred = usedPreferredDisplaySource;
      s_lastWidth = width;
      s_lastHeight = height;
@@ -28299,7 +28834,9 @@ index 45cb9d2..47e556d 100644
 +    return width > 0 && height > 0 && pixels.size() >= size_t(width) * height * 4u &&
 +           stbi_write_png(path.c_str(), width, height, 4, pixels.data(), width * 4) != 0;
 +}
-+
+ 
+-    std::fill(s_uploadBuffer.begin(), s_uploadBuffer.end(), 0u);
+-    if (!s_scratch.empty() && width != 0u && height != 0u)
 +// sfexa: the frame grid of the VI phase lock (g_sfexaSwapAnchorNs / g_sfexaFrameNs / g_sfexaRefreshNs) on the display's
 +// own clock: the monitor's vblank (hardware event thread) when it runs, else the compositor's stamp, and its refresh
 +// period. The origin is chosen once and then phase-locked: each new stamp nudges it by 1/16 of its error within one
@@ -28315,9 +28852,7 @@ index 45cb9d2..47e556d 100644
 +        bool hardware = false;
 +    } g_clockStats;
 +}
- 
--    std::fill(s_uploadBuffer.begin(), s_uploadBuffer.end(), 0u);
--    if (!s_scratch.empty() && width != 0u && height != 0u)
++
 +static void UpdateDisplayClock()
 +{
 +    int64_t hwNs = 0, hwPeriodNs = 0;
@@ -28325,7 +28860,13 @@ index 45cb9d2..47e556d 100644
 +    const bool hw = sfexa_display::lastVBlank(hwNs, hwCount, &hwPeriodNs) && hwPeriodNs > 0;
 +    sfexa_display::Timing display;
 +    if (!hw && !sfexa_display::timing(display))
-+    {
+     {
+-        const uint32_t copyWidth = std::min<uint32_t>(width, FB_WIDTH);
+-        const uint32_t copyHeight = std::min<uint32_t>(height, FB_HEIGHT);
+-        const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
+-        const size_t dstRowBytes = static_cast<size_t>(FB_WIDTH) * 4u;
+-        const size_t copyRowBytes = static_cast<size_t>(copyWidth) * 4u;
+-        for (uint32_t y = 0; y < copyHeight; ++y)
 +        g_sfexaFrameNs.store(0, std::memory_order_relaxed);
 +        return;
 +    }
@@ -28334,13 +28875,7 @@ index 45cb9d2..47e556d 100644
 +    g_clockStats.hardware = hw;
 +    g_clockStats.periodNs = period;
 +    if (period <= 0)
-     {
--        const uint32_t copyWidth = std::min<uint32_t>(width, FB_WIDTH);
--        const uint32_t copyHeight = std::min<uint32_t>(height, FB_HEIGHT);
--        const size_t srcRowBytes = static_cast<size_t>(width) * 4u;
--        const size_t dstRowBytes = static_cast<size_t>(FB_WIDTH) * 4u;
--        const size_t copyRowBytes = static_cast<size_t>(copyWidth) * 4u;
--        for (uint32_t y = 0; y < copyHeight; ++y)
++    {
 +        g_sfexaFrameNs.store(0, std::memory_order_relaxed);
 +        return;
 +    }
@@ -28376,7 +28911,7 @@ index 45cb9d2..47e556d 100644
          }
 +        else
 +            ++g_clockStats.rejected;
-+    }
+     }
 +    constexpr int64_t kGuestFrameNs = 16683333; // NTSC field, 59.94 Hz
 +    const int64_t perFrame = std::max<int64_t>(1, (kGuestFrameNs + period / 2) / period);
 +    const int64_t frameNs = perFrame * period;
@@ -28384,7 +28919,7 @@ index 45cb9d2..47e556d 100644
 +    {
 +        g_sfexaFrameNs.store(0, std::memory_order_relaxed);
 +        return;
-     }
++    }
 +    // Keep the origin near now, moved by whole frames (the grid stays where it is): from an origin fixed at start-up
 +    // a 0.1 us error of the measured period grows to 1 ms after 10000 refreshes.
 +    if (stampNs - originNs > 64 * frameNs)
@@ -28428,20 +28963,7 @@ index 45cb9d2..47e556d 100644
  
      // Assign rather than memset: R5900Context's constructor zeroes itself and
      // then applies the COP0 reset values, which a memset here would discard.
-@@ -503,8 +829,10 @@ PS2Runtime::PS2Runtime()
-     m_guestHeapLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
-     m_guestHeapSuggestedBase = kGuestHeapDefaultBase;
-     m_guestHeapConfigured = false;
--    m_asyncCallbackStackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
--    m_asyncCallbackStackTop = PS2_RAM_SIZE;
-+    m_asyncCallbackStackFloor = kAsyncCallbackStackFloor;
-+    m_asyncCallbackStackTop = kAsyncCallbackStackTop;
-+    m_asyncCallbackFallbackFloor = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
-+    m_asyncCallbackFallbackTop = PS2_RAM_SIZE;
- }
- 
- void PS2Runtime::setDebugUiCallbacks(DebugUiCallback initCallback,
-@@ -529,6 +857,7 @@ PS2Runtime::~PS2Runtime()
+@@ -539,6 +857,7 @@ PS2Runtime::~PS2Runtime()
      try
      {
          requestStop();
@@ -28449,7 +28971,7 @@ index 45cb9d2..47e556d 100644
          m_iopSubsystem.reset();
          m_iopHost.reset();
  #if defined(PLATFORM_VITA)
-@@ -547,9 +876,11 @@ PS2Runtime::~PS2Runtime()
+@@ -557,9 +876,11 @@ PS2Runtime::~PS2Runtime()
              m_debugUiInitialized = false;
          }
  
@@ -28463,28 +28985,8 @@ index 45cb9d2..47e556d 100644
          }
  
          m_loadedModules.clear();
-@@ -576,6 +907,11 @@ ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModuleBuffer(uint32_t guestAddres
-     return m_iopSubsystem->loadModuleBuffer(guestAddress, arguments, argumentSize);
- }
+@@ -628,9 +949,18 @@ bool PS2Runtime::sendIopSifCommand(uint8_t *rdram, uint32_t commandId, const voi
  
-+int32_t PS2Runtime::findIopModuleByName(std::string_view name) const
-+{
-+    return m_iopSubsystem ? m_iopSubsystem->findModuleByName(name) : -1;
-+}
-+
- bool PS2Runtime::stopIopModule(int32_t moduleId, int32_t *result)
- {
-     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
-@@ -605,11 +941,26 @@ void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransf
-     m_iopSubsystem->onSifTransfer(transfer);
- }
- 
-+bool PS2Runtime::sendIopSifCommand(uint8_t *rdram, uint32_t commandId, const void *packet, size_t packetSize)
-+{
-+    auto scope = m_iopHost->enterCall(nullptr, rdram);
-+    return m_iopSubsystem->receiveSifCommand(commandId, packet, packetSize);
-+}
-+
  void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
  {
 +    // sfexa: host clock: the IOP runs on its own host thread at host time; EE cycles are not handed over.
@@ -28502,7 +29004,7 @@ index 45cb9d2..47e556d 100644
  void PS2Runtime::resetIop()
  {
      m_iopSubsystem->reset();
-@@ -637,6 +988,25 @@ bool PS2Runtime::readIopMemory(uint32_t address, void *destination, size_t size)
+@@ -658,6 +988,25 @@ bool PS2Runtime::readIopMemory(uint32_t address, void *destination, size_t size)
  
  bool PS2Runtime::writeIopMemory(uint32_t address, const void *source, size_t size)
  {
@@ -28528,7 +29030,7 @@ index 45cb9d2..47e556d 100644
      return m_iopSubsystem && m_iopSubsystem->writeMemory(address, source, size);
  }
  
-@@ -665,9 +1035,11 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -686,8 +1035,8 @@ bool PS2Runtime::syncCoreSubsystems()
      }
  
      m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
@@ -28537,12 +29039,9 @@ index 45cb9d2..47e556d 100644
 +    m_gifArbiter.setProcessPacketFn([this](GifPathId path, const uint8_t *data, uint32_t size, const GsPacketViewport &viewport)
 +                                    { m_gs.processGIFPacket(data, size, static_cast<uint32_t>(path), viewport); });
      m_memory.setGifArbiter(&m_gifArbiter);
-+    m_memory.setGsDownloadCallback([this](uint8_t *dst, uint32_t maxBytes)
-+                                   { return m_gs.consumeLocalToHostBytes(dst, maxBytes); });
-     m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
-                                  {
-                                      R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
-@@ -679,13 +1051,23 @@ bool PS2Runtime::syncCoreSubsystems()
+     m_memory.setGsDownloadCallback([this](uint8_t *dst, uint32_t maxBytes)
+                                    { return m_gs.consumeLocalToHostBytes(dst, maxBytes); });
+@@ -702,13 +1051,23 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -28568,7 +29067,7 @@ index 45cb9d2..47e556d 100644
      m_memory.setVu1MscntCallback([this](uint32_t top, uint32_t itop)
                                   {
                                       R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
-@@ -697,13 +1079,20 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -720,13 +1079,20 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -28591,7 +29090,7 @@ index 45cb9d2..47e556d 100644
      resetIop();
      m_vu0.reset();
      m_vu1.reset();
-@@ -717,6 +1106,9 @@ bool PS2Runtime::initialize(const char *title)
+@@ -740,6 +1106,9 @@ bool PS2Runtime::initialize(const char *title)
  {
      try
      {
@@ -28601,7 +29100,7 @@ index 45cb9d2..47e556d 100644
          if (!m_memory.initialize())
          {
              std::cerr << "Failed to initialize PS2 memory" << std::endl;
-@@ -728,15 +1120,71 @@ bool PS2Runtime::initialize(const char *title)
+@@ -751,15 +1120,71 @@ bool PS2Runtime::initialize(const char *title)
              std::cerr << "Failed to bind runtime core subsystems" << std::endl;
              return false;
          }
@@ -28679,49 +29178,7 @@ index 45cb9d2..47e556d 100644
          if (m_debugUiInitCallback)
          {
              m_debugUiInitCallback(*this, m_debugUiUserData);
-@@ -824,6 +1272,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
-     uint32_t moduleBase = std::numeric_limits<uint32_t>::max();
-     uint32_t moduleEnd = 0u;
-     bool loadedAnySegment = false;
-+    m_guestCodeImage.reset();
- 
-     for (uint16_t i = 0; i < header.phnum; i++)
-     {
-@@ -931,6 +1380,19 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
-             {
-                 m_memory.registerCodeRegion(ph.vaddr, static_cast<uint32_t>(execEnd));
-             }
-+
-+            // The words the recompiled code was generated from, to tell later
-+            // which ones the guest rewrote (auditGuestCode).
-+            const uint64_t codeBegin = std::max<uint64_t>(ph.vaddr, g_ps2RecompiledFunctionTableBase);
-+            const uint64_t codeEnd = std::min<uint64_t>(execEnd, g_ps2RecompiledFunctionTableEnd);
-+            if (!scratch && codeEnd > codeBegin)
-+            {
-+                const uint32_t offset = static_cast<uint32_t>(codeBegin - ph.vaddr);
-+                m_guestCodeImage.addSegment(static_cast<uint32_t>(codeBegin),
-+                                            physAddr + offset,
-+                                            dest + offset,
-+                                            static_cast<uint32_t>(codeEnd - codeBegin));
-+            }
-         }
- 
-         loadedAnySegment = true;
-@@ -972,8 +1434,11 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
-     {
-         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
-         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
--        m_asyncCallbackStackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
--        m_asyncCallbackStackTop = PS2_RAM_SIZE;
-+        const bool lowRegionFree = (moduleBase & 0x1FFFFFFFu) >= kAsyncCallbackStackTop;
-+        m_asyncCallbackStackFloor = lowRegionFree ? kAsyncCallbackStackFloor : 0u;
-+        m_asyncCallbackStackTop = lowRegionFree ? kAsyncCallbackStackTop : 0u;
-+        m_asyncCallbackFallbackFloor = std::min(std::max(hardLimit, suggestedHeapBase), PS2_RAM_SIZE);
-+        m_asyncCallbackFallbackTop = PS2_RAM_SIZE;
-     }
- 
-     LoadedModule module;
-@@ -1002,6 +1467,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+@@ -1042,6 +1467,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
      }
  
      m_iopSubsystem->reset();
@@ -28729,7 +29186,7 @@ index 45cb9d2..47e556d 100644
  
      ps2_game_overrides::applyMatching(*this,
                                        elfPath,
-@@ -1064,6 +1530,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -1104,6 +1530,9 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
          paths.cdRoot = paths.elfDirectory;
          paths.mcRoot = paths.elfDirectory / "mc0";
      }
@@ -28739,59 +29196,7 @@ index 45cb9d2..47e556d 100644
  
      setIoPaths(paths);
  }
-@@ -1086,6 +1555,51 @@ namespace
-         slot = offset >> 2;
-         return slot < g_ps2RecompiledFunctionTableSlotCount;
-     }
-+
-+    constexpr uint32_t kOpcodeJ = 2u;
-+    constexpr uint32_t kOpcodeJal = 3u;
-+
-+    // The J/JAL word that jumps to target from inside target's 256 MiB segment.
-+    constexpr uint32_t encodeDirectJump(uint32_t opcode, uint32_t target)
-+    {
-+        return (opcode << 26) | ((target >> 2) & 0x03FFFFFFu);
-+    }
-+
-+    constexpr uint32_t directJumpTarget(uint32_t word, uint32_t pc)
-+    {
-+        return ((pc + 4u) & 0xF0000000u) | ((word & 0x03FFFFFFu) << 2);
-+    }
-+
-+    // A recompiled function starts where the dense table changes function.
-+    bool isGeneratedFunctionStart(uint32_t address)
-+    {
-+        uint32_t slot = 0u;
-+        if (!generatedFunctionTableSlot(address, slot) || g_ps2RecompiledFunctionTable[slot] == nullptr)
-+        {
-+            return false;
-+        }
-+        return slot == 0u || g_ps2RecompiledFunctionTable[slot - 1u] != g_ps2RecompiledFunctionTable[slot];
-+    }
-+
-+    // True when the ELF's J/JAL at site leaves the recompiled function that
-+    // holds it. The recompiler then emitted a dispatchGuestBranch call, not a
-+    // goto, so the runtime sees the word the guest put at the site. (A JAL the
-+    // recompiler bound to an HLE handler by relocation name calls the handler
-+    // directly instead; this cannot tell those apart.)
-+    bool isDispatchedDirectBranch(uint32_t site, uint32_t elfWord)
-+    {
-+        uint32_t siteSlot = 0u;
-+        uint32_t targetSlot = 0u;
-+        if (!generatedFunctionTableSlot(site, siteSlot))
-+        {
-+            return false;
-+        }
-+        if (!generatedFunctionTableSlot(directJumpTarget(elfWord, site), targetSlot))
-+        {
-+            return true;
-+        }
-+        return g_ps2RecompiledFunctionTable[siteSlot] != g_ps2RecompiledFunctionTable[targetSlot];
-+    }
- }
- 
- bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
-@@ -1134,6 +1648,106 @@ const char *describeGuestBranchKind(PS2Runtime::GuestBranchKind kind)
+@@ -1219,6 +1648,106 @@ const char *describeGuestBranchKind(PS2Runtime::GuestBranchKind kind)
      }
  }
  
@@ -28898,25 +29303,10 @@ index 45cb9d2..47e556d 100644
  PS2Runtime::RecompiledFunction PS2Runtime::lookupFunction(uint32_t address)
  {
      pushDispatchPc(address);
-@@ -1350,6 +1964,30 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
-                                      GuestBranchKind kind,
-                                      const char *debugName)
- {
-+    // The recompiler took a direct J/JAL's target from the ELF. The guest may
-+    // have rewritten the instruction since (titles redirect libc calls to
-+    // their own allocator this way), so follow the word now in guest RAM, as
-+    // the EE does. One load and compare per transfer.
-+    if (rdram && (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::DirectJump))
-+    {
-+        uint32_t word = 0u;
-+        std::memcpy(&word, rdram + (sourcePc & PS2_RAM_MASK), sizeof(word));
-+        const uint32_t opcode = kind == GuestBranchKind::DirectCall ? kOpcodeJal : kOpcodeJ;
-+        if (word != encodeDirectJump(opcode, targetPc))
-+        {
-+            targetPc = resolveRewrittenDirectBranch(rdram, sourcePc, targetPc, word, kind);
-+        }
-+    }
-+
+@@ -1450,6 +1979,15 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+         }
+     }
+ 
 +    if (targetPc == 0u)
 +    {
 +        m_lastZeroBranchSource.store(sourcePc, std::memory_order_relaxed);
@@ -28929,7 +29319,7 @@ index 45cb9d2..47e556d 100644
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
  
-@@ -1358,17 +1996,40 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1458,17 +1996,40 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      // this charge bounds straight-line call chains that have no local loop.
      if (m_eeScheduler && m_eeScheduler->checkpointDue(EeScheduler::kGuestDispatchCycles))
      {
@@ -28970,7 +29360,7 @@ index 45cb9d2..47e556d 100644
          return false;
      }
  
-@@ -1396,19 +2057,159 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1496,19 +2057,90 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -28979,7 +29369,7 @@ index 45cb9d2..47e556d 100644
      targetFn(rdram, ctx, this);
 +    return finishGuestCall(rdram, ctx, entryPc, sourcePc, fallthroughPc, unwindCountBefore, spAtCall);
 +}
- 
++
 +bool PS2Runtime::guestCallCheckpoint(uint32_t sourcePc) noexcept
 +{
 +    // Same safe point as dispatchGuestBranch: every call charges kGuestDispatchCycles.
@@ -28991,7 +29381,7 @@ index 45cb9d2..47e556d 100644
 +    }
 +    return false;
 +}
-+
+ 
 +// What a guest call does after the callee came back any other way than a plain return to the fallthrough.
 +bool PS2Runtime::finishGuestCall(uint8_t *rdram,
 +                                 R5900Context *ctx,
@@ -29059,79 +29449,10 @@ index 45cb9d2..47e556d 100644
 +    }
 +
 +    return true;
-+}
-+
-+uint32_t PS2Runtime::resolveRewrittenDirectBranch(uint8_t *rdram,
-+                                                  uint32_t sourcePc,
-+                                                  uint32_t elfTarget,
-+                                                  uint32_t word,
-+                                                  GuestBranchKind kind)
-+{
-+    const bool isCall = kind == GuestBranchKind::DirectCall;
-+    const char *const name = isCall ? "JAL" : "J";
-+    const uint32_t opcode = isCall ? kOpcodeJal : kOpcodeJ;
-+    const uint32_t target = directJumpTarget(word, sourcePc);
-+
-+    // The generated code around the site has already run the ELF's delay
-+    // slot and, for a JAL, set $ra, so only the target can change. Anything
-+    // else would leave recompiled code running instructions the guest has
-+    // replaced: stop before that happens.
-+    if ((word >> 26) != opcode || !isGeneratedFunctionStart(target))
-+    {
-+        char message[256];
-+        std::snprintf(message, sizeof(message),
-+                      "[smc:unhonoured] %s at 0x%08X was 0x%08X in the ELF and is now 0x%08X; recompiled code can "
-+                      "follow a rewritten %s only to the start of another recompiled function",
-+                      name, sourcePc, encodeDirectJump(opcode, elfTarget), word, name);
-+        std::cerr << message << std::endl;
-+        throw std::logic_error(message);
-+    }
-+
-+    if (m_guestCodeImage.firstReport(sourcePc, word))
-+    {
-+        char message[128];
-+        std::snprintf(message, sizeof(message), "[smc:honoured] %s at 0x%08X -> 0x%08X instead of the ELF's 0x%08X",
-+                      name, sourcePc, target, elfTarget);
-+        std::cerr << message << std::endl;
-+        // The guest rewrites its code: report what else it has rewritten.
-+        (void)auditGuestCode(rdram, "first rewritten direct branch");
-+    }
-+    return target;
-+}
-+
-+size_t PS2Runtime::auditGuestCode(const uint8_t *rdram, const char *trigger)
-+{
-+    constexpr size_t kListedPerAudit = 32u;
-+    size_t reported = 0u;
-+    for (const GuestCodeImage::Modification &m : m_guestCodeImage.modifiedWords(rdram))
-+    {
-+        if (!m_guestCodeImage.firstReport(m.address, m.currentWord) || ++reported > kListedPerAudit)
-+        {
-+            continue;
-+        }
-+        const uint32_t opcode = m.elfWord >> 26;
-+        const char *verdict = "NOT HONOURED: recompiled code still runs the ELF's instruction";
-+        if ((opcode == kOpcodeJ || opcode == kOpcodeJal) && isDispatchedDirectBranch(m.address, m.elfWord))
-+        {
-+            verdict = (m.currentWord >> 26) == opcode && isGeneratedFunctionStart(directJumpTarget(m.currentWord, m.address))
-+                          ? "honoured: the site dispatches through the runtime"
-+                          : "stops the run when reached: a dispatched J/JAL can only be followed to a recompiled function start";
-+        }
-+        char line[256];
-+        std::snprintf(line, sizeof(line), "[smc:rewrite] 0x%08X elf=0x%08X now=0x%08X: %s [%s]",
-+                      m.address, m.elfWord, m.currentWord, verdict, trigger);
-+        std::cerr << line << std::endl;
-+    }
-+    if (reported > kListedPerAudit)
-+    {
-+        std::cerr << "[smc:rewrite] " << (reported - kListedPerAudit) << " more rewritten code words not listed ["
-+                  << trigger << "]" << std::endl;
-+    }
-+    return reported;
  }
  
- void PS2Runtime::SignalException(R5900Context *ctx, PS2Exception exception)
-@@ -1457,6 +2258,9 @@ void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx)
+ uint32_t PS2Runtime::resolveRewrittenDirectBranch(uint8_t *rdram,
+@@ -1626,6 +2258,9 @@ void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx)
      handleSyscall(rdram, ctx, 0);
  }
  
@@ -29141,7 +29462,7 @@ index 45cb9d2..47e556d 100644
  void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encodedSyscallId)
  {
      if (ctx->in_delay_slot)
-@@ -1468,6 +2272,8 @@ void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encod
+@@ -1637,6 +2272,8 @@ void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encod
      const uint32_t syscallId = (encodedSyscallId != 0u)
                                     ? encodedSyscallId
                                     : getRegU32(ctx, 3); // $v1 / $3 is the EE kernel syscall number
@@ -29150,78 +29471,10 @@ index 45cb9d2..47e556d 100644
  
      if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
      {
-@@ -1485,9 +2291,18 @@ void PS2Runtime::handleBreak(uint8_t *rdram, R5900Context *ctx)
- 
- void PS2Runtime::drainCompletedDmacHandlers(uint8_t *rdram)
- {
--    for (uint32_t cause : m_memory.consumeCompletedDmacCauses())
-+    // This runs after every guest store to a special address, scratchpad
-+    // included, so test the queue before taking its lock.
-+    if (m_memory.hasCompletedDmacCauses())
-+    {
-+        for (uint32_t cause : m_memory.consumeCompletedDmacCauses())
-+        {
-+            ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
-+        }
-+    }
-+    for (uint32_t cause : m_memory.consumeCompletedIntcCauses())
-     {
--        ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
-+        eeScheduler().dispatchIrq(false, cause);
-     }
+@@ -2200,8 +2837,22 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
+     return carve(m_asyncCallbackFallbackFloor, m_asyncCallbackFallbackTop);
  }
  
-@@ -1990,31 +2805,54 @@ uint32_t PS2Runtime::reserveAsyncCallbackStack(uint32_t size, uint32_t alignment
-     }
- 
-     std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
--    uint32_t top = m_asyncCallbackStackTop;
--    if (top > PS2_RAM_SIZE)
-+    const auto carve = [&](uint32_t floor, uint32_t &regionTop) -> uint32_t
-     {
--        top = PS2_RAM_SIZE;
--    }
--    top &= ~(kGuestHeapDefaultAlignment - 1u);
-+        uint32_t top = regionTop;
-+        if (top > PS2_RAM_SIZE)
-+        {
-+            top = PS2_RAM_SIZE;
-+        }
-+        top &= ~(kGuestHeapDefaultAlignment - 1u);
- 
--    if (top <= allocSize)
--    {
--        return 0u;
--    }
-+        if (top <= allocSize)
-+        {
-+            return 0u;
-+        }
-+
-+        uint32_t base = top - allocSize;
-+        base &= ~(normalizedAlignment - 1u);
-+        if (base < floor || base >= top)
-+        {
-+            return 0u;
-+        }
-+
-+        regionTop = base;
-+        return top - 0x10u;
-+    };
- 
--    uint32_t base = top - allocSize;
--    base &= ~(normalizedAlignment - 1u);
--    if (base < m_asyncCallbackStackFloor || base >= top)
-+    if (const uint32_t top = carve(m_asyncCallbackStackFloor, m_asyncCallbackStackTop))
-     {
--        return 0u;
-+        return top;
-     }
-+    return carve(m_asyncCallbackFallbackFloor, m_asyncCallbackFallbackTop);
-+}
- 
--    m_asyncCallbackStackTop = base;
--    return top - 0x10u;
 +// sfexa: observer of every guest access to the hardware window (IO 0x1000xxxx, VU memory 0x1100xxxx, GS privileged
 +// 0x1200xxxx) with the guest PC, set by the draw survey's hardware trap (sfexa_native_survey.h, PS2X_NATIVE_HWTRAP=1).
 +// flags: bit 0 write, bits 4.. access size in bytes.
@@ -29233,15 +29486,15 @@ index 45cb9d2..47e556d 100644
 +    const uint32_t phys = vaddr & 0x1FFFFFFFu;
 +    if (phys >= 0x10000000u && phys < 0x14000000u && (vaddr >> 28) != 0x7u)
 +        g_sfexaHwObserver(ctx ? ctx->pc : 0u, phys, value, flags);
- }
- 
++}
++
  uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
 +    sfexaHwObserve(ctx, vaddr, 0, 0x10u);
      try
      {
          return m_memory.read8(vaddr);
-@@ -2028,6 +2866,7 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2215,6 +2866,7 @@ uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -29249,7 +29502,7 @@ index 45cb9d2..47e556d 100644
      try
      {
          return m_memory.read16(vaddr);
-@@ -2041,6 +2880,7 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2228,6 +2880,7 @@ uint16_t PS2Runtime::Load16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -29257,7 +29510,7 @@ index 45cb9d2..47e556d 100644
      try
      {
          return m_memory.read32(vaddr);
-@@ -2054,6 +2894,7 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2241,6 +2894,7 @@ uint32_t PS2Runtime::Load32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -29265,7 +29518,7 @@ index 45cb9d2..47e556d 100644
      try
      {
          return m_memory.read64(vaddr);
-@@ -2067,6 +2908,7 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2254,6 +2908,7 @@ uint64_t PS2Runtime::Load64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  {
@@ -29273,7 +29526,7 @@ index 45cb9d2..47e556d 100644
      try
      {
          return m_memory.read128(vaddr);
-@@ -2080,10 +2922,12 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
+@@ -2267,6 +2922,7 @@ __m128i PS2Runtime::Load128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
  
  void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8_t value)
  {
@@ -29281,12 +29534,7 @@ index 45cb9d2..47e556d 100644
      ps2TraceGuestWrite(rdram, vaddr, 1u, value, 0u, "WRITE8", ctx);
      try
      {
-         m_memory.write8(vaddr, value);
-+        drainCompletedDmacHandlers(rdram);
-     }
-     catch (const std::exception &)
-     {
-@@ -2093,10 +2937,12 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
+@@ -2281,6 +2937,7 @@ void PS2Runtime::Store8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint8
  
  void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint16_t value)
  {
@@ -29294,12 +29542,7 @@ index 45cb9d2..47e556d 100644
      ps2TraceGuestWrite(rdram, vaddr, 2u, value, 0u, "WRITE16", ctx);
      try
      {
-         m_memory.write16(vaddr, value);
-+        drainCompletedDmacHandlers(rdram);
-     }
-     catch (const std::exception &)
-     {
-@@ -2106,6 +2952,7 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2295,6 +2952,7 @@ void PS2Runtime::Store16(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint32_t value)
  {
@@ -29307,7 +29550,7 @@ index 45cb9d2..47e556d 100644
      ps2TraceGuestWrite(rdram, vaddr, 4u, value, 0u, "WRITE32", ctx);
      try
      {
-@@ -2120,10 +2967,12 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2309,6 +2967,7 @@ void PS2Runtime::Store32(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint64_t value)
  {
@@ -29315,12 +29558,7 @@ index 45cb9d2..47e556d 100644
      ps2TraceGuestWrite(rdram, vaddr, 8u, value, 0u, "WRITE64", ctx);
      try
      {
-         m_memory.write64(vaddr, value);
-+        drainCompletedDmacHandlers(rdram);
-     }
-     catch (const std::exception &)
-     {
-@@ -2133,12 +2982,14 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+@@ -2323,6 +2982,7 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
  
  void PS2Runtime::Store128(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, __m128i value)
  {
@@ -29328,14 +29566,7 @@ index 45cb9d2..47e556d 100644
      alignas(16) uint64_t _parts[2];
      _mm_storeu_si128(reinterpret_cast<__m128i *>(_parts), value);
      ps2TraceGuestWrite(rdram, vaddr, 16u, _parts[0], _parts[1], "WRITE128", ctx);
-     try
-     {
-         m_memory.write128(vaddr, value);
-+        drainCompletedDmacHandlers(rdram);
-     }
-     catch (const std::exception &)
-     {
-@@ -2165,12 +3016,14 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
+@@ -2356,12 +3016,14 @@ void PS2Runtime::kickGifDmaChainFromMMIO(uint8_t *rdram,
      ps2TraceGuestWrite(rdram, GIF_TADR, 4u, tadr, 0u, "WRITE32", ctx);
      m_memory.writeIORegister(GIF_TADR, tadr);
      ps2TraceGuestWrite(rdram, GIF_CHCR, 4u, chcr, 0u, "WRITE32", ctx);
@@ -29352,24 +29583,7 @@ index 45cb9d2..47e556d 100644
      {
          drainCompletedDmacHandlers(rdram);
          return;
-@@ -2204,6 +3057,16 @@ const EeScheduler &PS2Runtime::eeScheduler() const
-     return *m_eeScheduler;
- }
- 
-+uint32_t PS2Runtime::readCop0Count() const noexcept
-+{
-+    return cop0CountAt(m_eeScheduler->eeCycle());
-+}
-+
-+void PS2Runtime::writeCop0Count(uint32_t value) noexcept
-+{
-+    m_cop0CountBias = value - static_cast<uint32_t>(m_eeScheduler->eeCycle());
-+}
-+
- void PS2Runtime::postEeEvent(EeEvent event)
- {
-     m_eeScheduler->postEvent(event);
-@@ -2211,7 +3074,20 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2412,7 +3074,20 @@ void PS2Runtime::postEeEvent(EeEvent event)
  
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
@@ -29391,7 +29605,7 @@ index 45cb9d2..47e556d 100644
  }
  
  [[noreturn]] void PS2Runtime::eeWaitVSyncTicks(uint32_t ticks, uint32_t resumePc)
-@@ -2339,6 +3215,128 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
+@@ -2540,6 +3215,128 @@ void PS2Runtime::HandleIntegerOverflow(R5900Context *ctx)
      raiseCop0Exception(ctx, EXCEPTION_INTEGER_OVERFLOW);
  }
  
@@ -29520,7 +29734,7 @@ index 45cb9d2..47e556d 100644
  void PS2Runtime::run()
  {
      m_stopRequested.store(false, std::memory_order_relaxed);
-@@ -2357,19 +3355,28 @@ void PS2Runtime::run()
+@@ -2558,10 +3355,15 @@ void PS2Runtime::run()
  
      RUNTIME_LOG("Starting execution at address 0x" << std::hex << m_cpuContext.pc << std::dec);
  
@@ -29540,10 +29754,7 @@ index 45cb9d2..47e556d 100644
  
      std::atomic<bool> gameThreadFinished{false};
  
--    std::thread gameThread([&]()
-+    StackSizedThread gameThread([&]()
-                            {
-         ThreadNaming::SetCurrentThreadName("GameThread");
+@@ -2571,6 +3373,10 @@ void PS2Runtime::run()
          try
          {
              m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
@@ -29554,7 +29765,7 @@ index 45cb9d2..47e556d 100644
              m_eeScheduler->run();
              uint32_t pc = m_debugPc.load(std::memory_order_relaxed);
              RUNTIME_LOG("Game thread returned. PC=0x" << std::hex << pc
-@@ -2385,9 +3392,126 @@ void PS2Runtime::run()
+@@ -2586,9 +3392,126 @@ void PS2Runtime::run()
          }
          gameThreadFinished.store(true, std::memory_order_release); });
  
@@ -29681,7 +29892,7 @@ index 45cb9d2..47e556d 100644
          PS2_IF_AGRESSIVE_LOGS({
              tick++;
              if ((tick % 120) == 0)
-@@ -2420,53 +3544,952 @@ void PS2Runtime::run()
+@@ -2621,53 +3544,963 @@ void PS2Runtime::run()
  
              }
          });
@@ -30134,20 +30345,31 @@ index 45cb9d2..47e556d 100644
 +                perfOverlay.cycle();
 +            if (ps2_host_window::keyPressed(ps2_host_window::Key::M))
 +                ps2AudioToggleMute();
-+            // Savestates: F5 save, F9 load, F6 / F7 previous / next of slots 1-9.
++            // Savestates: F5 save, F9 load, F6 / F7 previous / next of slots 1-9 (synced with F1 menu States tab).
 +            {
-+                static int stateSlot = 1;
++                int stateSlot = ps2_host_menu::activeStateSlot().load(std::memory_order_relaxed);
 +                const bool previous = ps2_host_window::keyPressed(ps2_host_window::Key::F6);
 +                const bool next = ps2_host_window::keyPressed(ps2_host_window::Key::F7);
 +                if (previous || next)
 +                {
 +                    stateSlot = (stateSlot + (next ? 0 : 7)) % 9 + 1;
++                    ps2_host_menu::activeStateSlot().store(stateSlot, std::memory_order_relaxed);
 +                    setStateNotice("state slot " + std::to_string(stateSlot));
 +                }
 +                if (ps2_host_window::keyPressed(ps2_host_window::Key::F5))
 +                    requestStateSave(stateSlot);
 +                if (ps2_host_window::keyPressed(ps2_host_window::Key::F9))
 +                    requestStateLoad(stateSlot);
++                if (const auto cmd = ps2_host_menu::consumeStateCommand(); cmd.type == 1)
++                {
++                    ps2_host_menu::activeStateSlot().store(cmd.slot, std::memory_order_relaxed);
++                    requestStateSave(cmd.slot);
++                }
++                else if (cmd.type == 2)
++                {
++                    ps2_host_menu::activeStateSlot().store(cmd.slot, std::memory_order_relaxed);
++                    requestStateLoad(cmd.slot);
++                }
 +            }
 +            const auto now = std::chrono::steady_clock::now();
 +            const double elapsed = std::chrono::duration<double>(now - windowStart).count();
@@ -30442,7 +30664,7 @@ index 45cb9d2..47e556d 100644
  
 -        if (WindowShouldClose())
 +        // sfexa: the 5 s log lines and the long-frame trap.
-         {
++        {
 +            const auto hitchEnd = std::chrono::steady_clock::now();
 +            const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
 +            // A host frame that takes more than 50 ms (a hitch on screen) is logged by step.
@@ -30593,7 +30815,7 @@ index 45cb9d2..47e556d 100644
 +        }
 +        gapMark(2);
 +        if (ps2_host_window::closeRequested() || menuQuit)
-+        {
+         {
 +            if (menuQuit && ps2_host_menu::rendererSwitchRequested())
 +            {
 +                requestStateSave(99);
@@ -32396,6 +32618,7 @@ index 0000000..3cb222e
 +#endif
 diff --git a/ps2xRuntime/src/lib/sfexa_perf_overlay.cpp b/ps2xRuntime/src/lib/sfexa_perf_overlay.cpp
 new file mode 100644
+index 0000000..5d85d9c
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/sfexa_perf_overlay.cpp
 @@ -0,0 +1,594 @@
@@ -32995,6 +33218,7 @@ new file mode 100644
 +}
 diff --git a/ps2xRuntime/src/lib/sfexa_perf_overlay.h b/ps2xRuntime/src/lib/sfexa_perf_overlay.h
 new file mode 100644
+index 0000000..b17db82
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/sfexa_perf_overlay.h
 @@ -0,0 +1,414 @@
