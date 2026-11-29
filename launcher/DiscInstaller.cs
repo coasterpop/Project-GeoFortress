@@ -49,7 +49,11 @@ public static class ExaLauncherStatus
             }
         });
     }
+    public static Action<double, string> ProgressCallback = null;
+
     public static void WriteInstall(string file, string state, string message, int percent) {
+        if (ProgressCallback != null && state == "installing")
+            ProgressCallback(Math.Max(0.0, Math.Min(1.0, percent / 100.0)), message ?? "");
         WriteJson(file, new JavaScriptSerializer().Serialize(new { kind = "install", state = state, message = message, percent = percent }));
     }
 }

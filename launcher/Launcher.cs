@@ -127,6 +127,9 @@ namespace GeoFortress
         private readonly string _dataDir;
         private readonly string _settingsJsonPath;
         private readonly bool _portable;
+        private readonly bool _underRecompLauncher;
+        private readonly string _recompDataDir;
+        private readonly string _externalSettingsFile;
         private readonly string _runnerSource;
         private readonly string _runnerDirectory;
         private readonly string _runnerCopy;
@@ -173,9 +176,24 @@ namespace GeoFortress
             _root = root;
             _launcherDir = launcherDir;
             _assetsDir = System.IO.Path.Combine(launcherDir, "assets");
-            _dataDir = System.IO.Path.Combine(root, "generated", "launcher");
-            Directory.CreateDirectory(_dataDir);
-            _settingsJsonPath = System.IO.Path.Combine(_dataDir, "settings.json");
+            _underRecompLauncher = string.Equals(Environment.GetEnvironmentVariable("RECOMPLAUNCHER"), "1", StringComparison.Ordinal);
+            _recompDataDir = (Environment.GetEnvironmentVariable("RECOMPLAUNCHER_DATA") ?? "").Trim();
+
+            if (!string.IsNullOrEmpty(_recompDataDir))
+            {
+                Directory.CreateDirectory(_recompDataDir);
+                _dataDir = System.IO.Path.Combine(_recompDataDir, "logs");
+                Directory.CreateDirectory(_dataDir);
+                _settingsJsonPath = System.IO.Path.Combine(_recompDataDir, "launcher-settings.json");
+                _externalSettingsFile = System.IO.Path.Combine(_recompDataDir, "ps2EntryRunner.settings.ini");
+            }
+            else
+            {
+                _dataDir = System.IO.Path.Combine(root, "generated", "launcher");
+                Directory.CreateDirectory(_dataDir);
+                _settingsJsonPath = System.IO.Path.Combine(_dataDir, "settings.json");
+                _externalSettingsFile = null;
+            }
 
             _portable = File.Exists(System.IO.Path.Combine(root, "release.json"));
             if (_portable)
@@ -195,6 +213,35 @@ namespace GeoFortress
 
             LoadManifest();
             LoadPreferences();
+        }
+
+        private string GetGameDataDir()
+        {
+            if (!string.IsNullOrEmpty(_recompDataDir))
+                return System.IO.Path.Combine(_recompDataDir, "game");
+            return System.IO.Path.Combine(_root, "data", "game");
+        }
+
+        private void SyncExternalSettingsToRuntime()
+        {
+            if (string.IsNullOrEmpty(_externalSettingsFile) || !File.Exists(_externalSettingsFile)) return;
+            try
+            {
+                Directory.CreateDirectory(_runnerDirectory);
+                File.Copy(_externalSettingsFile, _runtimeSettingsFile, true);
+            }
+            catch { }
+        }
+
+        private void SyncRuntimeSettingsToExternal()
+        {
+            if (string.IsNullOrEmpty(_externalSettingsFile) || !File.Exists(_runtimeSettingsFile)) return;
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_externalSettingsFile));
+                File.Copy(_runtimeSettingsFile, _externalSettingsFile, true);
+            }
+            catch { }
         }
 
         private void LoadManifest()
@@ -321,6 +368,7 @@ namespace GeoFortress
             string tmpIni = _runtimeSettingsFile + ".tmp";
             File.WriteAllLines(tmpIni, lines.ToArray(), new UTF8Encoding(false));
             ReplaceFile(tmpIni, _runtimeSettingsFile);
+            SyncRuntimeSettingsToExternal();
         }
 
         private static void ReplaceFile(string tempPath, string destPath)
@@ -331,7 +379,7 @@ namespace GeoFortress
 
         private bool IsGameInstalled()
         {
-            string gameRoot = System.IO.Path.Combine(_root, "data", "game");
+            string gameRoot = GetGameDataDir();
             string installJson = System.IO.Path.Combine(gameRoot, "install.json");
             if (!File.Exists(installJson)) return false;
             try
@@ -495,6 +543,7 @@ namespace GeoFortress
 
         private string GetSaveCardRoot()
         {
+            if (!string.IsNullOrEmpty(_recompDataDir)) return System.IO.Path.Combine(_recompDataDir, "saves");
             string envMc = Environment.GetEnvironmentVariable("PS2X_MC_ROOT");
             if (_portable) return System.IO.Path.Combine(_root, "saves");
             if (!string.IsNullOrEmpty(envMc)) return envMc;
@@ -593,7 +642,7 @@ namespace GeoFortress
                 try
                 {
                     string inputPath = System.IO.Path.GetFullPath(sourcePath);
-                    string targetDir = System.IO.Path.Combine(_root, "data", "game");
+                    string targetDir = GetGameDataDir();
                     ExaDiscInstaller.ProgressBase = 0;
 
                     if (Directory.Exists(inputPath))
@@ -626,7 +675,7 @@ namespace GeoFortress
                             ExaLauncherStatus.WriteInstall(statusFile, "installing", "Checking CHD backup...", 0);
                             long chdBytes = QueryChdSize(decoder, inputPath);
 
-                            string dataRoot = System.IO.Path.Combine(_root, "data");
+                            string dataRoot = System.IO.Path.GetDirectoryName(targetDir);
                             Directory.CreateDirectory(dataRoot);
                             if ((File.GetAttributes(dataRoot) & FileAttributes.ReparsePoint) != 0)
                                 throw new IOException("The install directory must not be a link.");
@@ -818,6 +867,12 @@ namespace GeoFortress
             Directory.CreateDirectory(System.IO.Path.Combine(mcRoot, "mc0"));
             Directory.CreateDirectory(System.IO.Path.Combine(mcRoot, "mc1"));
             psi.EnvironmentVariables["PS2X_MC_ROOT"] = mcRoot;
+            if (!string.IsNullOrEmpty(_recompDataDir))
+            {
+                string stateDir = System.IO.Path.Combine(mcRoot, "states");
+                Directory.CreateDirectory(stateDir);
+                psi.EnvironmentVariables["PS2X_STATE_DIR"] = stateDir;
+            }
 
             // Reload fresh settings in case in-game menu changed them before restart
             SyncFromRunnerIni();
@@ -867,7 +922,9 @@ namespace GeoFortress
 
             try
             {
-                string cache = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectGeoFortress", "ShaderCache");
+                string cache = !string.IsNullOrEmpty(_recompDataDir)
+                    ? System.IO.Path.Combine(_recompDataDir, "cache")
+                    : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectGeoFortress", "ShaderCache");
                 Directory.CreateDirectory(cache);
                 cache = NativeMethods.ToShortPathIfNonAscii(cache);
                 psi.EnvironmentVariables["PS2X_GSN_PIPELINE_CACHE"] = cache;
@@ -897,7 +954,7 @@ namespace GeoFortress
                 SavePreferences();
                 string runnerExe = PrepareRunnerBinary();
                 string elfPath = _portable
-                    ? System.IO.Path.Combine(_root, "data", "game", "SLUS_215.67")
+                    ? System.IO.Path.Combine(GetGameDataDir(), "SLUS_215.67")
                     : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_root), "disc", "SLUS_215.67");
 
                 if (!File.Exists(elfPath))
@@ -972,6 +1029,7 @@ namespace GeoFortress
                         _busyPanel.Visibility = Visibility.Collapsed;
                         _play.IsEnabled = true;
                         _settingsBtn.IsEnabled = true;
+                        SyncRuntimeSettingsToExternal();
                         SyncFromRunnerIni();
                         _window.Show();
                         _window.WindowState = WindowState.Normal;
@@ -994,6 +1052,46 @@ namespace GeoFortress
             }
         }
 
+        private static bool TryParseVersionParts(string tag, out int[] nums, out int stage, out int preNum)
+        {
+            nums = new int[4];
+            stage = 4; // 1=alpha, 2=beta, 3=rc/pre, 4=stable
+            preNum = 0;
+            if (string.IsNullOrWhiteSpace(tag)) return false;
+
+            string s = tag.Trim().TrimStart('v', 'V');
+            var numMatch = Regex.Match(s, @"^(\d+(?:\.\d+){0,3})");
+            if (!numMatch.Success) return false;
+
+            string[] parts = numMatch.Groups[1].Value.Split('.');
+            for (int i = 0; i < parts.Length && i < 4; i++)
+            {
+                int val;
+                if (!int.TryParse(parts[i], out val)) return false;
+                nums[i] = val;
+            }
+
+            string tail = s.Substring(numMatch.Length).Trim();
+            if (!string.IsNullOrEmpty(tail))
+            {
+                var preMatch = Regex.Match(tail, @"(?i)\b(alpha|beta|rc|pre)(?:[.\-\s_]*(\d+))?");
+                if (preMatch.Success)
+                {
+                    string kind = preMatch.Groups[1].Value.ToLowerInvariant();
+                    if (kind == "alpha") stage = 1;
+                    else if (kind == "beta") stage = 2;
+                    else stage = 3;
+
+                    if (preMatch.Groups[2].Success)
+                    {
+                        int n;
+                        if (int.TryParse(preMatch.Groups[2].Value, out n)) preNum = n;
+                    }
+                }
+            }
+            return true;
+        }
+
         private static bool IsRemoteNewer(string localTag, string remoteTag)
         {
             if (string.IsNullOrWhiteSpace(remoteTag)) return false;
@@ -1001,19 +1099,20 @@ namespace GeoFortress
             string b = remoteTag.Trim().TrimStart('v', 'V');
             if (string.IsNullOrEmpty(a)) return true;
             if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return false;
-            try
+
+            int[] va, vb;
+            int sa, sb, pa, pb;
+            if (TryParseVersionParts(a, out va, out sa, out pa) && TryParseVersionParts(b, out vb, out sb, out pb))
             {
-                var va = new Version(Regex.Replace(a, @"[^0-9.].*$", ""));
-                var vb = new Version(Regex.Replace(b, @"[^0-9.].*$", ""));
-                if (vb != va) return vb > va;
-                bool aPre = Regex.IsMatch(a, @"(?i)(alpha|beta|rc|pre)");
-                bool bPre = Regex.IsMatch(b, @"(?i)(alpha|beta|rc|pre)");
-                return aPre && !bPre;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (vb[i] != va[i]) return vb[i] > va[i];
+                }
+                if (sb != sa) return sb > sa;
+                return pb > pa;
             }
-            catch
-            {
-                return !string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-            }
+
+            return !string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         }
 
         private void ShowUpdatePrompt()
@@ -1033,6 +1132,7 @@ namespace GeoFortress
 
         private void StartUpdateCheck(bool manual)
         {
+            if (_underRecompLauncher) return;
             if (_checkingUpdates) return;
             _checkingUpdates = true;
             if (manual)
@@ -1049,6 +1149,7 @@ namespace GeoFortress
                     ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                     var req = (HttpWebRequest)WebRequest.Create(ReleasesApiUrl);
                     req.Method = "GET";
+                    req.CachePolicy = new System.Net.Cache.HttpRequestCachePolicy(System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore);
                     req.UserAgent = "ProjectGeoFortress-Launcher";
                     req.Accept = "application/vnd.github+json";
                     req.Timeout = 6000;
@@ -1109,7 +1210,10 @@ namespace GeoFortress
                     }
                     else if (manual)
                     {
-                        MessageBox.Show(_window, "You are up to date (" + info.Tag + ").", "Project Geo-Fortress", MessageBoxButton.OK, MessageBoxImage.Information);
+                        string upToDateMsg = string.IsNullOrEmpty(_localVersion)
+                            ? ("You are up to date (" + info.Tag + ").")
+                            : ("You are up to date.\r\n\r\nInstalled: " + _localVersion + "\r\nLatest release: " + info.Tag);
+                        MessageBox.Show(_window, upToDateMsg, "Project Geo-Fortress", MessageBoxButton.OK, MessageBoxImage.Information);
                     }
                 }));
             });
@@ -1389,8 +1493,18 @@ namespace GeoFortress
                 Process.Start(new ProcessStartInfo(_repoUrl) { UseShellExecute = true });
                 e.Handled = true;
             };
-            _checkUpdatesLink.Click += (s, e) => StartUpdateCheck(true);
-            _updateBanner.Click += (s, e) => ShowUpdatePrompt();
+            if (_underRecompLauncher)
+            {
+                _checkUpdatesLink.Inlines.Clear();
+                _checkUpdatesLink.Inlines.Add("RecompLauncher keeps this up to date");
+                _checkUpdatesLink.IsEnabled = false;
+                _updateBanner.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                _checkUpdatesLink.Click += (s, e) => StartUpdateCheck(true);
+                _updateBanner.Click += (s, e) => ShowUpdatePrompt();
+            }
 
             _minimize.Click += (s, e) => _window.WindowState = WindowState.Minimized;
             _close.Click += (s, e) => _window.Close();
@@ -1444,6 +1558,176 @@ namespace GeoFortress
             }
         }
 
+        public int RunPrepareCli(string sourcePath)
+        {
+            string tempChdDir = null;
+            try
+            {
+                if (IsGameInstalled())
+                {
+                    Console.WriteLine("progress 1 Already built");
+                    Console.Out.Flush();
+                    return 0;
+                }
+                if (string.IsNullOrWhiteSpace(sourcePath))
+                {
+                    Console.Error.WriteLine("Game files are missing. Please select your Shining Force EXA (SLUS-21567) copy again.");
+                    return 1;
+                }
+
+                string inputPath = System.IO.Path.GetFullPath(sourcePath);
+                string targetDir = GetGameDataDir();
+                string statusFile = System.IO.Path.Combine(_dataDir, "prepare_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".json");
+                ExaDiscInstaller.ProgressBase = 0;
+                ExaLauncherStatus.ProgressCallback = (fraction, message) =>
+                {
+                    string line = "progress " + fraction.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + " " + (message ?? "");
+                    Console.WriteLine(line);
+                    Console.Out.Flush();
+                };
+
+                Console.WriteLine("progress 0.01 Checking Shining Force EXA disc copy...");
+                Console.Out.Flush();
+
+                if (Directory.Exists(inputPath))
+                {
+                    ExaDiscInstaller.InstallFolder(inputPath, targetDir, ExpectedElfSha256.ToLowerInvariant(), statusFile);
+                }
+                else
+                {
+                    if (string.Equals(System.IO.Path.GetExtension(inputPath), ".cue", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine("progress 0.02 Reading CUE sheet...");
+                        Console.Out.Flush();
+                        inputPath = ResolveCueImage(inputPath);
+                    }
+
+                    bool isChd = false;
+                    using (var fs = File.OpenRead(inputPath))
+                    {
+                        byte[] hdr = new byte[8];
+                        if (fs.Read(hdr, 0, 8) == 8 && Encoding.ASCII.GetString(hdr) == "MComprHD")
+                            isChd = true;
+                    }
+
+                    if (isChd || string.Equals(System.IO.Path.GetExtension(inputPath), ".chd", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!isChd) throw new InvalidDataException("This file is not a valid CHD backup.");
+                        if (Directory.Exists(targetDir)) throw new IOException("Game data already exists. Remove the partial folder and try again.");
+                        string decoder = System.IO.Path.Combine(_launcherDir, "tools", "GeoChdTool.exe");
+                        if (!File.Exists(decoder)) throw new FileNotFoundException("The bundled CHD decoder is missing. Reinstall the release.");
+
+                        Console.WriteLine("progress 0.02 Checking CHD backup...");
+                        Console.Out.Flush();
+                        long chdBytes = QueryChdSize(decoder, inputPath);
+
+                        string scratchBase = Environment.GetEnvironmentVariable("TEMP");
+                        if (string.IsNullOrWhiteSpace(scratchBase) || !Directory.Exists(scratchBase))
+                            scratchBase = System.IO.Path.GetDirectoryName(targetDir);
+                        Directory.CreateDirectory(scratchBase);
+
+                        var drive = new DriveInfo(System.IO.Path.GetPathRoot(scratchBase));
+                        if (chdBytes > (long.MaxValue - 134217728L) / 2L || drive.AvailableFreeSpace < (chdBytes + 134217728L))
+                            throw new IOException("Not enough free disk space for CHD decompression.");
+
+                        tempChdDir = System.IO.Path.Combine(scratchBase, ".chd-" + Guid.NewGuid().ToString("N"));
+                        Directory.CreateDirectory(tempChdDir);
+                        string decodedPath = System.IO.Path.Combine(tempChdDir, "decoded.disc");
+
+                        DecompressChd(decoder, inputPath, decodedPath, statusFile);
+                        inputPath = decodedPath;
+                        ExaDiscInstaller.ProgressBase = 35;
+                    }
+
+                    ExaDiscInstaller.Install(inputPath, targetDir, ExpectedElfSha256.ToLowerInvariant(), statusFile);
+                }
+
+                Console.WriteLine("progress 1 Ready");
+                Console.Out.Flush();
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.GetBaseException().Message);
+                return 1;
+            }
+            finally
+            {
+                ExaLauncherStatus.ProgressCallback = null;
+                if (tempChdDir != null && Directory.Exists(tempChdDir))
+                {
+                    try { Directory.Delete(tempChdDir, true); } catch { }
+                }
+            }
+        }
+
+        public int RunPlayCli()
+        {
+            try
+            {
+                SyncExternalSettingsToRuntime();
+                SyncFromRunnerIni();
+
+                // In Big Picture mode, default to borderless fullscreen if no explicit window mode was written yet.
+                if (string.Equals(Environment.GetEnvironmentVariable("RECOMPLAUNCHER_MODE"), "bigpicture", StringComparison.OrdinalIgnoreCase))
+                {
+                    var extIni = ReadRunnerSettings();
+                    if (!extIni.ContainsKey("PS2X_WINDOW_MODE"))
+                        _settings["windowMode"] = "borderless";
+                }
+
+                string runnerExe = PrepareRunnerBinary();
+                string elfPath = _portable
+                    ? System.IO.Path.Combine(GetGameDataDir(), "SLUS_215.67")
+                    : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_root), "disc", "SLUS_215.67");
+
+                if (!File.Exists(elfPath))
+                {
+                    Console.Error.WriteLine("Game executable SLUS_215.67 was not found.");
+                    return 2;
+                }
+                if (_portable && !string.Equals(ComputeSha256Hex(elfPath), ExpectedElfSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.Error.WriteLine("Unsupported or corrupted SLUS_215.67 executable.");
+                    return 2;
+                }
+
+                int exitCode = 0;
+                while (true)
+                {
+                    RotateLogs();
+                    string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+                    string logOut = System.IO.Path.Combine(_dataDir, "game_" + stamp + ".log");
+                    string logErr = System.IO.Path.Combine(_dataDir, "game_" + stamp + ".err");
+
+                    var psi = BuildRunnerStartInfo(runnerExe, elfPath);
+                    using (var outWriter = new StreamWriter(logOut, false, Encoding.UTF8))
+                    using (var errWriter = new StreamWriter(logErr, false, Encoding.UTF8))
+                    using (var proc = new Process { StartInfo = psi })
+                    {
+                        proc.OutputDataReceived += (s, e) => { if (e.Data != null) lock (outWriter) { outWriter.WriteLine(e.Data); } };
+                        proc.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (errWriter) { errWriter.WriteLine(e.Data); } };
+                        if (!proc.Start()) throw new InvalidOperationException("Failed to start ps2EntryRunner.exe.");
+                        proc.BeginOutputReadLine();
+                        proc.BeginErrorReadLine();
+                        proc.WaitForExit();
+                        exitCode = proc.ExitCode;
+                    }
+
+                    if (exitCode == 75) continue;
+                    break;
+                }
+
+                SyncRuntimeSettingsToExternal();
+                return exitCode;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.GetBaseException().Message);
+                return 1;
+            }
+        }
+
         public int Run(bool renderOnly, bool renderSettings)
         {
             BuildWindow();
@@ -1479,11 +1763,19 @@ namespace GeoFortress
             bool checkOnly = false;
             bool renderOnly = false;
             bool renderSettings = false;
-            foreach (string arg in args)
+            bool prepareMode = false;
+            bool playMode = false;
+            string gameArg = null;
+            for (int i = 0; i < args.Length; i++)
             {
+                string arg = args[i];
                 if (arg == "--check") checkOnly = true;
                 else if (arg == "--render-only") renderOnly = true;
                 else if (arg == "--render-settings") { renderOnly = true; renderSettings = true; }
+                else if (arg == "--prepare") prepareMode = true;
+                else if (arg == "--play") playMode = true;
+                else if (arg.StartsWith("--game=", StringComparison.OrdinalIgnoreCase)) gameArg = arg.Substring("--game=".Length);
+                else if (string.Equals(arg, "--game", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) gameArg = args[++i];
             }
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
@@ -1498,6 +1790,17 @@ namespace GeoFortress
             {
                 launcherDir = baseDir;
                 rootDir = System.IO.Path.GetDirectoryName(baseDir);
+            }
+
+            if (prepareMode)
+            {
+                var app = new LauncherApp(rootDir, launcherDir);
+                return app.RunPrepareCli(gameArg);
+            }
+            if (playMode)
+            {
+                var app = new LauncherApp(rootDir, launcherDir);
+                return app.RunPlayCli();
             }
 
             try
