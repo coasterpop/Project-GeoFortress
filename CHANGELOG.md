@@ -25,6 +25,7 @@ All notable changes to **Project Geo-Fortress** are documented in this file.
 - **In-Game Menu Description Wrapping**: Enabled word-wrapping and vertical centering inside the F1 menu description box (`606 px` card height) so longer option descriptions stay cleanly inside the frame.
 
 ### Fixed
+- **Live Aspect Ratio / Resolution Switch `VK_ERROR_DEVICE_LOST` Fix**: Deferred destruction of resized `OutputFrame` swapchain handoff images and semaphores in `Geo renderer` until the dedicated present queue signals completion and the next frame fence finishes, fixing GPU device-lost hangs when switching aspect ratios (such as `21:9 → 32:9`) or internal resolution scale live at high resolutions.
 - **Pre-0.7.5 Savestate Compatibility (`cd-files`)**: Moved CD pseudo-LBN mappings into an optional `"cd-files"` savestate section so pre-0.7.5 savestates load cleanly without corrupting the `"stubs"` section or triggering unresolved LBN errors.
 - **Clean `Geo → paraLLEl-GS` Savestate Load Log**: Handled empty `"gs"` sections cleanly when loading a `Geo renderer` savestate in `paraLLEl-GS` instead of logging misleading mismatch warnings.
 
