@@ -20,7 +20,7 @@ $runnerJp='C:\sfexa\PS2Recomp\out\build-clang-jp\ps2xRuntime\ps2EntryRunner_jp.e
 if(Test-Path -LiteralPath $runnerJp){Copy-Item -LiteralPath $runnerJp -Destination (Join-Path $destination 'runtime')}
 Get-ChildItem -LiteralPath (Split-Path $runner -Parent) -File -Filter '*.dll' | Copy-Item -Destination (Join-Path $destination 'runtime')
 # Fresh defaults, never copy the owner's settings, memory cards, logs or caches.
-$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_MUTE=0','PS2X_DISTANCE_CULLING=original','PS2X_DRAW_DISTANCE=1','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_OUTLINES=1','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=vsync','PS2X_WINDOW_MODE=borderless')
+$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_MUTE=0','PS2X_DISTANCE_CULLING=original','PS2X_DRAW_DISTANCE=1','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_OUTLINES=1','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=mailbox','PS2X_SKIP_INTRO=off','PS2X_WINDOW_MODE=borderless')
 [IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner.settings.ini'),$defaults)
 if(Test-Path -LiteralPath $runnerJp){[IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner_jp.settings.ini'),$defaults)}
 $repoTag = ''
