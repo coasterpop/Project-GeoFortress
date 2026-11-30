@@ -2,7 +2,7 @@
 
 # Project Geo-Fortress
 
-<img src="docs/shining-force-exa-banner.png" alt="Project Geo-Fortress — Shining Force EXA Recompiled" width="480" />
+<img src="docs/shining-force-exa-banner.png" alt="Project Geo-Fortress — Shining Force EXA Recompiled" width="100%" />
 
 **Static recompilation & native PC port of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)**
 
