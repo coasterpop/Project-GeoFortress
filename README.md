@@ -20,7 +20,7 @@
 
 ---
 
-**Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 Windows executable on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Rather than emulating PlayStation 2 hardware, the game's Emotion Engine code and IOP sound drivers are statically recompiled to C++, paired with a custom Vulkan 1.2+ **Geo renderer** that draws directly from engine-level geometry, textures, and UI.
+**Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native Windows x64 (and Experimental Linux x64 / Steam Deck) executable on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Rather than emulating PlayStation 2 hardware, the game's Emotion Engine code and IOP sound drivers are statically recompiled to C++, paired with a custom Vulkan 1.2+ **Geo renderer** that draws directly from engine-level geometry, textures, and UI.
 
 > [!NOTE]
 > **Status:** `0.7.7 Beta` — Playable on Windows x64 (plus an **Experimental Linux x64 / Steam Deck** build) at native 60 FPS with full support for **both USA (`SLUS-21567`) and Japan (`SLPM-66646`)** releases. See [CHANGELOG.md](CHANGELOG.md) for what's new. The game has not been fully tested from start to finish yet.
@@ -46,16 +46,21 @@
 
 | Requirement | Details |
 | --- | --- |
-| **OS & GPU** | Windows 10 / 11 (64-bit) with a **Vulkan 1.3**-capable GPU and current drivers (32-bit Windows and Windows 7/8 are not supported) |
-| **Game Copy** | Original USA / NTSC-U (`SLUS-21567`) backup as `.iso`, `.chd`, `.bin`/`.cue`, or extracted folder (`SLUS_215.67` SHA-1: `88cb9d8f5fec9a565fff6d38d10defb2b73904df`) |
+| **OS & GPU** | **Windows 10 / 11 (64-bit)** or **Linux x64 / Steam Deck (Experimental, glibc 2.35+ / Ubuntu 22.04+ / SteamOS 3+)** with a **Vulkan 1.2+**-capable GPU and current drivers (32-bit Windows and Windows 7/8 are not supported) |
+| **Game Copy** | Original USA / NTSC-U (`SLUS-21567`) or Japan / NTSC-J (`SLPM-66646`) backup as `.iso`, `.chd`, `.bin`/`.cue`, or extracted folder |
 | **Disk Space** | ~4.5 GB free for installed game data |
 | **Input** | Any SDL3-compatible gamepad (recommended, with rumble) or keyboard |
 
 ### Playing a Release Build
 
-1. Grab the Windows x64 `.zip` from [Releases](https://github.com/coasterpop/Project-GeoFortress/releases) and extract it to a writable directory (e.g. `C:\Games\ProjectGeoFortress`).
+#### Windows x64
+1. Grab `ProjectGeoFortress-vX.Y.Z-Windows-x64.zip` from [Releases](https://github.com/coasterpop/Project-GeoFortress/releases) and extract it to a writable directory (e.g. `C:\Games\ProjectGeoFortress`).
 2. Launch **`GeoFortress.exe`** and click **Play** (or **Settings → Install Image / Install Folder**).
-3. Point the installer to your `SLUS-21567` disc image or extracted folder, wait for hash verification and extraction, then click **Play**.
+3. Point the installer to your USA (`SLUS-21567`) or Japan (`SLPM-66646`) disc image or extracted folder, wait for hash verification and extraction, then click **Play**.
+
+#### Linux x64 / Steam Deck *(Experimental)*
+1. Grab `ProjectGeoFortress-vX.Y.Z-Linux-x64-Experimental.tar.gz` from [Releases](https://github.com/coasterpop/Project-GeoFortress/releases) and extract it to a writable directory.
+2. Drop your `.iso` or `.chd` disc image (USA `SLUS-21567` or Japan `SLPM-66646`) into `data/` (or pass its path to `./GeoFortress.sh /path/to/disc.iso`) — `GeoFortress.sh` automatically extracts it via `GeoChdTool` and launches the matching runner. See `README_LINUX.txt` inside the archive for Steam Deck setup and options.
 
 > [!TIP]
 > **Undub support:** Community Undub patches applied to a clean USA (`SLUS-21567`) Redump ISO (keeping the original `SLUS_215.67` executable intact) work out of the box with `GeoFortress.exe`.
@@ -88,7 +93,7 @@ Detailed breakdown: [notes/native_audit.md](notes/native_audit.md)
 | **Game Code (EE)** | ✅ | Full static C++ recompilation with inline direct calls (`JAL`, `J`, `JALR`, `JR`) |
 | **Guest Threads** | ✅ | Native host fiber per guest thread and interrupt handler invocation |
 | **EE Kernel & Timing** | ✅ | HLE kernel, host-clocked EE & IOP threads, dedicated VI VBlank thread on OS timers |
-| **Graphics & Geometry** | ✅ | Custom Vulkan 1.3 **Geo renderer** intercepting game-level meshes, skinning, textures, and screen producers directly (no VU / VIF / GIF / GS emulation; `paraLLEl-GS` kept as an optional reference backend with seamless live switching) |
+| **Graphics & Geometry** | ✅ | Custom Vulkan 1.2+ **Geo renderer** intercepting game-level meshes, skinning, textures, and screen producers directly (no VU / VIF / GIF / GS emulation; `paraLLEl-GS` kept as an optional reference backend with seamless live switching) |
 | **Sound** | ✅ | Recompiled IOP sound drivers (`SNDF`, `CRI ADX`, `sdrdrv`) + native `libsd` and host 48 kHz voice mixer |
 | **FMV / Movies** | ✅ | `libmpeg` HLE decoded on the host via FFmpeg (replaces IPU hardware emulation) |
 | **Controller & Memory Cards** | ✅ | Host pad library (`libdbc` / `libpad2` / `libvib` HLE with SDL3 rumble) and host file-backed memory cards + cross-renderer savestates |
@@ -116,7 +121,9 @@ Set before launching (menu settings in `ps2EntryRunner.settings.ini` override ma
 | --- | --- |
 | `PS2X_60FPS=0` | Run at original 30 FPS |
 | `PS2X_ASPECT=21:9` | Set aspect ratio (`4:3`, `16:10`, `16:9`, `21:9`, `32:9`) |
+| `PS2X_GSN_SCALE=1` | Internal resolution scale (`1` = ~480p up to `10` = ~8K) |
 | `PS2X_DRAW_DISTANCE=1` | Set draw distance scale (`1` = PS2 default, `1.5`, `2`, `3`) |
+| `PS2X_DISTANCE_CULLING=original` | Distance haze/culling (`original` = PS2 default, `match`, `light`, `off`) |
 | `PS2X_OUTLINES=1` | Model cel-shading outlines (`1` = Original PS2 default, `thin` = Thin HD, `0` = Off) |
 | `PS2X_GSN_SPRITE_FILTER=0` | Sprite texture filtering (`0` = crisp unfiltered default, `1` = bilinear) |
 | `PS2X_GS_BACKEND=parallel` | Use `paraLLEl-GS` instead of the default Vulkan **Geo renderer** |
@@ -151,14 +158,14 @@ Key notes: [native_audit.md](notes/native_audit.md) · [disc.md](notes/disc.md) 
 ## Roadmap
 
 ### Graphics & Rendering
-- **D3D11 / OpenGL renderer backends** — Alternative native Geo Renderer backends alongside Vulkan 1.3 for broader GPU, driver, and legacy hardware compatibility.
+- **D3D11 / OpenGL renderer backends** — Alternative native Geo Renderer backends alongside Vulkan 1.2+ for broader GPU, driver, and legacy hardware compatibility.
 - **HD HUD** — High-resolution interface elements, fonts, and crisp scaled HUD assets.
 - **HD textures** — Texture replacement / pack loading pipeline for characters, environments, and effects.
 - ~~**Ultrawide screens (`16:10`, `21:9`, `32:9`)**~~ ✅ *(shipped in v0.7.1 Beta)*
 - ~~**Draw distance scaling & crisp sprite filtering**~~ ✅ *(shipped in v0.7.2 Beta)*
 
 ### Platforms & Performance
-- **Proton build (Linux / Steam Deck)** — Verified packaging and runtime compatibility under Proton/Wine (Vulkan presentation, SDL3 controllers, and portable paths).
+- **Native Linux x64 / Steam Deck build** — Experimental native build shipped in v0.7.7 Beta; real-hardware Linux/Steam Deck verification and AppImage packaging planned next.
 - **Low-spec PC build** — Lightweight build and performance profile tuned for older CPUs, integrated GPUs, and lower-end machines.
 
 ### Regions & Compatibility
