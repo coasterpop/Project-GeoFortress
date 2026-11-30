@@ -11,6 +11,7 @@
 //       is left out (no GIF is emulated here).
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "runtime/ps2_host_menu.h"
 #include "game_overrides.h"
 #include "sfexa_region.h"
 
@@ -210,6 +211,77 @@ void graphicsInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     leave(rdram, ctx, 0);
 }
 
+// ---- Instant startup intro skip (PS2X_SKIP_INTRO): 0 = off, 1 = logos, 2 = movie, 3 = all ----
+// TitleManager::init (0x2C2CD0 US / 0x2C2B40 JP) takes a0 = 1 on cold boot (logos -> opening movie -> title)
+// and a0 = 2 when returning directly to the title screen (substate 5 US / 4 JP).
+// TitleManager::setSubstate (0x2C12B0 in both US and JP) transitions to substate a1 and resets all sub-counters.
+PS2Runtime::RecompiledFunction s_titleInit = nullptr;
+PS2Runtime::RecompiledFunction s_titleSetSubstate = nullptr;
+bool s_skipMovieOnce = false;
+
+inline void st16(uint8_t *rdram, uint32_t address, uint16_t v) { std::memcpy(rdram + (address & 0x1FFFFFFu), &v, 2); }
+
+void titleInitHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const int mode = ps2_host_menu::skipIntroMode().load(std::memory_order_relaxed);
+    const uint32_t arg0 = GPR_U32(ctx, 4);
+    const bool coldBoot = (arg0 == 1u);
+    s_skipMovieOnce = false;
+    if (coldBoot && mode == 3)
+    {
+        // Native "jump straight to title screen" flag built into TitleManager::init.
+        SET_GPR_U32(ctx, 4, 2u);
+        std::fprintf(stderr, "[boot] skip-intro=all: jumping straight to title screen\n");
+    }
+    s_titleInit(rdram, ctx, runtime);
+    if (!coldBoot)
+        return;
+    if (mode == 1)
+    {
+        // Skip boot logos (substates 0..2 US / 0..1 JP), jump directly to opening movie (3 US / 2 JP).
+        const uint32_t obj = ld32(rdram, gp(ctx) - 0x6B40u);
+        if (obj >= 0x100000u && obj < 0x1FF0000u)
+        {
+            const uint32_t offCur = sfexa_region::kIsJP ? 0x00u : 0x04u;
+            const uint32_t offNext = sfexa_region::kIsJP ? 0x02u : 0x06u;
+            const uint32_t offLogo = sfexa_region::kIsJP ? 0x0Au : 0x0Eu;
+            const uint16_t subMovie = sfexa_region::kIsJP ? 2u : 3u;
+            st16(rdram, obj + offCur, subMovie);
+            st16(rdram, obj + offNext, subMovie);
+            st16(rdram, obj + offLogo, 0u);
+            std::fprintf(stderr, "[boot] skip-intro=logos: jumping straight to opening movie\n");
+        }
+    }
+    else if (mode == 2)
+    {
+        s_skipMovieOnce = true;
+    }
+}
+
+void titleSetSubstateHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (s_skipMovieOnce)
+    {
+        const uint32_t next = GPR_U32(ctx, 5);
+        const uint32_t subMovie = sfexa_region::kIsJP ? 2u : 3u;
+        // Transition to the post-movie fade-in substate (4 US / 3 JP), which fades in cleanly and enters
+        // the title screen (5 US / 4 JP); jumping directly to 5/4 leaves the logo fade-out black.
+        const uint32_t subFadeToTitle = sfexa_region::kIsJP ? 3u : 4u;
+        const uint32_t subTitle = sfexa_region::kIsJP ? 4u : 5u;
+        if (next == subMovie)
+        {
+            SET_GPR_U32(ctx, 5, subFadeToTitle);
+            s_skipMovieOnce = false;
+            std::fprintf(stderr, "[boot] skip-intro=movie: skipping opening movie to title screen\n");
+        }
+        else if (next >= subTitle)
+        {
+            s_skipMovieOnce = false;
+        }
+    }
+    s_titleSetSubstate(rdram, ctx, runtime);
+}
+
 void apply(PS2Runtime &runtime)
 {
     runtime.registerFunction(0x1003B0u, dmaReset);
@@ -218,6 +290,15 @@ void apply(PS2Runtime &runtime)
     runtime.registerFunction(kFailResume, graphicsInit);
     for (const Step &s : kSteps)
         runtime.registerFunction(s.callPc + 8u, graphicsInit);
+    const uint32_t titleInitAddr = sfexa_region::kIsJP ? 0x2C2B40u : 0x2C2CD0u;
+    constexpr uint32_t titleSetSubstateAddr = 0x2C12B0u; // identical in US and JP (delta = 0)
+    s_titleInit = runtime.lookupFunction(titleInitAddr);
+    s_titleSetSubstate = runtime.lookupFunction(titleSetSubstateAddr);
+    if (s_titleInit && s_titleSetSubstate)
+    {
+        runtime.registerFunction(titleInitAddr, titleInitHook);
+        runtime.registerFunction(titleSetSubstateAddr, titleSetSubstateHook);
+    }
     std::fprintf(stderr, "[boot] DMA reset, VU0 / VIF0 reset, graphics init without hardware registers\n");
 }
 } // namespace SfexaBootHw

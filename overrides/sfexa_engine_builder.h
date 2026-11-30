@@ -300,9 +300,8 @@ public:
     // XYZF (x, y 12.4 with the 2048 offset, z in bits 4..27 of word 2, fog in bits 4..11 of word 3, word 3 bit 15 =
     // no kick).
     enum class Rows : uint8_t { StRgbaXyz, RgbaXyz };
-    void screenRows(uint32_t prim, Rows layout, const uint32_t (*rows)[4], uint32_t vertices, bool dialogTail = false)
+    void screenRows(uint32_t prim, Rows layout, const uint32_t (*rows)[4], uint32_t vertices)
     {
-        dialogTail_ = dialogTail;
         primitive(prim);
         const uint32_t per = layout == Rows::StRgbaXyz ? 3u : 2u;
         for (uint32_t v = 0; v < vertices; ++v)
@@ -319,7 +318,6 @@ public:
             vertex(r[1][0] & 0xFFFFu, r[1][1] & 0xFFFFu, (r[1][2] >> 4) & 0xFFFFFFu, uint8_t(r[1][3] >> 4),
                    !((r[1][3] >> 15) & 1u));
         }
-        dialogTail_ = false;
         ++screenDraws_;
     }
     // Screen draws over the world (enemy gauges projected from their actor, sfexa_native_list.cpp): with 16:9 they
@@ -2154,65 +2152,18 @@ private:
         else if (type == 6u)
         {
             // Sprite: two corners -> two triangles, flat colour, depth and fog of the second corner.
-            const auto sprite = [this](QV a, QV b) {
-                a.z = b.z, a.fog = b.fog;
-                QV c = a, d = a;
-                c.x = b.x, c.s = b.s / b.q * a.q;
-                d.y = b.y, d.t = b.t / b.q * a.q;
-                QV bb = b;
-                bb.s = c.s, bb.t = d.t, bb.q = a.q;
-                const uint32_t col = b.rgba;
-                out(a, col), out(c, col), out(d, col);
-                out(c, col), out(bb, col), out(d, col);
-            };
-            const auto tailSprite = [&sprite](QV a, QV b) {
-                // Restrict filtering to the tail art. Preserve the original
-                // U slope in the middle.
-                const float s0 = a.s / a.q, s1 = b.s / b.q;
-                constexpr float minS = 36.5f / 128.0f, maxS = 82.5f / 128.0f;
-                const float leftS = std::clamp(s0, minS, maxS);
-                const float rightS = std::clamp(s1, minS, maxS);
-                QV innerA = a, innerB = b;
-                innerA.x = std::lerp(a.x, b.x, (leftS - s0) / (s1 - s0));
-                innerB.x = std::lerp(a.x, b.x, (rightS - s0) / (s1 - s0));
-                innerA.s = leftS * a.q;
-                innerB.s = rightS * b.q;
-                if (leftS != s0)
-                {
-                    QV edge = b;
-                    edge.x = innerA.x;
-                    edge.s = leftS * b.q;
-                    a.s = innerA.s;
-                    sprite(a, edge);
-                }
-                sprite(innerA, innerB);
-                if (rightS != s1)
-                {
-                    QV edge = a;
-                    edge.x = innerB.x;
-                    edge.s = rightS * a.q;
-                    b.s = innerB.s;
-                    sprite(edge, b);
-                }
-            };
-            const QV a = q[0], b = q[1];
-            if (dialogTail_ && a.s / a.q != b.s / b.q)
-            {
-                // The tail repeats the top border 36 texels farther down.
-                // Map the last 11 screen pixels to that same V slope so
-                // both edges sample the same rim at every raster scale.
-                QV upperEnd = b, lowerStart = a;
-                upperEnd.y = lowerStart.y = b.y - 11.0f;
-                // Bias inward by less than a GS subpixel step. An exact
-                // texel boundary can round down during GPU interpolation.
-                constexpr float joinT = (37.0f + 1.0f / 256.0f) / 128.0f;
-                upperEnd.t = joinT * b.q;
-                lowerStart.t = joinT * a.q;
-                tailSprite(a, upperEnd);
-                tailSprite(lowerStart, b);
-            }
-            else
-                sprite(a, b);
+            QV a = q[0], b = q[1];
+            a.z = b.z, a.fog = b.fog;
+            QV c = a, d = a;
+            c.x = b.x, c.s = b.s / b.q * a.q; // b's s / q at a's q
+            c.q = a.q;
+            d.y = b.y, d.t = b.t / b.q * a.q;
+            d.q = a.q;
+            QV bb = b;
+            bb.s = b.s / b.q * a.q, bb.t = b.t / b.q * a.q, bb.q = a.q;
+            const uint32_t col = b.rgba;
+            out(a, col), out(c, col), out(d, col);
+            out(c, col), out(bb, col), out(d, col);
         }
         else
         {
@@ -2328,7 +2279,6 @@ private:
     // (after 0x198D70), fog colour.
     bool attrFromPrim_ = true;
     bool pixelArt_ = false;                              // the current state's texture: art from memory (buildState)
-    bool dialogTail_ = false;
     uint32_t baseState_ = kNone, pointState_ = kNone; // the current state as built; its point-sampled copy (emit)
     uint32_t fogColor_ = 0xFFFFFF;
     uint64_t stateCalls_ = 0, screenDraws_ = 0;

@@ -32,8 +32,8 @@ using System.Xml;
 [assembly: AssemblyCopyright("Copyright (c) 2026 Project Geo-Fortress")]
 [assembly: ComVisible(false)]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("0.7.7.0")]
-[assembly: AssemblyFileVersion("0.7.7.0")]
+[assembly: AssemblyVersion("0.7.8.0")]
+[assembly: AssemblyFileVersion("0.7.8.0")]
 
 namespace GeoFortress
 {
@@ -130,7 +130,7 @@ namespace GeoFortress
             new OptionSpec { Tab="Display", Key="PS2X_GS_BACKEND", Label="Renderer", Description="Native Vulkan Geo renderer or software-accurate paraLLEl-GS.", Values=new[]{"engine","parallel"}, Shown=new[]{"Geo renderer","paraLLEl-GS"}, Default="engine" },
             new OptionSpec { Tab="Display", Key="windowMode", Label="Display mode", Description="Borderless fullscreen or resizable desktop window.", Values=new[]{"windowed","borderless"}, Shown=new[]{"Windowed","Windowed fullscreen"}, Default="borderless" },
             new OptionSpec { Tab="Display", Key="PS2X_ASPECT", Label="Aspect ratio", Description="Native widescreen & ultrawide camera expansion (no stretching).", Values=new[]{"4:3","16:10","16:9","21:9","32:9"}, Shown=new[]{"4:3 - Original","16:10 - Widescreen","16:9 - Widescreen","21:9 - Ultrawide","32:9 - Super Ultrawide"}, Default="16:9" },
-            new OptionSpec { Tab="Display", Key="PS2X_PRESENT_PACING", Label="VSync", Description="Synchronize presentation to display refresh rate.", Values=new[]{"vsync","0"}, Shown=new[]{"On","Off (60 Hz timer)"}, Default="vsync" },
+            new OptionSpec { Tab="Display", Key="PS2X_PRESENT_PACING", Label="VSync", Description="FIFO sync, low-latency Mailbox (no tearing), or Off (60 Hz timer / VRR).", Values=new[]{"vsync","mailbox","0"}, Shown=new[]{"On","Mailbox (fast)","Off (60 Hz timer)"}, Default="mailbox" },
             new OptionSpec { Tab="Display", Key="PS2X_PRESENT_FILTER", Label="Output filter", Description="Nearest-neighbor (sharp) or area-filtered (smooth) window scaling.", Values=new[]{"0","1"}, Shown=new[]{"Sharp","Smooth"}, Default="1" },
             // Graphics
             new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SCALE", Label="Internal resolution", Description="3D render target scale multiplier (Geo renderer).", Values=new[]{"1","2","3","4","5","6","7","8","9","10"}, Shown=new[]{"1x - Native (~480p)","2x (~720p)","3x (~1080p)","4x (~1440p)","5x (~4K)","6x (~4K+)","7x (~5K)","8x (~6K)","9x (~7K)","10x (~8K)"}, Default="1", NativeOnly=true },
@@ -145,6 +145,7 @@ namespace GeoFortress
             // Gameplay
             new OptionSpec { Tab="Gameplay", Key="PS2X_60FPS", Label="Frame rate", Description="Native 60 FPS rendering, camera & animations while preserving original game logic.", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
             new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_MUTE", Label="Audio", Description="Mute all game audio output (in-game shortcut: M).", Values=new[]{"0","1"}, Shown=new[]{"On","Muted"}, Default="0" },
+            new OptionSpec { Tab="Gameplay", Key="PS2X_SKIP_INTRO", Label="Skip intro", Description="Automatically skip boot logos, opening movie, or both on startup.", Values=new[]{"off","logos","movie","all"}, Shown=new[]{"Off","Logos only","Intro movie only","Logos & intro movie"}, Default="off" },
             // Debug (hidden environment knobs)
             new OptionSpec { Tab="Debug", Key="PS2X_STATE_LOAD", Label="Auto-load savestate", Description="Load a savestate slot immediately on game boot (PS2X_STATE_LOAD).", Values=new[]{"","1","2","3","4","5","6","7","8","9"}, Shown=new[]{"Off (Normal boot)","Slot 1","Slot 2","Slot 3","Slot 4","Slot 5","Slot 6","Slot 7","Slot 8","Slot 9"}, Default="" },
             new OptionSpec { Tab="Debug", Key="PS2X_EE_CYCLE_SCALE", Label="EE cycle scale", Description="CPU timing throttle: 0 = unlimited host speed, 1 = native EE (PS2X_EE_CYCLE_SCALE).", Values=new[]{"0","1"}, Shown=new[]{"0 - Unlimited (Default)","1 - Native EE"}, Default="0" },
@@ -171,7 +172,7 @@ namespace GeoFortress
         private bool _hideWhilePlaying = true;
         private string _debugEnvText = "";
         private string _repoUrl = "https://github.com/coasterpop/Project-GeoFortress";
-        private string _localVersion = "0.7.7 Beta";
+        private string _localVersion = "0.7.8 Beta";
         private string _localCommit = "";
 
         private Window _window;

@@ -67,7 +67,7 @@
         "PS2X_GS_BACKEND": "engine",
         "PS2X_WINDOW_MODE": "borderless",
         "PS2X_ASPECT": "16:9",
-        "PS2X_PRESENT_PACING": "vsync",
+        "PS2X_PRESENT_PACING": "mailbox",
         "PS2X_PRESENT_FILTER": "1",
         "PS2X_GSN_SCALE": "1",
         "PS2X_GSN_MSAA": "1",
@@ -137,12 +137,13 @@
       "id": "vsync",
       "label": "VSync",
       "group": "Display",
-      "help": "Syncs presentation to your display refresh rate. Off uses a 60 Hz software timer.",
+      "help": "FIFO sync, low-latency Mailbox (no tearing), or Off (60 Hz timer / VRR).",
       "choices": [
         { "label": "On", "set": { "PS2X_PRESENT_PACING": "vsync" } },
+        { "label": "Mailbox (fast)", "set": { "PS2X_PRESENT_PACING": "mailbox" } },
         { "label": "Off (60 Hz timer)", "set": { "PS2X_PRESENT_PACING": "0" } }
       ],
-      "defaults": { "PS2X_PRESENT_PACING": "vsync" }
+      "defaults": { "PS2X_PRESENT_PACING": "mailbox" }
     },
     {
       "id": "output_filter",
@@ -309,6 +310,19 @@
         { "label": "Muted", "set": { "PS2X_AUDIO_MUTE": "1" } }
       ],
       "defaults": { "PS2X_AUDIO_MUTE": "0" }
+    },
+    {
+      "id": "skip_intro",
+      "label": "Skip intro",
+      "group": "Gameplay",
+      "help": "Automatically skip boot logos, the opening movie, or both on startup.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_SKIP_INTRO": "off" } },
+        { "label": "Logos only", "set": { "PS2X_SKIP_INTRO": "logos" } },
+        { "label": "Intro movie only", "set": { "PS2X_SKIP_INTRO": "movie" } },
+        { "label": "Logos & intro movie", "set": { "PS2X_SKIP_INTRO": "all" } }
+      ],
+      "defaults": { "PS2X_SKIP_INTRO": "off" }
     }
   ],
   "actions": [

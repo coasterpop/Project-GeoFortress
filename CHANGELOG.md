@@ -1,104 +1,102 @@
 # Changelog
 
-All notable changes to **Project Geo-Fortress** are documented in this file.
+Notable changes to Project Geo-Fortress.
+
+---
+
+## [0.7.8 Beta] — 2026-12-01
+
+### Added
+- **Instant intro skip** — Added `Skip intro` (`Off`, `Logos`, `Intro movie`, `Logos & intro`) to the Gameplay tab, launcher, and `recomplauncher.json` (`PS2X_SKIP_INTRO`), jumping directly to the opening movie or title screen on both USA and Japan releases.
+- **In-game screenshots (`F12`)** — Pressing `F12` saves a lossless PNG to `screenshots/` on a background thread, automatically cropping black bars when the overlay is closed.
+
+### Changed
+- **Mailbox VSync by default** — Switched default `PS2X_PRESENT_PACING` to `mailbox` across the runtime, in-game menu, launcher, and `recomplauncher.json`, with a dedicated low-latency frame pacer (`waitGpu` + 4 ms hold cap) and automatic fallback to FIFO when Mailbox is unavailable.
+
+### Fixed
+- **Dialogue speech-tail seam** — Padded the unused atlas border on upload and aligned tail sprite coordinates in the Geo renderer, removing dark border seams and pixel steps across `1×–10×` scaling.
 
 ---
 
 ## [0.7.7 Beta] — 2026-11-30
 
-> **Experimental Linux / Steam Deck Notice:** I do not have a native Linux PC or a Steam Deck on hand to test on real hardware. The Linux x64 / Steam Deck build was compiled and smoke-tested in a virtualized environment, so hardware-specific issues and bugs are very likely — feedback and bug reports are greatly appreciated.
-
-### Highlights — Experimental Linux / Steam Deck Port
-- **Experimental Linux x64 / Steam Deck Build (Vulkan 1.2+)**:
-  - Self-contained portable `.tar.gz` archive built against `glibc 2.35` (Ubuntu 22.04+ / SteamOS 3+) with statically linked LGPL FFmpeg, `libstdc++`, and `libgcc` (no external `.so` dependencies beyond standard system `libGL`, `libatomic`, `libm`, `libc`).
-  - Ships both **US (`ps2EntryRunner`)** and **JP (`ps2EntryRunner_jp`)** runners, a native Linux `GeoChdTool` with direct `.iso`/`.chd` extraction, `GeoFortress.sh` launcher (with automatic disc extraction, log rotation, and RecompLauncher `--prepare`/`--play` support), and a complete `README_LINUX.txt` guide.
-  - Native POSIX `ucontext` EE fibers, Wayland/Gamescope & X11 Vulkan presentation, `/proc` + `/sys/class/drm` performance overlay telemetry (including Steam Deck APU sensors), and automatic `SteamDeck=1` defaults (`16:10`, `2×`, `MSAA off`, `Post AA off`, `Smooth`, borderless fullscreen, larger F1 menu scaling at `1280×800`).
+> **Experimental Linux / Steam Deck note** — Built and smoke-tested in a virtualized environment without real Linux or Steam Deck hardware on hand; hardware-specific issues are possible and bug reports are welcome.
 
 ### Added
-- **Up to `10× (~8K)` Internal Resolution + Resolution Equivalent Labels**: Raised internal resolution scale cap from `8×` to `10×` and added approximate resolution equivalents (`1× (~480p)` through `10× (~8K)`) across the F1 overlay, `GeoFortress.exe` launcher, and `recomplauncher.json`.
-- **Distance Culling (`Graphics` tab & Launcher, `PS2X_DISTANCE_CULLING`)**: Live 4-mode control (`Original (PS2)`, `Match draw distance`, `Light`, `Off`) adjusting how far and how strongly distant scenery fades into the background haze across both `Geo renderer` and `paraLLEl-GS` (US & JP) without affecting particle or spell effects.
-- **Left Analog Stick Navigation in In-Game Menu**: Added left analog stick navigation alongside D-pad and mouse inside the F1 / `R1 + Select` overlay.
+- **Experimental Linux x64 / Steam Deck build** — Portable `.tar.gz` built against `glibc 2.35` (Ubuntu 22.04+ / SteamOS 3+) with statically linked LGPL FFmpeg, `libstdc++`, and `libgcc`. Includes US and JP runners, native Linux `GeoChdTool` for `.iso`/`.chd` extraction, `GeoFortress.sh`, POSIX `ucontext` fibers, Wayland/X11 Vulkan presentation, Linux `/proc` + `/sys/class/drm` telemetry, and automatic `SteamDeck=1` defaults.
+- **10× (~8K) internal resolution** — Raised the resolution cap from `8×` to `10×` and added approximate resolution labels (`~480p` to `~8K`) across the overlay, launcher, and `recomplauncher.json`.
+- **Distance culling** — Added live 4-mode haze/culling control (`Original (PS2)`, `Match draw distance`, `Light`, `Off`, `PS2X_DISTANCE_CULLING`) across Geo renderer and `paraLLEl-GS` for US and JP.
+- **Left-stick menu navigation** — Added left analog stick support alongside D-pad and mouse in the in-game overlay.
 
-### Changed & Improved
-- **Model Outlines GPU Optimization (Higher Default Performance)**: Optimized the `TargetAlphaTable` pass used by `Model outlines` (`0x28A690`) in `Geo renderer` — tracked alpha-only target writes (`alphaGeneration`) so RGB-only outline quads no longer trigger redundant full-screen table passes and render-pass breaks, and added a reusable scratch image pool (`scratchPool_`) instead of allocating/freeing large render targets every frame. Performance with the default `Model outlines` (`Original (PS2)`) setting enabled is now noticeably higher, especially at high internal resolutions.
-- **RecompLauncher Integration Sync**: Updated `recomplauncher.json`, `GeoFortress.exe`, and `GeoFortress.sh` for cross-platform Windows + Linux support, dual-region USA (`SLUS-21567`) / Japan (`SLPM-66646`) verification, bidirectional JP `.settings.ini` sync, `10×` resolution choices, `Distance culling`, and `Model outlines`.
-- **In-Game Menu Description Wrapping**: Enabled word-wrapping and vertical centering inside the F1 menu description box (`606 px` card height) so longer option descriptions stay cleanly inside the frame.
+### Changed
+- **Model outlines GPU optimization** — Tracked alpha-only target writes (`alphaGeneration`) to skip redundant full-screen table passes and pooled scratch images (`scratchPool_`), improving performance with default `Original (PS2)` outlines at high resolutions.
+- **RecompLauncher sync** — Updated `recomplauncher.json`, `GeoFortress.exe`, and `GeoFortress.sh` for Windows + Linux, USA + Japan verification, JP settings sync, and new graphics options.
+- **Menu description wrapping** — Added word wrapping and vertical centering in the F1 overlay description box.
 
 ### Fixed
-- **Live Aspect Ratio / Resolution Switch `VK_ERROR_DEVICE_LOST` Fix**: Deferred destruction of resized `OutputFrame` swapchain handoff images and semaphores in `Geo renderer` until the dedicated present queue signals completion and the next frame fence finishes, fixing GPU device-lost hangs when switching aspect ratios (such as `21:9 → 32:9`) or internal resolution scale live at high resolutions.
-- **Pre-0.7.5 Savestate Compatibility (`cd-files`)**: Moved CD pseudo-LBN mappings into an optional `"cd-files"` savestate section so pre-0.7.5 savestates load cleanly without corrupting the `"stubs"` section or triggering unresolved LBN errors.
-- **Clean `Geo → paraLLEl-GS` Savestate Load Log**: Handled empty `"gs"` sections cleanly when loading a `Geo renderer` savestate in `paraLLEl-GS` instead of logging misleading mismatch warnings.
+- **Live aspect/resolution `VK_ERROR_DEVICE_LOST`** — Deferred release of resized `OutputFrame` swapchain handoff images and semaphores until the present queue and next frame fence complete.
+- **Pre-0.7.5 savestate compatibility** — Moved CD pseudo-LBN mappings into an optional `cd-files` savestate section and silenced empty `gs` section warnings on `Geo → paraLLEl-GS` loads.
 
 ---
 
 ## [0.7.5 Beta] — 2026-11-30
 
-### Highlights — Full Japanese Release (`SLPM-66646`) Support
-- **Complete NTSC-J (`SLPM-66646`) Parity**: Full native static recompilation of the Japanese edition running at full parity with the USA release — native 60 FPS, 16:9 / ultrawide, Vulkan Geo renderer, FFmpeg FMVs, seamless renderer switching, and smooth output filter by default.
-- **Unified Dual-Region Launcher (`GeoFortress.exe`)**: Automatically detects USA (`SLUS-21567`) or Japan (`SLPM-66646`) disc images (`.iso`, `.chd`, `.bin/.cue`, or extracted folders), launches the matching runner (`ps2EntryRunner.exe` / `ps2EntryRunner_jp.exe`), and imports both `BASLUS-21567` and `BISLPM-66646` PS2 saves.
-
 ### Added
-- **Model Outlines (`Graphics` tab & Launcher, `PS2X_OUTLINES`)**: Live 3-mode cel-shading contour control across both `Geo renderer` and `paraLLEl-GS` — **Original (PS2)** (default), **Thin (HD)** (crisp thin contour without high-res double-vision), and **Off** (completely removes the outline pass).
-- **Pre-Launch System Compatibility Check**: New **System Compatibility Check** button in `GeoFortress.exe` verifying 64-bit Windows, CPU AVX2, RAM, `vulkan-1.dll`, and live GPU/Vulkan capabilities (`--check-gpu`), reporting `COMPATIBLE (OK)`, `CONDITIONAL (OK)` with specific limitations, or `NOT COMPATIBLE` with blocking issues and a **Copy Report** button.
-- **Intel Arc, Intel UHD 770 & Vulkan 1.2+ Compatibility Layer**:
-  - Added single graphics queue (`queueCount == 1`) shared presentation support (fixes startup crashes on Intel Arc and Intel integrated GPUs).
-  - Lowered minimum Vulkan requirement from **1.3 to 1.2** via `VK_KHR_dynamic_rendering` + `VK_KHR_synchronization2` with zero performance or quality impact on Vulkan 1.3+ GPUs.
-  - Added `lineWidth` hardware clamping (`lineWidthRange`), `D32_SFLOAT_S8_UINT → D24_UNORM_S8_UINT` depth-stencil fallback, Intel `present_wait` quirk handling, automatic fallback to `paraLLEl-GS` when `dynamicRop` is unavailable, and a clear Windows error dialog if a compatible Vulkan driver is missing.
-- **Persistent Cutscene & Menu Backgrounds (`engine-targets`)**: Savestates and live Aspect / Resolution Scale / MSAA changes now preserve active color render targets in `Geo renderer` (and across `Geo → paraLLEl → Geo`), preventing black/gray backgrounds in dialogue cutscenes and equipment menus.
+- **Japanese release (`SLPM-66646`) support** — Full NTSC-J recompilation at feature parity with USA, with automatic region detection, dual runner launch, and `BISLPM-66646` save import in `GeoFortress.exe`.
+- **Model outlines (`PS2X_OUTLINES`)** — Live 3-mode cel-shading contour control (`Original (PS2)`, `Thin (HD)`, `Off`) across Geo renderer and `paraLLEl-GS`.
+- **System compatibility check** — Pre-launch diagnostics in `GeoFortress.exe` checking 64-bit Windows, AVX2, RAM, and live Vulkan GPU features (`--check-gpu`) with a one-click report copy.
+- **Vulkan 1.2+ & Intel GPU compatibility** — Added single-queue shared presentation (Intel Arc / iGPU), lowered the minimum requirement to Vulkan 1.2 via `VK_KHR_dynamic_rendering` and `VK_KHR_synchronization2`, clamped `lineWidth`, added `D24_UNORM_S8_UINT` depth fallback, and added automatic fallback to `paraLLEl-GS` when `dynamicRop` is unavailable.
+- **Persistent cutscene & menu backgrounds** — Preserved active color render targets across savestates and live aspect, scale, and MSAA changes in the Geo renderer.
 
-### Changed & Improved
-- **Smaller Runner Binaries**: Compiled recompiled game functions with size optimization (`/O1` / `-Os`) and enabled `/OPT:ICF` on `lld-link` while keeping `ps2_runtime`, overrides, and VU1 programs on full `/O2`, trimming ~14–20 MB per runner (`~16.4 MB` each in release `.zip`).
-- **UI Polish**: Enlarged default launcher window (`1200×752 → 1440×902`, +20% scale with automatic work-area clamping for smaller/high-DPI screens), increased F1 settings card height (`516 → 552`) so 8 rows fit cleanly above the description bar, and refreshed the GitHub README banner.
+### Changed
+- **Smaller runner binaries** — Compiled recompiled game functions with size optimization (`/O1` / `-Os`) and `/OPT:ICF`, reducing each runner by ~14–20 MB while keeping runtime and VU1 code at `/O2`.
+- **Launcher & overlay layout** — Enlarged default launcher window (`1440×902` with work-area clamping), expanded F1 card height for 8 rows, and refreshed the README banner.
 
 ### Fixed
-- **FMV & CD Playback After Renderer Switch**: Persisted pseudo-LBN file tables (`sfexaCdStateIo`) and movie HLE decoder state (`sfexa-movie-hle`) so FMVs start reliably after switching renderers or loading savestates on both US and JP.
+- **FMV & CD playback after renderer switch** — Persisted pseudo-LBN tables and movie HLE decoder state across renderer switches and savestates on both US and JP.
 
 ---
 
 ## [0.7.2 Beta] — 2026-11-29
 
 ### Added
-- **Redesigned 5-Tab In-Game Menu (`R1 + Select`, `Esc`, `F1`)**: Reorganized into **Display**, **Graphics**, **Gameplay**, **States**, and **System** tabs for faster navigation and cleaner layout.
-- **Save States Manager (`States` tab)**: Built-in slot manager for slots 1–9 showing slot status, timestamp, and file size, with one-click **Save**, **Load**, and two-step **Delete** directly inside the overlay.
-- **Draw Distance (`Graphics`)**: Live draw distance scaling (`1× (PS2)`, `1.5×`, `2×`, `3×`), defaulting to **`1× (PS2)`** for original hardware parity (`PS2X_DRAW_DISTANCE`).
-- **Sprite Filtering (`Graphics`)**: Live toggle between **Off** (crisp unfiltered pixels, now default) and **On** (bilinear filtered sprites) in the Vulkan Geo renderer (`PS2X_SPRITE_FILTER`).
-- **Redesigned Launcher Settings (`GeoFortress.exe`)**:
-  - 5 rounded-pill tabs (**Display**, **Graphics**, **Gameplay**, **Game Data**, **Debug**).
-  - New **Debug** tab exposing hidden `PS2X_*` diagnostic switches (hardware/HLE backend toggles, renderer debug flags, and a custom environment variable field) plus **Reset Defaults**.
-  - Updated 60 FPS description to *"Native 60 FPS rendering, camera & animations while preserving original game logic"*.
+- **5-tab in-game menu** — Reorganized the `R1 + Select` / `Esc` / `F1` overlay into `Display`, `Graphics`, `Gameplay`, `States`, and `System`.
+- **Save states manager** — Built-in `States` tab for slots 1–9 with timestamps, file sizes, save/load, and two-step delete.
+- **Draw distance (`PS2X_DRAW_DISTANCE`)** — Live scaling (`1× (PS2)` default, `1.5×`, `2×`, `3×`).
+- **Sprite filtering (`PS2X_SPRITE_FILTER`)** — Live toggle between crisp nearest-neighbor (default) and bilinear filtering in the Geo renderer.
+- **Redesigned launcher settings** — 5-tab settings view in `GeoFortress.exe` including a `Debug` tab for `PS2X_*` diagnostic switches and `Reset Defaults`.
 
 ### Fixed
-- **60 FPS Slope Camera Smoothness**: Fixed camera follow elevation jitter when running up and down slopes at 60 FPS (`overrides/sfexa_60fps.cpp`).
-- **In-Game Menu Header Layout**: Fixed the `Settings` title overlapping the `GEO-FORTRESS` badge at the top of the overlay.
-- **Launcher & Overlay Settings Sync**: Synchronized `PS2X_DRAW_DISTANCE`, `PS2X_SPRITE_FILTER`, and default values across `GeoFortress.exe`, the F1 overlay, and `ps2EntryRunner.settings.ini`.
+- **60 FPS slope camera** — Removed elevation jitter when moving up and down slopes at 60 FPS.
+- **Overlay header & settings sync** — Fixed title overlap in the F1 menu header and synchronized new options between launcher, overlay, and `ps2EntryRunner.settings.ini`.
 
 ---
 
 ## [0.7.11 Beta] — 2026-11-29
 
 ### Changed
-- **Native C# WPF Launcher (`GeoFortress.exe`)**: Rewrote the launcher from a PowerShell wrapper into a self-contained C# WPF executable for faster startup, cleaner UI, and zero PowerShell window flicker.
-- **Undub Compatibility**: Documented and verified out-of-the-box support for community Undub patches applied to a clean USA (`SLUS-21567`) Redump ISO.
+- **Native C# WPF launcher** — Rewrote `GeoFortress.exe` as a standalone C# WPF executable for faster startup and no console flicker.
+- **Undub compatibility** — Verified out-of-the-box support for community Undub patches applied to a clean USA (`SLUS-21567`) Redump ISO.
 
 ---
 
 ## [0.7.1 Beta] — 2026-11-29
 
 ### Added
-- **Ultrawide Aspect Ratios**: Added live `16:10`, `21:9`, and `32:9` horizontal viewport expansion alongside `4:3` and `16:9`, keeping HUD/portraits on their native grid and FMVs/event cards framed cleanly.
-- **PS2 / PCSX2 Save Import**: Added save import directly in the launcher for `.ps2`, `.mcd`, `.psu`, and PCSX2 Folder Memory Cards with automatic backups.
-- **Cross-Vendor GPU Telemetry**: Improved `F3` performance overlay with compact default mode and NVIDIA / AMD / Intel GPU metrics via PDH.
-- **Log Rotation & Pipeline Cache**: Added automatic log rotation (keeping the last 5 runs) and `PS2X_GSN_PIPELINE_CACHE` support in the Geo renderer.
+- **Ultrawide aspect ratios** — Live `16:10`, `21:9`, and `32:9` viewport expansion alongside `4:3` and `16:9`, keeping HUD and FMVs properly framed.
+- **PS2 / PCSX2 save import** — Direct launcher import for `.ps2`, `.mcd`, `.psu`, and PCSX2 folder memory cards with automatic backups.
+- **Cross-vendor GPU telemetry** — Compact default `F3` overlay with NVIDIA, AMD, and Intel GPU metrics.
+- **Log rotation & pipeline cache** — Automatic 5-run log rotation and `PS2X_GSN_PIPELINE_CACHE` support.
 
 ### Fixed
-- Fixed 60 FPS camera micro-jitter in static camera zones and combat follow zoom.
-- Fixed live render target shrinking when switching aspect ratios or internal resolution scales.
+- **60 FPS camera jitter** — Fixed micro-jitter in static camera zones and combat zoom.
+- **Live render target resize** — Fixed target shrinking when switching aspect ratios or resolution scale live.
 
 ---
 
 ## [0.7.0 Beta] — 2026-11-29
 
 ### Highlights
-- Initial public beta of **Project Geo-Fortress** for Windows x64.
-- Custom **Vulkan 1.3 Geo Renderer** with live 1×–8× internal resolution scaling, MSAA, Anisotropic Filtering, Post AA (FXAA / SMAA), Anti-Blur, persistent shader cache, and seamless live switching to `paraLLEl-GS`.
-- Native 60 FPS gameplay, recompiled IOP audio on a 48 kHz host mixer, FFmpeg-decoded FMVs (`libmpeg` HLE), SDL3 gamepad + rumble support, file-backed memory cards, and cross-renderer savestates.
+- **Initial public beta** — Native Windows x64 static recompilation of _Shining Force EXA_ (USA `SLUS-21567`).
+- **Vulkan Geo renderer** — Live `1×–8×` scaling, MSAA, anisotropic filtering, FXAA/SMAA, anti-blur, persistent shader cache, and live switching to `paraLLEl-GS`.
+- **Native runtime subsystems** — 60 FPS gameplay, recompiled IOP audio on a 48 kHz host mixer, FFmpeg FMVs (`libmpeg` HLE), SDL3 gamepad + rumble, file-backed memory cards, and cross-renderer savestates.

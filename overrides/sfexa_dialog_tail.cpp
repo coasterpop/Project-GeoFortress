@@ -23,8 +23,8 @@ namespace SfexaDialogTail
     void sprite(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t record = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
-        if (record <= PS2_RAM_SIZE - 0x38u && fixRecord(rdram + record, GPR_U32(ctx, 31)) && s_fixed++ == 0u)
-            std::fprintf(stderr, "[sfexa:dialog-tail] tail sprite S limited to 83/128%c", 10);
+        if (record <= PS2_RAM_SIZE - 0x60u && fixRecord(rdram + record, GPR_U32(ctx, 31)) && s_fixed++ == 0u)
+            std::fprintf(stderr, "[sfexa:dialog-tail] tail sprite S limited to 83/128, T limited to 48/128%c", 10);
         s_sprite(rdram, ctx, runtime);
     }
 
