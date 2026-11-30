@@ -8,8 +8,8 @@
 
 [![Version](https://img.shields.io/badge/Version-0.7.5%20Beta-C87A19?style=flat-square)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square&logo=windows)](https://github.com/coasterpop/Project-GeoFortress)
-[![Renderer](https://img.shields.io/badge/Renderer-Vulkan%201.2%2B%20Geo%20Renderer-AC162C?style=flat-square&logo=vulkan)](https://github.com/coasterpop/Project-GeoFortress)
-[![Target](https://img.shields.io/badge/Disc-SLUS--21567%20%26%20SLPM--66646%20%28US%20%2F%20JP%29-2E7D32?style=flat-square)](https://github.com/coasterpop/Project-GeoFortress)
+[![Renderer](https://img.shields.io/badge/Renderer-Vulkan%20Geo%20Renderer-AC162C?style=flat-square&logo=vulkan)](https://github.com/coasterpop/Project-GeoFortress)
+[![Target](https://img.shields.io/badge/Disc-USA%20%26%20Japan-2E7D32?style=flat-square)](https://github.com/coasterpop/Project-GeoFortress)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
 
 <p>
