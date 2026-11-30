@@ -29,6 +29,51 @@
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/fortress-16x9.jpg" alt="Geo-Fortress exterior in 16:9" width="100%" /><br />
+      <sub><b>Geo-Fortress</b> — Native 16:9 widescreen &amp; Vulkan Geo renderer</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/combat-volcano-16x9.jpg" alt="Volcanic dungeon combat in 16:9" width="100%" /><br />
+      <sub><b>Dungeon Combat</b> — 60 FPS action with world-space gauges &amp; effects</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/combat-field-16x9.jpg" alt="Overworld combat effects in 16:9" width="100%" /><br />
+      <sub><b>Field Combat</b> — High-resolution internal scaling &amp; crisp HUD grid</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/dialogue-jp-16x9.jpg" alt="Japanese version SLPM-66646 dialogue scene" width="100%" /><br />
+      <sub><b>Japan Release (<code>SLPM-66646</code>)</b> — Full dual-region parity</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/fortress-hall-32x9.jpg" alt="Geo-Fortress main hall in 32:9 super-ultrawide" width="100%" /><br />
+  <sub><b>True 32:9 Super-Ultrawide</b> — Expanded 3D viewport with unstretched HUD</sub>
+</p>
+
+<details>
+<summary>More 32:9 Ultrawide Screenshots</summary>
+<br />
+<p align="center">
+  <img src="docs/screenshots/fortress-exterior-32x9.jpg" alt="Geo-Fortress exterior in 32:9 super-ultrawide" width="100%" /><br />
+  <sub><b>Geo-Fortress Exterior (32:9)</b></sub>
+</p>
+<p align="center">
+  <img src="docs/screenshots/meadow-32x9.jpg" alt="Overworld meadow in 32:9 super-ultrawide" width="100%" /><br />
+  <sub><b>Overworld Field (32:9)</b></sub>
+</p>
+</details>
+
+---
+
 ## Key Features
 
 - **Full Dual-Region Support (`SLUS-21567` USA & `SLPM-66646` Japan)** — Both NTSC-U and NTSC-J releases run at full feature parity (60 FPS, 16:9 / ultrawide, Vulkan Geo renderer, FFmpeg FMVs, seamless renderer switching, and save import for both `BASLUS-21567` and `BISLPM-66646`). `GeoFortress.exe` automatically detects your disc region on install and launch.
