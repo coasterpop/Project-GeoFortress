@@ -601,7 +601,7 @@ namespace GeoFortress
                 var found = Ps2SaveImporter.InspectSource(sourcePath);
                 if (found == null || found.Count == 0)
                 {
-                    MessageBox.Show(_window, "No Shining Force EXA (USA / SLUS-21567) saves were found in the selected source.", "Import PS2 / PCSX2 Saves", MessageBoxButton.OK, MessageBoxImage.Information);
+                    MessageBox.Show(_window, "No Shining Force EXA (SLUS-21567 / SLPM-66646) saves were found in the selected source.", "Import PS2 / PCSX2 Saves", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
                 string mc0Dir = System.IO.Path.Combine(GetSaveCardRoot(), "mc0");
@@ -1535,7 +1535,7 @@ namespace GeoFortress
             {
                 var dlg = new Microsoft.Win32.OpenFileDialog
                 {
-                    Title = "Select a PS2 / PCSX2 Memory Card or Save File (SLUS-21567)",
+                    Title = "Select a PS2 / PCSX2 Memory Card or Save File (SLUS-21567 / SLPM-66646)",
                     Filter = "All supported PS2 saves (*.ps2;*.psu;*.mcd;*.bin)|*.ps2;*.psu;*.mcd;*.bin|PCSX2 Memory Card (*.ps2;*.mcd)|*.ps2;*.mcd|PS2 Save Archive (*.psu)|*.psu|All files (*.*)|*.*"
                 };
                 if (dlg.ShowDialog(_window) == true) ImportPs2SavesFromPath(dlg.FileName);
@@ -1544,7 +1544,7 @@ namespace GeoFortress
             {
                 using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
                 {
-                    dlg.Description = "Select a PCSX2 Folder Memory Card (e.g. Mcd001.ps2) or a BASLUS-21567-* save folder";
+                    dlg.Description = "Select a PCSX2 Folder Memory Card (e.g. Mcd001.ps2) or a BASLUS-21567 / BISLPM-66646 save folder";
                     dlg.ShowNewFolderButton = false;
                     if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                         ImportPs2SavesFromPath(dlg.SelectedPath);
@@ -1839,7 +1839,7 @@ namespace GeoFortress
             if (IsGameInstalled()) { MessageBox.Show(_window, "Game data is already installed.", "Project Geo-Fortress"); return; }
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Select a disc backup image (NTSC-U, SLUS-21567)",
+                Title = "Select a disc backup image (NTSC-U SLUS-21567 / Undub or NTSC-J SLPM-66646)",
                 Filter = "All supported disc images (*.iso;*.chd;*.bin;*.cue;*.img)|*.iso;*.chd;*.bin;*.cue;*.img|ISO image (*.iso)|*.iso|Compressed DVD (*.chd)|*.chd|BIN/CUE image (*.bin;*.cue)|*.bin;*.cue|All files (*.*)|*.*"
             };
             if (dlg.ShowDialog(_window) == true) StartInstallFromPath(dlg.FileName);
@@ -1851,7 +1851,7 @@ namespace GeoFortress
             if (IsGameInstalled()) { MessageBox.Show(_window, "Game data is already installed.", "Project Geo-Fortress"); return; }
             using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
             {
-                dlg.Description = "Select the folder containing extracted Shining Force EXA (SLUS-21567) disc files (SLUS_215.67, SYSTEM.CNF, etc.)";
+                dlg.Description = "Select the folder containing extracted Shining Force EXA (NTSC-U SLUS-21567 or NTSC-J SLPM-66646) disc files";
                 dlg.ShowNewFolderButton = false;
                 if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                     StartInstallFromPath(dlg.SelectedPath);
@@ -1871,7 +1871,7 @@ namespace GeoFortress
                 }
                 if (string.IsNullOrWhiteSpace(sourcePath))
                 {
-                    Console.Error.WriteLine("Game files are missing. Please select your Shining Force EXA (SLUS-21567) copy again.");
+                    Console.Error.WriteLine("Game files are missing. Please select your Shining Force EXA (SLUS-21567 / SLPM-66646) copy again.");
                     return 1;
                 }
 

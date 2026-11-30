@@ -7,7 +7,7 @@ All notable changes to **Project Geo-Fortress** are documented in this file.
 ## [0.7.5 Beta] — 2026-11-30
 
 ### Highlights — Full Japanese Release (`SLPM-66646`) Support
-- **Complete NTSC-J (`SLPM-66646`) Parity**: Full static recompilation (`11,698` functions, `645` VU1 microprogram images, `619` sub-tick 60 FPS functions) running at full parity with the USA release — native 60 FPS, 16:9 / ultrawide, Vulkan Geo renderer, FFmpeg FMVs, seamless renderer switching, and smooth output filter by default.
+- **Complete NTSC-J (`SLPM-66646`) Parity**: Full native static recompilation of the Japanese edition running at full parity with the USA release — native 60 FPS, 16:9 / ultrawide, Vulkan Geo renderer, FFmpeg FMVs, seamless renderer switching, and smooth output filter by default.
 - **Unified Dual-Region Launcher (`GeoFortress.exe`)**: Automatically detects USA (`SLUS-21567`) or Japan (`SLPM-66646`) disc images (`.iso`, `.chd`, `.bin/.cue`, or extracted folders), launches the matching runner (`ps2EntryRunner.exe` / `ps2EntryRunner_jp.exe`), and imports both `BASLUS-21567` and `BISLPM-66646` PS2 saves.
 
 ### Added
