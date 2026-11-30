@@ -15,6 +15,7 @@
 // Changes nothing the game sees: the observers count and return.
 #include "ps2_runtime.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include "sfexa_emu_census_stubs.h"
 
 #include <algorithm>
@@ -202,4 +203,4 @@ void apply(PS2Runtime &runtime)
 }
 } // namespace SfexaEmuCensus
 
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA emulation census", "SLUS_215.67", 0x100008u, 0u, &SfexaEmuCensus::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA emulation census", sfexa_region::kElfName, 0x100008u, 0u, &SfexaEmuCensus::apply)

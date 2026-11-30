@@ -12,6 +12,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include "runtime/ps2_pad_sdl.h"
 #include <cstdio>
 #include <cstdlib>
@@ -138,4 +139,4 @@ namespace SfexaPadHle
         std::fprintf(stderr, "[sfexa] pad: host pad library + rumble, pad and memory card IRX not loaded\n");
     }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA host pad library", "SLUS_215.67", 0x100008u, 0u, &SfexaPadHle::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA host pad library", sfexa_region::kElfName, 0x100008u, 0u, &SfexaPadHle::apply)

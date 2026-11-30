@@ -32,8 +32,8 @@ using System.Xml;
 [assembly: AssemblyCopyright("Copyright (c) 2026 Project Geo-Fortress")]
 [assembly: ComVisible(false)]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("0.7.2.0")]
-[assembly: AssemblyFileVersion("0.7.2.0")]
+[assembly: AssemblyVersion("0.7.5.0")]
+[assembly: AssemblyFileVersion("0.7.5.0")]
 
 namespace GeoFortress
 {
@@ -53,6 +53,32 @@ namespace GeoFortress
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern uint GetShortPathNameW(string longPath, StringBuilder shortPath, uint bufferLength);
+
+        [DllImport("kernel32.dll")]
+        public static extern bool IsProcessorFeaturePresent(int processorFeature);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr LoadLibraryW(string lpLibFileName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool FreeLibrary(IntPtr hModule);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
         public static string ToShortPathIfNonAscii(string path)
         {
@@ -95,6 +121,7 @@ namespace GeoFortress
     internal sealed class LauncherApp
     {
         private const string ExpectedElfSha256 = "82E4A390A0865699DB094BE1518BDB5B70994BA3E8C9D001C5CD626BFF3AFEE3";
+        private const string ExpectedJpElfSha256 = "BC5EE157FA4E61E34895652EC623754EC2BF5787B28B30AC8E060F2257882548";
         private const string ReleasesApiUrl = "https://api.github.com/repos/coasterpop/Project-GeoFortress/releases/latest";
 
         private static readonly OptionSpec[] OptionSpecs = new[]
@@ -113,6 +140,7 @@ namespace GeoFortress
             new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SPRITE_FILTER", Label="Sprite filtering", Description="Sharp unfiltered (Off) or bilinear (On) for portraits, HUD & 2D sprites.", Values=new[]{"0","1"}, Shown=new[]{"Off - Sharp (Unfiltered)","On - Bilinear"}, Default="0", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_ANTI_BLUR", Label="Anti-blur", Description="Removes PS2 interlace / half-pixel anti-flicker softening.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_DRAW_DISTANCE", Label="Draw distance", Description="Extends character & object visibility without changing AI or aggro.", Values=new[]{"1","1.5","2","3"}, Shown=new[]{"1x - Original PS2","1.5x","2x","3x"}, Default="1" },
+            new OptionSpec { Tab="Graphics", Key="PS2X_OUTLINES", Label="Model outlines", Description="Black cel-shading contour around characters and 3D objects.", Values=new[]{"0","thin","1"}, Shown=new[]{"Off","Thin (HD)","Original (PS2)"}, Default="1" },
             // Gameplay
             new OptionSpec { Tab="Gameplay", Key="PS2X_60FPS", Label="Frame rate", Description="Native 60 FPS rendering, camera & animations while preserving original game logic.", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
             new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_MUTE", Label="Audio", Description="Mute all game audio output (in-game shortcut: M).", Values=new[]{"0","1"}, Shown=new[]{"On","Muted"}, Default="0" },
@@ -142,7 +170,7 @@ namespace GeoFortress
         private bool _hideWhilePlaying = true;
         private string _debugEnvText = "";
         private string _repoUrl = "https://github.com/coasterpop/Project-GeoFortress";
-        private string _localVersion = "0.7.2 Beta";
+        private string _localVersion = "0.7.5 Beta";
         private string _localCommit = "";
 
         private Window _window;
@@ -154,13 +182,14 @@ namespace GeoFortress
         private Button _play, _settingsBtn, _exitBtn, _minimize, _close, _installGame, _installFolder, _importSaves, _logsBtn, _savesBtn;
         private Button _cancelSettings, _saveSettings, _resetDefaults, _pickDiscImage, _pickDiscFolder, _cancelInstallSource;
         private Button _pickSaveFile, _pickSaveFolder, _cancelImportSave, _updateBanner;
+        private Button _systemCheckBtn, _copyCompatReport, _closeCompat;
         private Button _tabDisplay, _tabGraphics, _tabGameplay, _tabData, _tabDebug;
-        private Border _dragBar;
-        private Grid _settingsPanel, _displayOptionsGrid, _graphicsOptionsGrid, _gameplayOptionsGrid, _debugOptionsGrid, _installSourcePanel, _importSavePanel, _busyPanel;
+        private Border _dragBar, _compatBadge;
+        private Grid _settingsPanel, _displayOptionsGrid, _graphicsOptionsGrid, _gameplayOptionsGrid, _debugOptionsGrid, _installSourcePanel, _importSavePanel, _compatPanel, _busyPanel;
         private ScrollViewer _displayTabView, _graphicsTabView, _gameplayTabView, _debugTabView;
         private StackPanel _dataTabView;
-        private TextBox _debugEnvBox;
-        private TextBlock _optionsHint, _sessionText, _progressHint;
+        private TextBox _debugEnvBox, _compatReport;
+        private TextBlock _optionsHint, _sessionText, _progressHint, _compatVerdict, _compatSummary;
         private CheckBox _hidePlaying;
         private ProgressBar _installProgress;
         private Ellipse _statusDot;
@@ -391,8 +420,11 @@ namespace GeoFortress
                 var map = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(installJson, Encoding.UTF8));
                 if (map == null) return false;
                 if (Convert.ToInt32(map["schema"]) != 1) return false;
-                if (Convert.ToString(map["game"]) != "SLUS-21567") return false;
-                if (Convert.ToString(map["region"]) != "NTSC-U") return false;
+                string gameSerial = Convert.ToString(map["game"]);
+                string gameRegion = Convert.ToString(map["region"]);
+                bool isUs = gameSerial == "SLUS-21567" && gameRegion == "NTSC-U";
+                bool isJp = gameSerial == "SLPM-66646" && gameRegion == "NTSC-J";
+                if (!isUs && !isJp) return false;
                 var files = map["files"] as ArrayList;
                 if (files == null || files.Count == 0) return false;
 
@@ -408,8 +440,9 @@ namespace GeoFortress
                     var fi = new FileInfo(full);
                     if (!fi.Exists || fi.Length != expectedSize) return false;
                 }
-                string elfPath = System.IO.Path.Combine(gameRoot, "SLUS_215.67");
-                return string.Equals(ComputeSha256Hex(elfPath), ExpectedElfSha256, StringComparison.OrdinalIgnoreCase);
+                string elfPath = System.IO.Path.Combine(gameRoot, isJp ? "SLPM_666.46" : "SLUS_215.67");
+                string expectedHash = isJp ? ExpectedJpElfSha256 : ExpectedElfSha256;
+                return string.Equals(ComputeSha256Hex(elfPath), expectedHash, StringComparison.OrdinalIgnoreCase);
             }
             catch
             {
@@ -813,14 +846,55 @@ namespace GeoFortress
             }
         }
 
-        private string PrepareRunnerBinary()
+        private string ResolveElfPath(out bool isJp, out string expectedHash)
         {
-            if (!File.Exists(_runnerSource)) throw new FileNotFoundException("Runner not found: " + _runnerSource);
-            if (_portable) return _runnerSource;
+            if (_portable)
+            {
+                string gameDir = GetGameDataDir();
+                string jpElf = System.IO.Path.Combine(gameDir, "SLPM_666.46");
+                if (File.Exists(jpElf))
+                {
+                    isJp = true;
+                    expectedHash = ExpectedJpElfSha256;
+                    return jpElf;
+                }
+                isJp = false;
+                expectedHash = ExpectedElfSha256;
+                return System.IO.Path.Combine(gameDir, "SLUS_215.67");
+            }
+            string parentDir = System.IO.Path.GetDirectoryName(_root);
+            if (string.Equals(Environment.GetEnvironmentVariable("SFEXA_REGION"), "JP", StringComparison.OrdinalIgnoreCase))
+            {
+                isJp = true;
+                expectedHash = ExpectedJpElfSha256;
+                return System.IO.Path.Combine(parentDir, "disc_jp", "SLPM_666.46");
+            }
+            isJp = false;
+            expectedHash = ExpectedElfSha256;
+            return System.IO.Path.Combine(parentDir, "disc", "SLUS_215.67");
+        }
+
+        private string PrepareRunnerBinary(bool isJp = false)
+        {
+            string runnerSource = isJp
+                ? (_portable
+                    ? System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner_jp.exe")
+                    : @"C:\sfexa\PS2Recomp\out\build-clang-jp\ps2xRuntime\ps2EntryRunner_jp.exe")
+                : _runnerSource;
+            if (!File.Exists(runnerSource)) throw new FileNotFoundException("Runner not found: " + runnerSource);
+            if (File.Exists(_runtimeSettingsFile))
+            {
+                string targetIni = System.IO.Path.ChangeExtension(runnerSource, ".settings.ini");
+                if (!string.Equals(targetIni, _runtimeSettingsFile, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Copy(_runtimeSettingsFile, targetIni, true); } catch { }
+                }
+            }
+            if (_portable) return runnerSource;
 
             Directory.CreateDirectory(_runnerDirectory);
-            string srcDir = System.IO.Path.GetDirectoryName(_runnerSource);
-            var toCopy = new List<FileInfo> { new FileInfo(_runnerSource) };
+            string srcDir = System.IO.Path.GetDirectoryName(runnerSource);
+            var toCopy = new List<FileInfo> { new FileInfo(runnerSource) };
             foreach (var dll in new DirectoryInfo(srcDir).GetFiles("*.dll"))
                 toCopy.Add(dll);
 
@@ -837,10 +911,19 @@ namespace GeoFortress
             }
             if (!File.Exists(_runtimeSettingsFile))
             {
-                string origIni = System.IO.Path.ChangeExtension(_runnerSource, ".settings.ini");
+                string origIni = System.IO.Path.ChangeExtension(runnerSource, ".settings.ini");
                 if (File.Exists(origIni)) File.Copy(origIni, _runtimeSettingsFile, true);
             }
-            return _runnerCopy;
+            string copiedRunner = System.IO.Path.Combine(_runnerDirectory, System.IO.Path.GetFileName(runnerSource));
+            if (File.Exists(_runtimeSettingsFile))
+            {
+                string copiedIni = System.IO.Path.ChangeExtension(copiedRunner, ".settings.ini");
+                if (!string.Equals(copiedIni, _runtimeSettingsFile, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Copy(_runtimeSettingsFile, copiedIni, true); } catch { }
+                }
+            }
+            return copiedRunner;
         }
 
         private ProcessStartInfo BuildRunnerStartInfo(string runnerExe, string elfPath)
@@ -946,7 +1029,7 @@ namespace GeoFortress
                 _installSourcePanel.Visibility = Visibility.Visible;
                 return;
             }
-            if (Process.GetProcessesByName("ps2EntryRunner").Length > 0)
+            if (Process.GetProcessesByName("ps2EntryRunner").Length > 0 || Process.GetProcessesByName("ps2EntryRunner_jp").Length > 0)
             {
                 ShowError("The game is already running. Close its window before starting another session.");
                 return;
@@ -955,19 +1038,19 @@ namespace GeoFortress
             try
             {
                 SavePreferences();
-                string runnerExe = PrepareRunnerBinary();
-                string elfPath = _portable
-                    ? System.IO.Path.Combine(GetGameDataDir(), "SLUS_215.67")
-                    : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_root), "disc", "SLUS_215.67");
+                bool isJp;
+                string expectedHash;
+                string elfPath = ResolveElfPath(out isJp, out expectedHash);
+                string runnerExe = PrepareRunnerBinary(isJp);
 
                 if (!File.Exists(elfPath))
                 {
-                    ShowError("Game executable SLUS_215.67 was not found.");
+                    ShowError("Game executable " + System.IO.Path.GetFileName(elfPath) + " was not found.");
                     return;
                 }
-                if (_portable && !string.Equals(ComputeSha256Hex(elfPath), ExpectedElfSha256, StringComparison.OrdinalIgnoreCase))
+                if (_portable && !string.Equals(ComputeSha256Hex(elfPath), expectedHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    ShowError("Unsupported or corrupted SLUS_215.67 executable.");
+                    ShowError("Unsupported or corrupted " + System.IO.Path.GetFileName(elfPath) + " executable.");
                     return;
                 }
 
@@ -1267,6 +1350,20 @@ namespace GeoFortress
                     _window = (Window)XamlReader.Load(xr);
             }
 
+            // Fit enlarged default window cleanly inside smaller displays / high-DPI work areas.
+            var work = SystemParameters.WorkArea;
+            if (work.Width > 0 && work.Height > 0)
+            {
+                double maxW = work.Width * 0.92;
+                double maxH = work.Height * 0.92;
+                double fit = Math.Min(1.0, Math.Min(maxW / _window.Width, maxH / _window.Height));
+                if (fit < 1.0)
+                {
+                    _window.Width = Math.Max(_window.MinWidth, Math.Round(_window.Width * fit));
+                    _window.Height = Math.Max(_window.MinHeight, Math.Round(_window.Height * fit));
+                }
+            }
+
             _window.Icon = BitmapFrame.Create(new Uri(System.IO.Path.Combine(_assetsDir, "project-sword.ico"), UriKind.Absolute));
             _window.SourceInitialized += (s, e) => ApplyShellIcon();
             _window.ContentRendered += (s, e) => ApplyShellIcon();
@@ -1276,6 +1373,14 @@ namespace GeoFortress
             _play = (Button)_window.FindName("Play");
             _settingsBtn = (Button)_window.FindName("Settings");
             _exitBtn = (Button)_window.FindName("Exit");
+            _systemCheckBtn = (Button)_window.FindName("SystemCheck");
+            _compatPanel = (Grid)_window.FindName("CompatPanel");
+            _compatBadge = (Border)_window.FindName("CompatBadge");
+            _compatVerdict = (TextBlock)_window.FindName("CompatVerdict");
+            _compatSummary = (TextBlock)_window.FindName("CompatSummary");
+            _compatReport = (TextBox)_window.FindName("CompatReport");
+            _copyCompatReport = (Button)_window.FindName("CopyCompatReport");
+            _closeCompat = (Button)_window.FindName("CloseCompat");
             _minimize = (Button)_window.FindName("Minimize");
             _close = (Button)_window.FindName("Close");
             _dragBar = (Border)_window.FindName("DragBar");
@@ -1512,6 +1617,13 @@ namespace GeoFortress
             _minimize.Click += (s, e) => _window.WindowState = WindowState.Minimized;
             _close.Click += (s, e) => _window.Close();
             _exitBtn.Click += (s, e) => _window.Close();
+            _systemCheckBtn.Click += (s, e) => RunSystemCompatibilityCheck();
+            _closeCompat.Click += (s, e) => _compatPanel.Visibility = Visibility.Collapsed;
+            _copyCompatReport.Click += (s, e) =>
+            {
+                try { Clipboard.SetText(_compatReport.Text ?? ""); _copyCompatReport.Content = "Copied!"; }
+                catch { }
+            };
             _dragBar.MouseLeftButtonDown += (s, e) => { if (e.ButtonState == MouseButtonState.Pressed) _window.DragMove(); };
 
             _window.KeyDown += (s, e) =>
@@ -1521,6 +1633,7 @@ namespace GeoFortress
                     if (_settingsPanel.Visibility == Visibility.Visible) _settingsPanel.Visibility = Visibility.Collapsed;
                     if (_installSourcePanel.Visibility == Visibility.Visible) _installSourcePanel.Visibility = Visibility.Collapsed;
                     if (_importSavePanel.Visibility == Visibility.Visible) _importSavePanel.Visibility = Visibility.Collapsed;
+                    if (_compatPanel.Visibility == Visibility.Visible) _compatPanel.Visibility = Visibility.Collapsed;
                 }
             };
 
@@ -1534,6 +1647,190 @@ namespace GeoFortress
                 if (_shellLargeIcon != IntPtr.Zero) { NativeMethods.DestroyIcon(_shellLargeIcon); _shellLargeIcon = IntPtr.Zero; }
                 Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
             };
+        }
+
+        private void RunSystemCompatibilityCheck()
+        {
+            _copyCompatReport.Content = "Copy Report";
+            _compatVerdict.Text = "CHECKING...";
+            _compatBadge.Background = new SolidColorBrush(Color.FromRgb(236, 232, 222));
+            _compatBadge.BorderBrush = new SolidColorBrush(Color.FromRgb(185, 165, 132));
+            _compatVerdict.Foreground = new SolidColorBrush(Color.FromRgb(74, 64, 53));
+            _compatSummary.Text = "Checking OS, CPU instructions, memory, and Vulkan graphics capabilities...";
+            _compatReport.Text = "Running diagnostics...";
+            _compatPanel.Visibility = Visibility.Visible;
+
+            string probeExe = null;
+            if (File.Exists(_runnerSource)) probeExe = _runnerSource;
+            else
+            {
+                string jpPackaged = System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner_jp.exe");
+                string jpDev = @"C:\sfexa\PS2Recomp\out\build-clang-jp\ps2xRuntime\ps2EntryRunner_jp.exe";
+                if (File.Exists(jpPackaged)) probeExe = jpPackaged;
+                else if (File.Exists(jpDev)) probeExe = jpDev;
+            }
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                var lines = new List<string>();
+                var fails = new List<string>();
+                var warns = new List<string>();
+
+                // 1. OS
+                bool is64 = Environment.Is64BitOperatingSystem;
+                lines.Add((is64 ? "[OK]   " : "[FAIL] ") + "OS: " + Environment.OSVersion.VersionString + (is64 ? " (64-bit)" : " (32-bit unsupported)"));
+                if (!is64) fails.Add("64-bit Windows is required.");
+
+                // 2. CPU AVX2 (PF_AVX2_INSTRUCTIONS_AVAILABLE = 40)
+                bool hasAvx2 = false;
+                try { hasAvx2 = NativeMethods.IsProcessorFeaturePresent(40); } catch { }
+                lines.Add((hasAvx2 ? "[OK]   " : "[FAIL] ") + "CPU AVX2: " + (hasAvx2 ? "Supported" : "Not supported (required by native runner)") + " (" + Environment.ProcessorCount + " logical cores)");
+                if (!hasAvx2) fails.Add("CPU does not support AVX2 instructions (Intel Haswell / AMD Excavator or newer required).");
+
+                // 3. RAM
+                double totalGb = 0;
+                try
+                {
+                    var mem = new NativeMethods.MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(NativeMethods.MEMORYSTATUSEX)) };
+                    if (NativeMethods.GlobalMemoryStatusEx(ref mem))
+                        totalGb = mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
+                }
+                catch { }
+                if (totalGb > 0)
+                {
+                    bool lowRam = totalGb < 7.5;
+                    bool critRam = totalGb < 3.5;
+                    lines.Add((critRam ? "[FAIL] " : lowRam ? "[WARN] " : "[OK]   ") + string.Format(System.Globalization.CultureInfo.InvariantCulture, "RAM: {0:0.0} GB total", totalGb));
+                    if (critRam) fails.Add("Less than 4 GB RAM detected (at least 4 GB required, 8 GB recommended).");
+                    else if (lowRam) warns.Add("Less than 8 GB RAM: stick to 1x-2x resolution scale and avoid high MSAA.");
+                }
+
+                // 4. Vulkan Loader
+                IntPtr vkLib = NativeMethods.LoadLibraryW("vulkan-1.dll");
+                bool hasVkDll = vkLib != IntPtr.Zero;
+                if (hasVkDll) NativeMethods.FreeLibrary(vkLib);
+                lines.Add((hasVkDll ? "[OK]   " : "[FAIL] ") + "Vulkan Loader (vulkan-1.dll): " + (hasVkDll ? "Installed" : "Not found"));
+                if (!hasVkDll) fails.Add("Vulkan driver (vulkan-1.dll) is not installed. Update your Intel, AMD, or NVIDIA graphics driver.");
+
+                // 5. GPU / Vulkan feature probe via runner --check-gpu
+                if (hasAvx2 && hasVkDll && !string.IsNullOrEmpty(probeExe))
+                {
+                    try
+                    {
+                        var psi = new ProcessStartInfo(probeExe, "--check-gpu")
+                        {
+                            UseShellExecute = false,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true,
+                            CreateNoWindow = true,
+                            WorkingDirectory = System.IO.Path.GetDirectoryName(probeExe)
+                        };
+                        var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        using (var p = Process.Start(psi))
+                        {
+                            string stdout = p.StandardOutput.ReadToEnd();
+                            if (!p.WaitForExit(8000)) { try { p.Kill(); } catch { } }
+                            foreach (string raw in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                int eq = raw.IndexOf('=');
+                                if (eq > 0) kv[raw.Substring(0, eq).Trim()] = raw.Substring(eq + 1).Trim();
+                            }
+                        }
+                        string vkOk;
+                        if (kv.TryGetValue("VK_OK", out vkOk) && vkOk == "1")
+                        {
+                            string gpu = kv.ContainsKey("GPU_NAME") ? kv["GPU_NAME"] : "Unknown GPU";
+                            string api = kv.ContainsKey("VK_API") ? kv["VK_API"] : "1.2";
+                            bool hasOut = kv.ContainsKey("HAS_OUTPUT") && kv["HAS_OUTPUT"] == "1";
+                            bool dynRop = kv.ContainsKey("DYNAMIC_ROP") && kv["DYNAMIC_ROP"] == "1";
+                            bool dualSrc = kv.ContainsKey("DUAL_SRC_BLEND") && kv["DUAL_SRC_BLEND"] == "1";
+                            bool sharedQ = kv.ContainsKey("SHARED_QUEUE") && kv["SHARED_QUEUE"] == "1";
+                            string msaa = kv.ContainsKey("MAX_MSAA") ? kv["MAX_MSAA"] : "1";
+                            string aniso = kv.ContainsKey("MAX_ANISO") ? kv["MAX_ANISO"] : "1";
+
+                            lines.Add("[OK]   GPU: " + gpu);
+                            lines.Add((api == "1.3" ? "[OK]   " : "[WARN] ") + "Vulkan API: " + api + (api == "1.2" ? " (KHR compatibility mode)" : ""));
+                            lines.Add((hasOut ? "[OK]   " : "[FAIL] ") + "Window Output (Swapchain): " + (hasOut ? "Available" : "Unavailable"));
+                            if (!hasOut) fails.Add("GPU does not expose a Vulkan swapchain for window presentation.");
+                            if (api == "1.2") warns.Add("Driver supports Vulkan 1.2 (KHR fallback mode). Updating to a Vulkan 1.3 driver is recommended.");
+
+                            bool geoOk = dynRop && dualSrc;
+                            lines.Add((geoOk ? "[OK]   " : "[WARN] ") + "Geo Renderer: " + (geoOk ? "Fully supported (MSAA up to " + msaa + "x, AF up to " + aniso + "x)" : "Unsupported (automatic fallback to paraLLEl-GS)"));
+                            if (!geoOk) warns.Add("Geo renderer requires extended dynamic state 3 & dual-source blend; the game will automatically use paraLLEl-GS (native PS2 resolution, no 2x-8x upscaling).");
+
+                            if (sharedQ)
+                            {
+                                lines.Add("[WARN] Queue Mode: Single graphics queue (shared compatibility mode)");
+                                warns.Add("Integrated / single-queue GPU detected: recommended 1x-2x resolution scale and MSAA Off for steady 60 FPS.");
+                            }
+                            else
+                            {
+                                lines.Add("[OK]   Queue Mode: Dedicated render + presentation queues");
+                            }
+                        }
+                        else
+                        {
+                            string err = kv.ContainsKey("VK_ERROR") ? kv["VK_ERROR"] : "No compatible Vulkan 1.2+ GPU detected.";
+                            lines.Add("[FAIL] Vulkan GPU: " + err);
+                            fails.Add(err + " Update your graphics driver.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lines.Add("[WARN] GPU probe failed: " + ex.Message);
+                        warns.Add("Could not complete GPU capability probe: " + ex.Message);
+                    }
+                }
+                else if (string.IsNullOrEmpty(probeExe))
+                {
+                    lines.Add("[FAIL] Runtime: ps2EntryRunner.exe not found in runtime folder.");
+                    fails.Add("Runner executable is missing. Re-extract the Project Geo-Fortress archive.");
+                }
+
+                // Append summary notes
+                if (fails.Count > 0)
+                {
+                    lines.Add("");
+                    lines.Add("--- Blocking Issues ---");
+                    foreach (string f in fails) lines.Add(" * " + f);
+                }
+                if (warns.Count > 0)
+                {
+                    lines.Add("");
+                    lines.Add("--- Limitations / Recommendations ---");
+                    foreach (string w in warns) lines.Add(" * " + w);
+                }
+
+                string reportText = string.Join(Environment.NewLine, lines);
+                _window.Dispatcher.Invoke(() =>
+                {
+                    _compatReport.Text = reportText;
+                    if (fails.Count > 0)
+                    {
+                        _compatVerdict.Text = "NOT COMPATIBLE";
+                        _compatBadge.Background = new SolidColorBrush(Color.FromRgb(252, 232, 230));
+                        _compatBadge.BorderBrush = new SolidColorBrush(Color.FromRgb(198, 72, 62));
+                        _compatVerdict.Foreground = new SolidColorBrush(Color.FromRgb(158, 36, 28));
+                        _compatSummary.Text = "Your system does not meet one or more mandatory requirements to launch Project Geo-Fortress. See blocking issues below.";
+                    }
+                    else if (warns.Count > 0)
+                    {
+                        _compatVerdict.Text = "CONDITIONAL (OK)";
+                        _compatBadge.Background = new SolidColorBrush(Color.FromRgb(255, 244, 222));
+                        _compatBadge.BorderBrush = new SolidColorBrush(Color.FromRgb(204, 146, 48));
+                        _compatVerdict.Foreground = new SolidColorBrush(Color.FromRgb(142, 92, 16));
+                        _compatSummary.Text = "Your system can run Project Geo-Fortress, with some limitations or recommended settings listed below.";
+                    }
+                    else
+                    {
+                        _compatVerdict.Text = "COMPATIBLE (OK)";
+                        _compatBadge.Background = new SolidColorBrush(Color.FromRgb(230, 244, 234));
+                        _compatBadge.BorderBrush = new SolidColorBrush(Color.FromRgb(76, 154, 99));
+                        _compatVerdict.Foreground = new SolidColorBrush(Color.FromRgb(30, 107, 54));
+                        _compatSummary.Text = "All system requirements are met. Geo renderer and 60 FPS mode are fully supported on your GPU.";
+                    }
+                });
+            });
         }
 
         private void PickAndInstallImage()
@@ -1679,19 +1976,19 @@ namespace GeoFortress
                         _settings["windowMode"] = "borderless";
                 }
 
-                string runnerExe = PrepareRunnerBinary();
-                string elfPath = _portable
-                    ? System.IO.Path.Combine(GetGameDataDir(), "SLUS_215.67")
-                    : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_root), "disc", "SLUS_215.67");
+                bool isJp;
+                string expectedHash;
+                string elfPath = ResolveElfPath(out isJp, out expectedHash);
+                string runnerExe = PrepareRunnerBinary(isJp);
 
                 if (!File.Exists(elfPath))
                 {
-                    Console.Error.WriteLine("Game executable SLUS_215.67 was not found.");
+                    Console.Error.WriteLine("Game executable " + System.IO.Path.GetFileName(elfPath) + " was not found.");
                     return 2;
                 }
-                if (_portable && !string.Equals(ComputeSha256Hex(elfPath), ExpectedElfSha256, StringComparison.OrdinalIgnoreCase))
+                if (_portable && !string.Equals(ComputeSha256Hex(elfPath), expectedHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    Console.Error.WriteLine("Unsupported or corrupted SLUS_215.67 executable.");
+                    Console.Error.WriteLine("Unsupported or corrupted " + System.IO.Path.GetFileName(elfPath) + " executable.");
                     return 2;
                 }
 

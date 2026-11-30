@@ -2,6 +2,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include <cstdlib>
 #include <cstdio>
 #include <initializer_list>
@@ -76,4 +77,4 @@ void apply480p(PS2Runtime &runtime) {
     runtime.registerFunction(0x1A1F10u, display480p);
 }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA current-renderer progressive test", "SLUS_215.67", 0x100008u, 0u, &SfexaProgressiveTest::apply480p)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA current-renderer progressive test", sfexa_region::kElfName, 0x100008u, 0u, &SfexaProgressiveTest::apply480p)

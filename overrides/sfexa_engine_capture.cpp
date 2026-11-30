@@ -9,6 +9,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -286,4 +287,4 @@ void apply(PS2Runtime &runtime)
 }
 } // namespace SfexaEngineCapture
 
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA engine census", "SLUS_215.67", 0x100008u, 0u, &SfexaEngineCapture::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA engine census", sfexa_region::kElfName, 0x100008u, 0u, &SfexaEngineCapture::apply)

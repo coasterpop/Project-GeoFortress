@@ -12,6 +12,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 
 #include <cstdio>
 #include <cstring>
@@ -60,20 +61,20 @@ inline uint32_t gp(R5900Context *ctx) { return GPR_U32(ctx, 28); }
 void setupContext(uint8_t *rdram, R5900Context *ctx)
 {
     const uint32_t desc = GPR_U32(ctx, 4);
-    st32(rdram, gp(ctx) - 0x6EE0u, 0x444AF0u);
-    st32(rdram, gp(ctx) - 0x6EDCu, ld32(rdram, 0x444B60u));
+    st32(rdram, gp(ctx) - 0x6EE0u, sfexa_region::addr(0x444AF0u));
+    st32(rdram, gp(ctx) - 0x6EDCu, ld32(rdram, sfexa_region::addr(0x444B60u)));
     for (uint32_t i = 0; i < 8u; ++i)
-        st32(rdram, 0x461310u + i * 4u, ld32(rdram, desc + i * 4u));
+        st32(rdram, sfexa_region::addr(0x461310u) + i * 4u, ld32(rdram, desc + i * 4u));
     SET_GPR_S32(ctx, 5, int32_t(ld32(rdram, desc)));
     SET_GPR_S32(ctx, 6, int32_t(ld32(rdram, desc + 4u)));
     SET_GPR_S32(ctx, 7, int32_t(ld32(rdram, desc + 8u)));
     SET_GPR_S32(ctx, 8, int32_t(ld32(rdram, desc + 0xCu)));
     SET_GPR_U64(ctx, 9, 2u);
-    SET_GPR_U32(ctx, 4, 0x461430u);
+    SET_GPR_U32(ctx, 4, sfexa_region::addr(0x461430u));
 }
 void setupClear(uint8_t *, R5900Context *ctx)
 {
-    SET_GPR_U32(ctx, 4, 0x461330u);
+    SET_GPR_U32(ctx, 4, sfexa_region::addr(0x461330u));
     SET_GPR_U64(ctx, 5, 0u);
     SET_GPR_U64(ctx, 6, 0x80u);
 }
@@ -86,7 +87,7 @@ void setupLocal(uint8_t *, R5900Context *ctx)
     SET_GPR_U64(ctx, 6, 0x18u);
 }
 void setupLocalOnly(uint8_t *, R5900Context *ctx) { SET_GPR_U32(ctx, 4, sp(ctx) + 0x10u); }
-void setupTable(uint8_t *, R5900Context *ctx) { SET_GPR_U32(ctx, 4, 0x3AADF0u); }
+void setupTable(uint8_t *, R5900Context *ctx) { SET_GPR_U32(ctx, 4, sfexa_region::addr(0x3AADF0u)); }
 void setupColour(uint8_t *rdram, R5900Context *ctx) { st32(rdram, gp(ctx) - 0x6EE8u, 0x44FF0000u); }
 void setupNone(uint8_t *, R5900Context *) {}
 void setupScale(uint8_t *, R5900Context *ctx)
@@ -94,7 +95,7 @@ void setupScale(uint8_t *, R5900Context *ctx)
     for (int r = 12; r <= 15; ++r)
         setF(ctx, r, 0x3F800000u); // 1.0
 }
-void setupClipper(uint8_t *, R5900Context *ctx) { SET_GPR_U32(ctx, 4, 0x35B1D0u); }
+void setupClipper(uint8_t *, R5900Context *ctx) { SET_GPR_U32(ctx, 4, sfexa_region::addr(0x35B1D0u)); }
 void setupViewport(uint8_t *, R5900Context *ctx)
 {
     setF(ctx, 12, 0x43A00000u);
@@ -103,9 +104,9 @@ void setupViewport(uint8_t *, R5900Context *ctx)
     setF(ctx, 15, 0x45000000u);
     setF(ctx, 16, 0x4B7FFFFFu);
     setF(ctx, 17, 0u);
-    SET_GPR_U32(ctx, 4, 0x461500u);
+    SET_GPR_U32(ctx, 4, sfexa_region::addr(0x461500u));
 }
-void setupViewportApply(uint8_t *, R5900Context *ctx) { SET_GPR_U32(ctx, 4, 0x461500u); }
+void setupViewportApply(uint8_t *, R5900Context *ctx) { SET_GPR_U32(ctx, 4, sfexa_region::addr(0x461500u)); }
 void setupPrim46(uint8_t *, R5900Context *ctx)
 {
     SET_GPR_U64(ctx, 4, 0x46u);
@@ -194,7 +195,7 @@ void graphicsInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             st32(rdram, gp(ctx) - 0x6EF0u, created);
             if (created == 0u)
             {
-                SET_GPR_U32(ctx, 4, 0x444B70u);
+                SET_GPR_U32(ctx, 4, sfexa_region::addr(0x444B70u));
                 SET_GPR_U32(ctx, 31, kFailResume);
                 ctx->pc = 0x12DDE0u;
                 if (!runtime->callGuest(rdram, ctx, 0x12DDE0u, kFailCall, kFailResume))
@@ -221,5 +222,5 @@ void apply(PS2Runtime &runtime)
 }
 } // namespace SfexaBootHw
 
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA boot init without hardware registers", "SLUS_215.67", 0x100008u, 0u,
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA boot init without hardware registers", sfexa_region::kElfName, 0x100008u, 0u,
                            &SfexaBootHw::apply)

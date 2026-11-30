@@ -14,6 +14,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -26,7 +27,7 @@ namespace SfexaDrawStats
 {
     using Clock = std::chrono::steady_clock;
 
-    constexpr uint32_t kShaderCurrent = 0x493620u;
+    constexpr uint32_t kShaderCurrent = sfexa_region::addr(0x493620u);
     constexpr uint32_t kShaderSlots = 128u; // table 0x3CF7B0 has 122 entries; 127 = out of range
 
     struct ShaderCount
@@ -213,4 +214,4 @@ namespace SfexaDrawStats
         std::fprintf(stderr, "[draw:stats] on, %d hooks, report every 10 s\n", hooked);
     }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA draw statistics", "SLUS_215.67", 0x100008u, 0u, &SfexaDrawStats::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA draw statistics", sfexa_region::kElfName, 0x100008u, 0u, &SfexaDrawStats::apply)

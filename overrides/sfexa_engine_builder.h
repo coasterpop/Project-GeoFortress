@@ -12,6 +12,7 @@
 
 #include "runtime/gs/engine_frame.h"
 #include "sfexa_asset_image.h"
+#include "sfexa_region.h"
 #include "runtime/ps2_host_menu.h"
 #include "runtime/gs/gs_scanout_options.h"
 #include "ps2x/iop/state_io.h"
@@ -331,7 +332,7 @@ public:
     void centeredArt() { centeredArt_ = true; }
 
 private:
-    static constexpr uint32_t kBlendPresets = 0x3CF620u; // 4 blend presets (0x198AE0 builds their blocks)
+    static constexpr uint32_t kBlendPresets = sfexa_region::addr(0x3CF620u); // 4 blend presets (0x198AE0 builds their blocks)
 
     template <typename F>
     void forCtx(uint32_t sel, F &&f)

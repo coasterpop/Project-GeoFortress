@@ -3,6 +3,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -57,7 +58,7 @@ namespace
             const uint32_t block = GPR_U32(ctx, 5);
             const uint32_t request = GPR_U32(ctx, 6);
             const uint32_t align = GPR_U32(ctx, 7);
-            if (heap == 0x493640u)
+            if (heap == sfexa_region::addr(0x493640u))
             {
                 const uint32_t base = FAST_READ32(heap);
                 const uint32_t size = FAST_READ32(heap + 4u);
@@ -101,4 +102,4 @@ namespace
     }
 }
 
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA resource heap capture", "SLUS_215.67", 0x100008u, 0u, &applyBufferHeapCapture)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA resource heap capture", sfexa_region::kElfName, 0x100008u, 0u, &applyBufferHeapCapture)

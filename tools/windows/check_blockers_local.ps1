@@ -82,11 +82,24 @@ if ($Profile) {
     $env:PS2X_CONTROL = (Resolve-Path $control).Path
 }
 $runLogDir = if ($env:SFEXA_LAUNCHER_LOG_DIR) { $env:SFEXA_LAUNCHER_LOG_DIR } else { 'C:/sfexa' }
+# Keep only the last 5 run logs/err files in $runLogDir so local runs do not accumulate unboundedly.
+foreach ($pattern in @('run_*.log', 'run_*.err')) {
+    Get-ChildItem -LiteralPath $runLogDir -Filter $pattern -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 5 |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+}
 $p = Start-Process -FilePath $Runner -ArgumentList 'C:/sfexa/disc/SLUS_215.67' -WorkingDirectory 'C:/sfexa/Project-GeoFortress/generated' -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runLogDir "run_$Tag.log") -RedirectStandardError (Join-Path $runLogDir "run_$Tag.err") -PassThru
 "runner pid $($p.Id)"
 if ($env:SFEXA_LAUNCHER_HANDOFF) { Set-Content -LiteralPath $env:SFEXA_LAUNCHER_HANDOFF -Value $p.Id }
 $watchPython = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
 $vuWatchScript = Join-Path $PSScriptRoot 'watch_vu_coverage.py'
-$vuWatchLog = "C:/sfexa/Project-GeoFortress/generated/vu_auto_$Tag"
-Start-Process -FilePath $watchPython -ArgumentList @('-u', $vuWatchScript, "$($p.Id)") -WindowStyle Hidden -RedirectStandardOutput "$vuWatchLog.log" -RedirectStandardError "$vuWatchLog.err" | Out-Null
+if ((Test-Path -LiteralPath $watchPython) -and (Test-Path -LiteralPath $vuWatchScript)) {
+    foreach ($pattern in @('vu_auto_*.log', 'vu_auto_*.err')) {
+        Get-ChildItem -LiteralPath 'C:/sfexa/Project-GeoFortress/generated' -Filter $pattern -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 5 |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+    $vuWatchLog = "C:/sfexa/Project-GeoFortress/generated/vu_auto_$Tag"
+    Start-Process -FilePath $watchPython -ArgumentList @('-u', $vuWatchScript, "$($p.Id)") -WindowStyle Hidden -RedirectStandardOutput "$vuWatchLog.log" -RedirectStandardError "$vuWatchLog.err" | Out-Null
+}
 # Manual verification: leave the runner running until the owner closes its window.

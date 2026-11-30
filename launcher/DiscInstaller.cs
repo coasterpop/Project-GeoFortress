@@ -212,6 +212,18 @@ public static class ExaDiscInstaller
         }
     }
 
+    private sealed class RegionSpec {
+        public string ElfName;
+        public string Serial;
+        public string Region;
+        public string Sha256;
+    }
+
+    private static readonly RegionSpec[] SupportedRegions = new[] {
+        new RegionSpec { ElfName = "SLUS_215.67", Serial = "SLUS-21567", Region = "NTSC-U", Sha256 = "82E4A390A0865699DB094BE1518BDB5B70994BA3E8C9D001C5CD626BFF3AFEE3" },
+        new RegionSpec { ElfName = "SLPM_666.46", Serial = "SLPM-66646", Region = "NTSC-J", Sha256 = "BC5EE157FA4E61E34895652EC623754EC2BF5787B28B30AC8E060F2257882548" }
+    };
+
     public static void Install(string discFile, string destination, string expectedElfHash, string progressFile) {
         destination = Path.GetFullPath(destination);
         if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Game data already exists. The installer never overwrites an installation.");
@@ -220,7 +232,7 @@ public static class ExaDiscInstaller
         if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0) throw new IOException("The install directory must not be a link.");
         string staging = Path.Combine(parent, ".install-" + Guid.NewGuid().ToString("N"));
         try {
-            Progress(progressFile, "installing", "Checking NTSC-U disc image...", 0);
+            Progress(progressFile, "installing", "Checking disc image...", 0);
             using (var stream = new FileStream(discFile, FileMode.Open, FileAccess.Read, FileShare.Read)) {
                 SectorLayout layout = DetectLayout(stream);
                 byte[] descriptor = null;
@@ -233,14 +245,19 @@ public static class ExaDiscInstaller
                 if (descriptor == null || descriptor[6] != 1 || BitConverter.ToUInt16(descriptor, 128) != 2048) throw new InvalidDataException("Unsupported disc filesystem.");
                 var files = new List<Entry>();
                 Walk(stream, layout, (long)U32(descriptor, 158) * 2048, checked((int)U32(descriptor, 166)), "", files, new HashSet<long>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0);
-                var elf = files.FirstOrDefault(f => f.Path.Equals("SLUS_215.67", StringComparison.OrdinalIgnoreCase));
+                RegionSpec matchedRegion = null;
+                Entry elf = null;
+                foreach (var spec in SupportedRegions) {
+                    var candidate = files.FirstOrDefault(f => f.Path.Equals(spec.ElfName, StringComparison.OrdinalIgnoreCase));
+                    if (candidate != null) { matchedRegion = spec; elf = candidate; break; }
+                }
                 var cnf = files.FirstOrDefault(f => f.Path.Equals("SYSTEM.CNF", StringComparison.OrdinalIgnoreCase));
-                if (elf == null || cnf == null || cnf.Size > 65536 || elf.Size > 64 * 1024 * 1024) throw new InvalidDataException("Wrong game or region. Shining Force EXA NTSC-U (SLUS-21567) is required.");
+                if (elf == null || cnf == null || cnf.Size > 65536 || elf.Size > 64 * 1024 * 1024) throw new InvalidDataException("Wrong game or region. Shining Force EXA NTSC-U (SLUS-21567) or NTSC-J (SLPM-66646) is required.");
                 string config = Encoding.ASCII.GetString(ReadLogical(stream, layout, cnf.Offset, (int)cnf.Size));
-                if (config.IndexOf("SLUS_215.67", StringComparison.OrdinalIgnoreCase) < 0 || config.IndexOf("NTSC", StringComparison.OrdinalIgnoreCase) < 0)
-                    throw new InvalidDataException("SYSTEM.CNF does not match Shining Force EXA NTSC-U.");
+                if (config.IndexOf(matchedRegion.ElfName, StringComparison.OrdinalIgnoreCase) < 0 || config.IndexOf("NTSC", StringComparison.OrdinalIgnoreCase) < 0)
+                    throw new InvalidDataException("SYSTEM.CNF does not match Shining Force EXA " + matchedRegion.Region + ".");
                 string elfHash = Hash(ReadLogical(stream, layout, elf.Offset, (int)elf.Size));
-                if (!elfHash.Equals(expectedElfHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsupported executable revision or modified disc. Use the original USA SLUS-21567 disc.");
+                if (!elfHash.Equals(matchedRegion.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsupported executable revision or modified disc. Use an original " + matchedRegion.Serial + " disc.");
                 long total = files.Sum(f => f.Size);
                 if (total > layout.LogicalLength) throw new InvalidDataException("Invalid overlapping disc extents.");
                 var drive = new DriveInfo(Path.GetPathRoot(destination));
@@ -253,7 +270,7 @@ public static class ExaDiscInstaller
                     Directory.CreateDirectory(Path.GetDirectoryName(output));
                     CopyLogicalToFile(stream, layout, entry.Offset, entry.Size, output, progressFile, entry.Path, ref copied, total);
                 }
-                File.WriteAllText(Path.Combine(staging, "install.json"), Json.Serialize(new { schema = 1, game = "SLUS-21567", region = "NTSC-U", elfSha256 = elfHash, files = files.Select(f => new { path = f.Path, size = f.Size }).ToArray() }));
+                File.WriteAllText(Path.Combine(staging, "install.json"), Json.Serialize(new { schema = 1, game = matchedRegion.Serial, region = matchedRegion.Region, elf = matchedRegion.ElfName, elfSha256 = elfHash, files = files.Select(f => new { path = f.Path, size = f.Size }).ToArray() }));
             }
             Directory.Move(staging, destination);
             Progress(progressFile, "finished", "Game installed. Select Play to start.", 100);
@@ -299,16 +316,21 @@ public static class ExaDiscInstaller
             Progress(progressFile, "installing", "Checking extracted game folder...", 0);
             var files = new List<FolderEntry>();
             EnumerateFolder(sourceFolder, sourceFolder, "", files, new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0);
-            var elf = files.FirstOrDefault(f => f.RelativePath.Equals("SLUS_215.67", StringComparison.OrdinalIgnoreCase));
+            RegionSpec matchedRegion = null;
+            FolderEntry elf = null;
+            foreach (var spec in SupportedRegions) {
+                var candidate = files.FirstOrDefault(f => f.RelativePath.Equals(spec.ElfName, StringComparison.OrdinalIgnoreCase));
+                if (candidate != null) { matchedRegion = spec; elf = candidate; break; }
+            }
             var cnf = files.FirstOrDefault(f => f.RelativePath.Equals("SYSTEM.CNF", StringComparison.OrdinalIgnoreCase));
             if (elf == null || cnf == null || cnf.Size > 65536 || elf.Size > 64 * 1024 * 1024)
-                throw new InvalidDataException("Selected folder is missing SLUS_215.67 or SYSTEM.CNF. Shining Force EXA NTSC-U (SLUS-21567) is required.");
+                throw new InvalidDataException("Selected folder is missing SLUS_215.67 / SLPM_666.46 or SYSTEM.CNF. Shining Force EXA NTSC-U or NTSC-J is required.");
             string config = File.ReadAllText(cnf.FullPath, Encoding.ASCII);
-            if (config.IndexOf("SLUS_215.67", StringComparison.OrdinalIgnoreCase) < 0 || config.IndexOf("NTSC", StringComparison.OrdinalIgnoreCase) < 0)
-                throw new InvalidDataException("SYSTEM.CNF does not match Shining Force EXA NTSC-U.");
+            if (config.IndexOf(matchedRegion.ElfName, StringComparison.OrdinalIgnoreCase) < 0 || config.IndexOf("NTSC", StringComparison.OrdinalIgnoreCase) < 0)
+                throw new InvalidDataException("SYSTEM.CNF does not match Shining Force EXA " + matchedRegion.Region + ".");
             string elfHash = HashFile(elf.FullPath);
-            if (!elfHash.Equals(expectedElfHash, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Unsupported executable revision or modified files. Use the original USA SLUS-21567 disc.");
+            if (!elfHash.Equals(matchedRegion.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Unsupported executable revision or modified files. Use the original " + matchedRegion.Serial + " disc.");
             long total = files.Sum(f => f.Size);
             var drive = new DriveInfo(Path.GetPathRoot(destination));
             if (drive.AvailableFreeSpace < total + 64 * 1024 * 1024) throw new IOException("Not enough free disk space for game data.");
@@ -329,7 +351,7 @@ public static class ExaDiscInstaller
                     }
                 }
             }
-            File.WriteAllText(Path.Combine(staging, "install.json"), Json.Serialize(new { schema = 1, game = "SLUS-21567", region = "NTSC-U", elfSha256 = elfHash, files = files.Select(f => new { path = f.RelativePath, size = f.Size }).ToArray() }));
+            File.WriteAllText(Path.Combine(staging, "install.json"), Json.Serialize(new { schema = 1, game = matchedRegion.Serial, region = matchedRegion.Region, elf = matchedRegion.ElfName, elfSha256 = elfHash, files = files.Select(f => new { path = f.RelativePath, size = f.Size }).ToArray() }));
             Directory.Move(staging, destination);
             Progress(progressFile, "finished", "Game installed. Select Play to start.", 100);
         } catch (Exception error) {

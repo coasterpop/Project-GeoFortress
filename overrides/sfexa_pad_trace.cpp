@@ -4,6 +4,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -84,4 +85,4 @@ namespace SfexaPadTrace
         std::fprintf(stderr, "[pad2] trace on\n");
     }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA pad library trace", "SLUS_215.67", 0x100008u, 0u, &SfexaPadTrace::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA pad library trace", sfexa_region::kElfName, 0x100008u, 0u, &SfexaPadTrace::apply)

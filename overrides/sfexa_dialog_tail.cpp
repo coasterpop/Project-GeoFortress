@@ -10,6 +10,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include <cstdio>
 #include "sfexa_dialog_tail.h"
 
@@ -40,4 +41,4 @@ namespace SfexaDialogTail
         runtime.registerFunction(kSprite, &sprite);
     }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA dialog tail UV", "SLUS_215.67", 0x100008u, 0u, &SfexaDialogTail::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA dialog tail UV", sfexa_region::kElfName, 0x100008u, 0u, &SfexaDialogTail::apply)

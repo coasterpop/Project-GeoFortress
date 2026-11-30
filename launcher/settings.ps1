@@ -14,7 +14,10 @@ function Test-GameInstalled {
     $gameRoot = Join-Path $root 'data\game'
     try {
         $manifest = Get-Content -LiteralPath (Join-Path $gameRoot 'install.json') -Raw -ErrorAction Stop | ConvertFrom-Json
-        if ($manifest.schema -ne 1 -or $manifest.game -ne 'SLUS-21567' -or $manifest.region -ne 'NTSC-U' -or !$manifest.files.Count) { return $false }
+        if ($manifest.schema -ne 1 -or !$manifest.files.Count) { return $false }
+        $isUs = ($manifest.game -eq 'SLUS-21567' -and $manifest.region -eq 'NTSC-U')
+        $isJp = ($manifest.game -eq 'SLPM-66646' -and $manifest.region -eq 'NTSC-J')
+        if (!$isUs -and !$isJp) { return $false }
         $canonical = [IO.Path]::GetFullPath($gameRoot) + [IO.Path]::DirectorySeparatorChar
         foreach ($file in $manifest.files) {
             $path = [IO.Path]::GetFullPath((Join-Path $gameRoot $file.path))
@@ -22,8 +25,10 @@ function Test-GameInstalled {
             $actual = Get-Item -LiteralPath $path -ErrorAction Stop
             if ($actual.PSIsContainer -or $actual.Length -ne [long]$file.size) { return $false }
         }
-        $hash = (Get-FileHash -LiteralPath (Join-Path $gameRoot 'SLUS_215.67') -Algorithm SHA256 -ErrorAction Stop).Hash
-        return $hash -eq '82E4A390A0865699DB094BE1518BDB5B70994BA3E8C9D001C5CD626BFF3AFEE3'
+        $elfName = if ($isJp) { 'SLPM_666.46' } else { 'SLUS_215.67' }
+        $expectedHash = if ($isJp) { 'BC5EE157FA4E61E34895652EC623754EC2BF5787B28B30AC8E060F2257882548' } else { '82E4A390A0865699DB094BE1518BDB5B70994BA3E8C9D001C5CD626BFF3AFEE3' }
+        $hash = (Get-FileHash -LiteralPath (Join-Path $gameRoot $elfName) -Algorithm SHA256 -ErrorAction Stop).Hash
+        return $hash -eq $expectedHash
     } catch { return $false }
 }
 function Get-LaunchReadiness {
@@ -54,6 +59,7 @@ $script:optionSpecs = @(
     @{ key='PS2X_GSN_MSAA'; label='MSAA'; values=@('1','2','4','8'); shown=@('Off','2x','4x','8x'); default='1'; nativeOnly=$true },
     @{ key='PS2X_POST_AA'; label='Post AA'; values=@('off','fxaa','smaa'); shown=@('Off','FXAA','SMAA'); default='off' },
     @{ key='PS2X_ANTI_BLUR'; label='Anti-blur'; values=@('0','1'); shown=@('Off','On'); default='1'; nativeOnly=$true },
+    @{ key='PS2X_OUTLINES'; label='Model outlines'; values=@('0','thin','1'); shown=@('Off','Thin (HD)','Original (PS2)'); default='1' },
     @{ key='PS2X_PRESENT_FILTER'; label='Output filter'; values=@('0','1'); shown=@('Sharp','Smooth'); default='1' },
     @{ key='PS2X_60FPS'; label='Frame rate'; values=@('0','1'); shown=@('30 FPS - Original','60 FPS'); default='1' },
     @{ key='PS2X_AUDIO_MUTE'; label='Audio'; values=@('0','1'); shown=@('On','Muted'); default='0' }

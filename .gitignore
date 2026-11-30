@@ -4,10 +4,12 @@ game
 *.iso
 *.bin
 SLUS_*
+SLPM_*
 *.IRX
 *.irx
 # Generated code and build output
 generated/
+generated_jp/
 build/
 out/
 

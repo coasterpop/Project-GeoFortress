@@ -5,6 +5,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -22,4 +23,4 @@ void install(PS2Runtime& runtime) {
     runtime.registerFunction(0x10A9D0u,release);
 }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA matching IOP heap free", "SLUS_215.67", 0x100008u, 0u, &SfexaIopHeap::install)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA matching IOP heap free", sfexa_region::kElfName, 0x100008u, 0u, &SfexaIopHeap::install)

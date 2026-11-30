@@ -2,6 +2,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include "sfexa_side_camera_policy.h"
 #include "runtime/ps2_host_menu.h"
 #include <cstdlib>
@@ -155,11 +156,54 @@ void charaVisibilityDist(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     if(scale>1.f)ctx->f[12]*=scale;
     charaVisOriginal(rdram,ctx,runtime);
 }
+PS2Runtime::RecompiledFunction distSqOriginal{};
+// 0x1AB9F0(a, b): returns squared Euclidean distance. Scale the distance check for the remaining render-only
+// visibility cutoffs (0x1C5380/0x1C52E0 2250u chara cap, 0x27F110 2400u prop/shadow cap, 0x27EAB0 per-prop cap).
+void renderDistSq(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const uint32_t caller=GPR_U32(ctx,31);
+    distSqOriginal(rdram,ctx,runtime);
+    const float scale=ps2_host_menu::drawDistanceScale();
+    if(scale<=1.f)return;
+    if(caller==0x1C54B0u || caller==0x1C5324u || caller==0x27F164u || caller==0x27EB1Cu) {
+        ctx->f[0]/=(scale*scale);
+    }
+}
+PS2Runtime::RecompiledFunction groundYOriginal{};
+// 0x288B60 (via 0x1BDA70): ground height query. 0x1C7060 draws each character's ground blob shadow as a flat
+// 300x300 quad shifted 50 units toward the camera; at extended draw distances or shallow uphill angles, the
+// vertical component of that 50-unit pull drops to ~1-3 units and the quad sinks under the terrain mesh until
+// the player walks closer. Keep a minimum vertical clearance without lifting close characters' shadows.
+void blobShadowGroundY(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const uint32_t caller=GPR_U32(ctx,31);
+    const float x=ctx->f[12], z=ctx->f[14];
+    groundYOriginal(rdram,ctx,runtime);
+    const float scale=ps2_host_menu::drawDistanceScale();
+    if(scale<=1.f || caller!=0x1C70F0u || ctx->f[0]<-29000.f)return;
+    const uint32_t camPtrAddr=ADD32(GPR_U32(ctx,28),0xFFFF92D4u)&0x1FFFFFFFu;
+    const uint32_t cam=(camPtrAddr+4u<=0x02000000u)?(FAST_READ32(camPtrAddr)&0x1FFFFFFFu):0u;
+    if(!cam || cam+12u>0x02000000u)return;
+    const float cx=SfexaSideCamera::readFloat(rdram,cam);
+    const float cy=SfexaSideCamera::readFloat(rdram,cam+4u);
+    const float cz=SfexaSideCamera::readFloat(rdram,cam+8u);
+    const float dx=cx-x, dy=cy-ctx->f[0], dz=cz-z;
+    const float dist=std::sqrt(dx*dx+dy*dy+dz*dz);
+    if(dist>1.f) {
+        const float liftY=50.f*(dy/dist);
+        constexpr float minClearance=10.f;
+        if(liftY<minClearance) {
+            ctx->f[0]+=(minClearance-liftY);
+        }
+    }
+}
 void apply(PS2Runtime &runtime) {
     drawRadiusOriginal=runtime.lookupFunction(0x1DAE30u);
     if(drawRadiusOriginal)runtime.registerFunction(0x1DAE30u,withinDrawRadius);
     charaVisOriginal=runtime.lookupFunction(0x294F70u);
     if(charaVisOriginal)runtime.registerFunction(0x294F70u,charaVisibilityDist);
+    distSqOriginal=runtime.lookupFunction(0x1AB9F0u);
+    if(distSqOriginal)runtime.registerFunction(0x1AB9F0u,renderDistSq);
+    groundYOriginal=runtime.lookupFunction(0x288B60u);
+    if(groundYOriginal)runtime.registerFunction(0x288B60u,blobShadowGroundY);
     // Installed on every start: the host settings menu switches 16:9 while the game runs (engine renderer only;
     // paraLLEl-GS keeps the aspect it started with), and the hook expands the camera only while it is on.
     if(enabled("PS2X_WIDESCREEN")) {
@@ -181,4 +225,4 @@ void apply(PS2Runtime &runtime) {
     if(onScreenOriginal)runtime.registerFunction(0x286D60u,onScreen);
 }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA main camera side expansion", "SLUS_215.67", 0x100008u, 0u, &SfexaSideCameraOverride::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA main camera side expansion", sfexa_region::kElfName, 0x100008u, 0u, &SfexaSideCameraOverride::apply)

@@ -18,6 +18,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include "runtime/ee_scheduler.h"
 
 #include <algorithm>
@@ -229,7 +230,7 @@ void setTimerAlarm(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
 }
 
 // ---------------------------------------------------------------- T1 CRI clock
-constexpr uint32_t kCriRefs = 0x3CF598u, kCriIndex = 0x3CF59Cu, kCriRate = 0x3CF590u;
+constexpr uint32_t kCriRefs = sfexa_region::addr(0x3CF598u), kCriIndex = sfexa_region::addr(0x3CF59Cu), kCriRate = sfexa_region::addr(0x3CF590u);
 constexpr uint64_t kCriTickCycles = 512u; // EE cycles per BUSCLK / 256 tick
 struct CriClock
 {
@@ -259,7 +260,7 @@ void criStart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     SET_GPR_U64(ctx, 16, GPR_U64(ctx, 4));
     SET_GPR_U32(ctx, 5, sp(ctx));
     st64(rdram, sp(ctx) + 0x18u, GPR_U64(ctx, 31));
-    SET_GPR_U32(ctx, 4, 0x44D890u);
+    SET_GPR_U32(ctx, 4, sfexa_region::addr(0x44D890u));
     SET_GPR_U32(ctx, 31, 0x18CA68u);
     ctx->pc = 0x145788u;
     if (!runtime->callGuest(rdram, ctx, 0x145788u, 0x18CA60u, 0x18CA68u))
@@ -280,7 +281,7 @@ afterIndex:
             st64(rdram, kCriRate, 1u);
             goto epilogue;
         }
-        SET_GPR_U32(ctx, 4, 0x44D898u);
+        SET_GPR_U32(ctx, 4, sfexa_region::addr(0x44D898u));
         SET_GPR_U32(ctx, 5, sp(ctx));
         SET_GPR_U32(ctx, 31, 0x18CAD8u);
         ctx->pc = 0x145788u;
@@ -390,4 +391,4 @@ void apply(PS2Runtime &runtime)
 }
 } // namespace SfexaHostTimers
 
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA host timers", "SLUS_215.67", 0x100008u, 0u, &SfexaHostTimers::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA host timers", sfexa_region::kElfName, 0x100008u, 0u, &SfexaHostTimers::apply)

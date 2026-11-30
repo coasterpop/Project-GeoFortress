@@ -4,11 +4,12 @@
 #include <cstdint>
 #include <cstring>
 #include <cmath>
+#include "sfexa_region.h"
 
 namespace SfexaSideCamera {
-constexpr uint32_t MainPointer=0x451244u;
+constexpr uint32_t MainPointer=sfexa_region::addr(0x451244u);
 constexpr uint32_t MainCaller=0x1D9CECu;
-constexpr uint32_t MapCamera=0x004D4D00u;
+constexpr uint32_t MapCamera=sfexa_region::addr(0x004D4D00u);
 constexpr uint32_t MapCaller=0x2BFA64u;
 inline float readFloat(const uint8_t *memory,uint32_t address) {
     float value;std::memcpy(&value,memory+address,4);return value;

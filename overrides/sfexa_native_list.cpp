@@ -31,6 +31,7 @@
 #include "sfexa_engine_builder.h"
 #include "sfexa_dialog_tail.h"
 #include "sfexa_screen_producers.h"
+#include "sfexa_region.h"
 #include "sfexa_native_pxvb.h"
 
 #include <algorithm>
@@ -176,7 +177,7 @@ const Gen::Program *findProgram(uint32_t packet)
     {
         std::unordered_map<uint32_t, const Gen::Program *> m;
         for (const auto &p : Gen::kPrograms)
-            m[p.packet] = &p;
+            m[sfexa_region::addr(p.packet)] = &p;
         return m;
     }();
     const auto it = map.find(packet);
@@ -1230,9 +1231,9 @@ void translate(const uint8_t *rdram, const std::vector<Entry> &entries)
         if (e.kind == Kind::Program)
         {
             ++s_stats.programs;
-            s_vu.program = e.address;
             s_vu.bound = findProgram(e.address);
-            if (!s_vu.bound && e.address != 0x357F00u)
+            s_vu.program = s_vu.bound ? s_vu.bound->packet : e.address;
+            if (!s_vu.bound && e.address != sfexa_region::addr(0x357F00u))
             {
                 ++s_stats.unknownPrograms;
                 s_unknownProgram = e.address;
@@ -1695,15 +1696,16 @@ constexpr uint32_t kConstsCall = 0x12F540u, kMatrixCall = 0x12E6D0u, kSetupCall 
 // 0x1AA290 (record), palette 0x1AA3B0 (record); 0x1AB580 (group, index, source) uploads a table entry's image from
 // the given pixels (the font's glyph cache, refilled between text draws).
 constexpr uint32_t kImageListUploadCall = 0x1AA290u, kPaletteListUploadCall = 0x1AA3B0u, kEntrySourceUploadCall = 0x1AB580u;
-constexpr uint32_t kTextureGroups = 0x493654u; // 0x1AA9A0: [group * 8 + 4] -> 0x28-byte texture entries
+constexpr uint32_t kTextureGroups = sfexa_region::addr(0x493654u); // 0x1AA9A0: [group * 8 + 4] -> 0x28-byte texture entries
 constexpr uint32_t kTableBindReturn = 0x1A7C04u; // 0x1A7B70 -> 0x12FA70(entry, sel)
 constexpr uint32_t kMovieUploadCall = 0x1B1C70u, kMovieDrawCall = 0x26BB90u;
 constexpr uint32_t kMovieBindReturn = 0x1A7DD0u; // 0x26BB90 -> 0x1A7C90 -> 0x12FA70
-constexpr uint32_t kMovieDrawTable = 0x4C7350u;  // 16-byte entries, +4 movie slot number
-constexpr uint32_t kMovieSlots = 0x494F50u;      // 0xF0-byte slots; the slot object is slot + 0x10
+constexpr uint32_t kMovieDrawTable = sfexa_region::addr(0x4C7350u);  // 16-byte entries, +4 movie slot number
+constexpr uint32_t kMovieSlots = sfexa_region::addr(0x494F50u);      // 0xF0-byte slots; the slot object is slot + 0x10
 constexpr uint32_t kEnvCall = 0x1A1F10u, kDisplayCopyCall = 0x1A23F0u, kTargetSetCall = 0x1A2580u, kTargetDescCall = 0x28A100u,
                    kSampleTargetCall = 0x1A7E00u, kShadowPassCall = 0x28A690u;
-constexpr uint32_t kShadowPaletteTable = 0x49368Cu, kShadowPaletteHandle = 0x4D17C0u; // 0x1AAF20: table + handle * 0x30
+constexpr uint32_t kShadowPaletteTable = sfexa_region::addr(0x49368Cu), kShadowPaletteHandle = sfexa_region::addr(0x4D17C0u); // 0x1AAF20: table + handle * 0x30
+constexpr uint32_t kOutlineWidthAddr = sfexa_region::addr(0x4D17C8u); // float outline quad offset read by 0x28A690
 constexpr int kEngineHooks = 48;
 // Survey of the packet producers: 0x12F9F0 (A+D block copy), 0x12F9D0 (A+D block reference), 0x12F8A0 (register cache
 // flush) are called by the state setters; 0x12EB60 (inline block end), 0x12EBC0 (reference), 0x12ECD0 (call) by
@@ -1749,8 +1751,8 @@ constexpr uint32_t kDialogTail = 1u << 17;
 const GeneratedScreenProducer *screenProducer(uint32_t ra)
 {
     const auto *it = std::lower_bound(std::begin(kGeneratedScreenProducers), std::end(kGeneratedScreenProducers), ra,
-                                      [](const GeneratedScreenProducer &p, uint32_t key) { return p.ra < key; });
-    return it != std::end(kGeneratedScreenProducers) && it->ra == ra ? it : nullptr;
+                                      [](const GeneratedScreenProducer &p, uint32_t key) { return sfexa_region::addr(p.ra) < key; });
+    return it != std::end(kGeneratedScreenProducers) && sfexa_region::addr(it->ra) == ra ? it : nullptr;
 }
 
 // A producer's block as typed row entries. One record: the rows after its header row. Several (a number and its
@@ -2159,9 +2161,9 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
         {
         case Kind::Program:
             ++s_stats.programs;
-            s_vu.program = e.address;
             s_vu.bound = findProgram(e.address);
-            if (!s_vu.bound && e.address != 0x357F00u)
+            s_vu.program = s_vu.bound ? s_vu.bound->packet : e.address;
+            if (!s_vu.bound && e.address != sfexa_region::addr(0x357F00u))
                 ++s_stats.unknownPrograms, s_unknownProgram = e.address;
             break;
         case Kind::Consts:
@@ -2529,6 +2531,8 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         // Calls whose effect is read after they return (0x28A100) or that bracket a bind (0x1A7E00, 0x28A690).
         const bool entering = ctx->pc == kEngineHookAddress[Index];
         const uint32_t a0 = GPR_U32(ctx, 4), a1 = GPR_U32(ctx, 5), a2 = GPR_U32(ctx, 6), a3 = GPR_U32(ctx, 7), ra = GPR_U32(ctx, 31);
+        uint32_t savedOutlineBits = 0;
+        bool scaledOutline = false;
         if (entering)
         {
             if constexpr (Index == 16)
@@ -2540,9 +2544,29 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 s_sampleTarget = {desc + 8u <= PS2_RAM_SIZE ? load64(rdram, desc) : 0ull, args, true};
             }
             else if constexpr (Index == 17)
+            {
+                const int mode = ps2_host_menu::outlineMode().load(std::memory_order_relaxed);
+                if (mode == 0)
+                {
+                    ctx->pc = ra;
+                    return;
+                }
+                if (mode == 1)
+                {
+                    savedOutlineBits = load32(rdram, kOutlineWidthAddr);
+                    const float thin = asFloat(savedOutlineBits) * 0.35f;
+                    std::memcpy(rdram + (kOutlineWidthAddr & PS2_RAM_MASK & ~3u), &thin, 4);
+                    scaledOutline = true;
+                }
                 s_shadowPalette = (load32(rdram, kShadowPaletteTable) + load32(rdram, kShadowPaletteHandle) * 0x30u) & 0x1FFFFFFFu;
+            }
         }
         s_engineOriginal[Index](rdram, ctx, runtime);
+        if constexpr (Index == 17)
+        {
+            if (scaledOutline)
+                std::memcpy(rdram + (kOutlineWidthAddr & PS2_RAM_MASK & ~3u), &savedOutlineBits, 4);
+        }
         if (!entering || ctx->pc != ra)
             return;
         if constexpr (Index == 15)
@@ -2666,11 +2690,11 @@ void eventShutterHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     if (ctx->pc == 0x202CF0u)
     {
-        const uint32_t state = load32(rdram, 0x4C4CC8u);
-        const int32_t group = int32_t(load32(rdram, 0x4C4CCCu));
-        const uint32_t table = load32(rdram, 0x4C4CD0u);
+        const uint32_t state = load32(rdram, sfexa_region::addr(0x4C4CC8u));
+        const int32_t group = int32_t(load32(rdram, sfexa_region::addr(0x4C4CCCu)));
+        const uint32_t table = load32(rdram, sfexa_region::addr(0x4C4CD0u));
         float progress = -1.0f;
-        std::memcpy(&progress, rdram + 0x4C4CD8u, 4);
+        std::memcpy(&progress, rdram + sfexa_region::addr(0x4C4CD8u), 4);
         if (state == 0x10003u && group != -1 && table != 0u && progress >= 0.999f)
         {
             static uint32_t logs = 0;
@@ -2829,6 +2853,47 @@ void addRecordSections(PS2Runtime &runtime)
         std::fprintf(stderr, "[state] engine renderer state on a GS-memory renderer: %u resident texture uploads sent\n", sent);
     });
     runtime.addStateSection("engine-vu1", [](ps2x::StateIo &s) { vu1StateIo(s); });
+    runtime.addStateSection("engine-targets", [](ps2x::StateIo &s) {
+        static std::vector<engine_gfx::SavedTarget> s_cachedTargets;
+        uint32_t version = 1u;
+        s.io(version);
+        if (s.failed() || version != 1u)
+            return;
+        if (s.saving())
+        {
+            if (s_engine && engine_gfx::running())
+                s_cachedTargets = engine_gfx::captureColorTargets();
+            uint32_t count = uint32_t(s_cachedTargets.size());
+            s.io(count);
+            for (auto &t : s_cachedTargets)
+                s.io(t.key), s.io(t.width), s.io(t.height), s.io(t.rgba);
+        }
+        else
+        {
+            uint32_t count = 0u;
+            s.io(count);
+            if (s.failed() || count > 64u)
+                return;
+            std::vector<engine_gfx::SavedTarget> loaded;
+            loaded.reserve(count);
+            for (uint32_t i = 0; i < count && !s.failed(); ++i)
+            {
+                engine_gfx::SavedTarget t;
+                s.io(t.key), s.io(t.width), s.io(t.height), s.io(t.rgba);
+                if (!s.failed())
+                    loaded.push_back(std::move(t));
+            }
+            if (!s.failed())
+            {
+                s_cachedTargets = std::move(loaded);
+                if (s_engine && engine_gfx::running() && !s_cachedTargets.empty())
+                {
+                    engine_gfx::restoreColorTargets(s_cachedTargets);
+                    std::fprintf(stderr, "[state] engine-targets: restored %zu colour targets\n", s_cachedTargets.size());
+                }
+            }
+        }
+    });
 }
 
 // Capture-only hooks (GS-memory renderers): the image / palette uploads at the call (8, 9) and the uploads added to
@@ -2836,6 +2901,31 @@ void addRecordSections(PS2Runtime &runtime)
 template <int Index>
 void captureHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    if constexpr (Index == 17)
+    {
+        uint32_t savedOutlineBits = 0;
+        bool scaledOutline = false;
+        if (ctx->pc == kEngineHookAddress[17])
+        {
+            const int mode = ps2_host_menu::outlineMode().load(std::memory_order_relaxed);
+            if (mode == 0)
+            {
+                ctx->pc = GPR_U32(ctx, 31);
+                return;
+            }
+            if (mode == 1)
+            {
+                savedOutlineBits = load32(rdram, kOutlineWidthAddr);
+                const float thin = asFloat(savedOutlineBits) * 0.35f;
+                std::memcpy(rdram + (kOutlineWidthAddr & PS2_RAM_MASK & ~3u), &thin, 4);
+                scaledOutline = true;
+            }
+        }
+        s_engineOriginal[Index](rdram, ctx, runtime);
+        if (scaledOutline)
+            std::memcpy(rdram + (kOutlineWidthAddr & PS2_RAM_MASK & ~3u), &savedOutlineBits, 4);
+        return;
+    }
     if (ctx->pc == kEngineHookAddress[Index])
     {
         const uint32_t a0 = GPR_U32(ctx, 4), a1 = GPR_U32(ctx, 5), a2 = GPR_U32(ctx, 6);
@@ -2867,9 +2957,9 @@ void captureHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 
 bool registerCaptureHooks(PS2Runtime &runtime)
 {
-    static constexpr int kIdx[] = {8, 9, 45, 46, 47};
-    static const PS2Runtime::RecompiledFunction hooks[] = {captureHook<8>, captureHook<9>, captureHook<45>, captureHook<46>,
-                                                           captureHook<47>};
+    static constexpr int kIdx[] = {8, 9, 17, 45, 46, 47};
+    static const PS2Runtime::RecompiledFunction hooks[] = {captureHook<8>, captureHook<9>, captureHook<17>, captureHook<45>,
+                                                           captureHook<46>, captureHook<47>};
     for (int i : kIdx)
         if (!(s_engineOriginal[i] = runtime.lookupFunction(kEngineHookAddress[i])))
         {
@@ -3352,4 +3442,4 @@ void apply(PS2Runtime &runtime)
 }
 } // namespace SfexaNativeList
 
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA native draw list", "SLUS_215.67", 0x100008u, 0u, &SfexaNativeList::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA native draw list", sfexa_region::kElfName, 0x100008u, 0u, &SfexaNativeList::apply)

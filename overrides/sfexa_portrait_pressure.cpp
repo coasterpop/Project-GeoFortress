@@ -3,6 +3,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -13,13 +14,13 @@
 #include <vector>
 
 namespace SfexaPortraitPressure {
-constexpr uint32_t heapAddress = 0x493640u;
+constexpr uint32_t heapAddress = sfexa_region::addr(0x493640u);
 constexpr uint32_t allocAddress = 0x1A15F0u;
 constexpr uint32_t allocBackAddress = 0x1A1660u;
 // Unreachable NOP after the JR at 1A95D0, before the next function at 1A95E0.
 constexpr uint32_t returnPad = 0x1A95D8u;
 constexpr uint32_t freeAddress = 0x1A16C0u;
-constexpr uint32_t generalHeapPointer = 0x4511E0u;
+constexpr uint32_t generalHeapPointer = sfexa_region::addr(0x4511E0u);
 constexpr uint32_t generalAllocAddress = 0x1ACD80u;
 constexpr uint32_t generalFreeAddress = 0x1ACE20u;
 constexpr uint32_t imageTag = 0x46554249u; // IBUF
@@ -137,7 +138,7 @@ uint32_t spillAllocate(uint8_t *rdram, uint32_t bytes, uint32_t tag) {
 uint32_t retiredPortrait(uint8_t *rdram) {
     uint32_t best = 0, bestTicks = 0;
     for (uint32_t i = 0; i < 118; ++i) {
-        const uint32_t portrait = 0x42A8F0u + i * 28u;
+        const uint32_t portrait = sfexa_region::addr(0x42A8F0u) + i * 28u;
         // 201420 schedules three ticks; 201470 normally destroys at zero, but
         // only some scene states tick it. Take the unused one nearest to its end.
         const uint32_t ticks = FAST_READ32(portrait + 24);
@@ -164,7 +165,7 @@ void reportExhausted(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
                  GPR_U32(ctx, 5), GPR_U32(ctx, 31), GPR_U32(ctx, 29), GPR_U32(ctx, 16), GPR_U32(ctx, 17),
                  dmaIdle(runtime) ? 1 : 0, blocks, freeBytes, largest);
     for (uint32_t i = 0; i < 118; ++i) {
-        const uint32_t portrait = 0x42A8F0u + i * 28u;
+        const uint32_t portrait = sfexa_region::addr(0x42A8F0u) + i * 28u;
         if (FAST_READ32(portrait + 12) != 0xFFFFFFFFu || FAST_READ32(portrait + 8) || FAST_READ32(portrait + 24))
             std::fprintf(stderr, "[sfexa:resource-exhausted] portrait=%08x refs=%d list=%d ticks=%d\n", portrait,
                          int32_t(FAST_READ32(portrait + 8)), int32_t(FAST_READ32(portrait + 12)), int32_t(FAST_READ32(portrait + 24)));
@@ -312,4 +313,4 @@ void applyPortraitPressure(PS2Runtime &runtime) {
     runtime.registerFunction(allocBackAddress, &allocateWithPressure);
 }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA portrait resource pressure", "SLUS_215.67", 0x100008u, 0u, &SfexaPortraitPressure::applyPortraitPressure)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA portrait resource pressure", sfexa_region::kElfName, 0x100008u, 0u, &SfexaPortraitPressure::applyPortraitPressure)

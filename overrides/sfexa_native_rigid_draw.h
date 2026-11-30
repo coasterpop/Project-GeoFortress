@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sfexa_native_mesh.h"
+#include "sfexa_region.h"
 
 namespace SfexaNative
 {
@@ -88,8 +89,8 @@ inline std::optional<RigidDrawUniforms> readRigidLitDraw(
     const auto material = guestBytes(ram, materialAddress, sizeof(Columns));
     const auto lightDirection = guestBytes(ram, lightDirectionAddress, sizeof(Columns));
     const auto lightColor = guestBytes(ram, lightColorAddress, sizeof(Columns));
-    const auto uv = guestBytes(ram, 0x4614D0u, sizeof(Float4) * 2);
-    const auto projection = guestBytes(ram, 0x461500u, sizeof(Float4) * 2);
+    const auto uv = guestBytes(ram, sfexa_region::addr(0x4614D0u), sizeof(Float4) * 2);
+    const auto projection = guestBytes(ram, sfexa_region::addr(0x461500u), sizeof(Float4) * 2);
     if (matrix.empty() || material.empty() || lightDirection.empty() || lightColor.empty() ||
         uv.empty() || projection.empty())
         return std::nullopt;

@@ -17,6 +17,7 @@
 #include "runtime/ps2_host_menu.h"
 #include "sfexa_rate_trap.h"
 #include "sfexa_sub_tick_draws.h"
+#include "sfexa_region.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -352,10 +353,10 @@ namespace
 
     uint32_t padPressedAddress(uint8_t *rdram)
     {
-        const uint32_t handle = FAST_READ32(0x4819B0u);
+        const uint32_t handle = FAST_READ32(sfexa_region::addr(0x4819B0u));
         if (handle == 0xFFFFFFFFu)
             return 0u;
-        return 0x493700u + ((handle >> 8) & 0xFFu) * 0x180u + 0x13Cu;
+        return sfexa_region::addr(0x493700u) + ((handle >> 8) & 0xFFu) * 0x180u + 0x13Cu;
     }
 
     void undoFrame(uint8_t *rdram, const Frame &f)
@@ -748,11 +749,12 @@ namespace
             return 0u;
         // World objects keep their class at +0 and the list link at +0x24; +0x30 is position, rotation and matrix (0x286A70).
         const uint32_t worldClass = FAST_READ32(object);
-        if (worldClass == 0x437220u || worldClass == 0x4372B0u || worldClass == 0x437520u)
-            return FAST_READ32(worldClass + 4u) == update ? (worldClass == 0x437220u ? 0x130u : worldClass == 0x437520u ? 0x140u : 0x160u) : 0u;
+        if (worldClass == sfexa_region::addr(0x437220u) || worldClass == sfexa_region::addr(0x4372B0u) || worldClass == sfexa_region::addr(0x437520u))
+            return FAST_READ32(worldClass + 4u) == update ? (worldClass == sfexa_region::addr(0x437220u) ? 0x130u : worldClass == sfexa_region::addr(0x437520u) ? 0x140u : 0x160u) : 0u;
         const uint32_t descriptor = FAST_READ32(object + 0x24u);
-        const bool known = descriptor == 0x4333D0u || (descriptor >= 0x3D9000u && descriptor < 0x3DB000u) ||
-                           (descriptor >= 0x436000u && descriptor < 0x442000u);
+        const bool known = descriptor == sfexa_region::addr(0x4333D0u) ||
+                           (descriptor >= sfexa_region::addr(0x3D9000u) && descriptor < sfexa_region::addr(0x3DB000u)) ||
+                           (descriptor >= sfexa_region::addr(0x436000u) && descriptor < sfexa_region::addr(0x442000u));
         if (!known || FAST_READ32(descriptor + 8u) != update)
             return 0u;
         const uint32_t size = FAST_READ32(descriptor);
@@ -778,7 +780,7 @@ namespace
         entry.tickUpdate = s_update;
     }
 
-    bool floatMotion(uint32_t from, uint32_t to, float &half)
+    bool floatMotion(uint32_t from, uint32_t to, float &half, bool hasPrevious = false, uint32_t older = 0u)
     {
         float a, b;
         std::memcpy(&a, &from, 4u);
@@ -789,7 +791,22 @@ namespace
         const float step = b - a;
         const float size = std::fabs(step);
         if (size > 0.05f && size > 0.5f * (fa > fb ? fa : fb))
-            return false;
+        {
+            // Allow smooth zero-crossings (e.g. rotating local coordinates around (0, y, 0))
+            // when the previous tick moved in the same direction by a compatible step.
+            if (!hasPrevious)
+                return false;
+            float p;
+            std::memcpy(&p, &older, 4u);
+            const float fp = std::fabs(p);
+            if ((fp != 0.0f && (fp < 1e-5f || fp >= 1e7f)) || p != p)
+                return false;
+            const float prevStep = a - p;
+            const float prevSize = std::fabs(prevStep);
+            if (prevStep * step <= 0.0f || size > 500.0f ||
+                std::fabs(step - prevStep) > 0.5f * (size > prevSize ? size : prevSize))
+                return false;
+        }
         half = b + step * 0.5f;
         return true;
     }
@@ -799,6 +816,24 @@ namespace
     {
         if ((to >= 0x100000u && to < 0x2000000u) || (to >> 24) == 0x70u)
             return false;
+        // Packed RGBA color word whose alpha byte (bits 24..31) changes smoothly while R/G/B stay fixed:
+        // halving the upper 16-bit halfword as an angle would add/subtract 0x80 to the blue byte (bits 16..23),
+        // causing 30 Hz color/brightness strobing. Interpolate only the alpha byte instead.
+        if ((to & 0x00FFFFFFu) == (from & 0x00FFFFFFu) && (from & 0x00FFFFFFu) == (older & 0x00FFFFFFu) &&
+            (to & 0x00FFFFFFu) != 0u)
+        {
+            const int dA = static_cast<int>(to >> 24) - static_cast<int>(from >> 24);
+            const int prevDA = static_cast<int>(from >> 24) - static_cast<int>(older >> 24);
+            if (dA != 0 && dA * prevDA > 0 && dA >= -32 && dA <= 32 && std::abs(dA - prevDA) <= 8)
+            {
+                const int halfA = std::clamp(static_cast<int>(to >> 24) + dA / 2, 0, 255);
+                if (halfA == static_cast<int>(to >> 24))
+                    return false;
+                half = (to & 0x00FFFFFFu) | (static_cast<uint32_t>(halfA) << 24);
+                return true;
+            }
+            return false;
+        }
         uint32_t result = 0u;
         bool moved = false;
         for (uint32_t shift = 0u; shift < 32u; shift += 16u)
@@ -925,7 +960,7 @@ namespace
         } countWords{why, entry, writtenBefore};
         // A pickup (0x2811A0) changing state +0x120 jumps: 0x280E20 puts x and z back on the rest position, 0x280F10 lands it.
         // At rest 0x280DB0 puts it on the rest position, so the tick after landing jumps too. Half of that step is not a motion.
-        if (FAST_READ32(object) == 0x437220u)
+        if (FAST_READ32(object) == sfexa_region::addr(0x437220u))
         {
             const uint16_t pickupState = FAST_READ16(object + 0x120u);
             if ((entry.before[(0x120u - kObjectState) / 4u] & 0xFFFFu) != pickupState ||
@@ -976,7 +1011,10 @@ namespace
             }
             else if (!entry.hasPrevious || !angleMotion(entry.previous[i], entry.before[i], now, half))
             {
-                if (!floatMotion(entry.before[i], now, value))
+                // Never treat a packed RGBA word (RGB unchanged, only high alpha byte changed) as a float.
+                if ((now & 0x00FFFFFFu) == (entry.before[i] & 0x00FFFFFFu) && (now & 0x00FFFFFFu) != 0u)
+                    continue;
+                if (!floatMotion(entry.before[i], now, value, entry.hasPrevious, entry.hasPrevious ? entry.previous[i] : 0u))
                     continue;
                 std::memcpy(&half, &value, 4u);
             }
@@ -1168,7 +1206,7 @@ namespace
         lastModel = model;
         lastRa = GPR_U32(ctx, 31);
         const float before = readFloat(rdram, model + 0x18u);
-        callToReturn(s_effectModelUpdate, 0x2C3610u, rdram, ctx, runtime);
+        callToReturn(s_effectModelUpdate, sfexa_region::addr(0x2C3610u), rdram, ctx, runtime);
         EffectModelPose &pose = s_effectModelPoses[model];
         pose.update = s_update;
         pose.time = before;
@@ -1565,7 +1603,7 @@ namespace
     // with one half a tick older, halfway to the element of the tick before, and between ticks the newest one also
     // with one half a tick younger, half a step ahead. Each copy takes half the alpha, so the trail keeps its brightness.
     // Between ticks the newest elements are drawn as the tick left them (objectHalfStep takes a respawn for motion).
-    constexpr uint32_t kRayEngine = 0x2FBDD0u, kRayPillarDraw = 0x319DC0u, kRayStreakDraw = 0x2FB710u;
+    constexpr uint32_t kRayEngine = sfexa_region::addr(0x2FBDD0u), kRayPillarDraw = sfexa_region::addr(0x319DC0u), kRayStreakDraw = sfexa_region::addr(0x2FB710u);
     constexpr uint32_t kRayPillars = 0x70u, kRayPillarSize = 0x30u, kRayStreaks = 0x670u, kRayStreakSize = 0x50u;
     constexpr int kRaySlots = 16;
     struct RayState
@@ -1810,8 +1848,8 @@ namespace
     bool worldObject(uint8_t *rdram, uint32_t object)
     {
         const uint32_t worldClass = FAST_READ32(object);
-        return worldClass == 0x437220u || worldClass == 0x4372B0u || worldClass == 0x437520u || worldClass == 0x4371B0u ||
-               worldClass == 0x4371E0u || worldClass == 0x437630u || worldClass == 0x4375D0u;
+        return worldClass == sfexa_region::addr(0x437220u) || worldClass == sfexa_region::addr(0x4372B0u) || worldClass == sfexa_region::addr(0x437520u) || worldClass == sfexa_region::addr(0x4371B0u) ||
+               worldClass == sfexa_region::addr(0x4371E0u) || worldClass == sfexa_region::addr(0x437630u) || worldClass == sfexa_region::addr(0x4375D0u);
     }
 
     // The four model-based warp variants share the appearance ramp 0x282680: approach the active
@@ -1822,7 +1860,7 @@ namespace
     PS2Runtime::RecompiledFunction s_warpMatrices = nullptr;
     void warpHalfStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint64_t key, uint32_t object)
     {
-        if (FAST_READ32(object) != 0x4372B0u)
+        if (FAST_READ32(object) != sfexa_region::addr(0x4372B0u))
             return;
         const uint16_t kind = FAST_READ16(object + 0x130u);
         if (kind < 0x53u || kind > 0x56u || FAST_READ32(object + 0x128u) == 0u || FAST_READ32(object + 0x10Cu) == 0u)
@@ -1880,9 +1918,9 @@ namespace
         uint32_t start, end;
     };
     constexpr HudRange kHudRanges[] = {
-        {0x4D3E90u, 0x4D4280u}, // part states 0x4D3E90 (8 fades), 0x4D3ED0 (11 slots), 0x4D4090.., 0x4D40C0, 0x4D4160, 0x4D4250, 0x4D4270
-        {0x4D9240u, 0x4D9250u}, // 0x2E3360
-        {0x4D9988u, 0x4D9994u}, // fortress gauge 0x33F6E0: slide, flash colour
+        {sfexa_region::addr(0x4D3E90u), sfexa_region::addr(0x4D4280u)}, // part states 0x4D3E90 (8 fades), 0x4D3ED0 (11 slots), 0x4D4090.., 0x4D40C0, 0x4D4160, 0x4D4250, 0x4D4270
+        {sfexa_region::addr(0x4D9240u), sfexa_region::addr(0x4D9250u)}, // 0x2E3360
+        {sfexa_region::addr(0x4D9988u), sfexa_region::addr(0x4D9994u)}, // fortress gauge 0x33F6E0: slide, flash colour
     };
     struct HudHalf
     {
@@ -2108,14 +2146,14 @@ namespace
     PS2Runtime::RecompiledFunction s_padReplay = nullptr;
     void padReplay60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        if (s_tick || FAST_READ8(0x4936C0u) != 2u || GPR_U32(ctx, 4) != 0x493700u)
+        if (s_tick || FAST_READ8(sfexa_region::addr(0x4936C0u)) != 2u || GPR_U32(ctx, 4) != sfexa_region::addr(0x493700u))
         {
             s_padReplay(rdram, ctx, runtime);
             return;
         }
-        const uint32_t index = FAST_READ32(0x4936C4u);
-        const uint32_t record = FAST_READ32(0x4936CCu) + (index ? index - 1u : 0u) * 0x20u;
-        const uint32_t pad = 0x493700u + 0x13Cu;
+        const uint32_t index = FAST_READ32(sfexa_region::addr(0x4936C4u));
+        const uint32_t record = FAST_READ32(sfexa_region::addr(0x4936CCu)) + (index ? index - 1u : 0u) * 0x20u;
+        const uint32_t pad = sfexa_region::addr(0x493700u) + 0x13Cu;
         for (uint32_t i = 0u; i < 0x20u; i += 4u)
             FAST_WRITE32(pad + i, (i == 0u || i == 8u || !index) ? 0u : FAST_READ32(record + i));
         SET_GPR_U32(ctx, 2, 1u);
@@ -2447,7 +2485,7 @@ namespace
 
     void listMenuDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        constexpr uint32_t kFlags = 0x4C4FC0u;
+        constexpr uint32_t kFlags = sfexa_region::addr(0x4C4FC0u);
         const uint32_t flags = FAST_READ32(kFlags);
         if (s_tick)
             s_listMenuRequested = (flags & 2u) != 0u;
@@ -2607,7 +2645,7 @@ namespace
             const int fovDelta = fov - s_cameraTickFov;
             // 0x295CF0 clamps the normal zoom to one degree per tick. A dialogue close-up
             // scales that clamp by its configured gain (e.g. 1.25 degrees on zoom-in).
-            const float maxFovStep = std::max(1.0f, readFloat(rdram, 0x4D2AE8u)) * 182.04445f + 1.0f;
+            const float maxFovStep = std::max(1.0f, readFloat(rdram, sfexa_region::addr(0x4D2AE8u))) * 182.04445f + 1.0f;
             const bool halfFollowFov = mode == 0u && s_tick && s_cameraValid &&
                                        s_cameraFovTrue == s_cameraTickFov && fovDelta != 0 &&
                                        static_cast<float>(std::abs(fovDelta)) <= maxFovStep &&
@@ -2844,7 +2882,7 @@ namespace
 
         // Exact midpoint interpolation on tick frames (t=1): show (prev + cur)/2 for roll/height/yaw/pitch on t=1,
         // and show exact cur on t=0. Eliminates 30 Hz sawtooth on slopes and zone transitions with zero extrapolation.
-        const uint32_t camera = FAST_READ32(0x451244u);
+        const uint32_t camera = FAST_READ32(sfexa_region::addr(0x451244u));
         const bool consecutive = s_requested == 2u && s_tick && camera != 0u &&
                                  FAST_READ32(camera + 0x140u) != 2u &&
                                  s_zonesPrevSetUpdate + 2u == s_update;
@@ -2882,7 +2920,7 @@ namespace
     {
         if (s_requested == 2u && !s_tick)
         {
-            const uint32_t camera = FAST_READ32(0x451244u);
+            const uint32_t camera = FAST_READ32(sfexa_region::addr(0x451244u));
             if (camera != 0u && s_zonesSetUpdate + 1u == s_update && FAST_READ32(camera + 0x140u) != 2u)
             {
                 s_zonesBase = cameraParams(rdram, camera);
@@ -3000,7 +3038,7 @@ namespace
     PS2Runtime::RecompiledFunction s_ringUpdate = nullptr;
     void ringUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        constexpr uint32_t kRing = 0x4D2A70u;
+        constexpr uint32_t kRing = sfexa_region::addr(0x4D2A70u);
         constexpr uint32_t kRingFade = kRing + 0xCu;
         constexpr uint32_t kRingFadeCopy = kRing + 0x4Cu;
         constexpr uint32_t kRingAngle = kRing + 0x30u;
@@ -3043,7 +3081,7 @@ namespace
         uint16_t half;
     };
     constexpr PulseUpdate kPulseUpdates[] = {
-        {0x2BC990u, 0x4D4E16u, 0x2D8u},
+        {0x2BC990u, sfexa_region::addr(0x4D4E16u), 0x2D8u},
     };
     constexpr int kPulseCount = static_cast<int>(sizeof(kPulseUpdates) / sizeof(kPulseUpdates[0]));
     PS2Runtime::RecompiledFunction s_pulseUpdate[kPulseCount] = {};
@@ -3248,8 +3286,8 @@ namespace
         static uint32_t lastCamera[7] = {};
         static std::unordered_map<uint32_t, uint32_t> lastWindow;
         static uint32_t lines = 0u;
-        const uint32_t scene = FAST_READ32(0x451234u);
-        const uint32_t camera = FAST_READ32(0x451244u);
+        const uint32_t scene = FAST_READ32(sfexa_region::addr(0x451234u));
+        const uint32_t camera = FAST_READ32(sfexa_region::addr(0x451244u));
         const uint32_t state = scene ? FAST_READ32(scene + 0x14u) : 0u;
         char text[2048];
         int used = 0;
@@ -3269,8 +3307,8 @@ namespace
                                   readFloat(rdram, camera + 0x14u), readFloat(rdram, camera + 0x18u),
                                   readFloat(rdram, camera + 0x130u));
         }
-        const uint32_t list = FAST_READ32(0x4512A8u);
-        const int32_t count = static_cast<int32_t>(FAST_READ32(0x4512ACu));
+        const uint32_t list = FAST_READ32(sfexa_region::addr(0x4512A8u));
+        const int32_t count = static_cast<int32_t>(FAST_READ32(sfexa_region::addr(0x4512ACu)));
         for (int32_t i = 0; list && i < count && i < 64 && used < 1900; ++i)
         {
             const uint32_t window = FAST_READ32(list + static_cast<uint32_t>(i) * 4u);
@@ -3418,7 +3456,7 @@ namespace
         taken = 0;
         next = updates + 120u;
         s_counterBusy = true;
-        const uint32_t scene = FAST_READ32(0x451234u);
+        const uint32_t scene = FAST_READ32(sfexa_region::addr(0x451234u));
         const uint32_t state = scene ? FAST_READ32(scene + 0x14u) : 0u;
         std::thread([state, burst = ++bursts] {
             counterClassify(path, state, burst);
@@ -3436,14 +3474,14 @@ namespace
         if (!out)
             return;
         static const auto start = std::chrono::steady_clock::now();
-        const uint32_t p = FAST_READ32(0x457F70u - 0x6D30u) + 0x520u;
+        const uint32_t p = FAST_READ32(sfexa_region::addr(0x457F70u) - 0x6D30u) + 0x520u;
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        const uint32_t attack = FAST_READ32(0x4957F4u) + 0x3F38u; // block of 0x1CCCD0
+        const uint32_t attack = FAST_READ32(sfexa_region::addr(0x4957F4u)) + 0x3F38u; // block of 0x1CCCD0
         std::fprintf(out, "%.2f %.3f %.3f %.3f %u %d %d %d %x %x %x %d%c", ms, readFloat(rdram, p), readFloat(rdram, p + 4u),
                      readFloat(rdram, p + 8u), FAST_READ32(p - 0x520u + 0x440u),
                      static_cast<int16_t>(FAST_READ16(p - 0x520u + 0x5B4u)), static_cast<int32_t>(FAST_READ32(attack + 0x2Cu)),
-                     static_cast<int32_t>(FAST_READ32(attack + 0x34u)), FAST_READ32(0x49383Cu), FAST_READ32(0x493840u),
-                     FAST_READ32(0x495A50u), static_cast<int32_t>(FAST_READ32(attack + 0x30u)), 10);
+                     static_cast<int32_t>(FAST_READ32(attack + 0x34u)), FAST_READ32(sfexa_region::addr(0x49383Cu)), FAST_READ32(sfexa_region::addr(0x493840u)),
+                     FAST_READ32(sfexa_region::addr(0x495A50u)), static_cast<int32_t>(FAST_READ32(attack + 0x30u)), 10);
         static uint32_t lines = 0u;
         if ((++lines % 60u) == 0u)
             std::fflush(out);
@@ -3451,7 +3489,7 @@ namespace
 
     // Debug: PS2X_SCRIPT_TRACE=path logs every script native (table 0x42D480, pairs of handlers): host ms, handler, VM
     // context, its pc, top of its stack before the call, v0 and top after, action and motion frame of the first character.
-    constexpr uint32_t kNativeTable = 0x42D480u;
+    constexpr uint32_t kNativeTable = sfexa_region::addr(0x42D480u);
     constexpr int kNativeCount = 441 * 2;
     std::array<PS2Runtime::RecompiledFunction, kNativeCount> s_nativeOrig{};
     std::array<uint32_t, kNativeCount> s_nativeAddress{};
@@ -3460,14 +3498,14 @@ namespace
     template <int I>
     void nativeTrace(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        const uint32_t vm = FAST_READ32(0x457F70u - 0x6CD8u);
+        const uint32_t vm = FAST_READ32(sfexa_region::addr(0x457F70u) - 0x6CD8u);
         const uint32_t pc = FAST_READ32(vm + 4u);
         const uint32_t sp = FAST_READ32(vm + 0x14u);
         const uint32_t top[2] = {FAST_READ32(sp - 4u), FAST_READ32(sp - 8u)};
         s_nativeOrig[I](rdram, ctx, runtime);
         static const auto start = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        const uint32_t chara = FAST_READ32(0x457F70u - 0x6D30u);
+        const uint32_t chara = FAST_READ32(sfexa_region::addr(0x457F70u) - 0x6D30u);
         const uint32_t motion = FAST_READ32(chara + 0x20u);
         std::fprintf(s_nativeOut, "%.2f %x vm=%x pc=%x in=%x,%x v0=%x out=%x a=%u f=%.2f%c", ms, s_nativeAddress[I], vm, pc,
                      top[0], top[1], GPR_U32(ctx, 2), FAST_READ32(FAST_READ32(vm + 0x14u) - 4u), FAST_READ32(chara + 0x440u),
@@ -3820,7 +3858,7 @@ namespace
             subTickReadDeny();
         if (u % 300u != 0u)
             return;
-        const uint32_t scene = FAST_READ32(0x451234u);
+        const uint32_t scene = FAST_READ32(sfexa_region::addr(0x451234u));
         const uint32_t state = scene ? FAST_READ32(scene + 0x14u) : 0u;
         if (s_rootHalfDraws || s_poseHalfDraws || s_iceHalfDraws || s_trailHalfDraws || s_rayCopies)
             std::fprintf(stderr, "[fxroot] u %u model roots half stepped %u, poses half stepped %u, arc 0x3D96E0 half time draws %u, trail half draws %u, ray copies %u, roots kept %zu%c",
@@ -3962,7 +4000,7 @@ namespace
 
     bool loadTrap(uint8_t *rdram, R5900Context *ctx, bool tick)
     {
-        const uint32_t scene = FAST_READ32(0x451234u);
+        const uint32_t scene = FAST_READ32(sfexa_region::addr(0x451234u));
         if (scene == 0u || scene >= 0x1FFFF00u)
             return false;
         const uint32_t state = FAST_READ32(scene + 0x14u);
@@ -3989,7 +4027,7 @@ namespace
         if (s_loadWatch > 0)
         {
             --s_loadWatch;
-            const uint32_t fade = 0x495DF0u;
+            const uint32_t fade = sfexa_region::addr(0x495DF0u);
             const uint32_t manager = FAST_READ32(ADD32(GPR_U32(ctx, 28), 0xFFFF92F8u));
             std::fprintf(stderr, "[load] u %u tick %d state %u t %u tint %08x half draws %u fade a %u lvl %.3f rate %.3f dir %u colour %08x on %u step %d/%d half %u%c",
                          s_update, tick ? 1 : 0, state, FAST_READ32(scene + 0x1Cu),
@@ -4034,7 +4072,7 @@ namespace
         counterSample(rdram);
         fxEvaluate(rdram, s_tick);
         {
-            const uint32_t scene = FAST_READ32(0x451234u);
+            const uint32_t scene = FAST_READ32(sfexa_region::addr(0x451234u));
             sfexa_rate::sample(rdram, scene != 0u && FAST_READ32(scene + 0x14u) == 28u);
         }
         // Advances before the original: a thread switch in the frame wait unwinds through this function, and code
@@ -4236,8 +4274,8 @@ namespace
             s_loadTickOn = false;
         if (const char *tint = std::getenv("PS2X_60FPS_TINTHALF"); tint && tint[0] == '0')
             s_tintHalfOn = false;
-        if ((s_screenTint = runtime.lookupFunction(0x334E80u)))
-            install(runtime, 0x334E80u, &screenTint60);
+        if ((s_screenTint = runtime.lookupFunction(sfexa_region::addr(0x334E80u))))
+            install(runtime, sfexa_region::addr(0x334E80u), &screenTint60);
         install(runtime, 0x1A2650u, &getFrameStep60);
         if (const char *late = std::getenv("PS2X_60FPS_LATE_SWAP"))
             s_lateSwap = late[0] != '0';
@@ -4264,15 +4302,16 @@ namespace
                 gateFunction(runtime, address);
         }
         for (const uint32_t address : kGatedEffects)
-            gateFunction(runtime, address);
+            gateFunction(runtime, sfexa_region::addr(address));
         // Sub-tick windows on the draws of gated classes (overrides/sfexa_sub_tick_draws.h, tools/sub_tick_functions.py).
         if (const char *e = std::getenv("PS2X_60FPS_SUBTICK"))
             s_subTickOn = std::atoi(e) != 0;
         subTickReadDeny();
         {
             int used = 0;
-            for (const uint32_t address : sfexa_sub_tick::kDraws)
+            for (const uint32_t usAddress : sfexa_sub_tick::kDraws)
             {
+                const uint32_t address = sfexa_region::addr(usAddress);
                 const PS2Runtime::RecompiledFunction orig = runtime.lookupFunction(address);
                 if (!orig || used >= kMaxSubTickDraws)
                 {
@@ -4327,10 +4366,10 @@ namespace
         s_warpMatrices = runtime.lookupFunction(0x2827C0u);
         s_modelLocals = runtime.lookupFunction(0x190B00u);
         s_modelWorld = runtime.lookupFunction(0x190B90u);
-        s_effectModelUpdate = runtime.lookupFunction(0x2C3610u);
-        install(runtime, 0x2C3610u, &effectModelUpdate60);
-        s_effectModelDraw = runtime.lookupFunction(0x2C3660u);
-        install(runtime, 0x2C3660u, &effectModelDraw60);
+        s_effectModelUpdate = runtime.lookupFunction(sfexa_region::addr(0x2C3610u));
+        install(runtime, sfexa_region::addr(0x2C3610u), &effectModelUpdate60);
+        s_effectModelDraw = runtime.lookupFunction(sfexa_region::addr(0x2C3660u));
+        install(runtime, sfexa_region::addr(0x2C3660u), &effectModelDraw60);
         s_effectModelMatrix = runtime.lookupFunction(0x190C70u);
         install(runtime, 0x190C70u, &effectModelMatrix60);
         if (const char *root = std::getenv("PS2X_60FPS_ROOTHALF"); root && root[0] == '0')
@@ -4369,8 +4408,8 @@ namespace
         install(runtime, 0x274D90u, &particleDraw60);
         s_particleSpawn = runtime.lookupFunction(0x274A90u);
         install(runtime, 0x274A90u, &particleSpawn60);
-        s_particleList = runtime.lookupFunction(0x2C4150u);
-        install(runtime, 0x2C4150u, &particleList60);
+        s_particleList = runtime.lookupFunction(sfexa_region::addr(0x2C4150u));
+        install(runtime, sfexa_region::addr(0x2C4150u), &particleList60);
         s_listMenuDraw = runtime.lookupFunction(0x222590u);
         install(runtime, 0x222590u, &listMenuDraw60);
         s_windowsUpdate = runtime.lookupFunction(0x220EC0u);
@@ -4489,7 +4528,10 @@ float sfexaSubTickConvert(uint32_t pc, int16_t k, float value)
     }
     if (!s_subTickDeny.empty() && s_subTickDeny.count(pc))
         return 0.0f;
-    return 0.5f * float(k);
+    const float delta = 0.5f * float(k);
+    if (value >= 0.0f && value + delta < 0.0f)
+        return -value;
+    return delta;
 }
 
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA 60 fps", "SLUS_215.67", 0x100008u, 0u, &apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA 60 fps", sfexa_region::kElfName, 0x100008u, 0u, &apply)

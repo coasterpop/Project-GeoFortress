@@ -1,4 +1,5 @@
 #include "sfexa_native_draw_receiver.h"
+#include "sfexa_region.h"
 
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -15,7 +16,7 @@ constexpr uint32_t kTexture = 0x12FA70u;
 constexpr uint32_t kTextureTableBinderReturn = 0x1A7C04u;
 constexpr uint32_t kStart = 0x12EBA0u;
 constexpr uint32_t kRigidPartReturn = 0x191348u;
-constexpr uint32_t kActiveShader = 0x493620u;
+constexpr uint32_t kActiveShader = sfexa_region::addr(0x493620u);
 constexpr uint32_t kEndFrame = 0x1A2360u;
 constexpr uint32_t kEndFrameReturn = 0x1A3F74u;
 constexpr uint32_t kFogColor = 0x199480u;

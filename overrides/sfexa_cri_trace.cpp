@@ -4,6 +4,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include "ps2x/iop/iop_trace.h"
 #include <cstdio>
 #include <cstring>
@@ -130,4 +131,4 @@ void install(PS2Runtime &runtime)
         wrap(runtime, sjEntries[i].addr, sjEntries[i].original, wrappers[i]);
 }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA CRI decode trace", "SLUS_215.67", 0x100008u, 0u, &SfexaCriTrace::install)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA CRI decode trace", sfexa_region::kElfName, 0x100008u, 0u, &SfexaCriTrace::install)

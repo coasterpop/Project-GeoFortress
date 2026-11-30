@@ -23,7 +23,9 @@
 // <dir>/<hle|ipu>_<frameCount>.bin, plus <dir>/<hle|ipu>_index.txt (frameCount mbcount mode width height us).
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "ps2x/iop/state_io.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 
 #if !defined(PS2X_HAS_FFMPEG)
 #define PS2X_HAS_FFMPEG 1
@@ -837,6 +839,65 @@ namespace SfexaMovieHle
 
     void hleGetPicture(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) { hlePicture(true, rdram, ctx, runtime); }
     void hleGetPictureRaw8(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) { hlePicture(false, rdram, ctx, runtime); }
+
+    void movieStateIo(ps2x::StateIo &s)
+    {
+        uint32_t version = 1u;
+        s.io(version);
+        if (s.failed() || version != 1u)
+            return;
+        {
+            std::lock_guard<std::mutex> lock(s_feedMutex);
+            s.io(s_feed.vibuf);
+            s.io(s_feed.block);
+            s.io(s_feed.offset);
+            s.io(s_feed.queued);
+            s.io(s_feed.consumed);
+            s.io(s_feed.running);
+        }
+        uint32_t count = s.saving() ? static_cast<uint32_t>(s_decoders.size()) : 0u;
+        s.io(count);
+        if (s.saving())
+        {
+            for (auto &[mp, d] : s_decoders)
+            {
+                uint32_t key = mp;
+                s.io(key);
+                for (uint32_t i = 0u; i < kCallbackTypes; ++i)
+                {
+                    s.io(d->callbacks[i].func);
+                    s.io(d->callbacks[i].data);
+                    s.io(d->callbacks[i].gp);
+                }
+                s.io(d->ended);
+                s.io(d->window);
+                s.io(d->seqEnd);
+                s.io(d->outputCount);
+            }
+        }
+        else if (s.loading())
+        {
+            s_decoders.clear();
+            for (uint32_t idx = 0u; idx < count && !s.failed(); ++idx)
+            {
+                uint32_t mp = 0u;
+                s.io(mp);
+                auto d = std::make_unique<Decoder>();
+                for (uint32_t i = 0u; i < kCallbackTypes; ++i)
+                {
+                    s.io(d->callbacks[i].func);
+                    s.io(d->callbacks[i].data);
+                    s.io(d->callbacks[i].gp);
+                }
+                s.io(d->ended);
+                s.io(d->window);
+                s.io(d->seqEnd);
+                s.io(d->outputCount);
+                if (!s.failed() && d->open())
+                    s_decoders[mp] = std::move(d);
+            }
+        }
+    }
 #endif
 
     void apply(PS2Runtime &runtime)
@@ -869,9 +930,10 @@ namespace SfexaMovieHle
         runtime.registerFunction(kMpegSetEnd, hleSetEnd);
         runtime.registerFunction(kMpegReset, hleReset);
         runtime.registerFunction(kMpegDelete, hleDelete);
+        runtime.addStateSection("sfexa-movie-hle", &movieStateIo);
         std::fprintf(stderr, "[sfexa] movies: host MPEG decoder (FFmpeg) fed from CRI's ring, no IPU / DMA%s\n",
                      s_dumpDir.empty() ? "" : ", pictures dumped");
 #endif
     }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA host movie decoder", "SLUS_215.67", 0x100008u, 0u, &SfexaMovieHle::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA host movie decoder", sfexa_region::kElfName, 0x100008u, 0u, &SfexaMovieHle::apply)

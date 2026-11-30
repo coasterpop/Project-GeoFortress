@@ -2,6 +2,7 @@
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
+#include "sfexa_region.h"
 #include "sfexa_side_warning_policy.h"
 #include "runtime/ps2_host_menu.h"
 #include <cstdlib>
@@ -37,4 +38,4 @@ void apply(PS2Runtime &runtime) {
     if(original)runtime.registerFunction(0x1A86E0,draw);
 }
 }
-PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA expanded Warning surround", "SLUS_215.67",0x100008u,0u,&SfexaSideWarningOverride::apply)
+PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA expanded Warning surround", sfexa_region::kElfName,0x100008u,0u,&SfexaSideWarningOverride::apply)

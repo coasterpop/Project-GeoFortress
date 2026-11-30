@@ -4,6 +4,30 @@ All notable changes to **Project Geo-Fortress** are documented in this file.
 
 ---
 
+## [0.7.5 Beta] — 2026-11-30
+
+### Highlights — Full Japanese Release (`SLPM-66646`) Support
+- **Complete NTSC-J (`SLPM-66646`) Parity**: Full static recompilation (`11,698` functions, `645` VU1 microprogram images, `619` sub-tick 60 FPS functions) running at full parity with the USA release — native 60 FPS, 16:9 / ultrawide, Vulkan Geo renderer, FFmpeg FMVs, seamless renderer switching, and smooth output filter by default.
+- **Unified Dual-Region Launcher (`GeoFortress.exe`)**: Automatically detects USA (`SLUS-21567`) or Japan (`SLPM-66646`) disc images (`.iso`, `.chd`, `.bin/.cue`, or extracted folders), launches the matching runner (`ps2EntryRunner.exe` / `ps2EntryRunner_jp.exe`), and imports both `BASLUS-21567` and `BISLPM-66646` PS2 saves.
+
+### Added
+- **Model Outlines (`Graphics` tab & Launcher, `PS2X_OUTLINES`)**: Live 3-mode cel-shading contour control across both `Geo renderer` and `paraLLEl-GS` — **Original (PS2)** (default), **Thin (HD)** (crisp thin contour without high-res double-vision), and **Off** (completely removes the outline pass).
+- **Pre-Launch System Compatibility Check**: New **System Compatibility Check** button in `GeoFortress.exe` verifying 64-bit Windows, CPU AVX2, RAM, `vulkan-1.dll`, and live GPU/Vulkan capabilities (`--check-gpu`), reporting `COMPATIBLE (OK)`, `CONDITIONAL (OK)` with specific limitations, or `NOT COMPATIBLE` with blocking issues and a **Copy Report** button.
+- **Intel Arc, Intel UHD 770 & Vulkan 1.2+ Compatibility Layer**:
+  - Added single graphics queue (`queueCount == 1`) shared presentation support (fixes startup crashes on Intel Arc and Intel integrated GPUs).
+  - Lowered minimum Vulkan requirement from **1.3 to 1.2** via `VK_KHR_dynamic_rendering` + `VK_KHR_synchronization2` with zero performance or quality impact on Vulkan 1.3+ GPUs.
+  - Added `lineWidth` hardware clamping (`lineWidthRange`), `D32_SFLOAT_S8_UINT → D24_UNORM_S8_UINT` depth-stencil fallback, Intel `present_wait` quirk handling, automatic fallback to `paraLLEl-GS` when `dynamicRop` is unavailable, and a clear Windows error dialog if a compatible Vulkan driver is missing.
+- **Persistent Cutscene & Menu Backgrounds (`engine-targets`)**: Savestates and live Aspect / Resolution Scale / MSAA changes now preserve active color render targets in `Geo renderer` (and across `Geo → paraLLEl → Geo`), preventing black/gray backgrounds in dialogue cutscenes and equipment menus.
+
+### Changed & Improved
+- **Smaller Runner Binaries**: Compiled recompiled game functions with size optimization (`/O1` / `-Os`) and enabled `/OPT:ICF` on `lld-link` while keeping `ps2_runtime`, overrides, and VU1 programs on full `/O2`, trimming ~14–20 MB per runner (`~16.4 MB` each in release `.zip`).
+- **UI Polish**: Enlarged default launcher window (`1200×752 → 1440×902`, +20% scale with automatic work-area clamping for smaller/high-DPI screens), increased F1 settings card height (`516 → 552`) so 8 rows fit cleanly above the description bar, and refreshed the GitHub README banner.
+
+### Fixed
+- **FMV & CD Playback After Renderer Switch**: Persisted pseudo-LBN file tables (`sfexaCdStateIo`) and movie HLE decoder state (`sfexa-movie-hle`) so FMVs start reliably after switching renderers or loading savestates on both US and JP.
+
+---
+
 ## [0.7.2 Beta] — 2026-11-29
 
 ### Added

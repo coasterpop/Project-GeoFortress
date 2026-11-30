@@ -13,7 +13,7 @@ public sealed class Ps2SaveImportResult
 
 public static class Ps2SaveImporter
 {
-    private const string SavePrefix = "BASLUS-21567";
+    private static readonly string[] SavePrefixes = new[] { "BASLUS-21567", "BISLPM-66646" };
     private const string McMagic = "Sony PS2 Memory Card Format ";
     private const ushort DfFile = 0x0010;
     private const ushort DfDirectory = 0x0020;
@@ -59,7 +59,7 @@ public static class Ps2SaveImporter
             throw new FileNotFoundException("Selected save source was not found.", sourcePath);
 
         if (saves.Count == 0)
-            throw new InvalidDataException("No Shining Force EXA (USA / SLUS-21567) saves were found in the selected source.");
+            throw new InvalidDataException("No Shining Force EXA (SLUS-21567 / SLPM-66646) saves were found in the selected source.");
 
         Directory.CreateDirectory(mc0Directory);
 
@@ -103,8 +103,13 @@ public static class Ps2SaveImporter
 
     private static bool IsExaSaveName(string name)
     {
-        return !string.IsNullOrEmpty(name) &&
-               name.StartsWith(SavePrefix, StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(name)) return false;
+        foreach (string prefix in SavePrefixes)
+        {
+            if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private static void ValidateSafeName(string name)
