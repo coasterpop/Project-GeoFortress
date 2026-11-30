@@ -4,7 +4,7 @@
 
 <img src="docs/shining-force-exa-banner.png" alt="Project Geo-Fortress — Shining Force EXA Recompiled" width="480" />
 
-**Static recompilation & native PC port (Windows & Linux x64) of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)**
+**Static recompilation & native PC port of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)**
 
 [![Version](https://img.shields.io/badge/Version-0.7.7%20Beta-C87A19?style=flat-square)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%26%20Linux%20x64-0078D6?style=flat-square)](https://github.com/coasterpop/Project-GeoFortress)
