@@ -32,8 +32,8 @@ using System.Xml;
 [assembly: AssemblyCopyright("Copyright (c) 2026 Project Geo-Fortress")]
 [assembly: ComVisible(false)]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("0.7.5.0")]
-[assembly: AssemblyFileVersion("0.7.5.0")]
+[assembly: AssemblyVersion("0.7.7.0")]
+[assembly: AssemblyFileVersion("0.7.7.0")]
 
 namespace GeoFortress
 {
@@ -133,13 +133,14 @@ namespace GeoFortress
             new OptionSpec { Tab="Display", Key="PS2X_PRESENT_PACING", Label="VSync", Description="Synchronize presentation to display refresh rate.", Values=new[]{"vsync","0"}, Shown=new[]{"On","Off (60 Hz timer)"}, Default="vsync" },
             new OptionSpec { Tab="Display", Key="PS2X_PRESENT_FILTER", Label="Output filter", Description="Nearest-neighbor (sharp) or area-filtered (smooth) window scaling.", Values=new[]{"0","1"}, Shown=new[]{"Sharp","Smooth"}, Default="1" },
             // Graphics
-            new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SCALE", Label="Internal resolution", Description="3D render target scale multiplier (Geo renderer).", Values=new[]{"1","2","3","4","5","6","7","8"}, Shown=new[]{"1x - Native","2x","3x","4x","5x","6x","7x","8x"}, Default="1", NativeOnly=true },
+            new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SCALE", Label="Internal resolution", Description="3D render target scale multiplier (Geo renderer).", Values=new[]{"1","2","3","4","5","6","7","8","9","10"}, Shown=new[]{"1x - Native (~480p)","2x (~720p)","3x (~1080p)","4x (~1440p)","5x (~4K)","6x (~4K+)","7x (~5K)","8x (~6K)","9x (~7K)","10x (~8K)"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_GSN_MSAA", Label="MSAA", Description="Hardware multisample anti-aliasing for 3D geometry.", Values=new[]{"1","2","4","8"}, Shown=new[]{"Off","2x","4x","8x"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_POST_AA", Label="Post AA", Description="Post-process edge anti-aliasing pass.", Values=new[]{"off","fxaa","smaa"}, Shown=new[]{"Off","FXAA","SMAA"}, Default="off" },
             new OptionSpec { Tab="Graphics", Key="PS2X_GSN_ANISO", Label="Anisotropic filtering", Description="Improves 3D texture sharpness at oblique angles.", Values=new[]{"1","4","8","16"}, Shown=new[]{"Off","4x","8x","16x"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SPRITE_FILTER", Label="Sprite filtering", Description="Sharp unfiltered (Off) or bilinear (On) for portraits, HUD & 2D sprites.", Values=new[]{"0","1"}, Shown=new[]{"Off - Sharp (Unfiltered)","On - Bilinear"}, Default="0", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_ANTI_BLUR", Label="Anti-blur", Description="Removes PS2 interlace / half-pixel anti-flicker softening.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_DRAW_DISTANCE", Label="Draw distance", Description="Extends character & object visibility without changing AI or aggro.", Values=new[]{"1","1.5","2","3"}, Shown=new[]{"1x - Original PS2","1.5x","2x","3x"}, Default="1" },
+            new OptionSpec { Tab="Graphics", Key="PS2X_DISTANCE_CULLING", Label="Distance culling", Description="Adjusts how far and how strongly distant scenery fades into the background haze. Does not affect particle or spell effects.", Values=new[]{"original","match","light","off"}, Shown=new[]{"Original (PS2)","Match draw distance","Light","Off"}, Default="original" },
             new OptionSpec { Tab="Graphics", Key="PS2X_OUTLINES", Label="Model outlines", Description="Black cel-shading contour around characters and 3D objects.", Values=new[]{"0","thin","1"}, Shown=new[]{"Off","Thin (HD)","Original (PS2)"}, Default="1" },
             // Gameplay
             new OptionSpec { Tab="Gameplay", Key="PS2X_60FPS", Label="Frame rate", Description="Native 60 FPS rendering, camera & animations while preserving original game logic.", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
@@ -170,7 +171,7 @@ namespace GeoFortress
         private bool _hideWhilePlaying = true;
         private string _debugEnvText = "";
         private string _repoUrl = "https://github.com/coasterpop/Project-GeoFortress";
-        private string _localVersion = "0.7.5 Beta";
+        private string _localVersion = "0.7.7 Beta";
         private string _localCommit = "";
 
         private Window _window;
@@ -274,6 +275,16 @@ namespace GeoFortress
                 File.Copy(_runtimeSettingsFile, _externalSettingsFile, true);
             }
             catch { }
+        }
+
+        private void SyncRunnerIniToRuntime(string runnerExe)
+        {
+            if (string.IsNullOrEmpty(runnerExe)) return;
+            string runnerIni = System.IO.Path.ChangeExtension(runnerExe, ".settings.ini");
+            if (!string.Equals(runnerIni, _runtimeSettingsFile, StringComparison.OrdinalIgnoreCase) && File.Exists(runnerIni))
+            {
+                try { File.Copy(runnerIni, _runtimeSettingsFile, true); } catch { }
+            }
         }
 
         private void LoadManifest()
@@ -1093,6 +1104,7 @@ namespace GeoFortress
                                 exitCode = proc.ExitCode;
                             }
 
+                            SyncRunnerIniToRuntime(runnerExe);
                             if (exitCode == 75)
                             {
                                 _window.Dispatcher.BeginInvoke(new Action(() =>
@@ -1756,7 +1768,7 @@ namespace GeoFortress
 
                             bool geoOk = dynRop && dualSrc;
                             lines.Add((geoOk ? "[OK]   " : "[WARN] ") + "Geo Renderer: " + (geoOk ? "Fully supported (MSAA up to " + msaa + "x, AF up to " + aniso + "x)" : "Unsupported (automatic fallback to paraLLEl-GS)"));
-                            if (!geoOk) warns.Add("Geo renderer requires extended dynamic state 3 & dual-source blend; the game will automatically use paraLLEl-GS (native PS2 resolution, no 2x-8x upscaling).");
+                            if (!geoOk) warns.Add("Geo renderer requires extended dynamic state 3 & dual-source blend; the game will automatically use paraLLEl-GS (native PS2 resolution, no 2x-10x upscaling).");
 
                             if (sharedQ)
                             {
@@ -2014,6 +2026,7 @@ namespace GeoFortress
                         exitCode = proc.ExitCode;
                     }
 
+                    SyncRunnerIniToRuntime(runnerExe);
                     if (exitCode == 75) continue;
                     break;
                 }

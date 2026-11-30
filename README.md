@@ -6,8 +6,8 @@
 
 **Static recompilation & native Windows PC port of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)**
 
-[![Version](https://img.shields.io/badge/Version-0.7.5%20Beta-C87A19?style=flat-square)](CHANGELOG.md)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square&logo=windows)](https://github.com/coasterpop/Project-GeoFortress)
+[![Version](https://img.shields.io/badge/Version-0.7.7%20Beta-C87A19?style=flat-square)](CHANGELOG.md)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%26%20Linux%20x64-0078D6?style=flat-square)](https://github.com/coasterpop/Project-GeoFortress)
 [![Renderer](https://img.shields.io/badge/Renderer-Vulkan%20Geo%20Renderer-AC162C?style=flat-square&logo=vulkan)](https://github.com/coasterpop/Project-GeoFortress)
 [![Target](https://img.shields.io/badge/Disc-USA%20%26%20Japan-2E7D32?style=flat-square)](https://github.com/coasterpop/Project-GeoFortress)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
@@ -23,7 +23,7 @@
 **Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 Windows executable on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Rather than emulating PlayStation 2 hardware, the game's Emotion Engine code and IOP sound drivers are statically recompiled to C++, paired with a custom Vulkan 1.2+ **Geo renderer** that draws directly from engine-level geometry, textures, and UI.
 
 > [!NOTE]
-> **Status:** `0.7.5 Beta` — Playable on Windows x64 at native 60 FPS with full support for **both USA (`SLUS-21567`) and Japan (`SLPM-66646`)** releases. See [CHANGELOG.md](CHANGELOG.md) for what's new. The game has not been fully tested from start to finish yet.
+> **Status:** `0.7.7 Beta` — Playable on Windows x64 (plus an **Experimental Linux x64 / Steam Deck** build) at native 60 FPS with full support for **both USA (`SLUS-21567`) and Japan (`SLPM-66646`)** releases. See [CHANGELOG.md](CHANGELOG.md) for what's new. The game has not been fully tested from start to finish yet.
 >
 > **Bring Your Own Disc:** This repository and its releases contain **no copyrighted game assets**. You must provide your own USA (`SLUS-21567`) or Japan (`SLPM-66646`) copy of _Shining Force EXA_.
 
@@ -32,7 +32,7 @@
 ## Key Features
 
 - **Full Dual-Region Support (`SLUS-21567` USA & `SLPM-66646` Japan)** — Both NTSC-U and NTSC-J releases run at full feature parity (60 FPS, 16:9 / ultrawide, Vulkan Geo renderer, FFmpeg FMVs, seamless renderer switching, and save import for both `BASLUS-21567` and `BISLPM-66646`). `GeoFortress.exe` automatically detects your disc region on install and launch.
-- **Native Geo Renderer (Vulkan 1.2+ + SDL3)** — Renders directly from game-level meshes, skinning, textures, and screen producers with zero VU / VIF / GIF / GS emulation. Includes live **1×–8×** internal resolution scaling, live **MSAA (2×/4×/8×)**, **Anisotropic Filtering (4×/8×/16×)**, **Post AA (FXAA / SMAA)**, **Anti-Blur**, **Model Outlines** (`Original (PS2)`, `Thin (HD)`, `Off`), **Output & Sprite Filtering**, **Draw Distance** (`1× PS2` default up to `3×`), **persistent cutscene/menu backgrounds** across savestates and live settings changes, a **persistent Vulkan shader cache**, **Intel Arc / Intel iGPU single-queue compatibility**, and **seamless in-place switching** to `paraLLEl-GS`.
+- **Native Geo Renderer (Vulkan 1.2+ + SDL3)** — Renders directly from game-level meshes, skinning, textures, and screen producers with zero VU / VIF / GIF / GS emulation. Includes live **1×–10× (~480p–~8K)** internal resolution scaling, live **MSAA (2×/4×/8×)**, **Anisotropic Filtering (4×/8×/16×)**, **Post AA (FXAA / SMAA)**, **Anti-Blur**, optimized **Model Outlines** (`Original (PS2)`, `Thin (HD)`, `Off`), **Distance Culling** (`Original (PS2)`, `Match draw distance`, `Light`, `Off`), **Output & Sprite Filtering**, **Draw Distance** (`1× PS2` default up to `3×`), **persistent cutscene/menu backgrounds** across savestates and live settings changes, a **persistent Vulkan shader cache**, **Intel Arc / Intel iGPU single-queue compatibility**, and **seamless in-place switching** to `paraLLEl-GS`.
 - **Pre-Launch System Compatibility Check** — Built-in diagnostics in `GeoFortress.exe` verify 64-bit Windows, CPU AVX2, RAM, Vulkan driver, and GPU features before launch, reporting exact limitations or blocking issues with one-click **Copy Report**.
 - **True Widescreen & Ultrawide (`16:10`, `16:9`, `21:9`, `32:9`)** — Expands the 3D viewport horizontally with live aspect switching and no stretching, extends world-space overlays (enemy health gauges, floating damage numbers, and the large `R2` map) into the wider frame, keeps HUD/portraits/text on their crisp native grid, and preserves 4:3 framing for FMVs, event illustrations, and chapter cards.
 - **Native 60 FPS & Frame Pacing** — Native 60 FPS rendering, camera & animations while preserving original game logic, with smooth slope camera follow, display-locked pacing, and live VSync toggle (original 30 FPS and 4:3 remain available in Settings).

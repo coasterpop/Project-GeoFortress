@@ -15,6 +15,7 @@
 // a watchdog that, 20 s later, prints every other thread's stack ("[exit:hang]") and ends the process.
 // sfexaHostExit() ends the process with TerminateProcess after the drain: std::_Exit's ExitProcess would run every
 // DLL's process-detach (graphics and audio drivers) after killing their threads wherever they were.
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -287,3 +288,146 @@ void sfexaShutdownStep(const char *what)
     TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
     std::_Exit(code);
 }
+#else
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+#include <unistd.h>
+
+namespace
+{
+    struct PosixStream
+    {
+        int readFd = -1;
+        int outFd = -1;
+        int targetFd = -1;
+        std::atomic<bool> done{false};
+    };
+    PosixStream g_streams[2];
+    std::atomic<bool> g_on{false};
+    std::atomic<bool> g_drained{false};
+    std::atomic<int64_t> g_shutdownStartMs{0};
+
+    int64_t nowMs()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
+    void writer(PosixStream *s)
+    {
+        char buffer[1 << 16];
+        for (;;)
+        {
+            const ssize_t got = ::read(s->readFd, buffer, sizeof(buffer));
+            if (got <= 0)
+            {
+                s->done.store(true, std::memory_order_release);
+                return;
+            }
+            for (ssize_t at = 0; at < got;)
+            {
+                const ssize_t put = ::write(s->outFd, buffer + at, static_cast<size_t>(got - at));
+                if (put <= 0)
+                    break;
+                at += put;
+            }
+        }
+    }
+
+    bool redirect(int fd, FILE *file, PosixStream &s)
+    {
+        const int orig = ::dup(fd);
+        if (orig < 0)
+            return false;
+        int fds[2] = {-1, -1};
+        if (::pipe(fds) != 0)
+        {
+            ::close(orig);
+            return false;
+        }
+        std::fflush(file);
+        if (::dup2(fds[1], fd) < 0)
+        {
+            ::close(fds[0]);
+            ::close(fds[1]);
+            ::close(orig);
+            return false;
+        }
+        ::close(fds[1]);
+        s.readFd = fds[0];
+        s.outFd = orig;
+        s.targetFd = fd;
+        s.done.store(false, std::memory_order_relaxed);
+        std::thread(writer, &s).detach();
+        return true;
+    }
+
+    struct Init
+    {
+        Init()
+        {
+            const char *e = std::getenv("PS2X_SYNC_LOG");
+            if (e && *e == '1')
+                return;
+            const bool out = redirect(STDOUT_FILENO, stdout, g_streams[0]);
+            const bool err = redirect(STDERR_FILENO, stderr, g_streams[1]);
+            g_on = out || err;
+        }
+    };
+    Init g_init;
+
+    void watchdog()
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(20));
+        std::fprintf(stderr, "[exit:hang] still running %lld ms after the window closed\n",
+                     (long long)(nowMs() - g_shutdownStartMs.load()));
+        std::fflush(stderr);
+        ::_exit(3);
+    }
+}
+
+void sfexaHostLogDrain()
+{
+    if (!g_on.load(std::memory_order_acquire) || g_drained.exchange(true))
+        return;
+    std::fflush(stdout);
+    std::fflush(stderr);
+    for (auto &s : g_streams)
+    {
+        if (s.outFd >= 0 && s.targetFd >= 0)
+            ::dup2(s.outFd, s.targetFd);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    for (auto &s : g_streams)
+    {
+        if (s.readFd < 0)
+            continue;
+        while (!s.done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ::close(s.readFd);
+        s.readFd = -1;
+    }
+}
+
+void sfexaShutdownStep(const char *what)
+{
+    int64_t expected = 0;
+    const int64_t now = nowMs();
+    if (g_shutdownStartMs.compare_exchange_strong(expected, now))
+        std::thread(watchdog).detach();
+    std::fprintf(stderr, "[exit] %s at %lld ms\n", what, (long long)(now - g_shutdownStartMs.load()));
+}
+
+[[noreturn]] void sfexaHostExit(int code)
+{
+    sfexaShutdownStep("process end");
+    std::fflush(stdout);
+    std::fflush(stderr);
+    sfexaHostLogDrain();
+    ::_exit(code);
+}
+#endif

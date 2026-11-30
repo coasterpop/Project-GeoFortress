@@ -4,6 +4,32 @@ All notable changes to **Project Geo-Fortress** are documented in this file.
 
 ---
 
+## [0.7.7 Beta] — 2026-11-30
+
+> **Experimental Linux / Steam Deck Notice:** I do not have a native Linux PC or a Steam Deck on hand to test on real hardware. The Linux x64 / Steam Deck build was compiled and smoke-tested in a virtualized environment, so hardware-specific issues and bugs are very likely — feedback and bug reports are greatly appreciated.
+
+### Highlights — Experimental Linux / Steam Deck Port
+- **Experimental Linux x64 / Steam Deck Build (Vulkan 1.2+)**:
+  - Self-contained portable `.tar.gz` archive built against `glibc 2.35` (Ubuntu 22.04+ / SteamOS 3+) with statically linked LGPL FFmpeg, `libstdc++`, and `libgcc` (no external `.so` dependencies beyond standard system `libGL`, `libatomic`, `libm`, `libc`).
+  - Ships both **US (`ps2EntryRunner`)** and **JP (`ps2EntryRunner_jp`)** runners, a native Linux `GeoChdTool` with direct `.iso`/`.chd` extraction, `GeoFortress.sh` launcher (with automatic disc extraction, log rotation, and RecompLauncher `--prepare`/`--play` support), and a complete `README_LINUX.txt` guide.
+  - Native POSIX `ucontext` EE fibers, Wayland/Gamescope & X11 Vulkan presentation, `/proc` + `/sys/class/drm` performance overlay telemetry (including Steam Deck APU sensors), and automatic `SteamDeck=1` defaults (`16:10`, `2×`, `MSAA off`, `Post AA off`, `Smooth`, borderless fullscreen, larger F1 menu scaling at `1280×800`).
+
+### Added
+- **Up to `10× (~8K)` Internal Resolution + Resolution Equivalent Labels**: Raised internal resolution scale cap from `8×` to `10×` and added approximate resolution equivalents (`1× (~480p)` through `10× (~8K)`) across the F1 overlay, `GeoFortress.exe` launcher, and `recomplauncher.json`.
+- **Distance Culling (`Graphics` tab & Launcher, `PS2X_DISTANCE_CULLING`)**: Live 4-mode control (`Original (PS2)`, `Match draw distance`, `Light`, `Off`) adjusting how far and how strongly distant scenery fades into the background haze across both `Geo renderer` and `paraLLEl-GS` (US & JP) without affecting particle or spell effects.
+- **Left Analog Stick Navigation in In-Game Menu**: Added left analog stick navigation alongside D-pad and mouse inside the F1 / `R1 + Select` overlay.
+
+### Changed & Improved
+- **Model Outlines GPU Optimization (Higher Default Performance)**: Optimized the `TargetAlphaTable` pass used by `Model outlines` (`0x28A690`) in `Geo renderer` — tracked alpha-only target writes (`alphaGeneration`) so RGB-only outline quads no longer trigger redundant full-screen table passes and render-pass breaks, and added a reusable scratch image pool (`scratchPool_`) instead of allocating/freeing large render targets every frame. Performance with the default `Model outlines` (`Original (PS2)`) setting enabled is now noticeably higher, especially at high internal resolutions.
+- **RecompLauncher Integration Sync**: Updated `recomplauncher.json`, `GeoFortress.exe`, and `GeoFortress.sh` for cross-platform Windows + Linux support, dual-region USA (`SLUS-21567`) / Japan (`SLPM-66646`) verification, bidirectional JP `.settings.ini` sync, `10×` resolution choices, `Distance culling`, and `Model outlines`.
+- **In-Game Menu Description Wrapping**: Enabled word-wrapping and vertical centering inside the F1 menu description box (`606 px` card height) so longer option descriptions stay cleanly inside the frame.
+
+### Fixed
+- **Pre-0.7.5 Savestate Compatibility (`cd-files`)**: Moved CD pseudo-LBN mappings into an optional `"cd-files"` savestate section so pre-0.7.5 savestates load cleanly without corrupting the `"stubs"` section or triggering unresolved LBN errors.
+- **Clean `Geo → paraLLEl-GS` Savestate Load Log**: Handled empty `"gs"` sections cleanly when loading a `Geo renderer` savestate in `paraLLEl-GS` instead of logging misleading mismatch warnings.
+
+---
+
 ## [0.7.5 Beta] — 2026-11-30
 
 ### Highlights — Full Japanese Release (`SLPM-66646`) Support

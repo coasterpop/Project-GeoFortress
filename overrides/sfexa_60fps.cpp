@@ -41,14 +41,18 @@ extern std::atomic<uint64_t> g_sfexaEngineBuildUs, g_sfexaEngineSubmitUs; // sfe
 void sfexaEeSamplerStart();                                  // sfexa_ee_sampler.cpp
 void sfexaEeSamplerDump(int64_t fromNs, int64_t toNs);
 extern std::atomic<uint64_t> g_sfexaEePacingUs; // EeScheduler.cpp
+#if defined(_WIN32)
 extern "C" __declspec(dllimport) void *__stdcall GetCurrentThread(void);
 extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
+#endif
 #include <unordered_set>
 #include <vector>
 
+#if defined(_WIN32)
 // Debug (fault report below): an import slot, not a declaration, so a unity batch with windows.h does not clash.
 extern "C" void *__imp_AddVectoredExceptionHandler;
 extern "C" char __ImageBase;
+#endif
 extern "C" volatile int g_sfexaShotBurst = 0;
 
 void sfexaFrameEndNative(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime); // sfexa_host_timers.cpp
@@ -219,7 +223,9 @@ namespace
                 const auto nowTp = std::chrono::steady_clock::now();
                 const int64_t endNs = std::chrono::duration_cast<std::chrono::nanoseconds>(nowTp.time_since_epoch()).count();
                 unsigned long long cyc = 0ull;
+#if defined(_WIN32)
                 QueryThreadCycleTime(GetCurrentThread(), &cyc);
+#endif
                 const uint32_t seq = g_sfexaViSeq.load(std::memory_order_acquire);
                 const int64_t viNs = g_sfexaViPostNs.load(std::memory_order_acquire);
                 const int64_t latchNs = g_sfexaLatchDoneNs.load(std::memory_order_acquire);
@@ -3582,6 +3588,7 @@ namespace
         }
     }
 
+#if defined(_WIN32)
     // Debug: reports a fatal host fault, then lets it end the process.
     long __stdcall faultHandler(void *pointers)
     {
@@ -3599,6 +3606,7 @@ namespace
         }
         return 0;
     }
+#endif
 
     // 0x274D90 ParticlePoolDraw(pool): walks the elements until it has found live count (+0x60) live ones, with no limit.
     // A live count above the real one walks all of RAM, wraps to the code and fills the packet buffer past its end, over
@@ -3653,12 +3661,14 @@ namespace
 
     void faultWatch(uint8_t *rdram, R5900Context *ctx)
     {
-        using AddHandlerFn = void *(__stdcall *)(unsigned long, long(__stdcall *)(void *));
         s_guardCtx = ctx;
         if (s_guardRdram)
             return;
         s_guardRdram = rdram;
+#if defined(_WIN32)
+        using AddHandlerFn = void *(__stdcall *)(unsigned long, long(__stdcall *)(void *));
         reinterpret_cast<AddHandlerFn>(__imp_AddVectoredExceptionHandler)(1u, &faultHandler);
+#endif
         std::thread(hangWatch, rdram).detach();
     }
     // Savestate section and its values at start (switch60 resets the half-step state with them).

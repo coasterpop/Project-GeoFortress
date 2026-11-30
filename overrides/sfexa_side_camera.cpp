@@ -10,9 +10,81 @@
 
 namespace SfexaSideCameraOverride {
 PS2Runtime::RecompiledFunction original{};
+PS2Runtime::RecompiledFunction fogSetupOriginal{};
+bool s_hasRawFog = false;
+float s_rawFogNear = 0.f, s_rawFogFar = 0.f, s_rawFogMin = 0.f, s_rawFogMax = 255.f;
+int s_appliedFogMode = -1;
+float s_appliedFogDrawScale = -1.f;
+
+void transformFogParams(float &nearDist, float &farDist, float &minFog, float &maxFog, int mode, float drawScale) {
+    if (farDist >= 9500.f || farDist <= nearDist)
+        return;
+    if (mode == 1) { // Match draw distance
+        const float s = drawScale > 1.f ? drawScale : 1.5f;
+        nearDist *= s;
+        farDist *= s;
+    } else if (mode == 2) { // Light
+        const float s = drawScale > 2.f ? drawScale : 2.f;
+        nearDist *= s;
+        farDist *= s;
+        minFog = maxFog - (maxFog - minFog) * 0.5f;
+    } else if (mode == 3) { // Off
+        nearDist = 9800.f;
+        farDist = 10000.f;
+        minFog = maxFog;
+    }
+}
+
+void reapplyFogIfChanged(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime) {
+    if (!s_hasRawFog || !fogSetupOriginal)
+        return;
+    const int mode = ps2_host_menu::distanceCullingMode().load(std::memory_order_relaxed);
+    const float drawScale = ps2_host_menu::drawDistanceScale();
+    if (mode == s_appliedFogMode && drawScale == s_appliedFogDrawScale)
+        return;
+    float nearDist = s_rawFogNear, farDist = s_rawFogFar, minFog = s_rawFogMin, maxFog = s_rawFogMax;
+    transformFogParams(nearDist, farDist, minFog, maxFog, mode, drawScale);
+    R5900Context tmp = *ctx;
+    tmp.pc = 0x12E7C0u;
+    tmp.f[12] = nearDist;
+    tmp.f[13] = farDist;
+    tmp.f[14] = minFog;
+    tmp.f[15] = maxFog;
+    SET_GPR_U32(&tmp, 31, 0u);
+    fogSetupOriginal(rdram, &tmp, runtime);
+    const uint32_t dirtyAddr = sfexa_region::addr(0x493628u) & 0x1FFFFFFFu;
+    if (dirtyAddr + 4u <= 0x02000000u) {
+        const uint32_t flags = FAST_READ32(dirtyAddr) | 1u;
+        FAST_WRITE32(dirtyAddr, flags);
+    }
+    s_appliedFogMode = mode;
+    s_appliedFogDrawScale = drawScale;
+}
+
+// 0x12E7C0(fogNear, fogFar, fogMin, fogMax): computes VU1 distance-fog constants from clip depth.
+void fogSetup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+    s_rawFogNear = ctx->f[12];
+    s_rawFogFar = ctx->f[13];
+    s_rawFogMin = ctx->f[14];
+    s_rawFogMax = ctx->f[15];
+    s_hasRawFog = true;
+    const int mode = ps2_host_menu::distanceCullingMode().load(std::memory_order_relaxed);
+    const float drawScale = ps2_host_menu::drawDistanceScale();
+    float nearDist = s_rawFogNear, farDist = s_rawFogFar, minFog = s_rawFogMin, maxFog = s_rawFogMax;
+    transformFogParams(nearDist, farDist, minFog, maxFog, mode, drawScale);
+    ctx->f[12] = nearDist;
+    ctx->f[13] = farDist;
+    ctx->f[14] = minFog;
+    ctx->f[15] = maxFog;
+    s_appliedFogMode = mode;
+    s_appliedFogDrawScale = drawScale;
+    fogSetupOriginal(rdram, ctx, runtime);
+}
+
 bool enabled(const char *name) { const char *value=std::getenv(name);return value && value[0]=='1'; }
 void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     if(ctx->pc==0x1ABE00u) {
+        reapplyFogIfChanged(rdram, ctx, runtime);
         const auto address=GPR_U32(ctx,4)&0x1FFFFFFFu;
         const float targetWidth=ps2_host_menu::expandedWidth();
         if(!ps2_host_menu::sideExpansion() || targetWidth<=512.f) {
@@ -196,6 +268,8 @@ void blobShadowGroundY(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     }
 }
 void apply(PS2Runtime &runtime) {
+    fogSetupOriginal=runtime.lookupFunction(0x12E7C0u);
+    if(fogSetupOriginal)runtime.registerFunction(0x12E7C0u,fogSetup);
     drawRadiusOriginal=runtime.lookupFunction(0x1DAE30u);
     if(drawRadiusOriginal)runtime.registerFunction(0x1DAE30u,withinDrawRadius);
     charaVisOriginal=runtime.lookupFunction(0x294F70u);

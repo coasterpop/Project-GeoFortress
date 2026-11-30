@@ -9,12 +9,17 @@
       "graphics": {
         "vulkan": "1.2"
       }
+    },
+    "linux": {
+      "graphics": {
+        "vulkan": "1.2"
+      }
     }
   },
   "inputs": [
     {
       "id": "game",
-      "label": "Your copy of Shining Force EXA (USA, SLUS-21567): a .iso, .chd, .bin/.cue disc image, or an extracted disc folder.",
+      "label": "Your copy of Shining Force EXA (USA SLUS-21567 / Undub, or Japan SLPM-66646): a .iso, .chd, .bin/.cue disc image, or an extracted disc folder.",
       "formats": [
         {
           "type": "file",
@@ -25,9 +30,9 @@
         }
       ],
       "check": {
-        "iso9660": "SLUS_215.67",
-        "file": "SLUS_215.67",
-        "ids": ["SLUS-21567"]
+        "iso9660": "SYSTEM.CNF",
+        "file": "SYSTEM.CNF",
+        "ids": ["SLUS-21567", "SLPM-66646"]
       },
       "dumps": [
         {
@@ -39,17 +44,16 @@
     }
   ],
   "prepare": {
-    "program": ["GeoFortress.exe"],
+    "program": ["GeoFortress.exe", "GeoFortress.sh"],
     "args": ["--prepare", "--game={input:game}"],
     "label": "Verifying and extracting Shining Force EXA disc data",
     "done": [
-      "{data}/game/install.json",
-      "{data}/game/SLUS_215.67"
+      "{data}/game/install.json"
     ],
     "keeps_copy": true
   },
   "start": {
-    "program": ["GeoFortress.exe"],
+    "program": ["GeoFortress.exe", "GeoFortress.sh"],
     "args": ["--play"]
   },
   "config": [
@@ -72,6 +76,8 @@
         "PS2X_GSN_SPRITE_FILTER": "0",
         "PS2X_ANTI_BLUR": "1",
         "PS2X_DRAW_DISTANCE": "1",
+        "PS2X_DISTANCE_CULLING": "original",
+        "PS2X_OUTLINES": "1",
         "PS2X_60FPS": "1",
         "PS2X_AUDIO_MUTE": "0"
       }
@@ -99,7 +105,7 @@
     "lines": 480
   },
   "exit_codes": {
-    "2": "Shining Force EXA disc files (SLUS_215.67) were not found or failed verification. Set up your disc copy again."
+    "2": "Shining Force EXA disc files (SLUS_215.67 or SLPM_666.46) were not found or failed verification. Set up your disc copy again."
   },
   "settings": [
     {
@@ -166,14 +172,16 @@
       "group": "Graphics",
       "help": "3D render target multiplier for the Geo renderer. 1x matches original PS2 resolution.",
       "choices": [
-        { "label": "1x (Native)", "set": { "PS2X_GSN_SCALE": "1" } },
-        { "label": "2x", "set": { "PS2X_GSN_SCALE": "2" } },
-        { "label": "3x", "set": { "PS2X_GSN_SCALE": "3" } },
-        { "label": "4x", "set": { "PS2X_GSN_SCALE": "4" } },
-        { "label": "5x", "set": { "PS2X_GSN_SCALE": "5" } },
-        { "label": "6x", "set": { "PS2X_GSN_SCALE": "6" } },
-        { "label": "7x", "set": { "PS2X_GSN_SCALE": "7" } },
-        { "label": "8x", "set": { "PS2X_GSN_SCALE": "8" } }
+        { "label": "1x (~480p)", "set": { "PS2X_GSN_SCALE": "1" } },
+        { "label": "2x (~720p)", "set": { "PS2X_GSN_SCALE": "2" } },
+        { "label": "3x (~1080p)", "set": { "PS2X_GSN_SCALE": "3" } },
+        { "label": "4x (~1440p)", "set": { "PS2X_GSN_SCALE": "4" } },
+        { "label": "5x (~4K)", "set": { "PS2X_GSN_SCALE": "5" } },
+        { "label": "6x (~4K+)", "set": { "PS2X_GSN_SCALE": "6" } },
+        { "label": "7x (~5K)", "set": { "PS2X_GSN_SCALE": "7" } },
+        { "label": "8x (~6K)", "set": { "PS2X_GSN_SCALE": "8" } },
+        { "label": "9x (~7K)", "set": { "PS2X_GSN_SCALE": "9" } },
+        { "label": "10x (~8K)", "set": { "PS2X_GSN_SCALE": "10" } }
       ],
       "defaults": { "PS2X_GSN_SCALE": "1", "PS2X_GS_BACKEND": "engine" },
       "when": { "PS2X_GS_BACKEND": "engine" }
@@ -254,6 +262,31 @@
         { "label": "3x", "set": { "PS2X_DRAW_DISTANCE": "3" } }
       ],
       "defaults": { "PS2X_DRAW_DISTANCE": "1" }
+    },
+    {
+      "id": "distance_culling",
+      "label": "Distance culling",
+      "group": "Graphics",
+      "help": "Adjusts how far and how strongly distant scenery fades into the background haze. Does not affect particle or spell effects.",
+      "choices": [
+        { "label": "Original (PS2)", "set": { "PS2X_DISTANCE_CULLING": "original" } },
+        { "label": "Match draw distance", "set": { "PS2X_DISTANCE_CULLING": "match" } },
+        { "label": "Light", "set": { "PS2X_DISTANCE_CULLING": "light" } },
+        { "label": "Off", "set": { "PS2X_DISTANCE_CULLING": "off" } }
+      ],
+      "defaults": { "PS2X_DISTANCE_CULLING": "original" }
+    },
+    {
+      "id": "outlines",
+      "label": "Model outlines",
+      "group": "Graphics",
+      "help": "Controls the cel-shading outline pass on 3D character models.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_OUTLINES": "0" } },
+        { "label": "Thin (HD)", "set": { "PS2X_OUTLINES": "thin" } },
+        { "label": "Original (PS2)", "set": { "PS2X_OUTLINES": "1" } }
+      ],
+      "defaults": { "PS2X_OUTLINES": "1" }
     },
     {
       "id": "fps60",

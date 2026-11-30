@@ -2,6 +2,7 @@
 // context, unwind, resume) into a ring; sfexa_60fps.cpp's [60fps:cross] asks for the samples of a frame that crossed
 // a VBlank and they are printed symbolized ([ee:sampler]): where the EE thread was while the frame ran late (guest
 // code, host code, or blocked in a wait).
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -281,3 +282,8 @@ namespace
         g_profiled = 0;
     }
 }
+#else
+#include <cstdint>
+void sfexaEeSamplerStart() {}
+void sfexaEeSamplerDump(int64_t, int64_t) {}
+#endif
