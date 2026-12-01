@@ -6,25 +6,38 @@
 
 Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)
 
-[![Version](https://img.shields.io/badge/Version-0.7.8%20Beta-C87A19?style=flat-square)](CHANGELOG.md)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%26%20Linux%20x64-0078D6?style=flat-square)](https://github.com/coasterpop/Project-GeoFortress)
-[![Renderer](https://img.shields.io/badge/Renderer-Vulkan%201.2%2B-AC162C?style=flat-square&logo=vulkan)](https://github.com/coasterpop/Project-GeoFortress)
-[![Target](https://img.shields.io/badge/Disc-USA%20%26%20Japan-2E7D32?style=flat-square)](https://github.com/coasterpop/Project-GeoFortress)
-[![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
+<p>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.8%20Beta-C88A2E?style=flat-square&labelColor=1C2128" alt="Version 0.7.8 Beta" /></a>
+  <a href="https://github.com/coasterpop/Project-GeoFortress/releases"><img src="https://img.shields.io/badge/platform-Windows%20%26%20Linux%20x64-2F6F9F?style=flat-square&labelColor=1C2128" alt="Windows and Linux x64" /></a>
+  <a href="#architecture"><img src="https://img.shields.io/badge/renderer-Vulkan%201.2%2B-A63A3A?style=flat-square&labelColor=1C2128&logo=vulkan&logoColor=white" alt="Vulkan 1.2+" /></a>
+  <a href="#features"><img src="https://img.shields.io/badge/disc-USA%20%26%20Japan-2E7D5B?style=flat-square&labelColor=1C2128" alt="USA and Japan" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-5C6B7A?style=flat-square&labelColor=1C2128" alt="GPL-3.0" /></a>
+</p>
 
 <p>
-<a href="https://recomplauncher.com/game/project-geofortress"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="44"></picture></a>
+  <a href="https://recomplauncher.com/game/project-geofortress"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="44"></picture></a>
+</p>
+
+<p>
+  <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
+  <a href="#features">Features</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#controls">Controls</a> &nbsp;·&nbsp;
+  <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
+  <a href="#building-from-source">Build</a> &nbsp;·&nbsp;
+  <a href="#roadmap">Roadmap</a>
 </p>
 
 </div>
 
 ---
 
-**Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 executable for Windows and Linux / Steam Deck on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). The game's Emotion Engine code and IOP sound drivers are statically recompiled to C++ and paired with a custom Vulkan 1.2+ Geo renderer that draws directly from engine-level geometry, textures, and UI.
+**Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 executable for Windows and Linux / Steam Deck on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Emotion Engine game code and IOP sound drivers are statically recompiled to C++ and paired with a custom Vulkan 1.2+ Geo renderer drawing directly from engine-level geometry, textures, and UI.
 
-> [!NOTE]
+> [!IMPORTANT]
 > **Status** — `0.7.8 Beta`, playable at native 60 FPS on Windows x64 (plus an experimental Linux x64 / Steam Deck build) for both USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases. See [CHANGELOG.md](CHANGELOG.md) for recent changes. A full start-to-finish playthrough has not been verified yet.
->
+
+> [!WARNING]
 > **Bring your own disc** — This repository and its releases contain no copyrighted game assets. You must supply your own USA (`SLUS-21567`) or Japan (`SLPM-66646`) copy of _Shining Force EXA_.
 
 ---
@@ -49,7 +62,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/dialogue-jp-16x9.jpg" alt="Japanese version SLPM-66646 dialogue scene" width="100%" /><br />
-      <sub><b>Japan Release (<code>SLPM-66646</code>)</b> — Full dual-region parity</sub>
+      <sub><b>Japan Release (<code>SLPM-66646</code>)</b> — Dual-region parity</sub>
     </td>
   </tr>
 </table>
@@ -76,13 +89,13 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 ## Features
 
-- **Dual-region support** — Full parity for USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases, with automatic region detection and save import (`BASLUS-21567` and `BISLPM-66646`).
-- **Vulkan Geo renderer** — Draws directly from game meshes, skinning, textures, and 2D screen producers. Supports live `1×–10×` (`~480p–~8K`) scaling, MSAA (`2×/4×/8×`), anisotropic filtering (`4×/8×/16×`), FXAA/SMAA, anti-blur, model outlines (`Original`, `Thin HD`, `Off`), distance culling, draw distance scaling (`1×–3×`), sprite filtering, persistent shader cache, and seamless live switching to `paraLLEl-GS`.
-- **Widescreen & ultrawide** — Live `4:3`, `16:10`, `16:9`, `21:9`, and `32:9` camera expansion with world-space overlays extended to the full frame, unstretched HUD and portraits, and 4:3 framing preserved for FMVs and event cards.
-- **Native 60 FPS & low-latency pacing** — 60 FPS rendering, camera, and animations with original game logic intact (30 FPS remains selectable). Defaults to tear-free `Mailbox` VSync with a low-latency frame pacer, with `FIFO` and `Off` modes available live.
-- **In-game menu & quality of life** — 5-tab overlay (`Display`, `Graphics`, `Gameplay`, `States`, `System`) with a built-in save states manager (slots 1–9), instant intro skip (`Off`, `Logos`, `Intro movie`, `Logos & intro`), and lossless `F12` screenshots with automatic black-bar cropping.
-- **Native audio, video & input** — Recompiled IOP sound drivers on a 48 kHz host mixer with PS2 reverb, FFmpeg-decoded FMVs (`libmpeg` HLE), SDL3 controllers with rumble, file-backed memory cards, and cross-renderer savestates.
-- **Launcher & disc installer** — `GeoFortress.exe` verifies and extracts `.iso`, `.chd`, `.bin`/`.cue`, or disc folders without altering source files, runs a pre-launch system compatibility check, imports PS2 / PCSX2 saves (`.ps2`, `.mcd`, `.psu`, folder cards), and checks GitHub for updates.
+- **Vulkan Geo Renderer** — Draws directly from game meshes, skinning, textures, and 2D producers. Supports live `1×–10×` (`~480p–~8K`) scaling, MSAA, anisotropic filtering, FXAA/SMAA, anti-blur, model outlines, distance culling, draw distance scaling, sprite filtering, persistent shader cache, and live switching to `paraLLEl-GS`.
+- **Widescreen & Ultrawide** — Live `4:3`, `16:10`, `16:9`, `21:9`, and `32:9` horizontal camera expansion. World-space gauges, damage numbers, and the large map extend to the full frame while HUD, portraits, and FMVs stay properly framed.
+- **Native 60 FPS & Mailbox VSync** — 60 FPS rendering, camera, and animations with original game logic preserved (30 FPS remains selectable). Defaults to tear-free `Mailbox` VSync with a low-latency frame pacer, with `FIFO` and `Off` modes switchable live.
+- **Dual-Region Support** — Full feature parity for USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases, with automatic region detection and save import for both `BASLUS-21567` and `BISLPM-66646`.
+- **In-Game Overlay & Quality of Life** — 5-tab overlay (`Display`, `Graphics`, `Gameplay`, `States`, `System`) with a built-in save states manager (slots 1–9), instant intro skip (`Logos`, `Intro movie`, `All`), and lossless `F12` screenshots with automatic black-bar cropping.
+- **Native Audio, Video & Input** — Recompiled IOP sound drivers on a 48 kHz host mixer with PS2 reverb, FFmpeg-decoded FMVs (`libmpeg` HLE), SDL3 controller support with rumble, file-backed memory cards, and cross-renderer savestates.
+- **Launcher, Disc Installer & Save Import** — `GeoFortress.exe` verifies and extracts `.iso`, `.chd`, `.bin/.cue`, or disc folders without modifying source files, runs a pre-launch system compatibility check, imports PS2 / PCSX2 saves (`.ps2`, `.mcd`, `.psu`, folder cards), and checks GitHub for updates.
 
 ---
 
@@ -95,19 +108,29 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 | **Storage** | ~4.5 GB free for installed game data |
 | **Input** | Any SDL3-compatible gamepad (with rumble) or keyboard |
 
-### Windows x64
-1. Download `ProjectGeoFortress-vX.Y.Z-Windows-x64.zip` from [Releases](https://github.com/coasterpop/Project-GeoFortress/releases) and extract it to a writable folder.
-2. Run `GeoFortress.exe` and click `Play` (or `Settings → Install Image / Install Folder`).
-3. Select your USA (`SLUS-21567`) or Japan (`SLPM-66646`) image or folder, wait for verification and extraction, then launch.
-
-### Linux x64 / Steam Deck *(Experimental)*
-1. Download `ProjectGeoFortress-vX.Y.Z-Linux-x64-Experimental.tar.gz` from [Releases](https://github.com/coasterpop/Project-GeoFortress/releases) and extract it to a writable folder.
-2. Place your `.iso` or `.chd` disc image in `data/` or pass its path to `./GeoFortress.sh /path/to/disc.iso`. `GeoFortress.sh` extracts it via `GeoChdTool` and starts the matching runner. See `README_LINUX.txt` inside the archive for Steam Deck setup.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Windows x64</b>
+      <ol>
+        <li>Download <code>ProjectGeoFortress-vX.Y.Z-Windows-x64.zip</code> from <a href="https://github.com/coasterpop/Project-GeoFortress/releases">Releases</a> and extract it to a writable folder.</li>
+        <li>Run <code>GeoFortress.exe</code> and click <code>Play</code> (or <code>Settings → Install Image / Install Folder</code>).</li>
+        <li>Select your USA (<code>SLUS-21567</code>) or Japan (<code>SLPM-66646</code>) image or folder, wait for verification and extraction, then launch.</li>
+      </ol>
+    </td>
+    <td width="50%" valign="top">
+      <b>Linux x64 / Steam Deck</b> <sub><i>(Experimental)</i></sub>
+      <ol>
+        <li>Download <code>ProjectGeoFortress-vX.Y.Z-Linux-x64-Experimental.tar.gz</code> from <a href="https://github.com/coasterpop/Project-GeoFortress/releases">Releases</a> and extract it to a writable folder.</li>
+        <li>Place your <code>.iso</code> or <code>.chd</code> disc image in <code>data/</code> or pass it to <code>./GeoFortress.sh /path/to/disc.iso</code>.</li>
+        <li><code>GeoFortress.sh</code> extracts it via <code>GeoChdTool</code> and starts the matching runner. See <code>README_LINUX.txt</code> inside the archive for Steam Deck setup.</li>
+      </ol>
+    </td>
+  </tr>
+</table>
 
 > [!TIP]
-> **Undub support** — Community Undub patches applied to a clean USA (`SLUS-21567`) Redump ISO (keeping the original executable intact) work out of the box.
->
-> **Upgrading** — Releases are self-contained. Keep `data/`, `saves/`, and `runtime/ps2EntryRunner.settings.ini` when updating to a newer build.
+> **Undub & upgrading** — Community Undub patches applied to a clean USA (`SLUS-21567`) Redump ISO (with the original executable intact) work out of the box. Releases are self-contained; keep `data/`, `saves/`, and `runtime/ps2EntryRunner.settings.ini` when updating.
 
 ---
 
@@ -115,13 +138,13 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 | Shortcut | Action |
 | --- | --- |
-| `R1 + Select`, `Esc`, `F1` | Toggle in-game settings overlay |
-| `Alt + Enter` | Toggle windowed / borderless fullscreen |
-| `F3` | Cycle performance overlay (compact / detailed / off) |
-| `F12` | Save lossless PNG screenshot to `screenshots/` |
-| `M` | Toggle audio mute |
-| `F5` / `F9` | Save / load savestate |
-| `F6` / `F7` | Previous / next savestate slot |
+| <kbd>R1</kbd> + <kbd>Select</kbd> &nbsp;/&nbsp; <kbd>Esc</kbd> &nbsp;/&nbsp; <kbd>F1</kbd> | Toggle in-game settings overlay |
+| <kbd>Alt</kbd> + <kbd>Enter</kbd> | Toggle windowed / borderless fullscreen |
+| <kbd>F3</kbd> | Cycle performance overlay (compact / detailed / off) |
+| <kbd>F12</kbd> | Save lossless PNG screenshot to `screenshots/` |
+| <kbd>M</kbd> | Toggle audio mute |
+| <kbd>F5</kbd> / <kbd>F9</kbd> | Save / load savestate |
+| <kbd>F6</kbd> / <kbd>F7</kbd> | Previous / next savestate slot |
 
 Launcher and in-game settings stay synchronized in `ps2EntryRunner.settings.ini`.
 
@@ -134,9 +157,9 @@ Full breakdown: [notes/native_audit.md](notes/native_audit.md)
 | Subsystem | Status | Implementation |
 | --- | :---: | --- |
 | **Game Code (EE)** | ✅ | Static C++ recompilation with inline direct calls (`JAL`, `J`, `JALR`, `JR`) |
-| **Guest Threads** | ✅ | Native host fiber per guest thread and interrupt handler |
+| **Guest Threads** | ✅ | Host fiber per guest thread and interrupt handler |
 | **EE Kernel & Timing** | ✅ | HLE kernel, host-clocked EE and IOP threads, dedicated VBlank thread |
-| **Graphics** | ✅ | Custom Vulkan 1.2+ Geo renderer drawing directly from game meshes and 2D producers (`paraLLEl-GS` available as live fallback) |
+| **Graphics** | ✅ | Custom Vulkan 1.2+ Geo renderer drawing directly from game meshes and 2D producers (`paraLLEl-GS` available live) |
 | **Sound** | ✅ | Recompiled IOP sound drivers (`SNDF`, `CRI ADX`, `sdrdrv`) with native `libsd` and 48 kHz host mixer |
 | **FMV / Movies** | ✅ | `libmpeg` HLE decoded on the host via FFmpeg |
 | **Input & Saves** | ✅ | Host pad HLE (`libdbc` / `libpad2` / `libvib` with SDL3 rumble), file-backed memory cards, cross-renderer savestates |
@@ -190,7 +213,7 @@ Set before launch (values saved in `ps2EntryRunner.settings.ini` take precedence
 | `tools/` | IOP recompiler, screen-producer extractor, build/packaging scripts, test harnesses |
 | `notes/` | Architecture and development notes |
 
-Reference notes: [native_audit.md](notes/native_audit.md) · [disc.md](notes/disc.md) · [functions.md](notes/functions.md) · [engine_draw_map.md](notes/engine_draw_map.md) · [native_audio.md](notes/native_audio.md) · [60fps.md](notes/60fps.md) · [widescreen-expansion.md](notes/widescreen-expansion.md) · [vk_output.md](notes/vk_output.md)
+Reference notes: [native_audit.md](notes/native_audit.md) · [disc.md](notes/disc.md) · [functions.md](notes/functions.md) · [engine_draw_map.md](notes/engine_draw_map.md) · [native_ee.md](notes/native_ee.md) · [native_iop_time.md](notes/native_iop_time.md)
 
 </details>
 
@@ -198,10 +221,24 @@ Reference notes: [native_audit.md](notes/native_audit.md) · [disc.md](notes/dis
 
 ## Roadmap
 
-- **Additional renderer backends** — D3D11 / OpenGL Geo renderer backends alongside Vulkan 1.2+ for broader hardware support.
-- **HD HUD & texture packs** — High-resolution interface elements, fonts, and a texture replacement pipeline.
-- **Linux & Steam Deck verification** — Real-hardware testing on Linux and Steam Deck plus AppImage packaging.
-- **Low-spec profile** — Lightweight preset tuned for older CPUs and integrated GPUs.
+### Graphics & Rendering
+- **D3D11 / OpenGL renderer backends** — Alternative Geo renderer backends alongside Vulkan 1.2+ for broader hardware support.
+- **HD HUD** — High-resolution interface elements, fonts, and scaled HUD assets.
+- **HD textures** — Texture replacement pipeline for characters, environments, and effects.
+- ~~**Ultrawide screens (`16:10`, `21:9`, `32:9`)**~~ ✅ *(v0.7.1 Beta)*
+- ~~**Draw distance scaling & crisp sprite filtering**~~ ✅ *(v0.7.2 Beta)*
+
+### Platforms & Performance
+- **Native Linux x64 / Steam Deck build** — Experimental build shipped in v0.7.7 Beta; real-hardware verification and AppImage packaging planned next.
+- **Low-spec PC profile** — Lightweight preset tuned for older CPUs and integrated GPUs.
+
+### Regions & Compatibility
+- ~~**Japanese version (`SLPM-66646`) support**~~ ✅ *(v0.7.5 Beta — full NTSC-J parity with auto-detection)*
+- ~~**Undub support**~~ ✅ *(community Undub patches on USA `SLUS-21567` work out of the box)*
+
+### Quality of Life & QA
+- ~~**Tabbed in-game menu & Save States manager**~~ ✅ *(v0.7.2 Beta)*
+- ~~**Instant intro skip & `F12` screenshots**~~ ✅ *(v0.7.8 Beta)*
 - **Full campaign verification** — End-to-end playthrough testing across all chapters, cutscenes, and bosses.
 
 ---

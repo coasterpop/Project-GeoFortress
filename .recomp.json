@@ -1,9 +1,27 @@
 {
   "$schema": "https://recomp.fyi/schema/v1.json",
+  "project": "Project Geo-Fortress",
   "game": "Shining Force EXA",
   "system": "PS2",
   "type": "recomp",
+  "status": "released",
+  "targets": ["Windows", "Linux", "Steam Deck"],
   "toolchain": "PS2Recomp",
-  "status": "exploring",
-  "original": { "region": "USA", "serial": "SLUS-21567" }
+  "approach": "Static EE and IOP sound recompilation with a custom Vulkan 1.2+ Geo renderer.",
+  "original": [
+    { "region": "USA", "serial": "SLUS-21567" },
+    { "region": "Japan", "serial": "SLPM-66646" }
+  ],
+  "launchers": [
+    { "path": "recomplauncher.json", "in": "repo", "format": "recomplauncher" },
+    { "path": "recomplauncher.json", "in": "release", "format": "recomplauncher" }
+  ],
+  "links": [
+    { "label": "RecompLauncher", "url": "https://recomplauncher.com/game/project-geofortress" }
+  ],
+  "help": [
+    "Linux and Steam Deck hardware testing",
+    "Full campaign playthrough testing"
+  ],
+  "notes": "Public beta (0.7.8) for Windows x64 and experimental Linux x64 / Steam Deck. Native 60 FPS, ultrawide up to 32:9, Vulkan 1.2+ Geo renderer (1x-10x), USA and Japan parity."
 }
