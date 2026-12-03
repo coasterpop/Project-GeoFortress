@@ -9,7 +9,7 @@ Notable changes to Project Geo-Fortress.
 > **Geo RT prototype note** — Geo RT is an early experimental prototype intended as a preview of upcoming ray-tracing capabilities. Visual glitches, lighting edge cases, and scene-specific artifacts are expected; enabling Geo RT for the first time in a session may also pause briefly for 1–2 seconds during shader/acceleration-structure warmup. It is disabled by default and incurs zero overhead when off.
 
 ### Added
-- **Geo RT (Experimental Prototype)** — Optional Vulkan Ray Query hardware ray tracing with soft shadows, reflections, ambient occlusion, colored emissive GI, water reflections, and on-the-fly GPU PBR material generation (`PS2X_PT_MODE`, off by default).
+- **Geo RT Preview build** — Optional Vulkan Ray Query hardware ray tracing with soft shadows, reflections, ambient occlusion, colored emissive GI, water reflections, and on-the-fly GPU PBR material generation (`PS2X_PT_MODE`, off by default).
 - **RT Denoisers** — Selectable cross-vendor ReBLUR (default), NVIDIA DLSS Ray Reconstruction (4/4.5), and fast SVGF (`PS2X_PT_DENOISER`).
 - **Temporal Upscaling & Frame Generation** — On-demand support for AMD FSR 3.1.6 / FSR 4.1.2, NVIDIA DLSS 4 / 4.5 (Transformer presets K/L/M/J), and NVIDIA DLSS Frame Generation / Multi-Frame Generation (2x/3x/4x), all off by default with one-click SDK download in the launcher and `GeoFortress.sh --download-upscalers`.
 - **Native Blur & Upgraded Audio Engine** — Added `Native blur` (`PS2X_NATIVE_BLUR`) for scale-matched dialogue and depth-of-field softness, 8-tap Blackman-Harris Sinc SPU2 interpolation (`sinc` default), 32-bit float mixing with DC blocker and soft limiter, smooth Dynamic Rate Control, and live `Master volume`.

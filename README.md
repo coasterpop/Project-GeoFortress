@@ -85,7 +85,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 </p>
 </details>
 
-### Geo RT Preview *(Experimental Prototype)*
+### Geo RT Preview Build
 
 > [!NOTE]
 > **Geo RT** is an early experimental prototype introduced in `0.8.0 Beta` to preview real-time Vulkan Ray Query shadows, reflections, ambient occlusion, and emissive GI alongside optional AMD FSR 3.1/4, NVIDIA DLSS 4/4.5, DLSS Ray Reconstruction, and DLSS Frame Generation. It is disabled by default (zero overhead when off) and may pause for 1–2 seconds on first enable for warmup. Visual glitches and scene-specific edge cases are expected while in prototype stage.
@@ -118,7 +118,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 ## Features
 
 - **Vulkan Geo Renderer** — Draws directly from game meshes, skinning, textures, and 2D producers. Supports live `1×–10×` (`~480p–~8K`) scaling, MSAA (up to `4×` scale for softer edges at lower resolutions), anisotropic filtering, FXAA/SMAA, native blur, anti-blur, model outlines, distance culling, draw distance scaling, sprite filtering, validated shader cache, and live switching to `paraLLEl-GS` (up to `16:9`).
-- **Geo RT & Upscaling *(Experimental Prototype)*** — Optional Vulkan Ray Query hardware ray tracing (soft shadows, reflections, contact AO, emissive GI, water reflections, and on-the-fly GPU PBR maps) paired with ReBLUR / NVIDIA DLSS Ray Reconstruction / SVGF denoisers, AMD FSR 3.1.6 / 4.1.2, NVIDIA DLSS 4 / 4.5, and NVIDIA DLSS Frame Generation / Multi-Frame Generation (2x/3x/4x), all off by default with one-click SDK download.
+- **Geo RT & Upscaling** — Optional Vulkan Ray Query hardware ray tracing (soft shadows, reflections, contact AO, emissive GI, water reflections, and on-the-fly GPU PBR maps) paired with ReBLUR / NVIDIA DLSS Ray Reconstruction / SVGF denoisers, AMD FSR 3.1.6 / 4.1.2, NVIDIA DLSS 4 / 4.5, and NVIDIA DLSS Frame Generation / Multi-Frame Generation (2x/3x/4x), all off by default with one-click SDK download.
 - **Widescreen & Ultrawide** — Live `4:3`, `16:10`, `16:9`, `21:9`, and `32:9` horizontal camera expansion. World-space gauges, damage numbers, and the large map extend to the full frame while HUD, portraits, and FMVs stay properly framed.
 - **Native 60 FPS & Mailbox VSync** — 60 FPS rendering, camera, and animations with original game logic preserved (30 FPS remains selectable). Defaults to tear-free `Mailbox` VSync with a low-latency frame pacer, with `FIFO` and `Off` modes switchable live.
 - **Dual-Region Support** — Full feature parity for USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases, with automatic region detection and save import for both `BASLUS-21567` and `BISLPM-66646`.
