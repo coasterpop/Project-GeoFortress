@@ -4,6 +4,26 @@ Notable changes to Project Geo-Fortress.
 
 ---
 
+## [0.8.0 Beta] — 2026-12-03
+
+> **Geo RT prototype note** — Geo RT is an early experimental prototype intended as a preview of upcoming ray-tracing capabilities. Visual glitches, lighting edge cases, and scene-specific artifacts are expected; enabling Geo RT for the first time in a session may also pause briefly for 1–2 seconds during shader/acceleration-structure warmup. It is disabled by default and incurs zero overhead when off.
+
+### Added
+- **Geo RT (Experimental Prototype)** — Optional Vulkan Ray Query hardware ray tracing with soft shadows, reflections, ambient occlusion, colored emissive GI, water reflections, and on-the-fly GPU PBR material generation (`PS2X_PT_MODE`, off by default).
+- **RT Denoisers** — Selectable cross-vendor ReBLUR (default), NVIDIA DLSS Ray Reconstruction (4/4.5), and fast SVGF (`PS2X_PT_DENOISER`).
+- **Temporal Upscaling & Frame Generation** — On-demand support for AMD FSR 3.1.6 / FSR 4.1.2, NVIDIA DLSS 4 / 4.5 (Transformer presets K/L/M/J), and NVIDIA DLSS Frame Generation / Multi-Frame Generation (2x/3x/4x), all off by default with one-click SDK download in the launcher and `GeoFortress.sh --download-upscalers`.
+- **Native Blur & Upgraded Audio Engine** — Added `Native blur` (`PS2X_NATIVE_BLUR`) for scale-matched dialogue and depth-of-field softness, 8-tap Blackman-Harris Sinc SPU2 interpolation (`sinc` default), 32-bit float mixing with DC blocker and soft limiter, smooth Dynamic Rate Control, and live `Master volume`.
+- **RT & Upscaling Tab & System Compatibility Check** — Reorganized the F1 overlay and Windows launcher with live dependent option grey-out and GPU/driver readiness checks for Geo RT, FSR, DLSS, and Frame Generation.
+
+### Changed
+- **Renderer & MSAA Guards** — Locked `Renderer` switching when aspect ratio is wider than 16:9 (`21:9`/`32:9`), and limited `MSAA` to `<= 4x` internal resolution (intended for native/low resolutions for softer edges).
+- **Savestate & Pipeline Cache Robustness** — Added Vulkan pipeline cache header validation and full renderer/cache reset on savestate load while preserving backwards compatibility with existing `.state` files.
+
+### Fixed
+- **Widescreen Title Screen & Rendering Fixes** — Fixed seamless full-aspect title screen and Load menu dimming across 16:9/21:9/32:9, savestate palette syncing, and Draw Distance 3x stability.
+
+---
+
 ## [0.7.8 Beta] — 2026-12-01
 
 ### Added

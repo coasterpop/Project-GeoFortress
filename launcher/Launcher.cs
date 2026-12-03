@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -32,8 +33,8 @@ using System.Xml;
 [assembly: AssemblyCopyright("Copyright (c) 2026 Project Geo-Fortress")]
 [assembly: ComVisible(false)]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("0.7.8.0")]
-[assembly: AssemblyFileVersion("0.7.8.0")]
+[assembly: AssemblyVersion("0.8.0.0")]
+[assembly: AssemblyFileVersion("0.8.0.0")]
 
 namespace GeoFortress
 {
@@ -134,16 +135,27 @@ namespace GeoFortress
             new OptionSpec { Tab="Display", Key="PS2X_PRESENT_FILTER", Label="Output filter", Description="Nearest-neighbor (sharp) or area-filtered (smooth) window scaling.", Values=new[]{"0","1"}, Shown=new[]{"Sharp","Smooth"}, Default="1" },
             // Graphics
             new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SCALE", Label="Internal resolution", Description="3D render target scale multiplier (Geo renderer).", Values=new[]{"1","2","3","4","5","6","7","8","9","10"}, Shown=new[]{"1x - Native (~480p)","2x (~720p)","3x (~1080p)","4x (~1440p)","5x (~4K)","6x (~4K+)","7x (~5K)","8x (~6K)","9x (~7K)","10x (~8K)"}, Default="1", NativeOnly=true },
-            new OptionSpec { Tab="Graphics", Key="PS2X_GSN_MSAA", Label="MSAA", Description="Hardware multisample anti-aliasing for 3D geometry.", Values=new[]{"1","2","4","8"}, Shown=new[]{"Off","2x","4x","8x"}, Default="1", NativeOnly=true },
+            new OptionSpec { Tab="Graphics", Key="PS2X_GSN_MSAA", Label="MSAA", Description="Hardware multisampling — best for native/low resolutions to get softer edges (available up to 4x resolution).", Values=new[]{"1","2","4","8"}, Shown=new[]{"Off","2x","4x","8x"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_POST_AA", Label="Post AA", Description="Post-process edge anti-aliasing pass.", Values=new[]{"off","fxaa","smaa"}, Shown=new[]{"Off","FXAA","SMAA"}, Default="off" },
             new OptionSpec { Tab="Graphics", Key="PS2X_GSN_ANISO", Label="Anisotropic filtering", Description="Improves 3D texture sharpness at oblique angles.", Values=new[]{"1","4","8","16"}, Shown=new[]{"Off","4x","8x","16x"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_GSN_SPRITE_FILTER", Label="Sprite filtering", Description="Sharp unfiltered (Off) or bilinear (On) for portraits, HUD & 2D sprites.", Values=new[]{"0","1"}, Shown=new[]{"Off - Sharp (Unfiltered)","On - Bilinear"}, Default="0", NativeOnly=true },
+            new OptionSpec { Tab="Graphics", Key="PS2X_NATIVE_BLUR", Label="Native blur", Description="Matches native 1x blur softness for dialog backgrounds and depth-of-field at high resolutions.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_ANTI_BLUR", Label="Anti-blur", Description="Removes PS2 interlace / half-pixel anti-flicker softening.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="1", NativeOnly=true },
             new OptionSpec { Tab="Graphics", Key="PS2X_DRAW_DISTANCE", Label="Draw distance", Description="Extends character & object visibility without changing AI or aggro.", Values=new[]{"1","1.5","2","3"}, Shown=new[]{"1x - Original PS2","1.5x","2x","3x"}, Default="1" },
             new OptionSpec { Tab="Graphics", Key="PS2X_DISTANCE_CULLING", Label="Distance culling", Description="Adjusts how far and how strongly distant scenery fades into the background haze. Does not affect particle or spell effects.", Values=new[]{"original","match","light","off"}, Shown=new[]{"Original (PS2)","Match draw distance","Light","Off"}, Default="original" },
             new OptionSpec { Tab="Graphics", Key="PS2X_OUTLINES", Label="Model outlines", Description="Black cel-shading contour around characters and 3D objects.", Values=new[]{"0","thin","1"}, Shown=new[]{"Off","Thin (HD)","Original (PS2)"}, Default="1" },
+            // RT & Upscaling
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_PT_MODE", Label="Geo RT", Description="Real-time hardware ray-traced soft shadows, reflections & GI (requires RT GPU).", Values=new[]{"0","2"}, Shown=new[]{"Off","On"}, Default="0", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_PT_DENOISER", Label="Denoiser", Description="RT denoiser: cross-vendor ReBLUR (all GPUs), NVIDIA DLSS Ray Reconstruction, or fast SVGF.", Values=new[]{"reblur","dlss_rr","svgf"}, Shown=new[]{"ReBLUR (Cross-Vendor)","NVIDIA DLSS RR (4/4.5)","SVGF (Fast)"}, Default="reblur", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER", Label="Upscaler", Description="Temporal upscaling for Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 4/4.5 (download official libraries below).", Values=new[]{"off","fsr","dlss"}, Shown=new[]{"Off","AMD FSR 3.1/4","NVIDIA DLSS 4/4.5"}, Default="off", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER_QUALITY", Label="Upscaler quality", Description="Internal render scale for FSR / DLSS (from Native AA / DLAA down to Ultra Performance).", Values=new[]{"native","quality","balanced","performance","ultra_performance"}, Shown=new[]{"Native AA / DLAA (1.0x)","Quality (0.67x)","Balanced (0.58x)","Performance (0.50x)","Ultra Performance (0.33x)"}, Default="quality", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_DLSS_PRESET", Label="DLSS model preset", Description="Select NVIDIA DLSS Transformer model preset (Auto uses DLSS 4.5 defaults K/M/L).", Values=new[]{"auto","k","l","m","j"}, Shown=new[]{"Auto (DLSS 4.5)","Preset K","Preset L","Preset M","Preset J"}, Default="auto", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER_HUD", Label="Upscaler HUD", Description="Show compact on-screen badge with active DLSS/FSR version, preset, denoiser & resolution.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="0", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_FRAME_GEN", Label="Frame generation", Description="NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+).", Values=new[]{"off","dlss_fg","dlss_mfg_3x","dlss_mfg_4x"}, Shown=new[]{"Off","DLSS FG (2x)","DLSS MFG (3x)","DLSS MFG (4x)"}, Default="off", NativeOnly=true },
             // Gameplay
             new OptionSpec { Tab="Gameplay", Key="PS2X_60FPS", Label="Frame rate", Description="Native 60 FPS rendering, camera & animations while preserving original game logic.", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
+            new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_VOLUME", Label="Master volume", Description="Overall game audio output volume (0% to 100%).", Values=new[]{"0","10","20","30","40","50","60","70","80","90","100"}, Shown=new[]{"0%","10%","20%","30%","40%","50%","60%","70%","80%","90%","100%"}, Default="100" },
+            new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_INTERP", Label="Audio interpolation", Description="SPU2 voice resampling filter: PS2 Gaussian, Cubic Hermite, or 8-tap Windowed Sinc.", Values=new[]{"gaussian","cubic","sinc"}, Shown=new[]{"Gaussian (PS2)","Cubic","Sinc (8-tap)"}, Default="sinc" },
             new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_MUTE", Label="Audio", Description="Mute all game audio output (in-game shortcut: M).", Values=new[]{"0","1"}, Shown=new[]{"On","Muted"}, Default="0" },
             new OptionSpec { Tab="Gameplay", Key="PS2X_SKIP_INTRO", Label="Skip intro", Description="Automatically skip boot logos, opening movie, or both on startup.", Values=new[]{"off","logos","movie","all"}, Shown=new[]{"Off","Logos only","Intro movie only","Logos & intro movie"}, Default="off" },
             // Debug (hidden environment knobs)
@@ -172,7 +184,7 @@ namespace GeoFortress
         private bool _hideWhilePlaying = true;
         private string _debugEnvText = "";
         private string _repoUrl = "https://github.com/coasterpop/Project-GeoFortress";
-        private string _localVersion = "0.7.8 Beta";
+        private string _localVersion = "0.8.0 Beta";
         private string _localCommit = "";
 
         private Window _window;
@@ -185,10 +197,13 @@ namespace GeoFortress
         private Button _cancelSettings, _saveSettings, _resetDefaults, _pickDiscImage, _pickDiscFolder, _cancelInstallSource;
         private Button _pickSaveFile, _pickSaveFolder, _cancelImportSave, _updateBanner;
         private Button _systemCheckBtn, _copyCompatReport, _closeCompat;
-        private Button _tabDisplay, _tabGraphics, _tabGameplay, _tabData, _tabDebug;
+        private Button _tabDisplay, _tabGraphics, _tabRtUpscaling, _tabGameplay, _tabData, _tabDebug;
+        private Button _downloadFsrBtn, _downloadDlssBtn;
+        private TextBlock _upscalerStatusText;
+        private volatile bool _upscalerDownloading;
         private Border _dragBar, _compatBadge;
-        private Grid _settingsPanel, _displayOptionsGrid, _graphicsOptionsGrid, _gameplayOptionsGrid, _debugOptionsGrid, _installSourcePanel, _importSavePanel, _compatPanel, _busyPanel;
-        private ScrollViewer _displayTabView, _graphicsTabView, _gameplayTabView, _debugTabView;
+        private Grid _settingsPanel, _displayOptionsGrid, _graphicsOptionsGrid, _rtUpscalingOptionsGrid, _gameplayOptionsGrid, _debugOptionsGrid, _installSourcePanel, _importSavePanel, _compatPanel, _busyPanel;
+        private ScrollViewer _displayTabView, _graphicsTabView, _rtUpscalingTabView, _gameplayTabView, _debugTabView;
         private StackPanel _dataTabView;
         private TextBox _debugEnvBox, _compatReport;
         private TextBlock _optionsHint, _sessionText, _progressHint, _compatVerdict, _compatSummary;
@@ -565,20 +580,178 @@ namespace GeoFortress
 
         private void UpdateOptionAvailability()
         {
+            bool ultrawide = _optionControls.ContainsKey("PS2X_ASPECT") && _optionControls["PS2X_ASPECT"].SelectedIndex > 2;
+            if (ultrawide && _optionControls["PS2X_GS_BACKEND"].SelectedIndex != 0)
+                _optionControls["PS2X_GS_BACKEND"].SelectedIndex = 0;
             bool native = _optionControls["PS2X_GS_BACKEND"].SelectedIndex == 0;
             foreach (var spec in OptionSpecs)
             {
                 if (spec.NativeOnly) _optionControls[spec.Key].IsEnabled = native;
             }
+            bool rtOn = native && _optionControls.ContainsKey("PS2X_PT_MODE") && _optionControls["PS2X_PT_MODE"].SelectedIndex != 0;
+            int upIdx = _optionControls.ContainsKey("PS2X_UPSCALER") ? _optionControls["PS2X_UPSCALER"].SelectedIndex : 0; // 0=off,1=fsr,2=dlss
+            int dnIdx = _optionControls.ContainsKey("PS2X_PT_DENOISER") ? _optionControls["PS2X_PT_DENOISER"].SelectedIndex : 0; // 1=dlss_rr
+            bool rrOn = rtOn && dnIdx == 1;
+            bool anyUp = rtOn && (upIdx != 0 || rrOn);
+            Action<string, bool> setEn = delegate(string k, bool en)
+            {
+                if (_optionControls.ContainsKey(k))
+                {
+                    _optionControls[k].IsEnabled = en;
+                    _optionControls[k].Opacity = en ? 1.0 : 0.45;
+                }
+            };
+            int scaleIdx = _optionControls.ContainsKey("PS2X_GSN_SCALE") ? _optionControls["PS2X_GSN_SCALE"].SelectedIndex : 0; // >=4 is 5x..10x
+            setEn("PS2X_GS_BACKEND", !ultrawide);
+            setEn("PS2X_GSN_MSAA", native && !rtOn && !anyUp && scaleIdx < 4);
+            setEn("PS2X_PT_DENOISER", rtOn);
+            setEn("PS2X_UPSCALER", rtOn);
+            setEn("PS2X_UPSCALER_QUALITY", anyUp);
+            setEn("PS2X_DLSS_PRESET", rtOn && (upIdx == 2 || rrOn));
+            setEn("PS2X_UPSCALER_HUD", anyUp);
+            setEn("PS2X_FRAME_GEN", rtOn);
             _optionsHint.Text = native
                 ? "Resolution scales 3D targets; sprite filtering controls 2D portraits, HUD & sprites."
                 : "Resolution, MSAA, AF, sprite filtering and anti-blur require Geo renderer.";
         }
 
+        private string UpscalerDir()
+        {
+            return System.IO.Path.Combine(_runnerDirectory, "upscalers");
+        }
+
+        private void UpdateUpscalerStatus(string customStatus = null)
+        {
+            if (_upscalerStatusText == null) return;
+            if (!string.IsNullOrEmpty(customStatus))
+            {
+                _upscalerStatusText.Text = customStatus;
+                return;
+            }
+            string dir = UpscalerDir();
+            bool hasFsr = File.Exists(System.IO.Path.Combine(dir, "amd_fidelityfx_loader_vk.dll")) &&
+                          File.Exists(System.IO.Path.Combine(dir, "amd_fidelityfx_upscaler_vk.dll"));
+            bool hasDlss = File.Exists(System.IO.Path.Combine(dir, "sl.interposer.dll")) &&
+                           File.Exists(System.IO.Path.Combine(dir, "nvngx_dlss.dll"));
+            bool hasRr = File.Exists(System.IO.Path.Combine(dir, "sl.dlss_d.dll")) &&
+                         File.Exists(System.IO.Path.Combine(dir, "nvngx_dlssd.dll"));
+            bool hasFg = File.Exists(System.IO.Path.Combine(dir, "sl.dlss_g.dll")) &&
+                         File.Exists(System.IO.Path.Combine(dir, "nvngx_dlssg.dll"));
+            _upscalerStatusText.Text = string.Format(
+                "AMD FSR 3.1/4: {0}  |  DLSS 4/4.5: {1}  |  DLSS RR: {2}  |  DLSS FG: {3}",
+                hasFsr ? "Installed" : "Not installed",
+                hasDlss ? "Installed" : "Not installed",
+                hasRr ? "Installed" : "Not installed",
+                hasFg ? "Installed" : "Not installed");
+        }
+
+        private void StartUpscalerDownload(bool isDlss)
+        {
+            if (_upscalerDownloading) return;
+            _upscalerDownloading = true;
+            if (_downloadFsrBtn != null) _downloadFsrBtn.IsEnabled = false;
+            if (_downloadDlssBtn != null) _downloadDlssBtn.IsEnabled = false;
+            UpdateUpscalerStatus(isDlss
+                ? "Checking latest official NVIDIA Streamline / DLSS release..."
+                : "Checking latest official AMD FidelityFX SDK release...");
+
+            var t = new Thread(delegate()
+            {
+                string err = null;
+                try
+                {
+                    ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+                    string dir = UpscalerDir();
+                    Directory.CreateDirectory(dir);
+                    using (var wc = new WebClient())
+                    {
+                        wc.Headers["User-Agent"] = "Project-GeoFortress-Launcher";
+                        if (!isDlss)
+                        {
+                            string tag = "v2.4.0";
+                            try
+                            {
+                                string json = wc.DownloadString("https://api.github.com/repos/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/latest");
+                                var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                                if (m.Success) tag = m.Groups[1].Value;
+                            }
+                            catch { }
+
+                            string rawBase = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/" + tag + "/Kits/FidelityFX/signedbin/";
+                            _window.Dispatcher.Invoke(new Action(delegate { UpdateUpscalerStatus("Downloading AMD FidelityFX " + tag + " (amd_fidelityfx_loader_vk.dll)..."); }));
+                            wc.DownloadFile(rawBase + "amd_fidelityfx_loader_vk.dll", System.IO.Path.Combine(dir, "amd_fidelityfx_loader_vk.dll"));
+                            _window.Dispatcher.Invoke(new Action(delegate { UpdateUpscalerStatus("Downloading AMD FidelityFX " + tag + " (amd_fidelityfx_upscaler_vk.dll, ~35 MB)..."); }));
+                            wc.DownloadFile(rawBase + "amd_fidelityfx_upscaler_vk.dll", System.IO.Path.Combine(dir, "amd_fidelityfx_upscaler_vk.dll"));
+                        }
+                        else
+                        {
+                            string zipUrl = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip";
+                            string tag = "v2.14.16";
+                            try
+                            {
+                                string json = wc.DownloadString("https://api.github.com/repos/NVIDIA-RTX/Streamline/releases/latest");
+                                var mt = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                                if (mt.Success) tag = mt.Groups[1].Value;
+                                var mu = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+/streamline-sdk-[^\"]+\\.zip)\"");
+                                foreach (Match mx in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+/streamline-sdk-[^\"]+\\.zip)\""))
+                                {
+                                    string cand = mx.Groups[1].Value;
+                                    if (cand.IndexOf("aarch64", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                        cand.IndexOf("arm64", StringComparison.OrdinalIgnoreCase) < 0)
+                                    {
+                                        zipUrl = cand;
+                                        break;
+                                    }
+                                }
+                                if (zipUrl.Length == 0 && mu.Success) zipUrl = mu.Groups[1].Value;
+                            }
+                            catch { }
+
+                            string tmpZip = System.IO.Path.Combine(dir, "streamline_tmp.zip");
+                            _window.Dispatcher.Invoke(new Action(delegate { UpdateUpscalerStatus("Downloading NVIDIA Streamline " + tag + " (~260 MB, please wait)..."); }));
+                            wc.DownloadFile(zipUrl, tmpZip);
+                            _window.Dispatcher.Invoke(new Action(delegate { UpdateUpscalerStatus("Extracting NVIDIA DLSS 4/4.5 & FG libraries..."); }));
+                            var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+                                "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_d.dll", "sl.dlss_g.dll",
+                                "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlss.dll", "nvngx_dlssd.dll", "nvngx_dlssg.dll"
+                            };
+                            using (var za = ZipFile.OpenRead(tmpZip))
+                            {
+                                foreach (var e in za.Entries)
+                                {
+                                    if (!e.FullName.StartsWith("bin/x64/", StringComparison.OrdinalIgnoreCase)) continue;
+                                    string fn = System.IO.Path.GetFileName(e.FullName);
+                                    if (wanted.Contains(fn))
+                                        e.ExtractToFile(System.IO.Path.Combine(dir, fn), true);
+                                }
+                            }
+                            try { File.Delete(tmpZip); } catch { }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    err = ex.Message;
+                }
+                _window.Dispatcher.Invoke(new Action(delegate
+                {
+                    _upscalerDownloading = false;
+                    if (_downloadFsrBtn != null) _downloadFsrBtn.IsEnabled = true;
+                    if (_downloadDlssBtn != null) _downloadDlssBtn.IsEnabled = true;
+                    if (err != null)
+                        UpdateUpscalerStatus("Download failed: " + err);
+                    else
+                        UpdateUpscalerStatus();
+                }));
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
         private void SelectSettingsTab(int tab)
         {
-            var buttons = new[] { _tabDisplay, _tabGraphics, _tabGameplay, _tabData, _tabDebug };
-            UIElement[] views = new UIElement[] { _displayTabView, _graphicsTabView, _gameplayTabView, _dataTabView, _debugTabView };
+            var buttons = new[] { _tabDisplay, _tabGraphics, _tabRtUpscaling, _tabGameplay, _tabData, _tabDebug };
+            UIElement[] views = new UIElement[] { _displayTabView, _graphicsTabView, _rtUpscalingTabView, _gameplayTabView, _dataTabView, _debugTabView };
             for (int i = 0; i < buttons.Length; i++)
             {
                 bool active = i == tab;
@@ -1097,7 +1270,12 @@ namespace GeoFortress
                             using (var proc = new Process { StartInfo = psi })
                             {
                                 proc.OutputDataReceived += (s, e) => { if (e.Data != null) lock (outWriter) { outWriter.WriteLine(e.Data); } };
-                                proc.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (errWriter) { errWriter.WriteLine(e.Data); } };
+                                proc.ErrorDataReceived += (s, e) =>
+                                {
+                                    if (e.Data == null) return;
+                                    lock (errWriter) { errWriter.WriteLine(e.Data); }
+                                    lock (outWriter) { outWriter.WriteLine("[err] " + e.Data); }
+                                };
                                 if (!proc.Start()) throw new InvalidOperationException("Failed to start ps2EntryRunner.exe.");
                                 proc.BeginOutputReadLine();
                                 proc.BeginErrorReadLine();
@@ -1400,20 +1578,29 @@ namespace GeoFortress
             _settingsPanel = (Grid)_window.FindName("SettingsPanel");
             _tabDisplay = (Button)_window.FindName("TabDisplay");
             _tabGraphics = (Button)_window.FindName("TabGraphics");
+            _tabRtUpscaling = (Button)_window.FindName("TabRtUpscaling");
             _tabGameplay = (Button)_window.FindName("TabGameplay");
             _tabData = (Button)_window.FindName("TabData");
             _tabDebug = (Button)_window.FindName("TabDebug");
             _displayTabView = (ScrollViewer)_window.FindName("DisplayTabView");
             _graphicsTabView = (ScrollViewer)_window.FindName("GraphicsTabView");
+            _rtUpscalingTabView = (ScrollViewer)_window.FindName("RtUpscalingTabView");
             _gameplayTabView = (ScrollViewer)_window.FindName("GameplayTabView");
             _dataTabView = (StackPanel)_window.FindName("DataTabView");
             _debugTabView = (ScrollViewer)_window.FindName("DebugTabView");
             _displayOptionsGrid = (Grid)_window.FindName("DisplayOptionsGrid");
             _graphicsOptionsGrid = (Grid)_window.FindName("GraphicsOptionsGrid");
+            _rtUpscalingOptionsGrid = (Grid)_window.FindName("RtUpscalingOptionsGrid");
             _gameplayOptionsGrid = (Grid)_window.FindName("GameplayOptionsGrid");
             _debugOptionsGrid = (Grid)_window.FindName("DebugOptionsGrid");
             _debugEnvBox = (TextBox)_window.FindName("DebugEnvBox");
             _optionsHint = (TextBlock)_window.FindName("OptionsHint");
+            _upscalerStatusText = (TextBlock)_window.FindName("UpscalerStatusText");
+            _downloadFsrBtn = (Button)_window.FindName("DownloadFsrBtn");
+            _downloadDlssBtn = (Button)_window.FindName("DownloadDlssBtn");
+            if (_downloadFsrBtn != null) _downloadFsrBtn.Click += delegate { StartUpscalerDownload(false); };
+            if (_downloadDlssBtn != null) _downloadDlssBtn.Click += delegate { StartUpscalerDownload(true); };
+            UpdateUpscalerStatus();
             _hidePlaying = (CheckBox)_window.FindName("HidePlaying");
             _installGame = (Button)_window.FindName("InstallGame");
             _installFolder = (Button)_window.FindName("InstallFolder");
@@ -1451,10 +1638,11 @@ namespace GeoFortress
             else if (!string.IsNullOrEmpty(_localCommit))
                 _versionLabel.Text = "  \u2022  " + _localCommit;
 
-            var rowCounts = new Dictionary<string, int> { { "Display", 0 }, { "Graphics", 0 }, { "Gameplay", 0 }, { "Debug", 0 } };
+            var rowCounts = new Dictionary<string, int> { { "Display", 0 }, { "Graphics", 0 }, { "RtUpscaling", 0 }, { "Gameplay", 0 }, { "Debug", 0 } };
             foreach (var spec in OptionSpecs)
             {
                 Grid targetGrid = spec.Tab == "Graphics" ? _graphicsOptionsGrid :
+                                  spec.Tab == "RtUpscaling" ? _rtUpscalingOptionsGrid :
                                   spec.Tab == "Gameplay" ? _gameplayOptionsGrid :
                                   spec.Tab == "Debug" ? _debugOptionsGrid : _displayOptionsGrid;
                 int row = rowCounts[spec.Tab];
@@ -1505,9 +1693,10 @@ namespace GeoFortress
             }
             _tabDisplay.Click += (s, e) => SelectSettingsTab(0);
             _tabGraphics.Click += (s, e) => SelectSettingsTab(1);
-            _tabGameplay.Click += (s, e) => SelectSettingsTab(2);
-            _tabData.Click += (s, e) => SelectSettingsTab(3);
-            _tabDebug.Click += (s, e) => SelectSettingsTab(4);
+            _tabRtUpscaling.Click += (s, e) => SelectSettingsTab(2);
+            _tabGameplay.Click += (s, e) => SelectSettingsTab(3);
+            _tabData.Click += (s, e) => SelectSettingsTab(4);
+            _tabDebug.Click += (s, e) => SelectSettingsTab(5);
             SelectSettingsTab(0);
 
             _resetDefaults.Click += (s, e) =>
@@ -1523,6 +1712,11 @@ namespace GeoFortress
             };
 
             _optionControls["PS2X_GS_BACKEND"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _optionControls["PS2X_ASPECT"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _optionControls["PS2X_GSN_SCALE"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _optionControls["PS2X_PT_MODE"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _optionControls["PS2X_PT_DENOISER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _optionControls["PS2X_UPSCALER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             UpdateOptionAvailability();
             UpdateReadyStatus();
 
@@ -1760,8 +1954,18 @@ namespace GeoFortress
                             bool sharedQ = kv.ContainsKey("SHARED_QUEUE") && kv["SHARED_QUEUE"] == "1";
                             string msaa = kv.ContainsKey("MAX_MSAA") ? kv["MAX_MSAA"] : "1";
                             string aniso = kv.ContainsKey("MAX_ANISO") ? kv["MAX_ANISO"] : "1";
+                            bool hasRt = kv.ContainsKey("RAY_TRACING") && kv["RAY_TRACING"] == "1";
+                            bool hasBindless = kv.ContainsKey("BINDLESS") && kv["BINDLESS"] == "1";
+                            string vendorId = kv.ContainsKey("VENDOR_ID") ? kv["VENDOR_ID"] : "";
+                            long vramMb = 0;
+                            if (kv.ContainsKey("VRAM_MB")) long.TryParse(kv["VRAM_MB"], out vramMb);
 
-                            lines.Add("[OK]   GPU: " + gpu);
+                            bool isNvidia = string.Equals(vendorId, "0x10DE", StringComparison.OrdinalIgnoreCase) || gpu.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0;
+                            bool isAmd = string.Equals(vendorId, "0x1002", StringComparison.OrdinalIgnoreCase) || gpu.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 || gpu.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0;
+                            bool isIntel = string.Equals(vendorId, "0x8086", StringComparison.OrdinalIgnoreCase) || gpu.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                            string vramSuffix = vramMb > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, " ({0:0.0} GB VRAM)", vramMb / 1024.0) : "";
+                            lines.Add("[OK]   GPU: " + gpu + vramSuffix);
                             lines.Add((api == "1.3" ? "[OK]   " : "[WARN] ") + "Vulkan API: " + api + (api == "1.2" ? " (KHR compatibility mode)" : ""));
                             lines.Add((hasOut ? "[OK]   " : "[FAIL] ") + "Window Output (Swapchain): " + (hasOut ? "Available" : "Unavailable"));
                             if (!hasOut) fails.Add("GPU does not expose a Vulkan swapchain for window presentation.");
@@ -1779,6 +1983,89 @@ namespace GeoFortress
                             else
                             {
                                 lines.Add("[OK]   Queue Mode: Dedicated render + presentation queues");
+                            }
+
+                            // 6. Ray Tracing, Upscalers & Frame Generation (with max supported version per GPU)
+                            string upDir = UpscalerDir();
+                            bool hasFsrDll = File.Exists(System.IO.Path.Combine(upDir, "amd_fidelityfx_loader_vk.dll")) &&
+                                             File.Exists(System.IO.Path.Combine(upDir, "amd_fidelityfx_upscaler_vk.dll"));
+                            bool hasDlssDll = File.Exists(System.IO.Path.Combine(upDir, "sl.interposer.dll")) &&
+                                              File.Exists(System.IO.Path.Combine(upDir, "nvngx_dlss.dll"));
+                            bool hasRrDll = File.Exists(System.IO.Path.Combine(upDir, "sl.dlss_d.dll")) &&
+                                            File.Exists(System.IO.Path.Combine(upDir, "nvngx_dlssd.dll"));
+                            bool hasFgDll = File.Exists(System.IO.Path.Combine(upDir, "sl.dlss_g.dll")) &&
+                                            File.Exists(System.IO.Path.Combine(upDir, "nvngx_dlssg.dll"));
+
+                            bool isRtx = isNvidia && (gpu.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                      Regex.IsMatch(gpu, @"\b(A[2456]\d{3}|L40|L4)\b", RegexOptions.IgnoreCase));
+                            bool isRtx50 = isNvidia && (Regex.IsMatch(gpu, @"RTX\s*50\d{2}", RegexOptions.IgnoreCase) ||
+                                                        gpu.IndexOf("Blackwell", StringComparison.OrdinalIgnoreCase) >= 0);
+                            bool isRtx40 = isNvidia && (Regex.IsMatch(gpu, @"RTX\s*40\d{2}", RegexOptions.IgnoreCase) ||
+                                                        Regex.IsMatch(gpu, @"RTX\s*\d{4}\s*Ada", RegexOptions.IgnoreCase));
+                            bool isAmdRdna4 = isAmd && Regex.IsMatch(gpu, @"RX\s*9\d{3}", RegexOptions.IgnoreCase);
+
+                            bool hagsEnabled = false;
+                            try
+                            {
+                                object hagsVal = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", null);
+                                if (hagsVal != null) hagsEnabled = Convert.ToInt32(hagsVal) == 2;
+                            }
+                            catch { }
+
+                            lines.Add("");
+                            lines.Add("--- Ray Tracing, Upscalers & Frame Generation ---");
+
+                            // 6a. Geo RT
+                            bool rtReady = geoOk && hasRt && hasBindless;
+                            if (rtReady)
+                            {
+                                lines.Add("[OK]   Geo RT: Supported (Vulkan Ray Query 1.0 + Acceleration Structure)");
+                                string denoiserMax = isRtx
+                                    ? "ReBLUR (Cross-Vendor), SVGF (Fast), NVIDIA DLSS Ray Reconstruction up to v4.5 (Preset F) [" + (hasRrDll ? "DLLs installed" : "DLLs not downloaded") + "]"
+                                    : "ReBLUR (Cross-Vendor), SVGF (Fast) (DLSS Ray Reconstruction requires NVIDIA RTX)";
+                                lines.Add("[OK]   RT Denoisers: " + denoiserMax);
+                            }
+                            else
+                            {
+                                lines.Add("[INFO] Geo RT: Not supported on this GPU/driver (requires VK_KHR_ray_query + bindless; standard Geo Renderer unaffected)");
+                            }
+
+                            // 6b. AMD FSR Upscaler
+                            string fsrMaxVer = isAmdRdna4 ? "AMD FSR 4.1.2 (ML, RDNA 4)" : "AMD FSR 3.1.6 (Vulkan, Cross-Vendor)";
+                            lines.Add("[OK]   Upscaler (AMD FSR): Supported up to " + fsrMaxVer + " [" + (hasFsrDll ? "DLLs installed" : "Not downloaded — Options -> RT & Upscaling") + "]");
+
+                            // 6c. NVIDIA DLSS Upscaler
+                            if (isRtx)
+                            {
+                                lines.Add("[OK]   Upscaler (NVIDIA DLSS): Supported up to NVIDIA DLSS 4.5 (Transformer Presets K/L/M, NGX 310.9.16) [" + (hasDlssDll ? "DLLs installed" : "Not downloaded — Options -> RT & Upscaling") + "]");
+                            }
+                            else if (isNvidia)
+                            {
+                                lines.Add("[INFO] Upscaler (NVIDIA DLSS): Not supported on non-RTX GPU (no Tensor cores; use AMD FSR 3.1.6)");
+                            }
+                            else
+                            {
+                                lines.Add("[INFO] Upscaler (NVIDIA DLSS): Not supported on " + (isAmd ? "AMD" : isIntel ? "Intel" : "non-NVIDIA") + " GPU (NVIDIA RTX only; use " + fsrMaxVer + ")");
+                            }
+
+                            // 6d. Frame Generation
+                            if (isRtx50)
+                            {
+                                lines.Add((hagsEnabled ? "[OK]   " : "[WARN] ") + "Frame Generation: Supported up to NVIDIA DLSS Multi-Frame Generation 4x (DLSS 4 / FG 2x, MFG 3x & 4x) [" + (hasFgDll ? "DLLs installed" : "Not downloaded") + "]");
+                                if (!hagsEnabled) warns.Add("Windows Hardware-Accelerated GPU Scheduling (HAGS) is OFF: enable it in Windows Graphics Settings to use DLSS Frame Generation / MFG.");
+                            }
+                            else if (isRtx40)
+                            {
+                                lines.Add((hagsEnabled ? "[OK]   " : "[WARN] ") + "Frame Generation: Supported up to NVIDIA DLSS Frame Generation 2x (DLSS 4 / FG 2x; MFG 3x/4x requires RTX 50 series) [" + (hasFgDll ? "DLLs installed" : "Not downloaded") + "]");
+                                if (!hagsEnabled) warns.Add("Windows Hardware-Accelerated GPU Scheduling (HAGS) is OFF: enable it in Windows Graphics Settings to use DLSS Frame Generation.");
+                            }
+                            else if (isRtx)
+                            {
+                                lines.Add("[INFO] Frame Generation: Not supported on RTX 20/30 series (NVIDIA DLSS FG 2x requires RTX 40+, MFG 3x/4x requires RTX 50+)");
+                            }
+                            else
+                            {
+                                lines.Add("[INFO] Frame Generation: Not supported (current FG backend is NVIDIA DLSS FG 2x on RTX 40+ / MFG 3x-4x on RTX 50+)");
                             }
                         }
                         else
@@ -2019,7 +2306,12 @@ namespace GeoFortress
                     using (var proc = new Process { StartInfo = psi })
                     {
                         proc.OutputDataReceived += (s, e) => { if (e.Data != null) lock (outWriter) { outWriter.WriteLine(e.Data); } };
-                        proc.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (errWriter) { errWriter.WriteLine(e.Data); } };
+                        proc.ErrorDataReceived += (s, e) =>
+                        {
+                            if (e.Data == null) return;
+                            lock (errWriter) { errWriter.WriteLine(e.Data); }
+                            lock (outWriter) { outWriter.WriteLine("[err] " + e.Data); }
+                        };
                         if (!proc.Start()) throw new InvalidOperationException("Failed to start ps2EntryRunner.exe.");
                         proc.BeginOutputReadLine();
                         proc.BeginErrorReadLine();

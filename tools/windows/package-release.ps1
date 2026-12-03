@@ -20,14 +20,14 @@ $runnerJp='C:\sfexa\PS2Recomp\out\build-clang-jp\ps2xRuntime\ps2EntryRunner_jp.e
 if(Test-Path -LiteralPath $runnerJp){Copy-Item -LiteralPath $runnerJp -Destination (Join-Path $destination 'runtime')}
 Get-ChildItem -LiteralPath (Split-Path $runner -Parent) -File -Filter '*.dll' | Copy-Item -Destination (Join-Path $destination 'runtime')
 # Fresh defaults, never copy the owner's settings, memory cards, logs or caches.
-$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_MUTE=0','PS2X_DISTANCE_CULLING=original','PS2X_DRAW_DISTANCE=1','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_OUTLINES=1','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=mailbox','PS2X_SKIP_INTRO=off','PS2X_WINDOW_MODE=borderless')
+$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_INTERP=sinc','PS2X_AUDIO_MUTE=0','PS2X_AUDIO_VOLUME=100','PS2X_DISTANCE_CULLING=original','PS2X_DRAW_DISTANCE=1','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_NATIVE_BLUR=1','PS2X_OUTLINES=1','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=mailbox','PS2X_SKIP_INTRO=off','PS2X_WINDOW_MODE=borderless')
 [IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner.settings.ini'),$defaults)
 if(Test-Path -LiteralPath $runnerJp){[IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner_jp.settings.ini'),$defaults)}
 $repoTag = ''
 $repoCommit = ''
 try { $repoTag = (& git -C $root describe --tags --exact-match 2>$null | Select-Object -First 1).Trim() } catch {}
 try { $repoCommit = (& git -C $root rev-parse --short HEAD 2>$null | Select-Object -First 1).Trim() } catch {}
-if (!$repoTag) { $repoTag = '0.7.8 Beta' }
+if (!$repoTag) { $repoTag = '0.8.0 Beta' }
 @{schema=1;version=$repoTag;commit=$repoCommit;repository='https://github.com/coasterpop/Project-GeoFortress';game='Shining Force EXA';region='NTSC-U / NTSC-J';serial='SLUS-21567 / SLPM-66646';elfSha256='82e4a390a0865699db094be1518bdb5b70994ba3e8c9d001c5cd626bff3afee3';jpElfSha256='bc5ee157fa4e61e34895652ec623754ec2bf5787b28b30ac8e060f2257882548';containsDiscData=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'release.json') -Encoding UTF8
 Copy-Item -LiteralPath 'C:\sfexa\PS2Recomp\LICENSE' -Destination (Join-Path $destination 'licenses\PS2Recomp-GPL-3.0.txt')
 Get-ChildItem -LiteralPath 'C:\sfexa\PS2Recomp\out\build-clang\_deps' -Directory -Filter '*-src' | ForEach-Object {

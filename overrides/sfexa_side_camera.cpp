@@ -4,6 +4,7 @@
 #include "game_overrides.h"
 #include "sfexa_region.h"
 #include "sfexa_side_camera_policy.h"
+#include "sfexa_pt_scene.h"
 #include "runtime/ps2_host_menu.h"
 #include <cstdlib>
 #include <cstdio>
@@ -83,19 +84,25 @@ void fogSetup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
 
 bool enabled(const char *name) { const char *value=std::getenv(name);return value && value[0]=='1'; }
 void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
-    if(ctx->pc==0x1ABE00u) {
+    const bool is1ABE00 = (ctx->pc == 0x1ABE00u);
+    const uint32_t camAddr = is1ABE00 ? GPR_U32(ctx, 4) : 0u;
+    const uint32_t camCaller = is1ABE00 ? GPR_U32(ctx, 31) : 0u;
+    if(is1ABE00) {
         reapplyFogIfChanged(rdram, ctx, runtime);
-        const auto address=GPR_U32(ctx,4)&0x1FFFFFFFu;
+        const auto address=camAddr&0x1FFFFFFFu;
         const float targetWidth=ps2_host_menu::expandedWidth();
         if(!ps2_host_menu::sideExpansion() || targetWidth<=512.f) {
-            if(SfexaSideCamera::restore(rdram,0x02000000u,address,GPR_U32(ctx,31)))
+            if(SfexaSideCamera::restore(rdram,0x02000000u,address,camCaller))
                 std::fprintf(stderr,"[sfexa:side-camera] main=%08x back to width=512 (4:3)\n",address);
-        } else if(SfexaSideCamera::expand(rdram,0x02000000u,address,GPR_U32(ctx,31),targetWidth)) {
+        } else if(SfexaSideCamera::expand(rdram,0x02000000u,address,camCaller,targetWidth)) {
             static unsigned reports=0;
             if(reports++<8)std::fprintf(stderr,"[sfexa:side-camera] main=%08x width=%.0f height=416\n",address,targetWidth);
         }
     }
     original(rdram,ctx,runtime);
+    if(is1ABE00 && sfexa_pt_scene::enabled()) {
+        sfexa_pt_scene::captureMainCamera(rdram, camAddr, camCaller);
+    }
 }
 // Screen points of the main camera. 0x1ABF00 projects a point through a camera to screen x = +0xB0 + +0xB8 * (1 +
 // ndc) / 2; with the widened camera (+0xB8 684) the game's screen elements over the world (enemy gauges 0x290520,
@@ -197,10 +204,15 @@ void onScreen(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const uint32_t point=(GPR_U32(ctx,29)-0x40u+0x30u)&0x1FFFFFFFu;
     const float r=ctx->f[12];
     onScreenOriginal(rdram,ctx,runtime);
-    if(!ps2_host_menu::sideExpansion() || point+12u>0x02000000u)return;
-    const float side=ps2_host_menu::sideColumns();
+    const bool rtOn=sfexa_pt_scene::enabled();
+    if((!ps2_host_menu::sideExpansion() && !rtOn) || point+12u>0x02000000u)return;
+    const float side=ps2_host_menu::sideExpansion()?ps2_host_menu::sideColumns():0.f;
+    // When Hybrid RT is active, keep off-screen shadow casters (mills, towers, crates, trees, enemies) alive in a
+    // wide overscan guard band around all 4 viewport edges so directional shadows never pop on any aspect ratio.
+    // Keep z >= 0.f strictly so objects behind the camera never enter VU1 and cause near-plane vertex explosions!
+    const float rtPad=rtOn?560.f:0.f;
     const float x=SfexaSideCamera::readFloat(rdram,point),y=SfexaSideCamera::readFloat(rdram,point+4),z=SfexaSideCamera::readFloat(rdram,point+8);
-    const bool in=x>=-r-side && x<=512.f+side+r && y>=-r && y<=416.f+r && z>=0.f && z<=16777215.f;
+    const bool in=x>=-r-side-rtPad && x<=512.f+side+r+rtPad && y>=-r-rtPad && y<=416.f+r+rtPad && z>=0.f && z<=16777215.f;
     SET_GPR_U64(ctx,2,in?1u:0u);
 }
 PS2Runtime::RecompiledFunction drawRadiusOriginal{};

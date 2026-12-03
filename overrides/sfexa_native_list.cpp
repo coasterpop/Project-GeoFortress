@@ -32,6 +32,7 @@
 #include "sfexa_dialog_tail.h"
 #include "sfexa_screen_producers.h"
 #include "sfexa_region.h"
+#include "sfexa_pt_scene.h"
 #include "sfexa_native_pxvb.h"
 
 #include <algorithm>
@@ -1624,6 +1625,8 @@ void submitFrame(PS2Runtime *runtime)
 {
     if (s_engine)
     {
+        if (sfexa_pt_scene::enabled())
+            sfexa_pt_scene::fillFrame(s_builder.frame().pt);
         s_builder.endFrame(s_displayCopies != s_displayCopiesSeen);
         s_displayCopiesSeen = s_displayCopies;
         return;
@@ -2082,12 +2085,117 @@ void meshSegment(const Gen::Segment &sg, const Gen::Program *p, uint32_t mesh, u
     const float targetSide = (targetW - 512.0f) * 0.5f;
     const bool wide = targetSide > 0.0f &&
                       std::fabs(asFloat(s_vu.vu[0x2DA][0]) - targetW * 0.5f) < 0.5f &&
-                      asFloat(s_vu.vu[0x2DA][1]) == -208.0f &&
-                      std::fabs(asFloat(s_vu.vu[0x2DB][0]) - (2048.0f + targetSide)) < 0.5f &&
-                      asFloat(s_vu.vu[0x2DB][1]) == 2048.0f;
+                      std::fabs(asFloat(s_vu.vu[0x2DA][1]) + 208.0f) < 0.5f;
     s_builder.meshDraw(topo, md, first, made, wide);
     ++s_eng.meshDraws;
     s_eng.corners += made;
+}
+
+void applyEngineGifReg(uint8_t reg, uint64_t val)
+{
+    static uint32_t s_unhandledPrints = 0;
+    static const bool s_logAll = [] { const char *e = std::getenv("PS2X_ENGINE_LOG_VU_STATE"); return e && *e == '1'; }();
+    if (s_logAll)
+    {
+        static uint32_t s_logPrints = 0;
+        if (s_logPrints < 64u)
+        {
+            ++s_logPrints;
+            std::fprintf(stderr, "[engine:vustate] reg 0x%02x val 0x%016llx\n", unsigned(reg), (unsigned long long)val);
+        }
+    }
+    switch (reg)
+    {
+    case 0x00u: // PRIM
+        s_builder.primitive(val);
+        break;
+    case 0x08u: // CLAMP_1
+    case 0x09u: // CLAMP_2
+        s_builder.wrap(reg - 0x08u, uint32_t(val & 3u), uint32_t((val >> 2) & 3u));
+        break;
+    case 0x1Bu: // PRMODE
+        s_builder.attributes(uint32_t(val));
+        break;
+    case 0x3Du: // FOGCOL
+        s_builder.fogColor(uint32_t(val & 0xFFu), uint32_t((val >> 8) & 0xFFu), uint32_t((val >> 16) & 0xFFu));
+        break;
+    case 0x3Fu: // TEXFLUSH
+        break;
+    case 0x42u: // ALPHA_1
+    case 0x43u: // ALPHA_2
+        s_builder.blend(reg - 0x42u, uint32_t(val & 3u), uint32_t((val >> 2) & 3u),
+                        uint32_t((val >> 4) & 3u), uint32_t((val >> 6) & 3u), uint32_t((val >> 32) & 0xFFu));
+        break;
+    case 0x4Au: // FBA_1
+    case 0x4Bu: // FBA_2
+        s_builder.markWrites((val & 1u) != 0);
+        break;
+    default:
+        ++s_eng.stateRows;
+        if (s_unhandledPrints < 32u)
+        {
+            ++s_unhandledPrints;
+            std::fprintf(stderr, "[engine:vustate] unhandled reg 0x%02x val 0x%016llx\n", unsigned(reg), (unsigned long long)val);
+        }
+        break;
+    }
+}
+
+void applyEngineGifRows(const uint32_t (*rows)[4], uint32_t qwords)
+{
+    uint32_t pos = 0;
+    while (pos < qwords)
+    {
+        const uint32_t *tag = rows[pos++];
+        const uint32_t nloop = tag[0] & 0x7FFFu;
+        const uint32_t flg = (tag[1] >> 26) & 3u;
+        uint32_t nreg = tag[1] >> 28;
+        if (!nreg)
+            nreg = 16u;
+        if (flg != 0u)
+        {
+            ++s_eng.stateRows;
+            return;
+        }
+        const uint64_t regs = uint64_t(tag[2]) | (uint64_t(tag[3]) << 32);
+        for (uint32_t l = 0; l < nloop; ++l)
+        {
+            for (uint32_t r = 0; r < nreg; ++r)
+            {
+                if (pos >= qwords)
+                    return;
+                const uint32_t *q = rows[pos++];
+                const uint32_t desc = uint32_t((regs >> (r * 4u)) & 0xFu);
+                if (desc == 0xEu) // A+D
+                {
+                    const uint64_t val = uint64_t(q[0]) | (uint64_t(q[1]) << 32);
+                    applyEngineGifReg(uint8_t(q[2] & 0xFFu), val);
+                }
+                else if (desc == 0x0u) // PRIM
+                {
+                    applyEngineGifReg(0x00u, uint64_t(q[0]) | (uint64_t(q[1]) << 32));
+                }
+            }
+        }
+    }
+}
+
+void applyEngineVuState(uint32_t row)
+{
+    std::vector<uint32_t> words;
+    if (row == 0xdeu && s_vu.vu[0xdeu][0] == 0u && (s_vu.vu[0x1f9u][2] & 0xFFu) == 0x1Bu)
+    {
+        // Two-pass VU1 programs synthesize the pass-2 state packet at VU row 0xde from 0x1f8/0x1f9.y
+        // (Context 1 PRMODE, e.g. 0x278) during their VU1 setup; apply it directly when 0xde was not uploaded.
+        applyEngineGifReg(0x1Bu, uint64_t(s_vu.vu[0x1f9u][1]));
+        return;
+    }
+    if (!vuPacket(row, words) || words.size() < 4u)
+    {
+        ++s_eng.stateRows;
+        return;
+    }
+    applyEngineGifRows(reinterpret_cast<const uint32_t (*)[4]>(words.data()), uint32_t(words.size() / 4u));
 }
 
 // One batch of the bound program: header + rows at `hdrIndex` of mesh `mesh` (host copy at `hdr`).
@@ -2115,19 +2223,19 @@ void meshBatch(uint32_t mesh, uint32_t hdrIndex, const uint32_t (*hdr)[4])
         const Gen::Packet &pk = variant->packets[k];
         if (pk.stateRow)
         {
-            ++s_eng.stateRows;
+            applyEngineVuState(pk.stateRow);
             continue;
         }
         uint32_t out[16][4];
         for (uint32_t s = 0; s < pk.segmentCount; ++s)
         {
             const Gen::Segment &sg = pk.segments[s];
+            sg.rows(s_vu.vu, hdr, out);
             if (!sg.prim)
             {
-                ++s_eng.stateRows;
+                applyEngineGifRows(out, sg.rowCount);
                 continue;
             }
-            sg.rows(s_vu.vu, hdr, out);
             meshSegment(sg, p, mesh, hdrIndex, count, out[0]);
         }
     }
@@ -2703,8 +2811,18 @@ void eventShutterHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     s_eventShutterOriginal(rdram, ctx, runtime);
 }
 
+PS2Runtime::RecompiledFunction s_ptLightsOriginal{};
+void ptLightsHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (sfexa_pt_scene::enabled())
+        sfexa_pt_scene::captureWorldLights(rdram, GPR_U32(ctx, 4));
+    s_ptLightsOriginal(rdram, ctx, runtime);
+}
+
 bool registerEngineHooks(PS2Runtime &runtime)
 {
+    if ((s_ptLightsOriginal = runtime.lookupFunction(0x12E450u)))
+        runtime.registerFunction(0x12E450u, ptLightsHook);
     if ((s_enemyGaugesOriginal = runtime.lookupFunction(0x1D2740u)))
         runtime.registerFunction(0x1D2740u, enemyGaugesHook);
     if ((s_damageNumbersOriginal = runtime.lookupFunction(0x1E6050u)))
@@ -2835,7 +2953,13 @@ void vu1StateIo(ps2x::StateIo &s)
 void addRecordSections(PS2Runtime &runtime)
 {
     s_stateRuntime = &runtime;
-    runtime.addStateSection("engine-records", [](ps2x::StateIo &s) { s_builder.stateIo(s); });
+    runtime.addStateSection("engine-records", [](ps2x::StateIo &s) {
+        s_builder.stateIo(s);
+        // Always flush GPU targets, texture/mesh caches, PBR maps, RT shadow caches, and denoiser history
+        // on savestate load so old states never retain stale renderer state or pixels from previous builds.
+        if (s.loading() && s_engine && engine_gfx::running())
+            engine_gfx::restoreColorTargets({});
+    });
     runtime.addStateSection("engine-uploads", [](ps2x::StateIo &s) {
         uint32_t maker = s_engine ? 1u : 2u;
         s_builder.uploadsIo(s, maker);
@@ -2882,12 +3006,9 @@ void addRecordSections(PS2Runtime &runtime)
             }
             if (!s.failed())
             {
-                s_cachedTargets = std::move(loaded);
-                if (s_engine && engine_gfx::running() && !s_cachedTargets.empty())
-                {
-                    engine_gfx::restoreColorTargets(s_cachedTargets);
-                    std::fprintf(stderr, "[state] engine-targets: restored %zu colour targets\n", s_cachedTargets.size());
-                }
+                // Discard stale rendered GPU framebuffers from saved states (read cleanly for binary compatibility,
+                // then let the current renderer/shaders rebuild every target fresh with up-to-date fixes).
+                s_cachedTargets.clear();
             }
         }
     });

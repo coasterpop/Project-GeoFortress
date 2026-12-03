@@ -44,14 +44,18 @@ if ($useRoslyn) {
         ('/reference:' + (Join-Path $fwDir 'System.Xaml.dll')),
         ('/reference:' + (Join-Path $fwDir 'System.Windows.Forms.dll')),
         ('/reference:' + (Join-Path $fwDir 'System.Web.Extensions.dll')),
-        ('/reference:' + (Join-Path $fwDir 'System.Xml.dll'))
+        ('/reference:' + (Join-Path $fwDir 'System.Xml.dll')),
+        ('/reference:' + (Join-Path $fwDir 'System.IO.Compression.dll')),
+        ('/reference:' + (Join-Path $fwDir 'System.IO.Compression.FileSystem.dll'))
     )
 } else {
     $arguments += @(
         '/reference:System.Xaml.dll',
         '/reference:System.Windows.Forms.dll',
         '/reference:System.Web.Extensions.dll',
-        '/reference:System.Xml.dll'
+        '/reference:System.Xml.dll',
+        '/reference:System.IO.Compression.dll',
+        '/reference:System.IO.Compression.FileSystem.dll'
     )
 }
 

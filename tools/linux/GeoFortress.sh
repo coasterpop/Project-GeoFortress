@@ -4,6 +4,7 @@
 #   ./GeoFortress.sh [path/to/SLUS_215.67 | path/to/SLPM_666.46 | path/to/disc_dir | path/to/game.iso | path/to/game.chd]
 #   ./GeoFortress.sh --prepare --game=<path>   (RecompLauncher setup hook)
 #   ./GeoFortress.sh --play                    (RecompLauncher launch hook)
+#   ./GeoFortress.sh --download-upscalers      (Download official Linux NVIDIA DLSS 4/4.5 library into upscalers/)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +30,10 @@ while [[ $# -gt 0 ]]; do
             MODE="play"
             shift
             ;;
+        --download-upscalers)
+            MODE="download_upscalers"
+            shift
+            ;;
         --game=*)
             GAME_ARG="${1#--game=}"
             shift
@@ -52,6 +57,33 @@ done
 
 RECOMP_DATA="${RECOMPLAUNCHER_DATA:-}"
 UNDER_RECOMP="${RECOMPLAUNCHER:-0}"
+
+if [[ "$MODE" == "download_upscalers" ]]; then
+    UPS_DIR="$SCRIPT_DIR/upscalers"
+    mkdir -p "$UPS_DIR"
+    if ! command -v curl >/dev/null 2>&1; then
+        echo "Error: curl is required to download upscaler libraries." >&2
+        exit 1
+    fi
+    TAG="$(curl -fsSL -H 'User-Agent: Project-GeoFortress' 'https://api.github.com/repos/NVIDIA/DLSS/releases/latest' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+    [[ -n "$TAG" ]] || TAG="v310.9.16"
+    VER="${TAG#v}"
+    LIB_NAME="libnvidia-ngx-dlss.so.${VER}"
+    URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${LIB_NAME}"
+    echo "Downloading official NVIDIA DLSS ${TAG} (${LIB_NAME}) into ${UPS_DIR}..."
+    curl -fL --progress-bar "$URL" -o "$UPS_DIR/$LIB_NAME"
+    ln -sf "$LIB_NAME" "$UPS_DIR/libnvidia-ngx-dlss.so"
+    RR_NAME="libnvidia-ngx-dlssd.so.${VER}"
+    RR_URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${RR_NAME}"
+    if curl -fL --progress-bar "$RR_URL" -o "$UPS_DIR/$RR_NAME" 2>/dev/null; then
+        ln -sf "$RR_NAME" "$UPS_DIR/libnvidia-ngx-dlssd.so"
+        echo "Done: $UPS_DIR/$LIB_NAME + $UPS_DIR/$RR_NAME"
+    else
+        rm -f "$UPS_DIR/$RR_NAME"
+        echo "Done: $UPS_DIR/$LIB_NAME"
+    fi
+    exit 0
+fi
 
 show_error() {
     local msg="$1"

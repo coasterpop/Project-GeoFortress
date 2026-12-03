@@ -78,6 +78,13 @@
         "PS2X_DRAW_DISTANCE": "1",
         "PS2X_DISTANCE_CULLING": "original",
         "PS2X_OUTLINES": "1",
+        "PS2X_PT_MODE": "0",
+        "PS2X_PT_DENOISER": "reblur",
+        "PS2X_UPSCALER": "off",
+        "PS2X_UPSCALER_QUALITY": "quality",
+        "PS2X_DLSS_PRESET": "auto",
+        "PS2X_FRAME_GEN": "off",
+        "PS2X_UPSCALER_HUD": "0",
         "PS2X_60FPS": "1",
         "PS2X_AUDIO_MUTE": "0"
       }
@@ -160,7 +167,7 @@
       "id": "renderer",
       "label": "Renderer",
       "group": "Graphics",
-      "help": "Native Vulkan Geo renderer for full HD scaling and enhancements, or paraLLEl-GS as a reference PS2 backend.",
+      "help": "Native Vulkan Geo renderer for full HD scaling, ultrawide aspects, and Geo RT, or paraLLEl-GS (up to 16:9).",
       "choices": [
         { "label": "Geo renderer (Vulkan)", "set": { "PS2X_GS_BACKEND": "engine" } },
         { "label": "paraLLEl-GS", "set": { "PS2X_GS_BACKEND": "parallel" } }
@@ -191,7 +198,7 @@
       "id": "msaa",
       "label": "MSAA",
       "group": "Graphics",
-      "help": "Hardware multisample anti-aliasing for 3D geometry in the Geo renderer.",
+      "help": "Hardware multisampling — best for native/low resolutions to get softer edges (automatically bypassed above 4x resolution).",
       "choices": [
         { "label": "Off", "set": { "PS2X_GSN_MSAA": "1" } },
         { "label": "2x", "set": { "PS2X_GSN_MSAA": "2" } },
@@ -237,6 +244,18 @@
         { "label": "On (Bilinear)", "set": { "PS2X_GSN_SPRITE_FILTER": "1" } }
       ],
       "defaults": { "PS2X_GSN_SPRITE_FILTER": "0", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "native_blur",
+      "label": "Native blur",
+      "group": "Graphics",
+      "help": "Matches native 1x blur softness for dialog backgrounds and depth-of-field at high resolutions.",
+      "choices": [
+        { "label": "On", "set": { "PS2X_NATIVE_BLUR": "1" } },
+        { "label": "Off", "set": { "PS2X_NATIVE_BLUR": "0" } }
+      ],
+      "defaults": { "PS2X_NATIVE_BLUR": "1", "PS2X_GS_BACKEND": "engine" },
       "when": { "PS2X_GS_BACKEND": "engine" }
     },
     {
@@ -290,6 +309,100 @@
       "defaults": { "PS2X_OUTLINES": "1" }
     },
     {
+      "id": "ray_tracing",
+      "label": "Ray tracing",
+      "group": "RT & Upscaling",
+      "help": "Real-time hardware ray-traced soft shadows, reflections, and GI (Geo renderer, requires RT GPU).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_PT_MODE": "0" } },
+        { "label": "Geo RT", "set": { "PS2X_PT_MODE": "2" } }
+      ],
+      "defaults": { "PS2X_PT_MODE": "0", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "rt_denoiser",
+      "label": "RT denoiser",
+      "group": "RT & Upscaling",
+      "help": "Cross-vendor ReBLUR (default), NVIDIA DLSS Ray Reconstruction (requires DLSS active), or fast SVGF.",
+      "choices": [
+        { "label": "ReBLUR (Cross-Vendor)", "set": { "PS2X_PT_DENOISER": "reblur" } },
+        { "label": "NVIDIA DLSS RR (4/4.5)", "set": { "PS2X_PT_DENOISER": "dlss_rr" } },
+        { "label": "SVGF (Fast)", "set": { "PS2X_PT_DENOISER": "svgf" } }
+      ],
+      "defaults": { "PS2X_PT_DENOISER": "reblur", "PS2X_PT_MODE": "2" },
+      "when": { "PS2X_PT_MODE": "2" }
+    },
+    {
+      "id": "upscaler",
+      "label": "Upscaler",
+      "group": "RT & Upscaling",
+      "help": "Temporal upscaling for Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 4/4.5.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_UPSCALER": "off" } },
+        { "label": "AMD FSR 3.1/4", "set": { "PS2X_UPSCALER": "fsr" } },
+        { "label": "NVIDIA DLSS 4/4.5", "set": { "PS2X_UPSCALER": "dlss" } }
+      ],
+      "defaults": { "PS2X_UPSCALER": "off", "PS2X_PT_MODE": "2" },
+      "when": { "PS2X_PT_MODE": "2" }
+    },
+    {
+      "id": "upscaler_quality",
+      "label": "Upscaler quality",
+      "group": "RT & Upscaling",
+      "help": "Internal render scale for FSR / DLSS (from Native AA / DLAA down to Ultra Performance).",
+      "choices": [
+        { "label": "Native AA / DLAA", "set": { "PS2X_UPSCALER_QUALITY": "native" } },
+        { "label": "Quality", "set": { "PS2X_UPSCALER_QUALITY": "quality" } },
+        { "label": "Balanced", "set": { "PS2X_UPSCALER_QUALITY": "balanced" } },
+        { "label": "Performance", "set": { "PS2X_UPSCALER_QUALITY": "performance" } },
+        { "label": "Ultra Performance", "set": { "PS2X_UPSCALER_QUALITY": "ultra_performance" } }
+      ],
+      "defaults": { "PS2X_UPSCALER_QUALITY": "quality", "PS2X_PT_MODE": "2" },
+      "when": { "PS2X_PT_MODE": "2" }
+    },
+    {
+      "id": "dlss_preset",
+      "label": "DLSS model preset",
+      "group": "RT & Upscaling",
+      "help": "Select DLSS transformer model preset (Auto picks DLSS 4.5 defaults per quality mode).",
+      "choices": [
+        { "label": "Auto (DLSS 4.5)", "set": { "PS2X_DLSS_PRESET": "auto" } },
+        { "label": "Preset K (DLSS 4)", "set": { "PS2X_DLSS_PRESET": "k" } },
+        { "label": "Preset L (DLSS 4.5 Perf)", "set": { "PS2X_DLSS_PRESET": "l" } },
+        { "label": "Preset M (DLSS 4.5 Gen2)", "set": { "PS2X_DLSS_PRESET": "m" } },
+        { "label": "Preset J (DLSS 4 Sharp)", "set": { "PS2X_DLSS_PRESET": "j" } }
+      ],
+      "defaults": { "PS2X_DLSS_PRESET": "auto", "PS2X_UPSCALER": "dlss" },
+      "when": { "PS2X_UPSCALER": "dlss" }
+    },
+    {
+      "id": "frame_gen",
+      "label": "Frame generation",
+      "group": "RT & Upscaling",
+      "help": "NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_FRAME_GEN": "off" } },
+        { "label": "DLSS FG (2x)", "set": { "PS2X_FRAME_GEN": "dlss_fg" } },
+        { "label": "DLSS MFG (3x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_3x" } },
+        { "label": "DLSS MFG (4x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_4x" } }
+      ],
+      "defaults": { "PS2X_FRAME_GEN": "off", "PS2X_PT_MODE": "2" },
+      "when": { "PS2X_PT_MODE": "2" }
+    },
+    {
+      "id": "upscaler_hud",
+      "label": "Upscaler HUD",
+      "group": "RT & Upscaling",
+      "help": "Show active DLSS/FSR version, preset, denoiser, and render resolution in-game.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_UPSCALER_HUD": "0" } },
+        { "label": "On", "set": { "PS2X_UPSCALER_HUD": "1" } }
+      ],
+      "defaults": { "PS2X_UPSCALER_HUD": "0", "PS2X_PT_MODE": "2" },
+      "when": { "PS2X_PT_MODE": "2" }
+    },
+    {
       "id": "fps60",
       "label": "Frame rate",
       "group": "Gameplay",
@@ -299,6 +412,38 @@
         { "label": "30 FPS (Original)", "set": { "PS2X_60FPS": "0" } }
       ],
       "defaults": { "PS2X_60FPS": "1" }
+    },
+    {
+      "id": "audio_volume",
+      "label": "Master volume",
+      "group": "Gameplay",
+      "help": "Overall game audio output volume (0% to 100%).",
+      "choices": [
+        { "label": "100%", "set": { "PS2X_AUDIO_VOLUME": "100" } },
+        { "label": "90%", "set": { "PS2X_AUDIO_VOLUME": "90" } },
+        { "label": "80%", "set": { "PS2X_AUDIO_VOLUME": "80" } },
+        { "label": "70%", "set": { "PS2X_AUDIO_VOLUME": "70" } },
+        { "label": "60%", "set": { "PS2X_AUDIO_VOLUME": "60" } },
+        { "label": "50%", "set": { "PS2X_AUDIO_VOLUME": "50" } },
+        { "label": "40%", "set": { "PS2X_AUDIO_VOLUME": "40" } },
+        { "label": "30%", "set": { "PS2X_AUDIO_VOLUME": "30" } },
+        { "label": "20%", "set": { "PS2X_AUDIO_VOLUME": "20" } },
+        { "label": "10%", "set": { "PS2X_AUDIO_VOLUME": "10" } },
+        { "label": "0%", "set": { "PS2X_AUDIO_VOLUME": "0" } }
+      ],
+      "defaults": { "PS2X_AUDIO_VOLUME": "100" }
+    },
+    {
+      "id": "audio_interp",
+      "label": "Audio interpolation",
+      "group": "Gameplay",
+      "help": "SPU2 voice resampling filter: authentic PS2 Gaussian, Cubic Hermite, or 8-tap Windowed Sinc.",
+      "choices": [
+        { "label": "Gaussian (PS2)", "set": { "PS2X_AUDIO_INTERP": "gaussian" } },
+        { "label": "Cubic", "set": { "PS2X_AUDIO_INTERP": "cubic" } },
+        { "label": "Sinc (8-tap)", "set": { "PS2X_AUDIO_INTERP": "sinc" } }
+      ],
+      "defaults": { "PS2X_AUDIO_INTERP": "sinc" }
     },
     {
       "id": "audio_mute",

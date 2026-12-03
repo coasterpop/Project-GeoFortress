@@ -852,6 +852,8 @@ public:
             replayed_.clear();
             history_.clear();
             textureIdx_.clear();
+            decoded_.clear();
+            movies_.clear();
             dirty_ = true;
             std::fprintf(stderr, "[engine] state: %zu engine records\n", captured_.size());
         }
@@ -1176,6 +1178,31 @@ private:
     bool recordPixels(uint32_t record, Source &out, uint64_t &generation, const Source *stored = nullptr)
     {
         record &= 0x1FFFFFFFu; // the upload hooks key records by physical address
+        // Palette records with a still-live RAM source (+0x18 != 0): if the game updated the palette in-place
+        // or a loaded savestate held a stale captured palette, refresh captured_ from live RDRAM when no
+        // in-frame replay upload overrides it.
+        if (!stored && replayed_.find(record) == replayed_.end())
+        {
+            const uint32_t liveSrc = load<uint32_t>(record + 0x18);
+            if (inRam(liveSrc, out.bytes))
+            {
+                if (auto it = captured_.find(record);
+                    it != captured_.end() && it->second.bytes && it->second.bytes->size() == out.bytes &&
+                    std::memcmp(rdram_ + liveSrc, it->second.bytes->data(), out.bytes) != 0)
+                {
+                    Captured &c = it->second;
+                    auto bytes = std::make_shared<std::vector<uint8_t>>(rdram_ + liveSrc, rdram_ + liveSrc + out.bytes);
+                    c.from = liveSrc;
+                    c.storedHash = hashBytes(bytes->data(), bytes->size());
+                    c.raw = bytes;
+                    c.bytes = std::move(bytes);
+                    c.hash = mix(hashBytes(c.bytes->data(), c.bytes->size()),
+                                 uint64_t(out.format) << 40 | uint64_t(out.width) << 20 | out.height);
+                    c.generation = ++captureGeneration_;
+                    c.serial = serial_;
+                }
+            }
+        }
         if (const Captured *cap = recordCapture(record); cap && cap->bytes->size() >= out.bytes)
         {
             out.owned = cap->bytes, out.data = nullptr, out.hash = cap->hash;
@@ -1541,8 +1568,8 @@ private:
     // viewport after the last widened world mesh? Covers tiled event stills / chapter cards (0x202250 -> 0x2015A0 ->
     // 0x275930, 56 tiles of 64x64), two-half cards (0x202CF0), full-width bands (512x128), and single quads, while
     // rejecting post-effect target copies, translucent overlays, portraits (456x416), and 2D backdrops behind 3D.
-    static bool hasCenteredFullScreenArt(const Frame &f, const std::vector<uint32_t> &narrow,
-                                         const std::vector<uint32_t> &overlayDraws, const std::vector<uint8_t> &meshWide)
+    static uint8_t classifyCenteredFullScreenArt(const Frame &f, const std::vector<uint32_t> &narrow,
+                                                 const std::vector<uint32_t> &overlayDraws, const std::vector<uint8_t> &meshWide)
     {
         const size_t nt = f.targets.size();
         uint32_t mainTi = kNone;
@@ -1553,7 +1580,7 @@ private:
                 break;
             }
         if (mainTi == kNone || !narrow[mainTi] || !f.targets[mainTi].height)
-            return false;
+            return 0u;
         size_t startDraw = 0;
         for (size_t di = 0; di < f.draws.size(); ++di)
         {
@@ -1562,11 +1589,13 @@ private:
                 f.states[d.state].colorTarget == mainTi)
                 startDraw = di + 1u;
         }
-        const float mainW = float(narrow[mainTi]), mainH = float(f.targets[mainTi].height);
+        const uint32_t visH = (f.display.height > 0u && f.display.height <= f.targets[mainTi].height) ? f.display.height : f.targets[mainTi].height;
+        const float mainW = float(narrow[mainTi]), mainH = float(visH);
         constexpr int kGridX = 16, kGridY = 13;
         constexpr int kCells = kGridX * kGridY;
         uint8_t covered[kCells] = {};
         int coveredCount = 0;
+        int edgeWhiteCount = 0, edgeArtCount = 0;
         const float cellW = mainW / float(kGridX), cellH = mainH / float(kGridY);
 
         auto wrapCoord = [](float u, uint32_t dim, Wrap mode) -> uint32_t {
@@ -1600,7 +1629,7 @@ private:
             if (st.alphaTest == Compare::Never)
                 continue;
             if (st.scissor[0] != 0 || uint32_t(st.scissor[2]) + 1u < narrow[mainTi] ||
-                st.scissor[1] != 0 || uint32_t(st.scissor[3]) + 1u < f.targets[mainTi].height)
+                st.scissor[1] != 0 || uint32_t(st.scissor[3]) + 1u < visH)
                 continue;
             if (!st.textured || st.texture >= f.textures.size())
                 continue;
@@ -1668,8 +1697,37 @@ private:
                             const uint32_t tx = wrapCoord(u, tex.width, st.wrapU);
                             const uint32_t ty = wrapCoord(tv, tex.height, st.wrapV);
                             const uint8_t a = (*tex.rgba)[(size_t(ty) * tex.width + tx) * 4u + 3u];
-                            if (a < 250u)
+                            if (a < 200u)
                                 continue;
+                        }
+                        if ((gx == 0 || gx == kGridX - 1) && tex.rgba && tex.width && tex.height &&
+                            tex.rgba->size() >= size_t(tex.width) * tex.height * 4u)
+                        {
+                            const float u = w0 * u0 + w1 * u1 + w2 * u2;
+                            const float tv = w0 * t0 + w1 * t1 + w2 * t2;
+                            const uint32_t tx = wrapCoord(u, tex.width, st.wrapU);
+                            const uint32_t ty = wrapCoord(tv, tex.height, st.wrapV);
+                            const size_t pIdx = (size_t(ty) * tex.width + tx) * 4u;
+                            uint32_t pr = (*tex.rgba)[pIdx + 0u];
+                            uint32_t pg = (*tex.rgba)[pIdx + 1u];
+                            uint32_t pb = (*tex.rgba)[pIdx + 2u];
+                            if (st.texFunc == TexFunc::Modulate)
+                            {
+                                const uint32_t vr = (v[0].rgba) & 255u;
+                                const uint32_t vg = (v[0].rgba >> 8) & 255u;
+                                const uint32_t vb = (v[0].rgba >> 16) & 255u;
+                                pr = std::min(255u, (pr * vr) / 128u);
+                                pg = std::min(255u, (pg * vg) / 128u);
+                                pb = std::min(255u, (pb * vb) / 128u);
+                            }
+                            if (pr >= 240u && pg >= 240u && pb >= 240u)
+                                ++edgeWhiteCount;
+                            else
+                                ++edgeArtCount;
+                        }
+                        else if (gx == 0 || gx == kGridX - 1)
+                        {
+                            ++edgeArtCount;
                         }
                         covered[idx] = 1u;
                         ++coveredCount;
@@ -1677,7 +1735,11 @@ private:
                 }
             }
         }
-        return coveredCount == kCells;
+        if (coveredCount == kCells && edgeArtCount > 0)
+            return 1u; // painted 4:3 art (chapter card / event still) -> keep 4:3
+        if (edgeWhiteCount >= 20 && edgeArtCount == 0 && coveredCount >= (kCells * 3) / 4)
+            return 2u; // solid white-bordered art (title screen) -> seamless wide white backdrop
+        return 0u;
     }
 
     void sideExpand(Frame &f)
@@ -1692,7 +1754,9 @@ private:
             t.side = float(t.width) * sideRatio;
             t.width += uint32_t(2.0f * t.side + 0.5f);
         }
-        const bool centeredFullArt = centeredArt_ || hasCenteredFullScreenArt(f, narrow, overlayDraws_, meshWide_);
+        const uint8_t fullArtKind = centeredArt_ ? 1u : classifyCenteredFullScreenArt(f, narrow, overlayDraws_, meshWide_);
+        const bool centeredFullArt = (fullArtKind == 1u);
+        const bool whiteBorderTitle = (fullArtKind == 2u);
         enum Mode : uint32_t { Middle, Stretch, Wide, Overlay };
         std::vector<State> states;
         states.reserve(f.states.size() + 8);
@@ -1907,6 +1971,80 @@ private:
                 runCount += d.count % per;
             }
             flush();
+        }
+        if (whiteBorderTitle && !filled)
+        {
+            uint32_t mainTi = kNone;
+            for (uint32_t i = 0; i < nt; ++i)
+                if (f.targets[i].key == kMainTarget && !f.targets[i].depth)
+                {
+                    mainTi = i;
+                    break;
+                }
+            if (mainTi != kNone)
+            {
+                const Target &mt = f.targets[mainTi];
+                const float tw = float(mt.width), th = float(mt.height);
+                const float sL = std::ceil(mt.side);
+                const float sR = std::floor(tw - mt.side);
+                State ws{};
+                ws.colorTarget = mainTi;
+                ws.topology = Topology::Triangles;
+                ws.depthTest = DepthTest::Off;
+                ws.depthWrite = false;
+                ws.colorMask = 15u;
+                ws.textured = false;
+                ws.blend = false;
+                ws.scissor[0] = 0u;
+                ws.scissor[1] = 0u;
+                ws.scissor[2] = uint16_t(mt.width - 1u);
+                ws.scissor[3] = uint16_t(mt.height - 1u);
+                const uint32_t wsi = uint32_t(states.size());
+                states.push_back(ws);
+                const uint32_t vbase = uint32_t(f.vertices.size());
+                auto mkV = [](float x, float y) {
+                    Vertex v{};
+                    v.x = x; v.y = y; v.z = 0.0f; v.q = 1.0f; v.rgba = 0x80FFFFFFu;
+                    return v;
+                };
+                auto pushRect = [&](float x0, float y0, float x1, float y1) {
+                    f.vertices.push_back(mkV(x0, y0));
+                    f.vertices.push_back(mkV(x1, y0));
+                    f.vertices.push_back(mkV(x1, y1));
+                    f.vertices.push_back(mkV(x0, y0));
+                    f.vertices.push_back(mkV(x1, y1));
+                    f.vertices.push_back(mkV(x0, y1));
+                };
+                pushRect(0.0f, 0.0f, sL + 2.0f, th);
+                pushRect(sR - 2.0f, 0.0f, tw, th);
+                // Insert the white Title Screen side columns AFTER the Title Screen quads/menu (covering any 1px
+                // 4:3 edge border lines on New Game/Load/Options) and BEFORE any full-width blended dimmer (Load Game),
+                // so the Title Screen is seamlessly wide white and Load Game is uniformly darkened across the full aspect!
+                size_t insertPos = draws.size();
+                bool seenTextured = false;
+                for (size_t di = 0; di < draws.size(); ++di)
+                {
+                    const Draw &dr = draws[di];
+                    const State &ds = states[dr.state];
+                    if (ds.colorTarget != mainTi)
+                        continue;
+                    if (ds.textured)
+                        seenTextured = true;
+                    else if (seenTextured && ds.blend && dr.count >= 6u && dr.first + dr.count <= f.vertices.size())
+                    {
+                        float x0 = f.vertices[dr.first].x, x1 = x0;
+                        for (uint32_t k = 1u; k < dr.count; ++k)
+                            x0 = std::min(x0, f.vertices[dr.first + k].x), x1 = std::max(x1, f.vertices[dr.first + k].x);
+                        if (x1 - x0 >= 0.75f * tw)
+                        {
+                            insertPos = di;
+                            break;
+                        }
+                    }
+                }
+                draws.insert(draws.begin() + insertPos, Draw{vbase, 12u, wsi, kNone});
+                filled = true;
+            }
         }
         f.states = std::move(states);
         f.draws = std::move(draws);

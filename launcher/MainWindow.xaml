@@ -356,9 +356,10 @@
       </Grid>
 
       <Border Background="#EFE6D7" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="11" Padding="4" Margin="0,0,0,18">
-       <UniformGrid Columns="5">
+       <UniformGrid Columns="6">
         <Button x:Name="TabDisplay" Content="Display" Style="{StaticResource SettingsTabButton}"/>
         <Button x:Name="TabGraphics" Content="Graphics" Style="{StaticResource SettingsTabButton}"/>
+        <Button x:Name="TabRtUpscaling" Content="RT &amp; Upscaling" Style="{StaticResource SettingsTabButton}"/>
         <Button x:Name="TabGameplay" Content="Gameplay" Style="{StaticResource SettingsTabButton}"/>
         <Button x:Name="TabData" Content="Game Data" Style="{StaticResource SettingsTabButton}"/>
         <Button x:Name="TabDebug" Content="Debug" Style="{StaticResource SettingsTabButton}"/>
@@ -385,6 +386,27 @@
          </Grid>
          <Border Background="#F3EBDD" BorderBrush="#DFD0B8" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,12,0,0">
           <TextBlock x:Name="OptionsHint" FontSize="14.5" TextWrapping="Wrap" Foreground="#5E5245"/>
+         </Border>
+        </StackPanel>
+       </ScrollViewer>
+
+       <ScrollViewer x:Name="RtUpscalingTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+         <Grid x:Name="RtUpscalingOptionsGrid">
+          <Grid.ColumnDefinitions>
+           <ColumnDefinition Width="*"/>
+           <ColumnDefinition Width="320"/>
+          </Grid.ColumnDefinitions>
+         </Grid>
+         <Border Background="#F3EBDD" BorderBrush="#DFD0B8" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,12,0,0">
+          <StackPanel>
+           <TextBlock Text="Upscaler &amp; Ray Reconstruction Libraries (Downloaded from Official AMD / NVIDIA Releases)" FontSize="13.5" FontWeight="SemiBold" Foreground="#19334E"/>
+           <TextBlock x:Name="UpscalerStatusText" FontSize="13" Margin="0,4,0,8" TextWrapping="Wrap" Foreground="#5E5245"/>
+           <StackPanel Orientation="Horizontal">
+            <Button x:Name="DownloadFsrBtn" Content="Download AMD FSR 3.1/4" Padding="12,6" Margin="0,0,8,0" FontSize="13" Background="#19334E" Foreground="#FCF8F0" BorderThickness="0" Cursor="Hand"/>
+            <Button x:Name="DownloadDlssBtn" Content="Download NVIDIA DLSS 4/4.5 + RR + FG" Padding="12,6" FontSize="13" Background="#19334E" Foreground="#FCF8F0" BorderThickness="0" Cursor="Hand"/>
+           </StackPanel>
+          </StackPanel>
          </Border>
         </StackPanel>
        </ScrollViewer>
