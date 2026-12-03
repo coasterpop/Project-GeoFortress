@@ -4,6 +4,17 @@ Notable changes to Project Geo-Fortress.
 
 ---
 
+## [0.8.1 Beta] — 2026-12-03
+
+### Fixed
+- **Geo renderer texture corruption on AMD GPUs** — Fixed Vulkan texture upload layout-transition ordering and transfer barriers in the Geo renderer, and switched static textures to sampled-only image usage.
+- **Vulkan GPU selection on Linux** — Fixed physical device priority so hardware Vulkan 1.2 GPUs are preferred over CPU software Vulkan (`llvmpipe`).
+
+### Improved
+- **System Compatibility Check** — Expanded `--check-gpu` and the launcher compatibility report with GPU type, driver name/version, a full list of detected Vulkan devices, software-renderer warnings, and `./GeoFortress.sh --check-gpu` support on Linux.
+
+---
+
 ## [0.8.0 Beta] — 2026-12-03
 
 > **Geo RT prototype note** — Geo RT is an early experimental prototype intended as a preview of upcoming ray-tracing capabilities. Visual glitches, lighting edge cases, and scene-specific artifacts are expected; enabling Geo RT for the first time in a session may also pause briefly for 1–2 seconds during shader/acceleration-structure warmup. It is disabled by default and incurs zero overhead when off.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-v0.8.0}"
+VERSION="${1:-v0.8.1}"
 PROJ="/mnt/c/sfexa/Project-GeoFortress"
 STAGING="$PROJ/releases/linux-staging"
 STAGE="/tmp/ProjectGeoFortress-Linux"

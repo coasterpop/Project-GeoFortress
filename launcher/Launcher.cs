@@ -33,8 +33,8 @@ using System.Xml;
 [assembly: AssemblyCopyright("Copyright (c) 2026 Project Geo-Fortress")]
 [assembly: ComVisible(false)]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("0.8.0.0")]
-[assembly: AssemblyFileVersion("0.8.0.0")]
+[assembly: AssemblyVersion("0.8.1.0")]
+[assembly: AssemblyFileVersion("0.8.1.0")]
 
 namespace GeoFortress
 {
@@ -184,7 +184,7 @@ namespace GeoFortress
         private bool _hideWhilePlaying = true;
         private string _debugEnvText = "";
         private string _repoUrl = "https://github.com/coasterpop/Project-GeoFortress";
-        private string _localVersion = "0.8.0 Beta";
+        private string _localVersion = "0.8.1 Beta";
         private string _localCommit = "";
 
         private Window _window;
@@ -1883,6 +1883,8 @@ namespace GeoFortress
                 var fails = new List<string>();
                 var warns = new List<string>();
 
+                lines.Add("=== System ===");
+
                 // 1. OS
                 bool is64 = Environment.Is64BitOperatingSystem;
                 lines.Add((is64 ? "[OK]   " : "[FAIL] ") + "OS: " + Environment.OSVersion.VersionString + (is64 ? " (64-bit)" : " (32-bit unsupported)"));
@@ -1916,7 +1918,7 @@ namespace GeoFortress
                 IntPtr vkLib = NativeMethods.LoadLibraryW("vulkan-1.dll");
                 bool hasVkDll = vkLib != IntPtr.Zero;
                 if (hasVkDll) NativeMethods.FreeLibrary(vkLib);
-                lines.Add((hasVkDll ? "[OK]   " : "[FAIL] ") + "Vulkan Loader (vulkan-1.dll): " + (hasVkDll ? "Installed" : "Not found"));
+                lines.Add((hasVkDll ? "[OK]   " : "[FAIL] ") + "Vulkan Loader: " + (hasVkDll ? "Installed (vulkan-1.dll)" : "Not found (vulkan-1.dll)"));
                 if (!hasVkDll) fails.Add("Vulkan driver (vulkan-1.dll) is not installed. Update your Intel, AMD, or NVIDIA graphics driver.");
 
                 // 5. GPU / Vulkan feature probe via runner --check-gpu
@@ -1943,11 +1945,33 @@ namespace GeoFortress
                                 if (eq > 0) kv[raw.Substring(0, eq).Trim()] = raw.Substring(eq + 1).Trim();
                             }
                         }
+
+                        var detectedGpus = new List<string>();
+                        int gpuCount = 0;
+                        if (kv.ContainsKey("GPU_COUNT")) int.TryParse(kv["GPU_COUNT"], out gpuCount);
+                        for (int gi = 0; gi < gpuCount; gi++)
+                        {
+                            string gVal;
+                            if (kv.TryGetValue("GPU_" + gi, out gVal) && !string.IsNullOrWhiteSpace(gVal))
+                                detectedGpus.Add(gVal);
+                        }
+
+                        lines.Add("");
+                        lines.Add("=== Graphics & Renderers ===");
+
                         string vkOk;
                         if (kv.TryGetValue("VK_OK", out vkOk) && vkOk == "1")
                         {
                             string gpu = kv.ContainsKey("GPU_NAME") ? kv["GPU_NAME"] : "Unknown GPU";
+                            string devType = kv.ContainsKey("DEVICE_TYPE") ? kv["DEVICE_TYPE"] : "";
+                            bool isSoftwareCpu = string.Equals(devType, "CPU", StringComparison.OrdinalIgnoreCase) ||
+                                                 gpu.IndexOf("llvmpipe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                 gpu.IndexOf("SwiftShader", StringComparison.OrdinalIgnoreCase) >= 0;
                             string api = kv.ContainsKey("VK_API") ? kv["VK_API"] : "1.2";
+                            string gpuApiVer = kv.ContainsKey("GPU_API_VERSION") ? kv["GPU_API_VERSION"] : "";
+                            string drvName = kv.ContainsKey("DRIVER_NAME") ? kv["DRIVER_NAME"] : "";
+                            string drvInfo = kv.ContainsKey("DRIVER_INFO") ? kv["DRIVER_INFO"] : "";
+                            string drvVer = kv.ContainsKey("DRIVER_VERSION") ? kv["DRIVER_VERSION"] : "";
                             bool hasOut = kv.ContainsKey("HAS_OUTPUT") && kv["HAS_OUTPUT"] == "1";
                             bool dynRop = kv.ContainsKey("DYNAMIC_ROP") && kv["DYNAMIC_ROP"] == "1";
                             bool dualSrc = kv.ContainsKey("DUAL_SRC_BLEND") && kv["DUAL_SRC_BLEND"] == "1";
@@ -1964,25 +1988,81 @@ namespace GeoFortress
                             bool isAmd = string.Equals(vendorId, "0x1002", StringComparison.OrdinalIgnoreCase) || gpu.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 || gpu.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0;
                             bool isIntel = string.Equals(vendorId, "0x8086", StringComparison.OrdinalIgnoreCase) || gpu.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0;
 
-                            string vramSuffix = vramMb > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, " ({0:0.0} GB VRAM)", vramMb / 1024.0) : "";
-                            lines.Add("[OK]   GPU: " + gpu + vramSuffix);
-                            lines.Add((api == "1.3" ? "[OK]   " : "[WARN] ") + "Vulkan API: " + api + (api == "1.2" ? " (KHR compatibility mode)" : ""));
-                            lines.Add((hasOut ? "[OK]   " : "[FAIL] ") + "Window Output (Swapchain): " + (hasOut ? "Available" : "Unavailable"));
-                            if (!hasOut) fails.Add("GPU does not expose a Vulkan swapchain for window presentation.");
+                            var gpuMeta = new List<string>();
+                            if (!string.IsNullOrEmpty(devType)) gpuMeta.Add(isSoftwareCpu ? "CPU software renderer" : devType);
+                            if (vramMb > 0) gpuMeta.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.0} GB VRAM", vramMb / 1024.0));
+                            string gpuSuffix = gpuMeta.Count > 0 ? " (" + string.Join(", ", gpuMeta) + ")" : "";
+                            lines.Add((isSoftwareCpu ? "[WARN] " : "[OK]   ") + "Selected GPU: " + gpu + gpuSuffix);
+                            if (isSoftwareCpu)
+                                warns.Add("Software Vulkan renderer (CPU / llvmpipe) is active — performance will be very slow. Update your GPU Vulkan driver so the hardware GPU is selected.");
+
+                            string driverDesc = "";
+                            if (!string.IsNullOrEmpty(drvName)) driverDesc = drvName;
+                            if (!string.IsNullOrEmpty(drvInfo) && !string.Equals(drvInfo, drvName, StringComparison.OrdinalIgnoreCase))
+                                driverDesc = string.IsNullOrEmpty(driverDesc) ? drvInfo : driverDesc + " " + drvInfo;
+                            if (string.IsNullOrEmpty(drvInfo) && !string.IsNullOrEmpty(drvVer))
+                                driverDesc = string.IsNullOrEmpty(driverDesc) ? drvVer : driverDesc + " " + drvVer;
+                            string apiDetail = !string.IsNullOrEmpty(gpuApiVer) ? "Vulkan " + gpuApiVer + " (using " + api + ")" : "Vulkan " + api;
+                            if (!string.IsNullOrEmpty(driverDesc))
+                                lines.Add((api == "1.3" ? "[OK]   " : "[WARN] ") + "Driver & API: " + driverDesc + " — " + apiDetail);
+                            else
+                                lines.Add((api == "1.3" ? "[OK]   " : "[WARN] ") + "Vulkan API: " + apiDetail + (api == "1.2" ? " (KHR compatibility mode)" : ""));
                             if (api == "1.2") warns.Add("Driver supports Vulkan 1.2 (KHR fallback mode). Updating to a Vulkan 1.3 driver is recommended.");
 
-                            bool geoOk = dynRop && dualSrc;
-                            lines.Add((geoOk ? "[OK]   " : "[WARN] ") + "Geo Renderer: " + (geoOk ? "Fully supported (MSAA up to " + msaa + "x, AF up to " + aniso + "x)" : "Unsupported (automatic fallback to paraLLEl-GS)"));
-                            if (!geoOk) warns.Add("Geo renderer requires extended dynamic state 3 & dual-source blend; the game will automatically use paraLLEl-GS (native PS2 resolution, no 2x-10x upscaling).");
-
-                            if (sharedQ)
+                            if (!hasOut)
                             {
-                                lines.Add("[WARN] Queue Mode: Single graphics queue (shared compatibility mode)");
+                                lines.Add("[FAIL] Window Output: Unavailable (no Vulkan swapchain)");
+                                fails.Add("GPU does not expose a Vulkan swapchain for window presentation.");
+                            }
+                            else if (sharedQ)
+                            {
+                                lines.Add("[WARN] Window Output: Single graphics queue (shared compatibility mode)");
                                 warns.Add("Integrated / single-queue GPU detected: recommended 1x-2x resolution scale and MSAA Off for steady 60 FPS.");
                             }
                             else
                             {
-                                lines.Add("[OK]   Queue Mode: Dedicated render + presentation queues");
+                                lines.Add("[OK]   Window Output: Dedicated render + presentation queues");
+                            }
+
+                            bool geoOk = dynRop && dualSrc;
+                            if (geoOk && isSoftwareCpu)
+                            {
+                                lines.Add("[WARN] Geo Renderer: Software CPU fallback (very slow)");
+                            }
+                            else if (geoOk)
+                            {
+                                lines.Add("[OK]   Geo Renderer: Supported (MSAA up to " + msaa + "x, AF up to " + aniso + "x)");
+                            }
+                            else
+                            {
+                                string missing = !dynRop && !dualSrc ? "EDS3 + dual-source blend" : !dynRop ? "extended dynamic state 3" : "dual-source blend";
+                                lines.Add("[WARN] Geo Renderer: Unsupported (missing " + missing + "; fallback to paraLLEl-GS)");
+                                warns.Add("Geo renderer requires extended dynamic state 3 & dual-source blend; the game will automatically use paraLLEl-GS (native PS2 resolution, no 2x-10x upscaling).");
+                            }
+                            lines.Add((isSoftwareCpu ? "[WARN] " : "[OK]   ") + "paraLLEl-GS: " + (isSoftwareCpu ? "Available (slow on CPU Vulkan)" : "Supported (software-accurate fallback, <= 16:9)"));
+
+                            if (detectedGpus.Count > 0)
+                            {
+                                lines.Add("");
+                                lines.Add("=== Detected Vulkan Devices (" + detectedGpus.Count + ") ===");
+                                foreach (string entry in detectedGpus)
+                                {
+                                    string[] parts = entry.Split('|');
+                                    if (parts.Length >= 5)
+                                    {
+                                        string dName = parts[0].Trim();
+                                        string dType = parts[1].Trim();
+                                        string dApi = parts[2].Trim();
+                                        string dDrv = parts[3].Trim();
+                                        string dStat = parts[4].Trim();
+                                        string mark = string.Equals(dStat, "selected", StringComparison.OrdinalIgnoreCase) ? " * " : "   ";
+                                        lines.Add(mark + dName + " — " + dType + ", " + dApi + ", " + dDrv + " [" + dStat + "]");
+                                    }
+                                    else
+                                    {
+                                        lines.Add("   " + entry);
+                                    }
+                                }
                             }
 
                             // 6. Ray Tracing, Upscalers & Frame Generation (with max supported version per GPU)
@@ -2013,59 +2093,59 @@ namespace GeoFortress
                             catch { }
 
                             lines.Add("");
-                            lines.Add("--- Ray Tracing, Upscalers & Frame Generation ---");
+                            lines.Add("=== Ray Tracing, Upscalers & Frame Generation ===");
 
                             // 6a. Geo RT
-                            bool rtReady = geoOk && hasRt && hasBindless;
+                            bool rtReady = geoOk && hasRt && hasBindless && !isSoftwareCpu;
                             if (rtReady)
                             {
-                                lines.Add("[OK]   Geo RT: Supported (Vulkan Ray Query 1.0 + Acceleration Structure)");
+                                lines.Add("[OK]   Geo RT: Supported (Vulkan Ray Query 1.0 + Bindless)");
                                 string denoiserMax = isRtx
-                                    ? "ReBLUR (Cross-Vendor), SVGF (Fast), NVIDIA DLSS Ray Reconstruction up to v4.5 (Preset F) [" + (hasRrDll ? "DLLs installed" : "DLLs not downloaded") + "]"
-                                    : "ReBLUR (Cross-Vendor), SVGF (Fast) (DLSS Ray Reconstruction requires NVIDIA RTX)";
+                                    ? "ReBLUR, SVGF, NVIDIA DLSS Ray Reconstruction 4.5 (Preset F) [" + (hasRrDll ? "DLLs installed" : "DLLs not downloaded") + "]"
+                                    : "ReBLUR, SVGF (DLSS Ray Reconstruction requires NVIDIA RTX)";
                                 lines.Add("[OK]   RT Denoisers: " + denoiserMax);
                             }
                             else
                             {
-                                lines.Add("[INFO] Geo RT: Not supported on this GPU/driver (requires VK_KHR_ray_query + bindless; standard Geo Renderer unaffected)");
+                                lines.Add("[INFO] Geo RT: Not supported on this GPU/driver (standard Geo Renderer unaffected)");
                             }
 
                             // 6b. AMD FSR Upscaler
-                            string fsrMaxVer = isAmdRdna4 ? "AMD FSR 4.1.2 (ML, RDNA 4)" : "AMD FSR 3.1.6 (Vulkan, Cross-Vendor)";
-                            lines.Add("[OK]   Upscaler (AMD FSR): Supported up to " + fsrMaxVer + " [" + (hasFsrDll ? "DLLs installed" : "Not downloaded — Options -> RT & Upscaling") + "]");
+                            string fsrMaxVer = isAmdRdna4 ? "AMD FSR 4.1.2 (ML, RDNA 4)" : "AMD FSR 3.1.6 (Vulkan)";
+                            lines.Add("[OK]   AMD FSR: Up to " + fsrMaxVer + " [" + (hasFsrDll ? "DLLs installed" : "Not downloaded — Options -> RT & Upscaling") + "]");
 
                             // 6c. NVIDIA DLSS Upscaler
                             if (isRtx)
                             {
-                                lines.Add("[OK]   Upscaler (NVIDIA DLSS): Supported up to NVIDIA DLSS 4.5 (Transformer Presets K/L/M, NGX 310.9.16) [" + (hasDlssDll ? "DLLs installed" : "Not downloaded — Options -> RT & Upscaling") + "]");
+                                lines.Add("[OK]   NVIDIA DLSS: Up to DLSS 4.5 (Transformer K/L/M, NGX 310.9.16) [" + (hasDlssDll ? "DLLs installed" : "Not downloaded — Options -> RT & Upscaling") + "]");
                             }
                             else if (isNvidia)
                             {
-                                lines.Add("[INFO] Upscaler (NVIDIA DLSS): Not supported on non-RTX GPU (no Tensor cores; use AMD FSR 3.1.6)");
+                                lines.Add("[INFO] NVIDIA DLSS: Not supported on non-RTX GPU (use AMD FSR 3.1.6)");
                             }
                             else
                             {
-                                lines.Add("[INFO] Upscaler (NVIDIA DLSS): Not supported on " + (isAmd ? "AMD" : isIntel ? "Intel" : "non-NVIDIA") + " GPU (NVIDIA RTX only; use " + fsrMaxVer + ")");
+                                lines.Add("[INFO] NVIDIA DLSS: NVIDIA RTX only (use " + fsrMaxVer + ")");
                             }
 
                             // 6d. Frame Generation
                             if (isRtx50)
                             {
-                                lines.Add((hagsEnabled ? "[OK]   " : "[WARN] ") + "Frame Generation: Supported up to NVIDIA DLSS Multi-Frame Generation 4x (DLSS 4 / FG 2x, MFG 3x & 4x) [" + (hasFgDll ? "DLLs installed" : "Not downloaded") + "]");
+                                lines.Add((hagsEnabled ? "[OK]   " : "[WARN] ") + "Frame Generation: Up to DLSS Multi-Frame Gen 4x (RTX 50) [" + (hasFgDll ? "DLLs installed" : "Not downloaded") + "]");
                                 if (!hagsEnabled) warns.Add("Windows Hardware-Accelerated GPU Scheduling (HAGS) is OFF: enable it in Windows Graphics Settings to use DLSS Frame Generation / MFG.");
                             }
                             else if (isRtx40)
                             {
-                                lines.Add((hagsEnabled ? "[OK]   " : "[WARN] ") + "Frame Generation: Supported up to NVIDIA DLSS Frame Generation 2x (DLSS 4 / FG 2x; MFG 3x/4x requires RTX 50 series) [" + (hasFgDll ? "DLLs installed" : "Not downloaded") + "]");
+                                lines.Add((hagsEnabled ? "[OK]   " : "[WARN] ") + "Frame Generation: Up to DLSS Frame Gen 2x (RTX 40) [" + (hasFgDll ? "DLLs installed" : "Not downloaded") + "]");
                                 if (!hagsEnabled) warns.Add("Windows Hardware-Accelerated GPU Scheduling (HAGS) is OFF: enable it in Windows Graphics Settings to use DLSS Frame Generation.");
                             }
                             else if (isRtx)
                             {
-                                lines.Add("[INFO] Frame Generation: Not supported on RTX 20/30 series (NVIDIA DLSS FG 2x requires RTX 40+, MFG 3x/4x requires RTX 50+)");
+                                lines.Add("[INFO] Frame Generation: Requires RTX 40+ (FG 2x) or RTX 50+ (MFG 3x/4x)");
                             }
                             else
                             {
-                                lines.Add("[INFO] Frame Generation: Not supported (current FG backend is NVIDIA DLSS FG 2x on RTX 40+ / MFG 3x-4x on RTX 50+)");
+                                lines.Add("[INFO] Frame Generation: NVIDIA RTX 40+ / 50+ only");
                             }
                         }
                         else
@@ -2073,6 +2153,19 @@ namespace GeoFortress
                             string err = kv.ContainsKey("VK_ERROR") ? kv["VK_ERROR"] : "No compatible Vulkan 1.2+ GPU detected.";
                             lines.Add("[FAIL] Vulkan GPU: " + err);
                             fails.Add(err + " Update your graphics driver.");
+                            if (detectedGpus.Count > 0)
+                            {
+                                lines.Add("");
+                                lines.Add("=== Detected Vulkan Devices (" + detectedGpus.Count + ") ===");
+                                foreach (string entry in detectedGpus)
+                                {
+                                    string[] parts = entry.Split('|');
+                                    if (parts.Length >= 5)
+                                        lines.Add("   " + parts[0].Trim() + " — " + parts[1].Trim() + ", " + parts[2].Trim() + ", " + parts[3].Trim() + " [" + parts[4].Trim() + "]");
+                                    else
+                                        lines.Add("   " + entry);
+                                }
+                            }
                         }
                     }
                     catch (Exception ex)

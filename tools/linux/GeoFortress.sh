@@ -5,6 +5,7 @@
 #   ./GeoFortress.sh --prepare --game=<path>   (RecompLauncher setup hook)
 #   ./GeoFortress.sh --play                    (RecompLauncher launch hook)
 #   ./GeoFortress.sh --download-upscalers      (Download official Linux NVIDIA DLSS 4/4.5 library into upscalers/)
+#   ./GeoFortress.sh --check-gpu               (Print Vulkan GPU / driver compatibility report)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,6 +35,10 @@ while [[ $# -gt 0 ]]; do
             MODE="download_upscalers"
             shift
             ;;
+        --check-gpu)
+            MODE="check_gpu"
+            shift
+            ;;
         --game=*)
             GAME_ARG="${1#--game=}"
             shift
@@ -57,6 +62,20 @@ done
 
 RECOMP_DATA="${RECOMPLAUNCHER_DATA:-}"
 UNDER_RECOMP="${RECOMPLAUNCHER:-0}"
+
+if [[ "$MODE" == "check_gpu" ]]; then
+    PROBE_BIN=""
+    if [[ -x "$SCRIPT_DIR/ps2EntryRunner" ]]; then
+        PROBE_BIN="$SCRIPT_DIR/ps2EntryRunner"
+    elif [[ -x "$SCRIPT_DIR/ps2EntryRunner_jp" ]]; then
+        PROBE_BIN="$SCRIPT_DIR/ps2EntryRunner_jp"
+    fi
+    if [[ -z "$PROBE_BIN" ]]; then
+        echo "Error: ps2EntryRunner binary not found in $SCRIPT_DIR" >&2
+        exit 1
+    fi
+    exec "$PROBE_BIN" --check-gpu
+fi
 
 if [[ "$MODE" == "download_upscalers" ]]; then
     UPS_DIR="$SCRIPT_DIR/upscalers"
