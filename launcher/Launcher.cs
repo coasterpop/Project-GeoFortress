@@ -2024,20 +2024,23 @@ namespace GeoFortress
                                 lines.Add("[OK]   Window Output: Dedicated render + presentation queues");
                             }
 
-                            bool geoOk = dynRop && dualSrc;
+                            bool geoOk = dualSrc;
                             if (geoOk && isSoftwareCpu)
                             {
                                 lines.Add("[WARN] Geo Renderer: Software CPU fallback (very slow)");
                             }
-                            else if (geoOk)
+                            else if (geoOk && dynRop)
                             {
                                 lines.Add("[OK]   Geo Renderer: Supported (MSAA up to " + msaa + "x, AF up to " + aniso + "x)");
                             }
+                            else if (geoOk)
+                            {
+                                lines.Add("[OK]   Geo Renderer: Supported (static pipeline mode, MSAA up to " + msaa + "x, AF up to " + aniso + "x)");
+                            }
                             else
                             {
-                                string missing = !dynRop && !dualSrc ? "EDS3 + dual-source blend" : !dynRop ? "extended dynamic state 3" : "dual-source blend";
-                                lines.Add("[WARN] Geo Renderer: Unsupported (missing " + missing + "; fallback to paraLLEl-GS)");
-                                warns.Add("Geo renderer requires extended dynamic state 3 & dual-source blend; the game will automatically use paraLLEl-GS (native PS2 resolution, no 2x-10x upscaling).");
+                                lines.Add("[WARN] Geo Renderer: Unsupported (missing dual-source blend; fallback to paraLLEl-GS)");
+                                warns.Add("Geo renderer requires dual-source blend; the game will automatically use paraLLEl-GS (native PS2 resolution, no 2x-10x upscaling).");
                             }
                             lines.Add((isSoftwareCpu ? "[WARN] " : "[OK]   ") + "paraLLEl-GS: " + (isSoftwareCpu ? "Available (slow on CPU Vulkan)" : "Supported (software-accurate fallback, <= 16:9)"));
 

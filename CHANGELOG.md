@@ -8,7 +8,7 @@ Notable changes to Project Geo-Fortress.
 
 ### Fixed
 - **Geo renderer texture corruption on AMD GPUs** — Fixed Vulkan texture upload layout-transition ordering and transfer barriers in the Geo renderer, and switched static textures to sampled-only image usage.
-- **Vulkan GPU selection on Linux** — Fixed physical device priority so hardware Vulkan 1.2 GPUs are preferred over CPU software Vulkan (`llvmpipe`).
+- **Vulkan GPU selection & static-ROP fallback on older GPUs** — Added a static-pipeline fallback when `VK_EXT_extended_dynamic_state3` is unavailable (enabling hardware Geo renderer support on older Vulkan 1.2 GPUs such as Intel Ivy Bridge / Haswell `hasvk`), and updated device priority so hardware GPUs are always preferred over CPU software Vulkan (`llvmpipe`).
 
 ### Improved
 - **System Compatibility Check** — Expanded `--check-gpu` and the launcher compatibility report with GPU type, driver name/version, a full list of detected Vulkan devices, software-renderer warnings, and `./GeoFortress.sh --check-gpu` support on Linux.
