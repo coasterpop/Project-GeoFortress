@@ -7,7 +7,7 @@
 Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)
 
 <p>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.1%20Beta-C88A2E?style=flat-square&labelColor=1C2128" alt="Version 0.8.1 Beta" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.1.1%20Beta-C88A2E?style=flat-square&labelColor=1C2128" alt="Version 0.8.1.1 Beta" /></a>
   <a href="https://github.com/coasterpop/Project-GeoFortress/releases"><img src="https://img.shields.io/badge/platform-Windows%20%26%20Linux%20x64-2F6F9F?style=flat-square&labelColor=1C2128" alt="Windows and Linux x64" /></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/renderer-Vulkan%201.2%2B-A63A3A?style=flat-square&labelColor=1C2128&logo=vulkan&logoColor=white" alt="Vulkan 1.2+" /></a>
   <a href="#features"><img src="https://img.shields.io/badge/disc-USA%20%26%20Japan-2E7D5B?style=flat-square&labelColor=1C2128" alt="USA and Japan" /></a>
@@ -35,7 +35,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 **Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 executable for Windows and Linux / Steam Deck on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Emotion Engine game code and IOP sound drivers are statically recompiled to C++ and paired with a custom Vulkan 1.2+ Geo renderer drawing directly from engine-level geometry, textures, and UI.
 
 > [!IMPORTANT]
-> **Status** — `0.8.1 Beta`, playable at native 60 FPS on Windows x64 (plus an experimental Linux x64 / Steam Deck build) for both USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases. Includes an optional experimental **Geo RT** prototype (hardware ray tracing) alongside AMD FSR 3.1/4, NVIDIA DLSS 4/4.5, DLSS Ray Reconstruction, and DLSS Frame Generation (all disabled by default). See [CHANGELOG.md](CHANGELOG.md) for recent changes. A full start-to-finish playthrough has not been verified yet.
+> **Status** — `0.8.1.1 Beta`, playable at native 60 FPS on Windows x64 (plus an experimental Linux x64 / Steam Deck build) for both USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases. Includes an optional experimental **Geo RT** prototype (hardware ray tracing) alongside AMD FSR 3.1/4 (with FSR 3.1 built in on Linux), NVIDIA DLSS 3/4/4.5, DLSS Ray Reconstruction, and DLSS Frame Generation (all disabled by default). See [CHANGELOG.md](CHANGELOG.md) for recent changes. A full start-to-finish playthrough has not been verified yet.
 
 > [!WARNING]
 > **Bring your own disc** — This repository and its releases contain no copyrighted game assets. You must supply your own USA (`SLUS-21567`) or Japan (`SLPM-66646`) copy of _Shining Force EXA_.
@@ -88,7 +88,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 ### Geo RT Preview Build
 
 > [!NOTE]
-> **Geo RT** is an early experimental prototype introduced in `0.8.0 Beta` to preview real-time Vulkan Ray Query shadows, reflections, ambient occlusion, and emissive GI alongside optional AMD FSR 3.1/4, NVIDIA DLSS 4/4.5, DLSS Ray Reconstruction, and DLSS Frame Generation. It is disabled by default (zero overhead when off) and may pause for 1–2 seconds on first enable for warmup. Visual glitches and scene-specific edge cases are expected while in prototype stage.
+> **Geo RT** is an early experimental prototype introduced in `0.8.0 Beta` to preview real-time Vulkan Ray Query shadows, reflections, ambient occlusion, and emissive GI alongside optional AMD FSR 3.1/4 (with FSR 3.1 built in on Linux), NVIDIA DLSS 3/4/4.5, DLSS Ray Reconstruction, and DLSS Frame Generation. It is disabled by default (zero overhead when off) and may pause for 1–2 seconds on first enable for warmup. Visual glitches and scene-specific edge cases are expected while in prototype stage.
 
 <table>
   <tr>
@@ -117,8 +117,8 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 ## Features
 
-- **Vulkan Geo Renderer** — Draws directly from game meshes, skinning, textures, and 2D producers. Supports live `1×–10×` (`~480p–~8K`) scaling, MSAA (up to `4×` scale for softer edges at lower resolutions), anisotropic filtering, FXAA/SMAA, native blur, anti-blur, model outlines, distance culling, draw distance scaling, sprite filtering, validated shader cache, and live switching to `paraLLEl-GS` (up to `16:9`).
-- **Geo RT & Upscaling** — Optional Vulkan Ray Query hardware ray tracing (soft shadows, reflections, contact AO, emissive GI, water reflections, and on-the-fly GPU PBR maps) paired with ReBLUR / NVIDIA DLSS Ray Reconstruction / SVGF denoisers, AMD FSR 3.1.6 / 4.1.2, NVIDIA DLSS 4 / 4.5, and NVIDIA DLSS Frame Generation / Multi-Frame Generation (2x/3x/4x), all off by default with one-click SDK download.
+- **Vulkan Geo Renderer** — Draws directly from game meshes, skinning, textures, and 2D producers. Supports live `1×–10×` (`~480p–~8K`) scaling, MSAA (up to `4×` scale for softer edges at lower resolutions), anisotropic filtering, FXAA/SMAA, native blur, anti-blur, model outlines, distance culling, draw distance scaling, sprite filtering, explicit Vulkan GPU selection, validated shader cache, and seamless switching with `paraLLEl-GS` (up to `16:9`) with automatic setting save/restore.
+- **Geo RT & Upscaling** — Optional Vulkan Ray Query hardware ray tracing (soft shadows, reflections, contact AO, emissive GI, water reflections, and on-the-fly GPU PBR maps) paired with ReBLUR / NVIDIA DLSS Ray Reconstruction (`D/E/F` presets) / SVGF denoisers, AMD FSR 3.1/4 (with FSR 3.1 built in on Linux), NVIDIA DLSS 3/4/4.5 (CNN `E/F` & Transformer `K/L/M/J` presets), and NVIDIA DLSS Frame Generation / Multi-Frame Generation (2x/3x/4x), all off by default.
 - **Widescreen & Ultrawide** — Live `4:3`, `16:10`, `16:9`, `21:9`, and `32:9` horizontal camera expansion. World-space gauges, damage numbers, and the large map extend to the full frame while HUD, portraits, and FMVs stay properly framed.
 - **Native 60 FPS & Mailbox VSync** — 60 FPS rendering, camera, and animations with original game logic preserved (30 FPS remains selectable). Defaults to tear-free `Mailbox` VSync with a low-latency frame pacer, with `FIFO` and `Off` modes switchable live.
 - **Dual-Region Support** — Full feature parity for USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases, with automatic region detection and save import for both `BASLUS-21567` and `BISLPM-66646`.
@@ -223,9 +223,12 @@ Set before launch (values saved in `ps2EntryRunner.settings.ini` take precedence
 | `PS2X_PRESENT_PACING=mailbox` | VSync mode (`mailbox` default, `vsync` FIFO, `0` off / 60 Hz timer) |
 | `PS2X_SKIP_INTRO=all` | Intro skip (`off` default, `logos`, `movie`, `all`) |
 | `PS2X_PT_MODE=2` | Enable experimental Geo RT prototype (`0` = off default, `2` = on) |
+| `PS2X_VK_GPU=auto` | Preferred Vulkan GPU adapter (`auto`, 0-based index, or device name substring) |
 | `PS2X_PT_DENOISER=reblur` | Geo RT denoiser (`reblur` default, `dlss_rr`, `svgf`) |
 | `PS2X_UPSCALER=dlss` | Temporal upscaler for Geo RT (`off` default, `fsr`, `dlss`) |
 | `PS2X_UPSCALER_QUALITY=quality` | Upscaler quality (`native`, `quality`, `balanced`, `performance`, `ultra_performance`) |
+| `PS2X_DLSS_PRESET=auto` | DLSS SR preset (`auto`, `k`, `l`, `m`, `j`, or DLSS 3 CNN `e`, `f`) |
+| `PS2X_DLSS_RR_PRESET=auto` | DLSS Ray Reconstruction preset (`auto`, `d`, `e`, `f`) |
 | `PS2X_FRAME_GEN=off` | NVIDIA DLSS Frame Generation (`off` default, `2x`, `3x`, `4x`) |
 | `PS2X_NATIVE_BLUR=1` | Scale-matched native blur softness (`1` default, `0` off) |
 | `PS2X_AUDIO_INTERP=sinc` | SPU2 voice interpolation (`sinc` default, `cubic`, `gaussian`) |

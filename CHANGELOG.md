@@ -4,9 +4,11 @@ Notable changes to Project Geo-Fortress.
 
 ---
 
-## [Unreleased]
+## [0.8.1.1 Beta] — 2026-12-04
 
 ### Added
+- **Built-in AMD FSR 3.1 on Linux** — Statically linked AMD FidelityFX SDK v1.1.4 (FSR 3.1.4 Vulkan) with precompiled SPIR-V shaders into both Linux US and JP runners, enabling out-of-the-box FSR 3.1 upscaling in Geo RT on Linux and Steam Deck with zero extra runtime dependencies.
+- **DLSS 3 CNN & DLSS RR model presets** — Added `Preset E (DLSS 3 CNN)` and `Preset F (DLSS 3 CNN)` alongside DLSS 4 / 4.5 Transformer presets (`K`, `L`, `M`, `J`) for DLSS Super Resolution on Windows and Linux, plus selectable `DLSS RR preset` (`D`, `E`, `F`) for DLSS 4.0 / 4.5 Ray Reconstruction (`PS2X_DLSS_RR_PRESET`).
 - **Graphics adapter (GPU) selector** — Added a Vulkan GPU dropdown (`Auto` or specific detected GPU) on the Display tab of the Windows launcher (`PS2X_VK_GPU`), supported across both Geo renderer and `paraLLEl-GS` with automatic fallback when an adapter is unavailable.
 
 ### Changed
@@ -14,6 +16,7 @@ Notable changes to Project Geo-Fortress.
 - **Denoiser & upscaler UI guards** — Switching the upscaler away from NVIDIA DLSS (to AMD FSR or Off) now switches the denoiser from DLSS Ray Reconstruction back to ReBLUR and grays out DLSS RR until NVIDIA DLSS is selected again. Renamed `Upscaler HUD` to `Show on-screen upscaler indicator` across the F1 menu, launcher, and `recomplauncher.json`.
 
 ### Fixed
+- **Missing world textures after switching from Geo / Geo RT to `paraLLEl-GS`** — Prevented inherited `PS2X_NATIVE_DRAW=1` from overriding `paraLLEl-GS` capture-only mode during seamless renderer switches and cross-renderer savestate loads, ensuring resident GS texture uploads and VU1 programs always restore cleanly.
 - **60 FPS collision clipping through locked doors and fences** — Re-inserted gated world-object collision descriptors into the spatial collision grid on non-tick 60 Hz frames, preventing players from pushing through locked doors and wooden fences at 60 FPS.
 - **Missing spellbook and Highlight-textured meshes** — Added support for PS2 GS `Highlight` and `Highlight2` texture functions (`TEX0.TFX = 2 / 3`) in both Geo renderer and Geo RT, fixing Cyrille's missing spellbook and other models using highlight modulation.
 - **Live DLSS reconfiguration and on-screen upscaler indicator** — Fixed live DLSS / DLSS RR switching (proper GPU idle sync and feature resource release), removed the forced `Native AA` override on DLSS RR, and kept the on-screen upscaler indicator populated across active, native Geo RT, and fallback states.

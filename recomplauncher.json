@@ -83,6 +83,7 @@
         "PS2X_UPSCALER": "off",
         "PS2X_UPSCALER_QUALITY": "quality",
         "PS2X_DLSS_PRESET": "auto",
+        "PS2X_DLSS_RR_PRESET": "auto",
         "PS2X_FRAME_GEN": "off",
         "PS2X_UPSCALER_HUD": "0",
         "PS2X_60FPS": "1",
@@ -337,11 +338,11 @@
       "id": "upscaler",
       "label": "Upscaler",
       "group": "RT & Upscaling",
-      "help": "Temporal upscaling for Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 4/4.5.",
+      "help": "Temporal upscaling for Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5.",
       "choices": [
         { "label": "Off", "set": { "PS2X_UPSCALER": "off" } },
         { "label": "AMD FSR 3.1/4", "set": { "PS2X_UPSCALER": "fsr" } },
-        { "label": "NVIDIA DLSS 4/4.5", "set": { "PS2X_UPSCALER": "dlss" } }
+        { "label": "NVIDIA DLSS 3/4/4.5", "set": { "PS2X_UPSCALER": "dlss" } }
       ],
       "defaults": { "PS2X_UPSCALER": "off", "PS2X_PT_MODE": "2" },
       "when": { "PS2X_PT_MODE": "2" }
@@ -365,16 +366,32 @@
       "id": "dlss_preset",
       "label": "DLSS model preset",
       "group": "RT & Upscaling",
-      "help": "Select DLSS transformer model preset (Auto picks DLSS 4.5 defaults per quality mode).",
+      "help": "Select DLSS 4/4.5 Transformer (K/L/M/J) or fast DLSS 3 CNN (E/F, recommended for RTX 20/30).",
       "choices": [
         { "label": "Auto (DLSS 4.5)", "set": { "PS2X_DLSS_PRESET": "auto" } },
         { "label": "Preset K (DLSS 4)", "set": { "PS2X_DLSS_PRESET": "k" } },
         { "label": "Preset L (DLSS 4.5 Perf)", "set": { "PS2X_DLSS_PRESET": "l" } },
         { "label": "Preset M (DLSS 4.5 Gen2)", "set": { "PS2X_DLSS_PRESET": "m" } },
-        { "label": "Preset J (DLSS 4 Sharp)", "set": { "PS2X_DLSS_PRESET": "j" } }
+        { "label": "Preset J (DLSS 4 Sharp)", "set": { "PS2X_DLSS_PRESET": "j" } },
+        { "label": "Preset E (DLSS 3 CNN)", "set": { "PS2X_DLSS_PRESET": "e" } },
+        { "label": "Preset F (DLSS 3 CNN DLAA/UP)", "set": { "PS2X_DLSS_PRESET": "f" } }
       ],
       "defaults": { "PS2X_DLSS_PRESET": "auto", "PS2X_UPSCALER": "dlss" },
       "when": { "PS2X_UPSCALER": "dlss" }
+    },
+    {
+      "id": "dlss_rr_preset",
+      "label": "DLSS RR preset",
+      "group": "RT & Upscaling",
+      "help": "Select DLSS Ray Reconstruction Transformer preset: D / E (DLSS 4.0) or F (DLSS 4.5, default).",
+      "choices": [
+        { "label": "Auto (DLSS 4.5 F)", "set": { "PS2X_DLSS_RR_PRESET": "auto" } },
+        { "label": "Preset D (DLSS 4 RR)", "set": { "PS2X_DLSS_RR_PRESET": "d" } },
+        { "label": "Preset E (DLSS 4 RR)", "set": { "PS2X_DLSS_RR_PRESET": "e" } },
+        { "label": "Preset F (DLSS 4.5 RR)", "set": { "PS2X_DLSS_RR_PRESET": "f" } }
+      ],
+      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" },
+      "when": { "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" }
     },
     {
       "id": "frame_gen",

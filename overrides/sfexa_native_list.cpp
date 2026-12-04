@@ -3451,12 +3451,14 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 void apply(PS2Runtime &runtime)
 {
     // The engine renderer is the runtime's default (ps2_runtime.cpp: any PS2X_GS_BACKEND but "parallel" / "cpu"): its
-    // draws come from here, always. With paraLLEl-GS / the software GS, PS2X_NATIVE_DRAW=1 runs the draw survey.
-    const char *draw = std::getenv("PS2X_NATIVE_DRAW");
+    // draws come from here, always. With paraLLEl-GS / the software GS, stay in capture-only mode so savestates and
+    // seamless renderer switches always restore engine-uploads and engine-vu1 cleanly (even if a caller inherited a
+    // legacy PS2X_NATIVE_DRAW=1). Use PS2X_NATIVE_DRAW_SURVEY=1 to explicitly run the diagnostic draw survey.
+    const char *survey = std::getenv("PS2X_NATIVE_DRAW_SURVEY");
     const char *value = std::getenv("PS2X_NATIVE_VERIFY");
     const char *backend = std::getenv("PS2X_GS_BACKEND");
     const bool engine = !(backend && (std::strcmp(backend, "parallel") == 0 || std::strcmp(backend, "cpu") == 0));
-    if (engine || (draw && std::strcmp(draw, "1") == 0))
+    if (engine || (survey && std::strcmp(survey, "1") == 0))
     {
         s_mode = Mode::Draw;
         const char *check = std::getenv("PS2X_NATIVE_DRAW_CHECK");

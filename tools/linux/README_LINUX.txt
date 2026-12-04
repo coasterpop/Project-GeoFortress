@@ -101,6 +101,10 @@ In-Game Features:
 6. TROUBLESHOOTING & DIAGNOSTICS
 --------------------------------
 - Check Vulkan 1.2+ GPU detection:
-    ./ps2EntryRunner --check-gpu
+    ./GeoFortress.sh --check-gpu
+- Geo RT upscalers on Linux:
+    - AMD FSR 3.1.4 Vulkan is built into the Linux binaries out of the box.
+    - For NVIDIA DLSS 3/4/4.5, run `./GeoFortress.sh --download-upscalers`
+      (requires the proprietary NVIDIA Linux driver with `libnvidia-ngx.so.1`).
 - If you report an issue, please attach the latest log file from `logs/`
-  and the output of `./ps2EntryRunner --check-gpu`.
+  and the output of `./GeoFortress.sh --check-gpu`.

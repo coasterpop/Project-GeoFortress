@@ -4,7 +4,7 @@
 #   ./GeoFortress.sh [path/to/SLUS_215.67 | path/to/SLPM_666.46 | path/to/disc_dir | path/to/game.iso | path/to/game.chd]
 #   ./GeoFortress.sh --prepare --game=<path>   (RecompLauncher setup hook)
 #   ./GeoFortress.sh --play                    (RecompLauncher launch hook)
-#   ./GeoFortress.sh --download-upscalers      (Download official Linux NVIDIA DLSS 4/4.5 library into upscalers/)
+#   ./GeoFortress.sh --download-upscalers      (Download official Linux NVIDIA DLSS 3/4/4.5 library into upscalers/; AMD FSR 3.1 is built-in)
 #   ./GeoFortress.sh --check-gpu               (Print Vulkan GPU / driver compatibility report)
 set -euo pipefail
 
