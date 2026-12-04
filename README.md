@@ -32,6 +32,10 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 ---
 
+> _A late-era PlayStation 2 hidden gem — a fast-paced Japanese hack-and-slash action RPG by Neverland and SEGA._
+>
+> **About the game** — In a world torn apart by an endless war between the human empire of Noswald and the demon empire of Fyrlandt, two young heroes — swordsman Toma and mage Cyrille — claim the legendary Shining Force sword and awaken the ancient mobile stronghold known as the Geo-Fortress. Blending frantic dungeon crawling and loot hunting with fortress-defense sieges, the game lets you switch between Toma and Cyrille as one pushes deeper into monster-filled ruins while the other holds the fortress walls.
+
 **Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 executable for Windows and Linux / Steam Deck on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Emotion Engine game code and IOP sound drivers are statically recompiled to C++ and paired with a custom Vulkan 1.2+ Geo renderer drawing directly from engine-level geometry, textures, and UI.
 
 > [!IMPORTANT]
