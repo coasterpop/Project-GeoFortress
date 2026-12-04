@@ -723,6 +723,136 @@ namespace
     uint64_t s_gateKey = 0u;
     void particleHalfStepGated(uint8_t *rdram, uint64_t key);
 
+    // Object collision grid (0x4D17D0): 0x28C7A0 clears all 32 spatial buckets every field update, while gated world
+    // objects (doors, fences, destructible barriers: 0x2811A0, 0x283F30, 0x27EBA0) only insert their entries via
+    // 0x28C3A0 on tick frames. Without re-inserting them on non-tick frames, player movement (0x1C1D60 -> 0x1D0DB0 ->
+    // 0x28E360) sees no world-object colliders on every odd 60 fps update and can slip through locked doors and fences.
+    struct GateGridEntries
+    {
+        uint32_t tickUpdate = 0xFFFFFFFFu;
+        std::vector<uint32_t> entries;
+    };
+    std::unordered_map<uint64_t, GateGridEntries> s_gateGridEntries;
+    PS2Runtime::RecompiledFunction s_gridAdd = nullptr;
+
+    void gridBucketAppend60(uint8_t *rdram, uint32_t bucket, uint32_t entryPtr)
+    {
+        const int16_t count = static_cast<int16_t>(FAST_READ16(bucket + 0x12u));
+        if (count < 0 || count >= 32)
+            return;
+        const float cx = readFloat(rdram, entryPtr + 0x10u);
+        const float cz = readFloat(rdram, entryPtr + 0x18u);
+        const float r = readFloat(rdram, entryPtr + 0x1Cu);
+        const float eMinX = cx - r;
+        const float eMaxX = cx + r;
+        const float eMinZ = cz - r;
+        const float eMaxZ = cz + r;
+        FAST_WRITE32(bucket + 0x14u + static_cast<uint32_t>(count) * 4u, entryPtr);
+        FAST_WRITE16(bucket + 0x12u, static_cast<uint16_t>(count + 1));
+        if (count == 0)
+        {
+            writeFloat(rdram, bucket + 0x00u, eMinX);
+            writeFloat(rdram, bucket + 0x04u, eMaxX);
+            writeFloat(rdram, bucket + 0x08u, eMinZ);
+            writeFloat(rdram, bucket + 0x0Cu, eMaxZ);
+            return;
+        }
+        if (eMinX < readFloat(rdram, bucket + 0x00u))
+            writeFloat(rdram, bucket + 0x00u, eMinX);
+        if (eMaxX > readFloat(rdram, bucket + 0x04u))
+            writeFloat(rdram, bucket + 0x04u, eMaxX);
+        if (eMinZ < readFloat(rdram, bucket + 0x08u))
+            writeFloat(rdram, bucket + 0x08u, eMinZ);
+        if (eMaxZ > readFloat(rdram, bucket + 0x0Cu))
+            writeFloat(rdram, bucket + 0x0Cu, eMaxZ);
+    }
+
+    void gridInsert60(uint8_t *rdram, uint32_t entryPtr)
+    {
+        if (entryPtr < 0x100000u || entryPtr >= 0x1FFFFC0u)
+            return;
+        const uint32_t gridBase = sfexa_region::addr(0x4D17D0u);
+        const int32_t numBuckets = static_cast<int32_t>(FAST_READ32(gridBase + 0x04u));
+        const float cx = readFloat(rdram, entryPtr + 0x10u);
+        const float cz = readFloat(rdram, entryPtr + 0x18u);
+        const float r = readFloat(rdram, entryPtr + 0x1Cu);
+        const float minX = cx - r;
+        const float maxX = cx + r;
+        const float minZ = cz - r;
+        const float maxZ = cz + r;
+
+        float bestDistNear = 1440000.0f; // 0x49AFC800
+        float bestDistFar = 5760000.0f;  // 0x4AAFC800
+        uint32_t bestNear = 0u;
+        uint32_t bestFar = 0u;
+        uint32_t leastFull = 0u;
+
+        for (int32_t i = 0; i < numBuckets && i < 32; ++i)
+        {
+            const uint32_t bucket = gridBase + 0x08u + static_cast<uint32_t>(i) * 0x94u;
+            const int16_t count = static_cast<int16_t>(FAST_READ16(bucket + 0x12u));
+            if (count <= 0 || count >= 32)
+                continue;
+            const float bMinX = readFloat(rdram, bucket + 0x00u);
+            const float bMaxX = readFloat(rdram, bucket + 0x04u);
+            const float bMinZ = readFloat(rdram, bucket + 0x08u);
+            const float bMaxZ = readFloat(rdram, bucket + 0x0Cu);
+            if (minX > bMinX && maxX < bMaxX && minZ > bMinZ && maxZ < bMaxZ)
+            {
+                gridBucketAppend60(rdram, bucket, entryPtr);
+                return;
+            }
+            if (!leastFull || count < static_cast<int16_t>(FAST_READ16(leastFull + 0x12u)))
+                leastFull = bucket;
+            const float midX = bMinX + 0.5f * (bMaxX - bMinX);
+            const float midZ = bMinZ + 0.5f * (bMaxZ - bMinZ);
+            const float dx = cx - midX;
+            const float dz = cz - midZ;
+            const float distSq = dx * dx + dz * dz;
+            if (distSq < bestDistNear)
+            {
+                bestDistNear = distSq;
+                bestNear = bucket;
+            }
+            else if (distSq < bestDistFar)
+            {
+                bestDistFar = distSq;
+                bestFar = bucket;
+            }
+        }
+        if (bestNear)
+        {
+            gridBucketAppend60(rdram, bestNear, entryPtr);
+            return;
+        }
+        if (numBuckets >= 0 && numBuckets < 32)
+        {
+            const uint32_t bucket = gridBase + 0x08u + static_cast<uint32_t>(numBuckets) * 0x94u;
+            FAST_WRITE32(gridBase + 0x04u, static_cast<uint32_t>(numBuckets + 1));
+            gridBucketAppend60(rdram, bucket, entryPtr);
+            return;
+        }
+        if (bestFar)
+            gridBucketAppend60(rdram, bestFar, entryPtr);
+        else if (leastFull)
+            gridBucketAppend60(rdram, leastFull, entryPtr);
+    }
+
+    void gridAdd60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_requested == 2u && s_tick && s_gatedDepth > 0)
+        {
+            const uint32_t entryPtr = GPR_U32(ctx, 4);
+            if (entryPtr >= 0x100000u && entryPtr < 0x1FFFFC0u)
+            {
+                GateGridEntries &g = s_gateGridEntries[s_gateKey];
+                g.tickUpdate = s_update;
+                g.entries.push_back(entryPtr);
+            }
+        }
+        s_gridAdd(rdram, ctx, runtime);
+    }
+
     // Effect objects keep their own state in the object (beams of the arena arrival and enemy appearance: positions, fade,
     // angles at a0 + 0x30 .. a0 + size; descriptor {size, init, update, ...} at a0 + 0x24). Between ticks every float and
     // 16-bit angle takes half of its change on the last tick; the tick puts the exact values back before the original runs.
@@ -2029,9 +2159,20 @@ namespace
             }
             if (worldObject(rdram, GPR_U32(ctx, 4)) && s_worldActive[key])
                 FAST_WRITE16(GPR_U32(ctx, 4) + 0x18u, static_cast<uint16_t>(FAST_READ16(GPR_U32(ctx, 4) + 0x18u) | 1u));
+            if (s_requested == 2u)
+            {
+                if (const auto it = s_gateGridEntries.find(key); it != s_gateGridEntries.end() && it->second.tickUpdate + 1u == s_update)
+                    for (uint32_t entryPtr : it->second.entries)
+                        gridInsert60(rdram, entryPtr);
+            }
             SET_GPR_U32(ctx, 2, 0u);
             ctx->pc = GPR_U32(ctx, 31);
             return;
+        }
+        if (const auto it = s_gateGridEntries.find(key); it != s_gateGridEntries.end())
+        {
+            it->second.entries.clear();
+            it->second.tickUpdate = 0xFFFFFFFFu;
         }
         if (s_requested == 2u)
             objectHalfTick(rdram, key, GPR_U32(ctx, 4), s_gatedAddress[I]);
@@ -4212,6 +4353,7 @@ namespace
         if (s.loading())
         {
             s_effectModelPoses.clear();
+            s_gateGridEntries.clear();
             s_hudHalf = {};
             s_zonesPrevSetUpdate = 0xFFFFFFFFu;
             s_zonesTickShownUpdate = 0xFFFFFFFFu;
@@ -4433,6 +4575,8 @@ namespace
         }
         s_yesNoDraw = runtime.lookupFunction(0x273B30u);
         install(runtime, 0x273B30u, &yesNoDraw60);
+        s_gridAdd = runtime.lookupFunction(0x28C3A0u);
+        install(runtime, 0x28C3A0u, &gridAdd60);
         s_padReplay = runtime.lookupFunction(0x1AD070u);
         install(runtime, 0x1AD070u, &padReplay60);
         s_chargeTime = runtime.lookupFunction(0x1D9B00u);
