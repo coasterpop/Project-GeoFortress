@@ -975,8 +975,11 @@ private:
     TextureBind bindOf(uint32_t kind, uint32_t source, const BindArgs &a)
     {
         TextureBind b;
-        b.texFunc = a.texFunc == 1u ? TexFunc::Replace : TexFunc::Modulate;
-        if (a.texFunc >= 2u)
+        b.texFunc = a.texFunc == 1u ? TexFunc::Replace
+                  : a.texFunc == 2u ? TexFunc::Highlight
+                  : a.texFunc == 3u ? TexFunc::Highlight2
+                                    : TexFunc::Modulate;
+        if (a.texFunc >= 4u)
             ++approx_.texFuncOther;
         b.linear = a.linear != 0u;
         uint32_t wl = a.widthLog2, hl = a.heightLog2;
