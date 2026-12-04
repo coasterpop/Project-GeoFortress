@@ -552,6 +552,8 @@ public:
         room(frame_.meshes, out->meshes.size());
         room(frame_.consts, out->consts.size());
         room(frame_.meshDraws, out->meshDraws.size());
+        if (!out->pt.drawMeta.empty())
+            room(frame_.pt.drawMeta, out->pt.drawMeta.size());
         targetIdx_.clear();
         textureIdx_.clear();
         stateIdx_.clear();
@@ -1555,7 +1557,8 @@ private:
     {
         return a.mesh == b.mesh && a.consts == b.consts && a.bones == b.bones && a.fns[0][0] == b.fns[0][0] &&
                a.fns[0][1] == b.fns[0][1] && a.fns[1][0] == b.fns[1][0] && a.fns[1][1] == b.fns[1][1] && a.cull == b.cull &&
-               a.origin[0] == b.origin[0] && a.origin[1] == b.origin[1] && a.zScale == b.zScale && a.stateColor == b.stateColor;
+               a.origin[0] == b.origin[0] && a.origin[1] == b.origin[1] && a.zScale == b.zScale && a.stateColor == b.stateColor &&
+               a.engineMeta == b.engineMeta;
     }
 
     // 16:9 (the host settings menu's aspect): every target is wider by 684 / 512 about its centre (the main buffer

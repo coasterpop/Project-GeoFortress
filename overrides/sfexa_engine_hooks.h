@@ -255,14 +255,19 @@ namespace sfexa_engine_hooks
 
     constexpr uint32_t kConsumerMetadata = 1u << 0;
     constexpr uint32_t kConsumerExpandedCull = 1u << 1;
+    constexpr uint32_t kInvalidIndex = ~0u;
 
-    // Access the live in-progress frame metadata and the last completed frame snapshot.
+    // Access the live in-progress frame metadata, last completed frame, or the active frame matching draw replay.
     FrameMetadata &liveFrame();
     const FrameMetadata &lastCompletedFrame();
+    const FrameMetadata &activeMetadataFrame();
+    bool isCaptureActive();
 
-    // Active render phase & scene object class for draw-time queries (cheap single reads).
+    // Active render phase, scene object class, and O(1) current model/material indices for draw-time queries.
     RenderPhase currentRenderPhase();
     SceneObjectClass currentObjectClass();
     uint8_t currentBucketId();
     float currentRoomFadeAlpha();
+    uint32_t currentModelIndex();
+    uint32_t currentMaterialIndex();
 }

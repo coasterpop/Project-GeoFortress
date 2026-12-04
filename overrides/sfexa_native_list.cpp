@@ -33,6 +33,7 @@
 #include "sfexa_screen_producers.h"
 #include "sfexa_region.h"
 #include "sfexa_pt_scene.h"
+#include "sfexa_engine_hooks.h"
 #include "sfexa_native_pxvb.h"
 
 #include <algorithm>
@@ -1626,7 +1627,19 @@ void submitFrame(PS2Runtime *runtime)
     if (s_engine)
     {
         if (sfexa_pt_scene::enabled())
-            sfexa_pt_scene::fillFrame(s_builder.frame().pt);
+        {
+            auto &pt = s_builder.frame().pt;
+            sfexa_pt_scene::fillFrame(pt);
+            const auto &hm = sfexa_engine_hooks::activeMetadataFrame();
+            if (hm.camera.valid)
+            {
+                pt.mapId = hm.camera.mapId;
+                pt.areaId = hm.camera.areaId;
+                pt.gameMode = hm.camera.gameMode;
+                pt.cameraCut = hm.camera.cameraCut;
+                pt.cutReasonMask = hm.camera.cutReasonMask;
+            }
+        }
         s_builder.endFrame(s_displayCopies != s_displayCopiesSeen);
         s_displayCopiesSeen = s_displayCopies;
         return;
@@ -1974,6 +1987,10 @@ std::vector<GsVertex> s_gsVerts;
 
 inline uint32_t cornerCode(const GsVertex &a) { return uint32_t(a.group & 1u) | (a.first ? 4u : 0u); }
 
+uint32_t s_curEngineMeta = engine_gfx::kNone;
+uint32_t s_lastEngineMetaPack = 0u;
+uint32_t s_lastEngineMetaIdx = engine_gfx::kNone;
+
 // One prim segment of a batch: the GS vertices it kicks, as GPU corners in list order, and one mesh draw.
 void meshSegment(const Gen::Segment &sg, const Gen::Program *p, uint32_t mesh, uint32_t hdrIndex, uint32_t count,
                  const uint32_t *tag)
@@ -2079,6 +2096,7 @@ void meshSegment(const Gen::Segment &sg, const Gen::Program *p, uint32_t mesh, u
     }
     md.consts = constBlock();
     md.bones = p->bones ? boneBlock() : md.consts;
+    md.engineMeta = s_curEngineMeta;
     // The widened main camera's viewport (sfexa_side_camera.cpp; scale in row 0x2DA x / y, offset in row
     // 0x2DB x / y): its x covers the full expanded width (e.g. 614, 684, 910, 1366).
     const float targetW = ps2_host_menu::expandedWidth();
@@ -2241,6 +2259,63 @@ void meshBatch(uint32_t mesh, uint32_t hdrIndex, const uint32_t (*hdr)[4])
     }
 }
 
+inline uint32_t packEngineDrawMeta()
+{
+    if (!sfexa_engine_hooks::isCaptureActive())
+        return 0u;
+    const uint32_t mi = sfexa_engine_hooks::currentModelIndex();
+    const uint32_t mt = sfexa_engine_hooks::currentMaterialIndex();
+    const uint32_t m14 = (mi < 16383u) ? (mi + 1u) : 0u;
+    const uint32_t t14 = (mt < 16383u) ? (mt + 1u) : 0u;
+    const uint32_t cls = uint32_t(sfexa_engine_hooks::currentObjectClass()) & 0xFu;
+    return (m14 & 0x3FFFu) | ((t14 & 0x3FFFu) << 14u) | (cls << 28u);
+}
+
+uint32_t resolveEngineDrawMeta(uint32_t pack)
+{
+    if (!pack || !sfexa_pt_scene::enabled())
+        return engine_gfx::kNone;
+    if (pack == s_lastEngineMetaPack && s_lastEngineMetaIdx != engine_gfx::kNone)
+        return s_lastEngineMetaIdx;
+
+    const auto &hm = sfexa_engine_hooks::activeMetadataFrame();
+    const uint32_t m14 = pack & 0x3FFFu;
+    const uint32_t t14 = (pack >> 14u) & 0x3FFFu;
+    const uint8_t fallbackCls = uint8_t((pack >> 28u) & 0xFu);
+
+    engine_gfx::PtEngineDrawMeta out{};
+    out.objectClass = fallbackCls;
+    if (m14 > 0u && (m14 - 1u) < hm.models.size())
+    {
+        const auto &md = hm.models[m14 - 1u];
+        out.hasModel = 1u;
+        out.isRoomFade = md.isRoomFade;
+        out.roomFadeAlpha = md.roomFadeAlpha;
+        out.objectClass = uint8_t(md.objectClass);
+    }
+    if (t14 > 0u && (t14 - 1u) < hm.materials.size())
+    {
+        const auto &mr = hm.materials[t14 - 1u];
+        out.hasMaterial = 1u;
+        std::memcpy(out.matName, mr.name, sizeof(out.matName));
+        out.matName[sizeof(out.matName) - 1u] = '\0';
+        out.matFlags = mr.matFlags;
+        out.emissiveRgb[0] = mr.emissiveRgb[0];
+        out.emissiveRgb[1] = mr.emissiveRgb[1];
+        out.emissiveRgb[2] = mr.emissiveRgb[2];
+        out.hasUvScroll = mr.hasUvScroll;
+        out.hasEnvMap = mr.hasEnvMap;
+        out.texBankId = mr.texBankId;
+        out.texIdx = mr.texIdx;
+    }
+    auto &vec = s_builder.frame().pt.drawMeta;
+    const uint32_t idx = uint32_t(vec.size());
+    vec.push_back(out);
+    s_lastEngineMetaPack = pack;
+    s_lastEngineMetaIdx = idx;
+    return idx;
+}
+
 void engineFrameStart()
 {
     ++s_engineFrame;
@@ -2248,6 +2323,9 @@ void engineFrameStart()
     s_frameRows = std::make_shared<std::vector<uint32_t>>();
     s_frameRowsMesh = engine_gfx::kNone;
     s_constBlock = s_boneBlock = engine_gfx::kNone;
+    s_curEngineMeta = engine_gfx::kNone;
+    s_lastEngineMetaPack = 0u;
+    s_lastEngineMetaIdx = engine_gfx::kNone;
     if (s_engineFrame % 600u == 0u)
         for (auto it = s_partCache.begin(); it != s_partCache.end();)
             if (s_engineFrame - it->second.lastFrame > 600u)
@@ -2291,9 +2369,11 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
                 ++s_eng.partFails;
                 break;
             }
+            s_curEngineMeta = resolveEngineDrawMeta(e.pending);
             const uint32_t mesh = frameMesh(pc->key, pc->rows);
             for (const PartCache::Batch &b : pc->batches)
                 meshBatch(mesh, b.offset, reinterpret_cast<const uint32_t (*)[4]>(pc->rows->data() + size_t(b.offset) * 4));
+            s_curEngineMeta = engine_gfx::kNone;
             break;
         }
         case Kind::Batch:
@@ -2303,7 +2383,9 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
             const uint32_t at = uint32_t(s_frameRows->size() / 4);
             const uint32_t *w = reinterpret_cast<const uint32_t *>(e.bytes.data());
             s_frameRows->insert(s_frameRows->end(), w, w + e.bytes.size() / 4);
+            s_curEngineMeta = resolveEngineDrawMeta(e.pending);
             meshBatch(s_frameRowsMesh, at, reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()));
+            s_curEngineMeta = engine_gfx::kNone;
             break;
         }
         case Kind::Direct:
@@ -2467,7 +2549,7 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         else if constexpr (Index == 4) // part
         {
             if (a3 & 1u)
-                s_lists[subOf(rdram, a0)].push_back({Kind::Part, a1, a2 & 0xFFFFu, 0, {}});
+                s_lists[subOf(rdram, a0)].push_back({Kind::Part, a1, a2 & 0xFFFFu, packEngineDrawMeta(), {}});
         }
         else if constexpr (Index == 5) // batch begin
             s_pendingBatch = {a0, a1, true};
@@ -2565,7 +2647,7 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 const uint32_t start = s_pendingBatch.buf + 0x10u;
                 const uint32_t rows = a1 > start ? (a1 - start) / 16u : 0u;
                 const uint32_t num = (load32(rdram, s_pendingBatch.buf + 0xCu) >> 16) & 0xFFu;
-                Entry e{Kind::Batch, 0, rows, 0, {}};
+                Entry e{Kind::Batch, 0, rows, packEngineDrawMeta(), {}};
                 if (rows < 2 || rows > 1024 || (rows & 0xFFu) != num || !rowsAt(start, rows, e.bytes))
                     ++s_eng.batchMismatch;
                 else

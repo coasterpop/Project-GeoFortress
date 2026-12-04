@@ -186,7 +186,7 @@ namespace sfexa_engine_hooks
 
         inline bool captureActive()
         {
-            return diagLogEnabled() ||
+            return sfexa_pt_scene::enabled() || diagLogEnabled() ||
                    ((consumerFlags().load(std::memory_order_relaxed) & kConsumerMetadata) != 0u);
         }
 
@@ -219,6 +219,8 @@ namespace sfexa_engine_hooks
             uint32_t lastTexBankId = 0xFFFFFFFFu;
             uint32_t lastTexIdx = 0xFFFFFFFFu;
             uint32_t lastTexEntry = 0u;
+            uint32_t activeModelIndex = kInvalidIndex;
+            uint32_t activeMaterialIndex = kInvalidIndex;
 
             // Cached non-field / last-seen camera so cached-camera screens (e.g. Equipment 3D preview)
             // retain a valid CameraSnapshot without triggering false camera cuts.
@@ -602,6 +604,8 @@ namespace sfexa_engine_hooks
             s.activeBoneCount = 0u;
             s.activeVu1Add[0] = s.activeVu1Add[1] = s.activeVu1Add[2] = s.activeVu1Add[3] = 0.0f;
             s.activeVu1Mul[0] = s.activeVu1Mul[1] = s.activeVu1Mul[2] = s.activeVu1Mul[3] = 1.0f;
+            s.activeModelIndex = kInvalidIndex;
+            s.activeMaterialIndex = kInvalidIndex;
             s.live.resetForNewFrame(nextFrameIndex);
         }
 
@@ -814,7 +818,11 @@ namespace sfexa_engine_hooks
                 return;
             }
             if (captureActive())
+            {
                 setPhase(RenderPhase::PostFX);
+                state().activeModelIndex = kInvalidIndex;
+                state().activeMaterialIndex = kInvalidIndex;
+            }
             s_origPostFxApply(rdram, ctx, runtime);
         }
 
@@ -826,7 +834,11 @@ namespace sfexa_engine_hooks
                 return;
             }
             if (captureActive())
+            {
                 setPhase(RenderPhase::Hud2D);
+                state().activeModelIndex = kInvalidIndex;
+                state().activeMaterialIndex = kInvalidIndex;
+            }
             s_origHud2DStart(rdram, ctx, runtime);
         }
 
@@ -1054,7 +1066,7 @@ namespace sfexa_engine_hooks
             }
         }
 
-        void recordModelSubmit(const uint8_t *rdram, bool isSkinned)
+        uint32_t recordModelSubmit(const uint8_t *rdram, bool isSkinned)
         {
             RuntimeState &s = state();
             // Non-field screens (e.g. Equipment 3D preview) may cache their 0x1ABE00 camera across frames
@@ -1062,7 +1074,7 @@ namespace sfexa_engine_hooks
             if (!s.inFieldFrame && s.live.currentPhase == RenderPhase::FrameStart)
                 setPhase(RenderPhase::NonField3D);
             if (s.live.models.size() >= 4096u)
-                return;
+                return kInvalidIndex;
             ModelSubmitRecord r{};
             r.modelInst = s.activeModelInst;
             r.nodePtr = isSkinned ? 0u : s.activeNodePtr;
@@ -1098,6 +1110,7 @@ namespace sfexa_engine_hooks
                     readCString(rdram, modelRes + 0x20u, r.nodeName, sizeof(r.nodeName));
             }
             s.live.models.push_back(r);
+            return uint32_t(s.live.models.size() - 1u);
         }
 
         struct SavedModelScope
@@ -1181,16 +1194,20 @@ namespace sfexa_engine_hooks
                 s_origModelDrawRigid(rdram, ctx, runtime);
                 return;
             }
-            if (captureActive())
+            if (!captureActive())
             {
-                recordModelSubmit(rdram, false);
-                RuntimeState &s = state();
-                s.activeWorldMatValid = false;
-                s.activeBillboardMode = 0u;
-                s.activeNodeFlags = 0u;
-                s.activeNodeLayer = 0u;
+                s_origModelDrawRigid(rdram, ctx, runtime);
+                return;
             }
+            RuntimeState &s = state();
+            const uint32_t prevModelIdx = s.activeModelIndex;
+            s.activeModelIndex = recordModelSubmit(rdram, false);
+            s.activeWorldMatValid = false;
+            s.activeBillboardMode = 0u;
+            s.activeNodeFlags = 0u;
+            s.activeNodeLayer = 0u;
             s_origModelDrawRigid(rdram, ctx, runtime);
+            s.activeModelIndex = prevModelIdx;
         }
 
         void hookModelDrawSkinned(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1200,9 +1217,16 @@ namespace sfexa_engine_hooks
                 s_origModelDrawSkinned(rdram, ctx, runtime);
                 return;
             }
-            if (captureActive())
-                recordModelSubmit(rdram, true);
+            if (!captureActive())
+            {
+                s_origModelDrawSkinned(rdram, ctx, runtime);
+                return;
+            }
+            RuntimeState &s = state();
+            const uint32_t prevModelIdx = s.activeModelIndex;
+            s.activeModelIndex = recordModelSubmit(rdram, true);
             s_origModelDrawSkinned(rdram, ctx, runtime);
+            s.activeModelIndex = prevModelIdx;
         }
 
         void hookModelDrawInst(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1249,6 +1273,7 @@ namespace sfexa_engine_hooks
             s.lastTexBankId = 0xFFFFFFFFu;
             s.lastTexIdx = 0xFFFFFFFFu;
             s.lastTexEntry = 0u;
+            s.activeMaterialIndex = kInvalidIndex;
 
             s_origMatApply(rdram, ctx, runtime);
 
@@ -1285,6 +1310,7 @@ namespace sfexa_engine_hooks
             r.texIdx = s.lastTexIdx;
             r.texEntryAddr = s.lastTexEntry;
             s.live.materials.push_back(r);
+            s.activeMaterialIndex = uint32_t(s.live.materials.size() - 1u);
         }
 
         // 0x1AA9A0(uint32_t bankId a0, uint32_t texIdx a1) -> v0 texEntry
@@ -1363,10 +1389,20 @@ namespace sfexa_engine_hooks
 
     FrameMetadata &liveFrame() { return state().live; }
     const FrameMetadata &lastCompletedFrame() { return state().completed; }
+    const FrameMetadata &activeMetadataFrame()
+    {
+        const RuntimeState &s = state();
+        if (!s.live.models.empty() || !s.live.materials.empty() || s.live.camera.valid)
+            return s.live;
+        return s.completed;
+    }
+    bool isCaptureActive() { return captureActive(); }
     RenderPhase currentRenderPhase() { return state().live.currentPhase; }
     SceneObjectClass currentObjectClass() { return state().activeObjClass; }
     uint8_t currentBucketId() { return state().activeBucketId; }
     float currentRoomFadeAlpha() { return state().activeIsRoomFade ? state().activeRoomFadeAlpha : 1.0f; }
+    uint32_t currentModelIndex() { return state().activeModelIndex; }
+    uint32_t currentMaterialIndex() { return state().activeMaterialIndex; }
 }
 
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA unified engine hooks", sfexa_region::kElfName, 0x100008u, 0u, &sfexa_engine_hooks::apply)
