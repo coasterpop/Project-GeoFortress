@@ -1269,6 +1269,7 @@ private:
                 tex.width = b.width, tex.height = b.height;
                 tex.kind = Texture::Kind::Pixels;
                 tex.key = key;
+                tex.srcHash = src.hash;
                 tex.rgba = d.rgba;
                 index = uint32_t(frame_.textures.size());
                 frame_.textures.push_back(std::move(tex));
