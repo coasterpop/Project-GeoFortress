@@ -32,9 +32,9 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 ---
 
-> _Remember those late-era PS2 hidden gems you stumbled onto by chance and couldn't put down? Shining Force EXA is one of them — a gloriously chaotic Japanese hack-and-slash action RPG from Neverland and SEGA._
+> _Remember those late-era PS2 hidden gems you stumbled onto by chance and couldn't put down? Shining Force EXA is one of them: a gloriously chaotic Japanese hack-and-slash action RPG from Neverland and SEGA._
 >
-> **Why this game still hits different** — Caught in a relentless war between the human empire of Noswald and the demon empire of Fyrlandt, two young adventurers — brash swordsman Toma and sharp-tongued mage Cyrille — pull the legendary Shining Force sword and inherit a walking ancient citadel: the Geo-Fortress. One minute you're carving through swarms of monsters in a dungeon, chasing that next overpowered drop to upgrade back at camp; the next, the alarm goes off and you're swapping to the other hero to hold the fortress walls against a siege. It's fast, charming, endlessly replayable, and pure 2007 comfort food — now running natively on modern PCs at 60 FPS.
+> **Why this game still hits different.** Caught in an endless war between the human empire of Noswald and the demon empire of Fyrlandt, two young adventurers, brash swordsman Toma and sharp-tongued mage Cyrille, pull the legendary Shining Force sword and inherit a walking ancient citadel called the Geo-Fortress. One minute you're carving through swarms of monsters in a dungeon, chasing that next overpowered drop to upgrade back at camp; the next, the alarm goes off and you're swapping to the other hero to hold the fortress walls against a siege. It's fast, charming, endlessly replayable, and pure 2007 comfort food, now running natively on modern PCs at 60 FPS.
 
 **Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 executable for Windows and Linux / Steam Deck on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Emotion Engine game code and IOP sound drivers are statically recompiled to C++ and paired with a custom Vulkan 1.2+ Geo renderer drawing directly from engine-level geometry, textures, and UI.
 
