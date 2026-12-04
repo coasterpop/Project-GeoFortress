@@ -19,12 +19,12 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 </p>
 
 <p>
-  <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
-  <a href="#features">Features</a> &nbsp;·&nbsp;
-  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
-  <a href="#controls">Controls</a> &nbsp;·&nbsp;
-  <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
-  <a href="#building-from-source">Build</a> &nbsp;·&nbsp;
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#building-from-source">Build</a> ·
   <a href="#roadmap">Roadmap</a>
 </p>
 
@@ -67,7 +67,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/combat-field-16x9.jpg" alt="Overworld combat effects in 16:9" width="100%" /><br />
-      <sub><b>Field Combat</b> — High-resolution scaling &amp; crisp HUD</sub>
+      <sub><b>Field Combat</b> — High-resolution scaling and crisp HUD</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/dialogue-jp-16x9.jpg" alt="Japanese version SLPM-66646 dialogue scene" width="100%" /><br />
@@ -107,7 +107,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/v0.8.0/rt-on-1.jpg" alt="Dungeon crystal cavern — Geo RT On" width="100%" /><br />
-      <sub><b>Geo RT On</b> — Emissive crystal GI, wet stone &amp; RT shadows</sub>
+      <sub><b>Geo RT On</b> — Emissive crystal GI, wet stone and RT shadows</sub>
     </td>
   </tr>
   <tr>
@@ -117,7 +117,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/v0.8.0/rt-on-5.jpg" alt="Geo-Fortress central fountain hall — Geo RT On" width="100%" /><br />
-      <sub><b>Geo RT On</b> — Marble reflections, contact AO &amp; translucent fountain</sub>
+      <sub><b>Geo RT On</b> — Marble reflections, contact AO and translucent fountain</sub>
     </td>
   </tr>
 </table>
@@ -176,13 +176,13 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 | Shortcut | Action |
 | --- | --- |
-| <kbd>R1</kbd> + <kbd>Select</kbd> &nbsp;/&nbsp; <kbd>Esc</kbd> &nbsp;/&nbsp; <kbd>F1</kbd> | Toggle in-game settings overlay |
-| <kbd>Alt</kbd> + <kbd>Enter</kbd> | Toggle windowed / borderless fullscreen |
-| <kbd>F3</kbd> | Cycle performance overlay (compact / detailed / off) |
-| <kbd>F12</kbd> | Save lossless PNG screenshot to `screenshots/` |
-| <kbd>M</kbd> | Toggle audio mute |
-| <kbd>F5</kbd> / <kbd>F9</kbd> | Save / load savestate |
-| <kbd>F6</kbd> / <kbd>F7</kbd> | Previous / next savestate slot |
+| `R1 + Select` / `Esc` / `F1` | Toggle in-game settings overlay |
+| `Alt + Enter` | Toggle windowed / borderless fullscreen |
+| `F3` | Cycle performance overlay (compact / detailed / off) |
+| `F12` | Save lossless PNG screenshot to `screenshots/` |
+| `M` | Toggle audio mute |
+| `F5` / `F9` | Save / load savestate |
+| `F6` / `F7` | Previous / next savestate slot |
 
 Launcher and in-game settings stay synchronized in `ps2EntryRunner.settings.ini`.
 
