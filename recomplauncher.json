@@ -392,9 +392,9 @@
     },
     {
       "id": "upscaler_hud",
-      "label": "Upscaler HUD",
+      "label": "Show on-screen upscaler indicator",
       "group": "RT & Upscaling",
-      "help": "Show active DLSS/FSR version, preset, denoiser, and render resolution in-game.",
+      "help": "Show active Geo RT, DLSS/FSR version, preset, denoiser, and render resolution in-game.",
       "choices": [
         { "label": "Off", "set": { "PS2X_UPSCALER_HUD": "0" } },
         { "label": "On", "set": { "PS2X_UPSCALER_HUD": "1" } }

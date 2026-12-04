@@ -4,6 +4,22 @@ Notable changes to Project Geo-Fortress.
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Graphics adapter (GPU) selector** — Added a Vulkan GPU dropdown (`Auto` or specific detected GPU) on the Display tab of the Windows launcher (`PS2X_VK_GPU`), supported across both Geo renderer and `paraLLEl-GS` with automatic fallback when an adapter is unavailable.
+
+### Changed
+- **Safe renderer switching with setting restore** — Switching from Geo renderer / Geo RT to `paraLLEl-GS` now saves current Geo settings and applies safe `paraLLEl-GS` defaults (16:9 max aspect, Geo RT / upscaler / MSAA / Frame Generation off), then restores the previous user settings automatically when switching back to Geo renderer.
+- **Denoiser & upscaler UI guards** — Switching the upscaler away from NVIDIA DLSS (to AMD FSR or Off) now switches the denoiser from DLSS Ray Reconstruction back to ReBLUR and grays out DLSS RR until NVIDIA DLSS is selected again. Renamed `Upscaler HUD` to `Show on-screen upscaler indicator` across the F1 menu, launcher, and `recomplauncher.json`.
+
+### Fixed
+- **60 FPS collision clipping through locked doors and fences** — Re-inserted gated world-object collision descriptors into the spatial collision grid on non-tick 60 Hz frames, preventing players from pushing through locked doors and wooden fences at 60 FPS.
+- **Missing spellbook and Highlight-textured meshes** — Added support for PS2 GS `Highlight` and `Highlight2` texture functions (`TEX0.TFX = 2 / 3`) in both Geo renderer and Geo RT, fixing Cyrille's missing spellbook and other models using highlight modulation.
+- **Live DLSS reconfiguration and on-screen upscaler indicator** — Fixed live DLSS / DLSS RR switching (proper GPU idle sync and feature resource release), removed the forced `Native AA` override on DLSS RR, and kept the on-screen upscaler indicator populated across active, native Geo RT, and fallback states.
+
+---
+
 ## [0.8.1 Beta] — 2026-12-03
 
 ### Fixed

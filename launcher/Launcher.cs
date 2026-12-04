@@ -150,7 +150,7 @@ namespace GeoFortress
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER", Label="Upscaler", Description="Temporal upscaling for Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 4/4.5 (download official libraries below).", Values=new[]{"off","fsr","dlss"}, Shown=new[]{"Off","AMD FSR 3.1/4","NVIDIA DLSS 4/4.5"}, Default="off", NativeOnly=true },
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER_QUALITY", Label="Upscaler quality", Description="Internal render scale for FSR / DLSS (from Native AA / DLAA down to Ultra Performance).", Values=new[]{"native","quality","balanced","performance","ultra_performance"}, Shown=new[]{"Native AA / DLAA (1.0x)","Quality (0.67x)","Balanced (0.58x)","Performance (0.50x)","Ultra Performance (0.33x)"}, Default="quality", NativeOnly=true },
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_DLSS_PRESET", Label="DLSS model preset", Description="Select NVIDIA DLSS Transformer model preset (Auto uses DLSS 4.5 defaults K/M/L).", Values=new[]{"auto","k","l","m","j"}, Shown=new[]{"Auto (DLSS 4.5)","Preset K","Preset L","Preset M","Preset J"}, Default="auto", NativeOnly=true },
-            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER_HUD", Label="Upscaler HUD", Description="Show compact on-screen badge with active DLSS/FSR version, preset, denoiser & resolution.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="0", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER_HUD", Label="Show on-screen upscaler indicator", Description="Show compact on-screen badge with active Geo RT, DLSS/FSR version, preset, denoiser & resolution.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="0", NativeOnly=true },
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_FRAME_GEN", Label="Frame generation", Description="NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+).", Values=new[]{"off","dlss_fg","dlss_mfg_3x","dlss_mfg_4x"}, Shown=new[]{"Off","DLSS FG (2x)","DLSS MFG (3x)","DLSS MFG (4x)"}, Default="off", NativeOnly=true },
             // Gameplay
             new OptionSpec { Tab="Gameplay", Key="PS2X_60FPS", Label="Frame rate", Description="Native 60 FPS rendering, camera & animations while preserving original game logic.", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
@@ -336,6 +336,11 @@ namespace GeoFortress
                             _hideWhilePlaying = (bool)map["hideWhilePlaying"];
                         if (map.ContainsKey("debugEnv") && map["debugEnv"] != null)
                             _debugEnvText = Convert.ToString(map["debugEnv"]);
+                        if (map.ContainsKey("PS2X_VK_GPU") && map["PS2X_VK_GPU"] != null)
+                        {
+                            string gv = Convert.ToString(map["PS2X_VK_GPU"]).Trim();
+                            _selectedGpu = string.IsNullOrEmpty(gv) ? "auto" : gv;
+                        }
                         foreach (var spec in OptionSpecs)
                         {
                             if (!map.ContainsKey(spec.Key) || map[spec.Key] == null) continue;
@@ -373,14 +378,134 @@ namespace GeoFortress
             return result;
         }
 
+        private static readonly string[] GeoBackupKeys = new[]
+        {
+            "PS2X_ASPECT", "PS2X_PT_MODE", "PS2X_PT_DENOISER",
+            "PS2X_UPSCALER", "PS2X_UPSCALER_HUD", "PS2X_FRAME_GEN", "PS2X_GSN_MSAA"
+        };
+        private const string GeoBackupPrefix = "PS2X_GEOBACKUP_";
+        private readonly Dictionary<string, string> _geoBackup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private ComboBox _gpuCombo;
+        private readonly List<string> _gpuValues = new List<string> { "auto" };
+        private string _selectedGpu = "auto";
+        private bool _gpuProbeDone = false;
+
+        private void SyncGpuComboSelection()
+        {
+            if (_gpuCombo == null) return;
+            string want = string.IsNullOrWhiteSpace(_selectedGpu) ? "auto" : _selectedGpu.Trim();
+            int found = -1;
+            for (int i = 0; i < _gpuValues.Count; i++)
+            {
+                if (string.Equals(_gpuValues[i], want, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = i;
+                    break;
+                }
+            }
+            if (found < 0 && !string.Equals(want, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                _gpuValues.Add(want);
+                _gpuCombo.Items.Add(new ComboBoxItem { Content = want + (_gpuProbeDone ? " (not detected)" : "") });
+                found = _gpuValues.Count - 1;
+            }
+            _gpuCombo.SelectedIndex = found >= 0 ? found : 0;
+        }
+
+        private void ApplyDetectedGpusToCombo(List<string> detectedGpus)
+        {
+            if (_gpuCombo == null || detectedGpus == null) return;
+            string current = _selectedGpu;
+            if (_gpuCombo.SelectedIndex >= 0 && _gpuCombo.SelectedIndex < _gpuValues.Count)
+                current = _gpuValues[_gpuCombo.SelectedIndex];
+            _gpuValues.Clear();
+            _gpuCombo.Items.Clear();
+            _gpuValues.Add("auto");
+            _gpuCombo.Items.Add(new ComboBoxItem { Content = "Auto (Recommended)" });
+            foreach (string entry in detectedGpus)
+            {
+                string[] parts = entry.Split('|');
+                string name = parts.Length > 0 ? parts[0].Trim() : "";
+                string dtype = parts.Length > 1 ? parts[1].Trim() : "";
+                if (string.IsNullOrEmpty(name)) continue;
+                bool dup = false;
+                for (int i = 1; i < _gpuValues.Count; i++)
+                    if (string.Equals(_gpuValues[i], name, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                if (dup) continue;
+                _gpuValues.Add(name);
+                string label = string.IsNullOrEmpty(dtype) ? name : (name + " (" + dtype + ")");
+                _gpuCombo.Items.Add(new ComboBoxItem { Content = label });
+            }
+            _gpuProbeDone = true;
+            _selectedGpu = string.IsNullOrWhiteSpace(current) ? "auto" : current.Trim();
+            SyncGpuComboSelection();
+        }
+
+        private void ProbeAvailableGpusAsync()
+        {
+            string probeExe = null;
+            if (File.Exists(_runnerCopy)) probeExe = _runnerCopy;
+            else if (File.Exists(_runnerSource)) probeExe = _runnerSource;
+            if (string.IsNullOrEmpty(probeExe)) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo(probeExe, "--check-gpu")
+                    {
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true,
+                        WorkingDirectory = System.IO.Path.GetDirectoryName(probeExe)
+                    };
+                    psi.EnvironmentVariables.Remove("PS2X_VK_GPU");
+                    var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    using (var p = Process.Start(psi))
+                    {
+                        string stdout = p.StandardOutput.ReadToEnd();
+                        if (!p.WaitForExit(6000)) { try { p.Kill(); } catch { } }
+                        foreach (string raw in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            int eq = raw.IndexOf('=');
+                            if (eq > 0) kv[raw.Substring(0, eq).Trim()] = raw.Substring(eq + 1).Trim();
+                        }
+                    }
+                    var detected = new List<string>();
+                    int gpuCount = 0;
+                    if (kv.ContainsKey("GPU_COUNT")) int.TryParse(kv["GPU_COUNT"], out gpuCount);
+                    for (int gi = 0; gi < gpuCount; gi++)
+                    {
+                        string gVal;
+                        if (kv.TryGetValue("GPU_" + gi, out gVal) && !string.IsNullOrWhiteSpace(gVal))
+                            detected.Add(gVal);
+                    }
+                    if (detected.Count > 0 && _window != null)
+                        _window.Dispatcher.BeginInvoke(new Action(() => ApplyDetectedGpusToCombo(detected)));
+                }
+                catch { }
+            });
+        }
+
         private void SyncFromRunnerIni()
         {
             var ini = ReadRunnerSettings();
+            _geoBackup.Clear();
             foreach (var kv in ini)
             {
+                if (kv.Key.StartsWith(GeoBackupPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    _geoBackup[kv.Key.Substring(GeoBackupPrefix.Length)] = kv.Value;
+                    continue;
+                }
                 if (kv.Key == "PS2X_WINDOW_MODE" && (kv.Value == "windowed" || kv.Value == "borderless"))
                 {
                     _settings["windowMode"] = kv.Value;
+                    continue;
+                }
+                if (string.Equals(kv.Key, "PS2X_VK_GPU", StringComparison.OrdinalIgnoreCase))
+                {
+                    _selectedGpu = string.IsNullOrWhiteSpace(kv.Value) ? "auto" : kv.Value.Trim();
                     continue;
                 }
                 foreach (var spec in OptionSpecs)
@@ -401,6 +526,7 @@ namespace GeoFortress
             jsonMap["frameRate"] = _settings["PS2X_60FPS"] == "1" ? 60 : 30;
             jsonMap["hideWhilePlaying"] = _hideWhilePlaying;
             jsonMap["debugEnv"] = _debugEnvText ?? "";
+            jsonMap["PS2X_VK_GPU"] = string.IsNullOrWhiteSpace(_selectedGpu) ? "auto" : _selectedGpu.Trim();
             foreach (var spec in OptionSpecs)
                 jsonMap[spec.Key] = _settings[spec.Key];
 
@@ -418,6 +544,12 @@ namespace GeoFortress
             }
             if (_settings.ContainsKey("windowMode"))
                 ini["PS2X_WINDOW_MODE"] = _settings["windowMode"];
+            ini["PS2X_VK_GPU"] = string.IsNullOrWhiteSpace(_selectedGpu) ? "auto" : _selectedGpu.Trim();
+
+            foreach (string k in GeoBackupKeys)
+                ini.Remove(GeoBackupPrefix + k);
+            foreach (var kv in _geoBackup)
+                ini[GeoBackupPrefix + kv.Key] = kv.Value;
 
             var keys = new List<string>(ini.Keys);
             keys.Sort(StringComparer.Ordinal);
@@ -578,41 +710,107 @@ namespace GeoFortress
             _play.IsEnabled = ready || (_portable && !IsGameInstalled());
         }
 
+        private bool _updatingAvailability = false;
+        private bool _lastNativeRenderer = true;
         private void UpdateOptionAvailability()
         {
-            bool ultrawide = _optionControls.ContainsKey("PS2X_ASPECT") && _optionControls["PS2X_ASPECT"].SelectedIndex > 2;
-            if (ultrawide && _optionControls["PS2X_GS_BACKEND"].SelectedIndex != 0)
-                _optionControls["PS2X_GS_BACKEND"].SelectedIndex = 0;
-            bool native = _optionControls["PS2X_GS_BACKEND"].SelectedIndex == 0;
-            foreach (var spec in OptionSpecs)
+            if (_updatingAvailability) return;
+            _updatingAvailability = true;
+            try
             {
-                if (spec.NativeOnly) _optionControls[spec.Key].IsEnabled = native;
-            }
-            bool rtOn = native && _optionControls.ContainsKey("PS2X_PT_MODE") && _optionControls["PS2X_PT_MODE"].SelectedIndex != 0;
-            int upIdx = _optionControls.ContainsKey("PS2X_UPSCALER") ? _optionControls["PS2X_UPSCALER"].SelectedIndex : 0; // 0=off,1=fsr,2=dlss
-            int dnIdx = _optionControls.ContainsKey("PS2X_PT_DENOISER") ? _optionControls["PS2X_PT_DENOISER"].SelectedIndex : 0; // 1=dlss_rr
-            bool rrOn = rtOn && dnIdx == 1;
-            bool anyUp = rtOn && (upIdx != 0 || rrOn);
-            Action<string, bool> setEn = delegate(string k, bool en)
-            {
-                if (_optionControls.ContainsKey(k))
+                bool native = _optionControls["PS2X_GS_BACKEND"].SelectedIndex == 0;
+                if (!native && _lastNativeRenderer)
                 {
-                    _optionControls[k].IsEnabled = en;
-                    _optionControls[k].Opacity = en ? 1.0 : 0.45;
+                    // Geo -> paraLLEl-GS: snapshot user's Geo settings before applying safe pGS defaults.
+                    foreach (string k in GeoBackupKeys)
+                    {
+                        if (_geoBackup.ContainsKey(k) || !_optionControls.ContainsKey(k)) continue;
+                        var spec = Array.Find(OptionSpecs, s => s.Key == k);
+                        int idx = _optionControls[k].SelectedIndex;
+                        if (spec != null && idx >= 0 && idx < spec.Values.Length)
+                            _geoBackup[k] = spec.Values[idx];
+                    }
                 }
-            };
-            int scaleIdx = _optionControls.ContainsKey("PS2X_GSN_SCALE") ? _optionControls["PS2X_GSN_SCALE"].SelectedIndex : 0; // >=4 is 5x..10x
-            setEn("PS2X_GS_BACKEND", !ultrawide);
-            setEn("PS2X_GSN_MSAA", native && !rtOn && !anyUp && scaleIdx < 4);
-            setEn("PS2X_PT_DENOISER", rtOn);
-            setEn("PS2X_UPSCALER", rtOn);
-            setEn("PS2X_UPSCALER_QUALITY", anyUp);
-            setEn("PS2X_DLSS_PRESET", rtOn && (upIdx == 2 || rrOn));
-            setEn("PS2X_UPSCALER_HUD", anyUp);
-            setEn("PS2X_FRAME_GEN", rtOn);
-            _optionsHint.Text = native
-                ? "Resolution scales 3D targets; sprite filtering controls 2D portraits, HUD & sprites."
-                : "Resolution, MSAA, AF, sprite filtering and anti-blur require Geo renderer.";
+                else if (native && !_lastNativeRenderer && _geoBackup.Count > 0)
+                {
+                    // paraLLEl-GS -> Geo: restore user's previous Geo / Geo RT settings.
+                    foreach (string k in GeoBackupKeys)
+                    {
+                        if (!_geoBackup.ContainsKey(k) || !_optionControls.ContainsKey(k)) continue;
+                        var spec = Array.Find(OptionSpecs, s => s.Key == k);
+                        if (spec == null) continue;
+                        int idx = Array.IndexOf(spec.Values, _geoBackup[k]);
+                        if (idx >= 0) _optionControls[k].SelectedIndex = idx;
+                    }
+                    _geoBackup.Clear();
+                }
+                _lastNativeRenderer = native;
+                if (!native)
+                {
+                    if (_optionControls.ContainsKey("PS2X_ASPECT") && _optionControls["PS2X_ASPECT"].SelectedIndex > 2)
+                        _optionControls["PS2X_ASPECT"].SelectedIndex = 2; // clamp 21:9 / 32:9 -> 16:9
+                    if (_optionControls.ContainsKey("PS2X_PT_MODE")) _optionControls["PS2X_PT_MODE"].SelectedIndex = 0;
+                    if (_optionControls.ContainsKey("PS2X_PT_DENOISER")) _optionControls["PS2X_PT_DENOISER"].SelectedIndex = 0;
+                    if (_optionControls.ContainsKey("PS2X_UPSCALER")) _optionControls["PS2X_UPSCALER"].SelectedIndex = 0;
+                    if (_optionControls.ContainsKey("PS2X_UPSCALER_HUD")) _optionControls["PS2X_UPSCALER_HUD"].SelectedIndex = 0;
+                    if (_optionControls.ContainsKey("PS2X_FRAME_GEN")) _optionControls["PS2X_FRAME_GEN"].SelectedIndex = 0;
+                    if (_optionControls.ContainsKey("PS2X_GSN_MSAA")) _optionControls["PS2X_GSN_MSAA"].SelectedIndex = 0;
+                }
+                if (_optionControls.ContainsKey("PS2X_ASPECT"))
+                {
+                    var aspectCombo = _optionControls["PS2X_ASPECT"];
+                    for (int i = 3; i < aspectCombo.Items.Count; i++)
+                    {
+                        var item = aspectCombo.Items[i] as ComboBoxItem;
+                        if (item != null) { item.IsEnabled = native; item.Opacity = native ? 1.0 : 0.45; }
+                    }
+                }
+                foreach (var spec in OptionSpecs)
+                {
+                    if (spec.NativeOnly) _optionControls[spec.Key].IsEnabled = native;
+                }
+                bool rtOn = native && _optionControls.ContainsKey("PS2X_PT_MODE") && _optionControls["PS2X_PT_MODE"].SelectedIndex != 0;
+                int upIdx = _optionControls.ContainsKey("PS2X_UPSCALER") ? _optionControls["PS2X_UPSCALER"].SelectedIndex : 0; // 0=off,1=fsr,2=dlss
+                bool dlssAllowed = rtOn && upIdx == 2;
+                if (_optionControls.ContainsKey("PS2X_PT_DENOISER"))
+                {
+                    var dnCombo = _optionControls["PS2X_PT_DENOISER"];
+                    if (!dlssAllowed && dnCombo.SelectedIndex == 1)
+                        dnCombo.SelectedIndex = 0; // force ReBLUR when Upscaler is not NVIDIA DLSS
+                    if (dnCombo.Items.Count > 1)
+                    {
+                        var rrItem = dnCombo.Items[1] as ComboBoxItem;
+                        if (rrItem != null) { rrItem.IsEnabled = dlssAllowed; rrItem.Opacity = dlssAllowed ? 1.0 : 0.45; }
+                    }
+                }
+                int dnIdx = _optionControls.ContainsKey("PS2X_PT_DENOISER") ? _optionControls["PS2X_PT_DENOISER"].SelectedIndex : 0;
+                bool rrOn = dlssAllowed && dnIdx == 1;
+                bool anyUp = rtOn && upIdx != 0;
+                Action<string, bool> setEn = delegate(string k, bool en)
+                {
+                    if (_optionControls.ContainsKey(k))
+                    {
+                        _optionControls[k].IsEnabled = en;
+                        _optionControls[k].Opacity = en ? 1.0 : 0.45;
+                    }
+                };
+                int scaleIdx = _optionControls.ContainsKey("PS2X_GSN_SCALE") ? _optionControls["PS2X_GSN_SCALE"].SelectedIndex : 0; // >=4 is 5x..10x
+                setEn("PS2X_GS_BACKEND", true);
+                setEn("PS2X_GSN_MSAA", native && !rtOn && !anyUp && scaleIdx < 4);
+                setEn("PS2X_PT_DENOISER", rtOn);
+                setEn("PS2X_UPSCALER", rtOn);
+                setEn("PS2X_UPSCALER_QUALITY", anyUp);
+                setEn("PS2X_DLSS_PRESET", dlssAllowed && !rrOn);
+                setEn("PS2X_UPSCALER_HUD", rtOn);
+                setEn("PS2X_FRAME_GEN", rtOn);
+                _optionsHint.Text = native
+                    ? "Resolution scales 3D targets; sprite filtering controls 2D portraits, HUD & sprites."
+                    : "paraLLEl-GS uses safe 4:3–16:9 settings (Geo RT, upscaling, MSAA and ultrawide require Geo renderer).";
+            }
+            finally
+            {
+                _updatingAvailability = false;
+            }
         }
 
         private string UpscalerDir()
@@ -1153,6 +1351,10 @@ namespace GeoFortress
                     psi.EnvironmentVariables[spec.Key] = _settings[spec.Key];
             }
             psi.EnvironmentVariables["PS2X_WINDOW_MODE"] = _settings["windowMode"];
+            if (!string.IsNullOrWhiteSpace(_selectedGpu) && !string.Equals(_selectedGpu, "auto", StringComparison.OrdinalIgnoreCase))
+                psi.EnvironmentVariables["PS2X_VK_GPU"] = _selectedGpu.Trim();
+            else
+                psi.EnvironmentVariables.Remove("PS2X_VK_GPU");
             psi.EnvironmentVariables["PS2X_480P"] = "0";
             psi.EnvironmentVariables["PS2X_PROGRESSIVE_TEST"] = "1";
             psi.EnvironmentVariables["PS2X_CIRCUIT_SCANOUT"] = "1";
@@ -1683,13 +1885,57 @@ namespace GeoFortress
                     Margin = new Thickness(0, 6, 4, 8)
                 };
                 AutomationProperties.SetName(combo, spec.Label);
-                foreach (string s in spec.Shown) combo.Items.Add(s);
+                foreach (string s in spec.Shown) combo.Items.Add(new ComboBoxItem { Content = s });
                 int idx = Array.IndexOf(spec.Values, _settings[spec.Key]);
                 combo.SelectedIndex = idx >= 0 ? idx : 0;
                 Grid.SetRow(combo, row);
                 Grid.SetColumn(combo, 1);
                 targetGrid.Children.Add(combo);
                 _optionControls[spec.Key] = combo;
+
+                if (spec.Key == "PS2X_GS_BACKEND")
+                {
+                    int gpuRow = rowCounts[spec.Tab];
+                    rowCounts[spec.Tab] = gpuRow + 1;
+                    targetGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                    var gpuLabel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 7, 18, 9) };
+                    gpuLabel.Children.Add(new TextBlock
+                    {
+                        Text = "Graphics adapter (GPU)",
+                        FontFamily = new FontFamily("Segoe UI"),
+                        FontSize = 16.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = BrushFromHex("#182D42")
+                    });
+                    gpuLabel.Children.Add(new TextBlock
+                    {
+                        Text = "Choose which Vulkan GPU to use for Geo renderer and paraLLEl-GS (Auto prefers discrete GPU).",
+                        FontFamily = new FontFamily("Segoe UI"),
+                        FontSize = 12.5,
+                        Foreground = BrushFromHex("#6E6254"),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 2, 0, 0)
+                    });
+                    Grid.SetRow(gpuLabel, gpuRow);
+                    Grid.SetColumn(gpuLabel, 0);
+                    targetGrid.Children.Add(gpuLabel);
+
+                    _gpuCombo = new ComboBox
+                    {
+                        FontFamily = new FontFamily("Segoe UI"),
+                        FontSize = 15.5,
+                        Padding = new Thickness(10, 6, 10, 6),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 6, 4, 8)
+                    };
+                    AutomationProperties.SetName(_gpuCombo, "Graphics adapter (GPU)");
+                    _gpuCombo.Items.Add(new ComboBoxItem { Content = "Auto (Recommended)" });
+                    SyncGpuComboSelection();
+                    Grid.SetRow(_gpuCombo, gpuRow);
+                    Grid.SetColumn(_gpuCombo, 1);
+                    targetGrid.Children.Add(_gpuCombo);
+                }
             }
             _tabDisplay.Click += (s, e) => SelectSettingsTab(0);
             _tabGraphics.Click += (s, e) => SelectSettingsTab(1);
@@ -1708,7 +1954,10 @@ namespace GeoFortress
                 }
                 _hidePlaying.IsChecked = true;
                 _debugEnvBox.Text = "";
-                UpdateOptionAvailability();
+                _selectedGpu = "auto";
+                if (_gpuCombo != null) _gpuCombo.SelectedIndex = 0;
+                _lastNativeRenderer = _optionControls["PS2X_GS_BACKEND"].SelectedIndex == 0;
+            UpdateOptionAvailability();
             };
 
             _optionControls["PS2X_GS_BACKEND"].SelectionChanged += (s, e) => UpdateOptionAvailability();
@@ -1717,8 +1966,10 @@ namespace GeoFortress
             _optionControls["PS2X_PT_MODE"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_PT_DENOISER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_UPSCALER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _lastNativeRenderer = _optionControls["PS2X_GS_BACKEND"].SelectedIndex == 0;
             UpdateOptionAvailability();
             UpdateReadyStatus();
+            ProbeAvailableGpusAsync();
 
             _play.Click += (s, e) => StartGame();
             _installGame.Click += (s, e) => PickAndInstallImage();
@@ -1766,7 +2017,10 @@ namespace GeoFortress
                     int idx = Array.IndexOf(spec.Values, _settings[spec.Key]);
                     _optionControls[spec.Key].SelectedIndex = idx >= 0 ? idx : 0;
                 }
-                UpdateOptionAvailability();
+                _lastNativeRenderer = _optionControls["PS2X_GS_BACKEND"].SelectedIndex == 0;
+            UpdateOptionAvailability();
+                SyncGpuComboSelection();
+                if (!_gpuProbeDone) ProbeAvailableGpusAsync();
                 _hidePlaying.IsChecked = _hideWhilePlaying;
                 _debugEnvBox.Text = _debugEnvText ?? "";
                 _settingsPanel.Visibility = Visibility.Visible;
@@ -1778,6 +2032,8 @@ namespace GeoFortress
                 {
                     foreach (var spec in OptionSpecs)
                         _settings[spec.Key] = spec.Values[_optionControls[spec.Key].SelectedIndex];
+                    if (_gpuCombo != null && _gpuCombo.SelectedIndex >= 0 && _gpuCombo.SelectedIndex < _gpuValues.Count)
+                        _selectedGpu = _gpuValues[_gpuCombo.SelectedIndex];
                     _hideWhilePlaying = _hidePlaying.IsChecked == true;
                     _debugEnvText = _debugEnvBox.Text ?? "";
                     SavePreferences();
@@ -1934,6 +2190,10 @@ namespace GeoFortress
                             CreateNoWindow = true,
                             WorkingDirectory = System.IO.Path.GetDirectoryName(probeExe)
                         };
+                        if (!string.IsNullOrWhiteSpace(_selectedGpu) && !string.Equals(_selectedGpu, "auto", StringComparison.OrdinalIgnoreCase))
+                            psi.EnvironmentVariables["PS2X_VK_GPU"] = _selectedGpu.Trim();
+                        else
+                            psi.EnvironmentVariables.Remove("PS2X_VK_GPU");
                         var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                         using (var p = Process.Start(psi))
                         {
