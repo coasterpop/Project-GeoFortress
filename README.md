@@ -7,11 +7,11 @@
 Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)
 
 <p>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.1.1%20Beta-C88A2E?style=flat-square&labelColor=1C2128" alt="Version 0.8.1.1 Beta" /></a>
-  <a href="https://github.com/coasterpop/Project-GeoFortress/releases"><img src="https://img.shields.io/badge/platform-Windows%20%26%20Linux%20x64-2F6F9F?style=flat-square&labelColor=1C2128" alt="Windows and Linux x64" /></a>
-  <a href="#architecture"><img src="https://img.shields.io/badge/renderer-Vulkan%201.2%2B-A63A3A?style=flat-square&labelColor=1C2128&logo=vulkan&logoColor=white" alt="Vulkan 1.2+" /></a>
-  <a href="#features"><img src="https://img.shields.io/badge/disc-USA%20%26%20Japan-2E7D5B?style=flat-square&labelColor=1C2128" alt="USA and Japan" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-5C6B7A?style=flat-square&labelColor=1C2128" alt="GPL-3.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.1.1%20Beta-C88A2E?style=flat&labelColor=1C2128" alt="Version 0.8.1.1 Beta" /></a>
+  <a href="https://github.com/coasterpop/Project-GeoFortress/releases"><img src="https://img.shields.io/badge/platform-Windows%20%26%20Linux%20x64-2F6F9F?style=flat&labelColor=1C2128" alt="Windows and Linux x64" /></a>
+  <a href="#architecture"><img src="https://img.shields.io/badge/renderer-Vulkan%201.2%2B-A63A3A?style=flat&labelColor=1C2128&logo=vulkan&logoColor=white" alt="Vulkan 1.2+" /></a>
+  <a href="#features"><img src="https://img.shields.io/badge/disc-USA%20%26%20Japan-2E7D5B?style=flat&labelColor=1C2128" alt="USA and Japan" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-5C6B7A?style=flat&labelColor=1C2128" alt="GPL-3.0" /></a>
 </p>
 
 <p>
