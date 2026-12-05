@@ -100,7 +100,7 @@ void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
         }
     }
     original(rdram,ctx,runtime);
-    if(is1ABE00 && sfexa_pt_scene::enabled()) {
+    if(is1ABE00 && sfexa_pt_scene::captureNeeded()) {
         sfexa_pt_scene::captureMainCamera(rdram, camAddr, camCaller);
     }
 }

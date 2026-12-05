@@ -20,6 +20,19 @@ namespace sfexa_pt_scene
     }
     inline bool enabled() { return mode() != 0u; }
 
+    // Hybrid Raster Motion Vectors (Stage 4): active only when Geo RT is OFF and PS2X_RMV_MODE=1
+    // (or enabled by a future Raster Upscaler / Frame Generation host consumer). Strictly OFF by default.
+    inline std::atomic<bool> &rmvRequested()
+    {
+        static std::atomic<bool> v{[] {
+            const char *e = std::getenv("PS2X_RMV_MODE");
+            return e && e[0] != '\0' && e[0] != '0';
+        }()};
+        return v;
+    }
+    inline bool rmvActive() { return !enabled() && rmvRequested().load(std::memory_order_relaxed); }
+    inline bool captureNeeded() { return enabled() || rmvRequested().load(std::memory_order_relaxed); }
+
     inline engine_gfx::PtScene &liveScene()
     {
         static engine_gfx::PtScene s{};
@@ -81,7 +94,7 @@ namespace sfexa_pt_scene
 
     inline void captureMainCamera(const uint8_t *rdram, uint32_t camAddr, uint32_t caller)
     {
-        if (!enabled())
+        if (!captureNeeded())
             return;
         // Main camera check matching SfexaSideCamera: caller == 0x1D9CEC && *(MainPointer) == camAddr.
         const uint32_t mainPtrAddr = sfexa_region::addr(0x451244u) & 0x1FFFFFFFu;

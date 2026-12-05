@@ -202,7 +202,7 @@ namespace sfexa_engine_hooks
 
         inline bool captureActive()
         {
-            return sfexa_pt_scene::enabled() || diagLogEnabled() ||
+            return sfexa_pt_scene::captureNeeded() || diagLogEnabled() ||
                    ((consumerFlags().load(std::memory_order_relaxed) & kConsumerMetadata) != 0u);
         }
 

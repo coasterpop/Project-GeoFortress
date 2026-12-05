@@ -462,6 +462,8 @@ private:
         put(-0.5f, -0.5f, s0, t0), put(511.5f, -0.5f, s1, t0), put(-0.5f, 415.5f, s0, t1);
         put(511.5f, -0.5f, s1, t0), put(511.5f, 415.5f, s1, t1), put(-0.5f, 415.5f, s0, t1);
         frame_.draws.push_back({first, 6u, stateIndex(st)});
+        if (trackPhases_)
+            drawPhases_.push_back(10u); // RenderPhase::DisplayCopy
         curState_ = kNone;
         dirty_ = true;
         ++texStats_.displayCopies;
@@ -487,12 +489,39 @@ private:
         auto put = [&](float x, float y) { frame_.vertices.push_back({x, y, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0u}); };
         put(0.0f, 0.0f), put(x1, 0.0f), put(0.0f, y1), put(x1, 0.0f), put(x1, y1), put(0.0f, y1);
         frame_.draws.push_back({first, 6u, stateIndex(st)});
+        if (trackPhases_)
+            drawPhases_.push_back(0u); // RenderPhase::FrameStart
         curState_ = kNone;
         dirty_ = true;
         ++texStats_.clears;
     }
 
 public:
+
+    void setTrackPhases(bool on)
+    {
+        trackPhases_ = on;
+        if (!on)
+        {
+            curDrawPhase_ = 0u;
+            drawPhases_.clear();
+        }
+        else if (drawPhases_.size() < frame_.draws.size())
+        {
+            drawPhases_.resize(frame_.draws.size(), 0u);
+        }
+    }
+
+    void setDrawPhase(uint8_t phase)
+    {
+        if (!trackPhases_)
+            return;
+        if (phase != curDrawPhase_)
+        {
+            flushDraw();
+            curDrawPhase_ = phase;
+        }
+    }
 
     // End of the engine's frame list: the frame goes to the renderer. `copied`: the engine swapped since the last
     // list (0x1A23F0 sends 0x1A1880's packet: the draw buffer as one 512 x 416 sprite into the display buffer).
@@ -508,6 +537,11 @@ public:
                          std::min(displayH_, kMainHeight), 4.0f / 3.0f};
         if (ps2_host_menu::sideExpansion())
             sideExpand(f);
+        if (f.rmv.active)
+            finalizeRmvBoundaries(f);
+        drawPhases_.clear();
+        curDrawPhase_ = 0u;
+        trackPhases_ = false;
         f.serial = ++serial_;
         // Test hook: PS2X_TEST_SCALE_AT=frame:scale[,frame:scale] asks for the host menu's resolution at those frames.
         static const std::vector<std::pair<uint64_t, uint32_t>> scaleAt = [] {
@@ -556,6 +590,8 @@ public:
             room(frame_.pt.drawMeta, out->pt.drawMeta.size());
         if (!out->pt.dynLights.empty())
             room(frame_.pt.dynLights, out->pt.dynLights.size());
+        if (!out->rmv.boneMatrices.empty())
+            room(frame_.rmv.boneMatrices, out->rmv.boneMatrices.size());
         targetIdx_.clear();
         textureIdx_.clear();
         stateIdx_.clear();
@@ -955,6 +991,8 @@ public:
         meshWide_.resize(frame_.meshDraws.size());
         meshWide_.back() = wide;
         frame_.draws.push_back({first, count, curState_, uint32_t(frame_.meshDraws.size() - 1)});
+        if (trackPhases_)
+            drawPhases_.push_back(curDrawPhase_);
     }
 
     void addBuildTime(double ms)
@@ -1797,11 +1835,16 @@ private:
         bool filled = false, outsideFrame = false, edgeFrame = false;
         std::vector<Draw> draws;
         draws.reserve(f.draws.size() + 16);
+        const bool keepPhases = !drawPhases_.empty() && drawPhases_.size() == f.draws.size();
+        std::vector<uint8_t> newPhases;
+        if (keepPhases)
+            newPhases.reserve(f.draws.size() + 16);
         constexpr float kEdge = 8.0f; // a vertex this close to a side counts as on it (blur taps sit a few pixels off)
         size_t overlayAt = 0;
         for (size_t di = 0; di < f.draws.size(); ++di)
         {
             const Draw &d = f.draws[di];
+            const uint8_t dPhase = keepPhases ? drawPhases_[di] : 0u;
             while (overlayAt < overlayDraws_.size() && overlayDraws_[overlayAt] < di)
                 ++overlayAt;
             const bool overlay = overlayAt < overlayDraws_.size() && overlayDraws_[overlayAt] == di;
@@ -1816,6 +1859,8 @@ private:
                     f.meshDraws[d.mesh].origin[0] -= o;
                 filled |= wide && onMain;
                 draws.push_back({d.first, d.count, hostState(d.state, wide ? Wide : Middle), d.mesh});
+                if (keepPhases)
+                    newPhases.push_back(dPhase);
                 continue;
             }
             const uint32_t per = st.topology == Topology::Triangles ? 3u : st.topology == Topology::Lines ? 2u : 1u;
@@ -1880,6 +1925,8 @@ private:
                         }
                     }
                     draws.push_back({d.first, d.count - d.count % 3u, hostState(d.state, Stretch), kNone});
+                    if (keepPhases)
+                        newPhases.push_back(dPhase);
                     continue;
                 }
             }
@@ -1889,7 +1936,11 @@ private:
             Mode runMode = Middle;
             auto flush = [&] {
                 if (runCount)
+                {
                     draws.push_back({runFirst, runCount, hostState(d.state, runMode), kNone});
+                    if (keepPhases)
+                        newPhases.push_back(dPhase);
+                }
                 runCount = 0;
             };
             uint32_t p = 0;
@@ -2052,11 +2103,15 @@ private:
                     }
                 }
                 draws.insert(draws.begin() + insertPos, Draw{vbase, 12u, wsi, kNone});
+                if (keepPhases)
+                    newPhases.insert(newPhases.begin() + insertPos, 8u);
                 filled = true;
             }
         }
         f.states = std::move(states);
         f.draws = std::move(draws);
+        if (keepPhases)
+            drawPhases_ = std::move(newPhases);
         if (centeredFullArt)
             filled = false;
         if (f.display.target < nt && f.display.width)
@@ -2325,17 +2380,98 @@ private:
         {
             Draw &prev = frame_.draws.empty() ? dummyDraw_ : frame_.draws.back();
             const bool prevOverlay = !overlayDraws_.empty() && overlayDraws_.back() + 1u == frame_.draws.size();
+            const bool samePhase = !trackPhases_ || drawPhases_.empty() || drawPhases_.back() == curDrawPhase_;
             if (!frame_.draws.empty() && prev.mesh == kNone && prev.state == curState_ && prev.first + prev.count == drawFirst_ &&
-                prevOverlay == overlay_)
+                prevOverlay == overlay_ && samePhase)
                 prev.count += drawCount_;
             else
             {
                 frame_.draws.push_back({drawFirst_, drawCount_, curState_});
+                if (trackPhases_)
+                    drawPhases_.push_back(curDrawPhase_);
                 if (overlay_)
                     overlayDraws_.push_back(uint32_t(frame_.draws.size() - 1u));
             }
         }
         drawCount_ = 0;
+    }
+
+    // Computes exact post-sideExpand 3D->PostFX/Hud2D boundary for Hybrid Raster Motion Vectors (Stage 4).
+    // Uses explicit Stage 1 Field render phases (PostFX=7, Hud2D=8) with safe Non-Field fallback.
+    void finalizeRmvBoundaries(Frame &f) const
+    {
+        f.rmv.last3dDrawIdx = kNone;
+        f.rmv.firstHudDrawIdx = kNone;
+        f.rmv.hasExplicitPhase = false;
+        const size_t nDraws = f.draws.size();
+        const size_t nTargets = f.targets.size();
+        if (!nDraws || !nTargets)
+            return;
+
+        // Main 3D color target (most depth-writing MeshDraws).
+        std::vector<uint32_t> target3dCount(nTargets, 0u);
+        uint32_t mainTarget = kNone;
+        uint32_t bestCount = 0u;
+        for (size_t i = 0; i < nDraws; ++i)
+        {
+            const Draw &d = f.draws[i];
+            if (d.mesh != kNone && d.state < f.states.size())
+            {
+                const State &st = f.states[d.state];
+                if (st.depthWrite && st.colorTarget < nTargets && !f.targets[st.colorTarget].depth)
+                {
+                    if (++target3dCount[st.colorTarget] > bestCount)
+                    {
+                        bestCount = target3dCount[st.colorTarget];
+                        mainTarget = st.colorTarget;
+                    }
+                }
+            }
+        }
+        if (mainTarget == kNone)
+            return;
+
+        const bool havePhases = (drawPhases_.size() == nDraws);
+        uint32_t firstPostFx = uint32_t(nDraws);
+        uint32_t firstHud = kNone;
+        if (havePhases)
+        {
+            for (size_t i = 0; i < nDraws; ++i)
+            {
+                const uint8_t ph = drawPhases_[i];
+                if (ph == 7u || ph == 8u) // RenderPhase::PostFX or RenderPhase::Hud2D
+                {
+                    f.rmv.hasExplicitPhase = true;
+                    if (firstPostFx == uint32_t(nDraws))
+                        firstPostFx = uint32_t(i);
+                    if (ph == 8u && firstHud == kNone)
+                        firstHud = uint32_t(i);
+                }
+            }
+        }
+
+        const size_t scanEnd = f.rmv.hasExplicitPhase ? size_t(firstPostFx) : nDraws;
+        uint32_t last3d = kNone;
+        for (size_t i = 0; i < scanEnd; ++i)
+        {
+            const Draw &d = f.draws[i];
+            if (d.state >= f.states.size())
+                continue;
+            const State &st = f.states[d.state];
+            if (!f.rmv.hasExplicitPhase && st.colorTarget == f.display.target && st.colorTarget != mainTarget &&
+                st.textured && st.texture < f.textures.size() &&
+                f.textures[st.texture].kind != Texture::Kind::Pixels &&
+                f.textures[st.texture].target == mainTarget && last3d != kNone)
+                break;
+            if (st.colorTarget == mainTarget && d.mesh != kNone &&
+                (st.depthWrite || st.depthTest != DepthTest::Off))
+            {
+                last3d = uint32_t(i);
+            }
+        }
+        f.rmv.last3dDrawIdx = last3d;
+        f.rmv.firstHudDrawIdx = (firstHud != kNone) ? firstHud
+                              : (f.rmv.hasExplicitPhase && firstPostFx < uint32_t(nDraws) ? firstPostFx : kNone);
     }
 
     // One frame in words: targets, display, per target the vertex bounds, the first draws' states.
@@ -2442,6 +2578,9 @@ private:
     Frame frame_;
     bool overlay_ = false;
     bool centeredArt_ = false;
+    bool trackPhases_ = false;
+    uint8_t curDrawPhase_ = 0u;
+    std::vector<uint8_t> drawPhases_;      // parallel to frame_.draws ONLY when RMV is active (empty when OFF)
     std::vector<uint32_t> overlayDraws_; // indices into frame_.draws of worldOverlay() draws, ascending
     std::unordered_map<uint64_t, uint32_t> targetIdx_;
     std::unordered_map<uint64_t, TexEntry> textureIdx_;

@@ -81,6 +81,7 @@ struct Entry
     Kind kind;
     uint32_t address, qwc, pending;
     std::vector<uint8_t> bytes; // VIF chunk as it was when appended (diagnostic: data changed before the kick)
+    uint8_t phase = 0u;         // sfexa_engine_hooks::RenderPhase when capture active (0 when OFF)
 };
 // PS2X_NATIVE_VERIFY=snap: VIF chunks are read as they were when appended, else at the kick.
 bool s_useSnapshot = false;
@@ -1666,6 +1667,56 @@ void submitFrame(PS2Runtime *runtime)
                 }
             }
         }
+        else if (sfexa_pt_scene::rmvActive())
+        {
+            static bool s_hasPrevRmvVP = false;
+            static float s_prevRmvVP[16] = {};
+            auto &rmv = s_builder.frame().rmv;
+            rmv.active = true;
+            const auto &hm = sfexa_engine_hooks::activeMetadataFrame();
+            const auto &livePt = sfexa_pt_scene::liveScene();
+            if (hm.camera.valid)
+            {
+                rmv.mapId = hm.camera.mapId;
+                rmv.areaId = hm.camera.areaId;
+                rmv.cameraCut = hm.camera.cameraCut;
+                rmv.cutReasonMask = hm.camera.cutReasonMask;
+            }
+            if (livePt.valid)
+            {
+                std::memcpy(rmv.eye, livePt.eye, sizeof(rmv.eye));
+                std::memcpy(rmv.currVP, livePt.viewProj, sizeof(rmv.currVP));
+                std::memcpy(rmv.invCurrVP, livePt.invViewProj, sizeof(rmv.invCurrVP));
+                rmv.nearPlane = livePt.nearPlane;
+                rmv.farPlane = livePt.farPlane;
+                std::memcpy(rmv.viewport, livePt.viewport, sizeof(rmv.viewport));
+                rmv.valid = true;
+            }
+            else if (hm.camera.valid && sfexa_pt_scene::invert4x4(hm.camera.viewProj, rmv.invCurrVP))
+            {
+                std::memcpy(rmv.eye, hm.camera.eye, sizeof(rmv.eye));
+                std::memcpy(rmv.currVP, hm.camera.viewProj, sizeof(rmv.currVP));
+                rmv.nearPlane = hm.camera.nearPlane;
+                rmv.farPlane = hm.camera.farPlane;
+                std::memcpy(rmv.viewport, hm.camera.viewport, sizeof(rmv.viewport));
+                rmv.valid = true;
+            }
+            if (rmv.valid)
+            {
+                if (!s_hasPrevRmvVP || rmv.cameraCut)
+                    std::memcpy(rmv.prevVP, rmv.currVP, sizeof(rmv.prevVP));
+                else
+                    std::memcpy(rmv.prevVP, s_prevRmvVP, sizeof(rmv.prevVP));
+                std::memcpy(s_prevRmvVP, rmv.currVP, sizeof(s_prevRmvVP));
+                s_hasPrevRmvVP = true;
+            }
+            else
+            {
+                s_hasPrevRmvVP = false;
+            }
+            if (!hm.boneMatrices.empty())
+                rmv.boneMatrices = hm.boneMatrices;
+        }
         s_builder.endFrame(s_displayCopies != s_displayCopiesSeen);
         s_displayCopiesSeen = s_displayCopies;
         return;
@@ -1802,9 +1853,10 @@ bool appendScreenRecords(const uint8_t *rdram, uint32_t list, const GeneratedScr
                          uint32_t rows)
 {
     const uint32_t layout = p.prim | (uint32_t(p.rows) << 8) | (s_worldOverlay ? kWorldOverlay : 0u);
+    const uint8_t ph = sfexa_engine_hooks::isCaptureActive() ? uint8_t(sfexa_engine_hooks::currentRenderPhase()) : 0u;
     if (p.records <= 1)
     {
-        s_lists[list].push_back({Kind::Rows, address + 16u, rows ? rows - 1u : 0u, layout, {}});
+        s_lists[list].push_back({Kind::Rows, address + 16u, rows ? rows - 1u : 0u, layout, {}, ph});
         return true;
     }
     if (address > PS2_RAM_SIZE || rows > (PS2_RAM_SIZE - address) / 16u)
@@ -1817,7 +1869,7 @@ bool appendScreenRecords(const uint8_t *rdram, uint32_t list, const GeneratedScr
         const uint32_t vertices = load32(rdram, address) & 0x7FFFu;
         if (vertices * p.rows >= rows)
             return false;
-        records.push_back({Kind::Rows, address + 16u, vertices * p.rows, layout, {}});
+        records.push_back({Kind::Rows, address + 16u, vertices * p.rows, layout, {}, ph});
         address += (vertices * p.rows + 1u) * 16u;
         rows -= vertices * p.rows + 1u;
     }
@@ -2297,11 +2349,19 @@ inline uint32_t packEngineDrawMeta()
     return (m14 & 0x3FFFu) | ((t14 & 0x3FFFu) << 14u) | (cls << 28u);
 }
 
-uint32_t resolveEngineDrawMeta(uint32_t pack)
+inline uint8_t currentEntryPhase()
 {
-    if (!pack || !sfexa_pt_scene::enabled())
+    return sfexa_engine_hooks::isCaptureActive() ? uint8_t(sfexa_engine_hooks::currentRenderPhase()) : 0u;
+}
+
+std::unordered_map<uint64_t, uint16_t> s_rmvSubmeshCounters;
+
+uint32_t resolveEngineDrawMeta(uint32_t pack, uint8_t entryPhase)
+{
+    if (!pack || !sfexa_pt_scene::captureNeeded())
         return engine_gfx::kNone;
-    if (pack == s_lastEngineMetaPack && s_lastEngineMetaIdx != engine_gfx::kNone)
+    const bool rmvOn = sfexa_pt_scene::rmvActive();
+    if (!rmvOn && pack == s_lastEngineMetaPack && s_lastEngineMetaIdx != engine_gfx::kNone)
         return s_lastEngineMetaIdx;
 
     const auto &hm = sfexa_engine_hooks::activeMetadataFrame();
@@ -2311,6 +2371,7 @@ uint32_t resolveEngineDrawMeta(uint32_t pack)
 
     engine_gfx::PtEngineDrawMeta out{};
     out.objectClass = fallbackCls;
+    out.renderPhase = entryPhase;
     if (m14 > 0u && (m14 - 1u) < hm.models.size())
     {
         const auto &md = hm.models[m14 - 1u];
@@ -2321,6 +2382,20 @@ uint32_t resolveEngineDrawMeta(uint32_t pack)
         out.roomFadeAlpha = md.roomFadeAlpha;
         out.vu1MulAlpha = md.vu1ColorMul[3];
         out.objectClass = uint8_t(md.objectClass);
+        out.billboardMode = md.billboardMode;
+        if (out.renderPhase == 0u)
+            out.renderPhase = uint8_t(md.phase);
+        out.isSkinned = md.isSkinned;
+        out.hasWorldMat = md.hasWorldMat;
+        if (md.hasWorldMat)
+            std::memcpy(out.worldMat, md.worldMat, sizeof(out.worldMat));
+        out.boneOffset = md.boneOffset;
+        out.boneCount = md.boneCount;
+        if (rmvOn)
+        {
+            const uint64_t instNodeKey = (uint64_t(out.modelInst) << 32u) | uint64_t(out.nodePtr);
+            out.submeshIdx = s_rmvSubmeshCounters[instNodeKey]++;
+        }
     }
     if (t14 > 0u && (t14 - 1u) < hm.materials.size())
     {
@@ -2355,6 +2430,8 @@ void engineFrameStart()
     s_curEngineMeta = engine_gfx::kNone;
     s_lastEngineMetaPack = 0u;
     s_lastEngineMetaIdx = engine_gfx::kNone;
+    if (!s_rmvSubmeshCounters.empty())
+        s_rmvSubmeshCounters.clear();
     if (s_engineFrame % 600u == 0u)
         for (auto it = s_partCache.begin(); it != s_partCache.end();)
             if (s_engineFrame - it->second.lastFrame > 600u)
@@ -2365,6 +2442,8 @@ void engineFrameStart()
 
 void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
 {
+    const bool rmvOn = sfexa_pt_scene::rmvActive();
+    s_builder.setTrackPhases(rmvOn);
     engineFrameStart();
     for (const Entry &e : entries)
     {
@@ -2398,7 +2477,9 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
                 ++s_eng.partFails;
                 break;
             }
-            s_curEngineMeta = resolveEngineDrawMeta(e.pending);
+            if (rmvOn)
+                s_builder.setDrawPhase(e.phase);
+            s_curEngineMeta = resolveEngineDrawMeta(e.pending, e.phase);
             const uint32_t mesh = frameMesh(pc->key, pc->rows);
             for (const PartCache::Batch &b : pc->batches)
                 meshBatch(mesh, b.offset, reinterpret_cast<const uint32_t (*)[4]>(pc->rows->data() + size_t(b.offset) * 4));
@@ -2412,7 +2493,9 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
             const uint32_t at = uint32_t(s_frameRows->size() / 4);
             const uint32_t *w = reinterpret_cast<const uint32_t *>(e.bytes.data());
             s_frameRows->insert(s_frameRows->end(), w, w + e.bytes.size() / 4);
-            s_curEngineMeta = resolveEngineDrawMeta(e.pending);
+            if (rmvOn)
+                s_builder.setDrawPhase(e.phase);
+            s_curEngineMeta = resolveEngineDrawMeta(e.pending, e.phase);
             meshBatch(s_frameRowsMesh, at, reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()));
             s_curEngineMeta = engine_gfx::kNone;
             break;
@@ -2423,6 +2506,8 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
             ++s_untypedBlocks;
             break;
         case Kind::Sprite:
+            if (rmvOn)
+                s_builder.setDrawPhase(e.phase);
             s_builder.worldOverlay((e.pending & kWorldOverlay) != 0);
             if (const ScreenRecord *r = screenRecord(e.address); r && e.bytes.size() >= r->perVertex * r->vertices * 16u)
                 s_builder.screenRows(r->prim, r->perVertex == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
@@ -2430,6 +2515,8 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
             break;
         case Kind::Rows:
         {
+            if (rmvOn)
+                s_builder.setDrawPhase(e.phase);
             const uint32_t per = (e.pending >> 8) & 0xFFu;
             s_builder.worldOverlay((e.pending & kWorldOverlay) != 0);
             if (per && e.address < PS2_RAM_SIZE && e.address + e.qwc * 16u <= PS2_RAM_SIZE)
@@ -2578,7 +2665,7 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         else if constexpr (Index == 4) // part
         {
             if (a3 & 1u)
-                s_lists[subOf(rdram, a0)].push_back({Kind::Part, a1, a2 & 0xFFFFu, packEngineDrawMeta(), {}});
+                s_lists[subOf(rdram, a0)].push_back({Kind::Part, a1, a2 & 0xFFFFu, packEngineDrawMeta(), {}, currentEntryPhase()});
         }
         else if constexpr (Index == 5) // batch begin
             s_pendingBatch = {a0, a1, true};
@@ -2676,7 +2763,7 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 const uint32_t start = s_pendingBatch.buf + 0x10u;
                 const uint32_t rows = a1 > start ? (a1 - start) / 16u : 0u;
                 const uint32_t num = (load32(rdram, s_pendingBatch.buf + 0xCu) >> 16) & 0xFFu;
-                Entry e{Kind::Batch, 0, rows, packEngineDrawMeta(), {}};
+                Entry e{Kind::Batch, 0, rows, packEngineDrawMeta(), {}, currentEntryPhase()};
                 if (rows < 2 || rows > 1024 || (rows & 0xFFu) != num || !rowsAt(start, rows, e.bytes))
                     ++s_eng.batchMismatch;
                 else
@@ -2693,7 +2780,7 @@ void engineHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             constexpr const ScreenRecord *r = screenRecord(kEngineHookAddress[Index]);
             static_assert(r != nullptr);
             constexpr uint32_t size = r->perVertex * r->vertices * 16u;
-            Entry e{Kind::Sprite, kEngineHookAddress[Index], 0, s_worldOverlay ? kWorldOverlay : 0u, {}};
+            Entry e{Kind::Sprite, kEngineHookAddress[Index], 0, s_worldOverlay ? kWorldOverlay : 0u, {}, currentEntryPhase()};
             const uint32_t rec = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
             if (rec + size <= PS2_RAM_SIZE)
             {
