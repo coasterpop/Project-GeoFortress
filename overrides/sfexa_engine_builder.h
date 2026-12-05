@@ -302,6 +302,8 @@ public:
     enum class Rows : uint8_t { StRgbaXyz, RgbaXyz };
     void screenRows(uint32_t prim, Rows layout, const uint32_t (*rows)[4], uint32_t vertices)
     {
+        const uint32_t vertStart = uint32_t(frame_.vertices.size());
+        const bool trackSpan = overlay_ && curOverlayAnchor_ != kNone;
         primitive(prim);
         const uint32_t per = layout == Rows::StRgbaXyz ? 3u : 2u;
         for (uint32_t v = 0; v < vertices; ++v)
@@ -318,14 +320,28 @@ public:
             vertex(r[1][0] & 0xFFFFu, r[1][1] & 0xFFFFu, (r[1][2] >> 4) & 0xFFFFFFu, uint8_t(r[1][3] >> 4),
                    !((r[1][3] >> 15) & 1u));
         }
+        if (trackSpan)
+        {
+            const uint32_t vertEnd = uint32_t(frame_.vertices.size());
+            if (vertEnd > vertStart)
+            {
+                auto &spans = frame_.interp.overlaySpans;
+                if (!spans.empty() && spans.back().anchorIdx == curOverlayAnchor_ &&
+                    spans.back().firstVert + spans.back().vertCount == vertStart)
+                    spans.back().vertCount += (vertEnd - vertStart);
+                else
+                    spans.push_back({vertStart, vertEnd - vertStart, curOverlayAnchor_});
+            }
+        }
         ++screenDraws_;
     }
     // Screen draws over the world (enemy gauges projected from their actor, sfexa_native_list.cpp): with 16:9 they
     // keep the 4:3 coordinates but are not cut at the 4:3 middle, so they follow their object into the side columns.
-    void worldOverlay(bool on)
+    void worldOverlay(bool on, uint32_t anchorIdx = kNone)
     {
         if (on != overlay_)
             flushDraw(), overlay_ = on;
+        curOverlayAnchor_ = on ? anchorIdx : kNone;
     }
     void centeredArt() { centeredArt_ = true; }
 
@@ -537,8 +553,30 @@ public:
                          std::min(displayH_, kMainHeight), 4.0f / 3.0f};
         if (ps2_host_menu::sideExpansion())
             sideExpand(f);
-        if (f.rmv.active)
+        if (f.rmv.active || f.interp.valid)
             finalizeRmvBoundaries(f);
+        if (f.interp.valid)
+        {
+            f.interp.last3dDrawIdx = f.rmv.last3dDrawIdx;
+            f.interp.firstHudDrawIdx = f.rmv.firstHudDrawIdx;
+            f.interp.hasExplicitPhase = f.rmv.hasExplicitPhase;
+            bool hasTerrain = false;
+            for (const Draw &d : f.draws)
+            {
+                if (d.mesh != kNone && d.mesh < f.meshDraws.size() && f.meshDraws[d.mesh].fns[0][0] == 214u)
+                {
+                    hasTerrain = true;
+                    break;
+                }
+            }
+            f.interp.hasWorldTerrain = hasTerrain;
+            if (!f.rmv.active)
+            {
+                f.rmv.last3dDrawIdx = kNone;
+                f.rmv.firstHudDrawIdx = kNone;
+                f.rmv.hasExplicitPhase = false;
+            }
+        }
         drawPhases_.clear();
         curDrawPhase_ = 0u;
         trackPhases_ = false;
@@ -592,6 +630,11 @@ public:
             room(frame_.pt.dynLights, out->pt.dynLights.size());
         if (!out->rmv.boneMatrices.empty())
             room(frame_.rmv.boneMatrices, out->rmv.boneMatrices.size());
+        if (!out->interp.overlays3D.empty())
+            room(frame_.interp.overlays3D, out->interp.overlays3D.size());
+        if (!out->interp.overlaySpans.empty())
+            room(frame_.interp.overlaySpans, out->interp.overlaySpans.size());
+        curOverlayAnchor_ = kNone;
         targetIdx_.clear();
         textureIdx_.clear();
         stateIdx_.clear();
@@ -2577,6 +2620,7 @@ private:
 
     Frame frame_;
     bool overlay_ = false;
+    uint32_t curOverlayAnchor_ = kNone;
     bool centeredArt_ = false;
     bool trackPhases_ = false;
     uint8_t curDrawPhase_ = 0u;

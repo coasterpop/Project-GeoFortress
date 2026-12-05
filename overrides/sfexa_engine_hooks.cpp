@@ -297,8 +297,10 @@ namespace sfexa_engine_hooks
             readBytes(rdram, camAddr + 0x10u, c.target, 12u);
             readBytes(rdram, camAddr + 0x20u, c.view, 64u);
             readBytes(rdram, camAddr + 0x60u, c.viewProj, 64u);
-            c.rollDeg = float(readS16(rdram, camAddr + 0xA0u)) * (360.0f / 65536.0f);
-            c.fovDeg = float(readU16(rdram, camAddr + 0xA2u)) * (360.0f / 65536.0f);
+            c.rollS16 = readS16(rdram, camAddr + 0xA0u);
+            c.fovU16 = readU16(rdram, camAddr + 0xA2u);
+            c.rollDeg = float(c.rollS16) * (360.0f / 65536.0f);
+            c.fovDeg = float(c.fovU16) * (360.0f / 65536.0f);
             c.nearPlane = readF32(rdram, camAddr + 0xA4u);
             c.farPlane = readF32(rdram, camAddr + 0xA8u);
             c.aspect = readF32(rdram, camAddr + 0xACu);
@@ -1423,6 +1425,7 @@ namespace sfexa_engine_hooks
     float currentRoomFadeAlpha() { return state().activeIsRoomFade ? state().activeRoomFadeAlpha : 1.0f; }
     uint32_t currentModelIndex() { return state().activeModelIndex; }
     uint32_t currentMaterialIndex() { return state().activeMaterialIndex; }
+    uint32_t currentOverlay3DCount() { return uint32_t(state().live.overlays3D.size()); }
 }
 
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA unified engine hooks", sfexa_region::kElfName, 0x100008u, 0u, &sfexa_engine_hooks::apply)

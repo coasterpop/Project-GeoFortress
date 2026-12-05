@@ -39,9 +39,13 @@ namespace sfexa_pt_scene
     {
         return !enabled() && (rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive());
     }
+    inline bool interpActive()
+    {
+        return ps2_host_menu::nativeInterpActive();
+    }
     inline bool captureNeeded()
     {
-        return enabled() || rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive();
+        return enabled() || rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive() || interpActive();
     }
 
     inline engine_gfx::PtScene &liveScene()

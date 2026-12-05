@@ -155,6 +155,8 @@ namespace GeoFortress
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_FRAME_GEN", Label="Frame generation", Description="NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+).", Values=new[]{"off","dlss_fg","dlss_mfg_3x","dlss_mfg_4x"}, Shown=new[]{"Off","DLSS FG (2x)","DLSS MFG (3x)","DLSS MFG (4x)"}, Default="off", NativeOnly=true },
             // Gameplay
             new OptionSpec { Tab="Gameplay", Key="PS2X_60FPS", Label="Frame rate", Description="Native 60 FPS rendering, camera & animations while preserving original game logic.", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
+            new OptionSpec { Tab="Gameplay", Key="PS2X_TARGET_FPS", Label="Target frame rate", Description="Native 3D frame interpolation above 60 FPS while keeping game simulation at 60 Hz (Geo renderer).", Values=new[]{"60","120","144","240","auto"}, Shown=new[]{"60 FPS (Default)","120 FPS (Interp)","144 FPS (Interp)","240 FPS (Interp)","Match refresh"}, Default="60", NativeOnly=true },
+            new OptionSpec { Tab="Gameplay", Key="PS2X_DYNAMIC_FPS", Label="Dynamic FPS", Description="Decouples 60 Hz game logic from GPU frame rate to prevent slow-motion below 60 FPS (auto-on above 60 FPS).", Values=new[]{"0","1"}, Shown=new[]{"Off (Default)","On (No slow-mo)"}, Default="0", NativeOnly=true },
             new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_VOLUME", Label="Master volume", Description="Overall game audio output volume (0% to 100%).", Values=new[]{"0","10","20","30","40","50","60","70","80","90","100"}, Shown=new[]{"0%","10%","20%","30%","40%","50%","60%","70%","80%","90%","100%"}, Default="100" },
             new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_INTERP", Label="Audio interpolation", Description="SPU2 voice resampling filter: PS2 Gaussian, Cubic Hermite, or 8-tap Windowed Sinc.", Values=new[]{"gaussian","cubic","sinc"}, Shown=new[]{"Gaussian (PS2)","Cubic","Sinc (8-tap)"}, Default="sinc" },
             new OptionSpec { Tab="Gameplay", Key="PS2X_AUDIO_MUTE", Label="Audio", Description="Mute all game audio output (in-game shortcut: M).", Values=new[]{"0","1"}, Shown=new[]{"On","Muted"}, Default="0" },
@@ -382,7 +384,8 @@ namespace GeoFortress
         private static readonly string[] GeoBackupKeys = new[]
         {
             "PS2X_ASPECT", "PS2X_PT_MODE", "PS2X_PT_DENOISER",
-            "PS2X_UPSCALER", "PS2X_UPSCALER_HUD", "PS2X_FRAME_GEN", "PS2X_GSN_MSAA"
+            "PS2X_UPSCALER", "PS2X_UPSCALER_HUD", "PS2X_FRAME_GEN", "PS2X_GSN_MSAA",
+            "PS2X_TARGET_FPS", "PS2X_DYNAMIC_FPS"
         };
         private const string GeoBackupPrefix = "PS2X_GEOBACKUP_";
         private readonly Dictionary<string, string> _geoBackup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -705,7 +708,16 @@ namespace GeoFortress
                 _statusText.Text = msg;
             }
             string renderer = _settings["PS2X_GS_BACKEND"] == "parallel" ? "paraLLEl-GS" : "Geo renderer";
-            string fps = _settings["PS2X_60FPS"] == "1" ? "60 FPS" : "30 FPS";
+            string fps = "30 FPS";
+            if (_settings["PS2X_60FPS"] == "1")
+            {
+                string tfps = _settings.ContainsKey("PS2X_TARGET_FPS") ? _settings["PS2X_TARGET_FPS"] : "60";
+                bool fgActive = _settings.ContainsKey("PS2X_FRAME_GEN") && _settings["PS2X_FRAME_GEN"] != "off";
+                if (_settings["PS2X_GS_BACKEND"] != "parallel" && !fgActive && tfps != "60")
+                    fps = (tfps == "auto") ? "Match Hz" : (tfps + " FPS");
+                else
+                    fps = "60 FPS";
+            }
             string aspect = _settings["PS2X_ASPECT"];
             _configSummary.Text = string.Format("  {0}  \u2022  {1}  \u2022  {2}", renderer, fps, aspect);
             _play.IsEnabled = ready || (_portable && !IsGameInstalled());
@@ -756,6 +768,8 @@ namespace GeoFortress
                     if (_optionControls.ContainsKey("PS2X_UPSCALER_HUD")) _optionControls["PS2X_UPSCALER_HUD"].SelectedIndex = 0;
                     if (_optionControls.ContainsKey("PS2X_FRAME_GEN")) _optionControls["PS2X_FRAME_GEN"].SelectedIndex = 0;
                     if (_optionControls.ContainsKey("PS2X_GSN_MSAA")) _optionControls["PS2X_GSN_MSAA"].SelectedIndex = 0;
+                    if (_optionControls.ContainsKey("PS2X_TARGET_FPS")) _optionControls["PS2X_TARGET_FPS"].SelectedIndex = 0;
+                    if (_optionControls.ContainsKey("PS2X_DYNAMIC_FPS")) _optionControls["PS2X_DYNAMIC_FPS"].SelectedIndex = 0;
                 }
                 if (_optionControls.ContainsKey("PS2X_ASPECT"))
                 {
@@ -798,6 +812,8 @@ namespace GeoFortress
                     }
                 };
                 int scaleIdx = _optionControls.ContainsKey("PS2X_GSN_SCALE") ? _optionControls["PS2X_GSN_SCALE"].SelectedIndex : 0; // >=4 is 5x..10x
+                bool fps60On = _optionControls.ContainsKey("PS2X_60FPS") && _optionControls["PS2X_60FPS"].SelectedIndex != 0;
+                bool interpOn = native && fps60On && _optionControls.ContainsKey("PS2X_TARGET_FPS") && _optionControls["PS2X_TARGET_FPS"].SelectedIndex != 0;
                 setEn("PS2X_GS_BACKEND", true);
                 setEn("PS2X_GSN_MSAA", native && !rtOn && !anyUp && !fgOn && scaleIdx < 4);
                 setEn("PS2X_PT_DENOISER", rtOn);
@@ -806,7 +822,9 @@ namespace GeoFortress
                 setEn("PS2X_DLSS_PRESET", dlssSrAllowed && !rrOn);
                 setEn("PS2X_DLSS_RR_PRESET", dlssRrAllowed && rrOn);
                 setEn("PS2X_UPSCALER_HUD", native);
-                setEn("PS2X_FRAME_GEN", native);
+                setEn("PS2X_FRAME_GEN", native && !interpOn);
+                setEn("PS2X_TARGET_FPS", native && fps60On && !fgOn);
+                setEn("PS2X_DYNAMIC_FPS", native && !(interpOn && !fgOn));
                 _optionsHint.Text = native
                     ? "Resolution scales 3D targets; sprite filtering controls 2D portraits, HUD & sprites."
                     : "paraLLEl-GS uses safe 4:3–16:9 settings (Geo RT, upscaling, MSAA and ultrawide require Geo renderer).";
@@ -1971,6 +1989,8 @@ namespace GeoFortress
             _optionControls["PS2X_PT_DENOISER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_UPSCALER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_FRAME_GEN"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _optionControls["PS2X_60FPS"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _optionControls["PS2X_TARGET_FPS"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _lastNativeRenderer = _optionControls["PS2X_GS_BACKEND"].SelectedIndex == 0;
             UpdateOptionAvailability();
             UpdateReadyStatus();
