@@ -302,6 +302,8 @@ public:
     enum class Rows : uint8_t { StRgbaXyz, RgbaXyz };
     void screenRows(uint32_t prim, Rows layout, const uint32_t (*rows)[4], uint32_t vertices)
     {
+        const uint32_t vertStart = uint32_t(frame_.vertices.size());
+        const bool trackSpan = overlay_ && curOverlayAnchor_ != kNone;
         primitive(prim);
         const uint32_t per = layout == Rows::StRgbaXyz ? 3u : 2u;
         for (uint32_t v = 0; v < vertices; ++v)
@@ -318,14 +320,28 @@ public:
             vertex(r[1][0] & 0xFFFFu, r[1][1] & 0xFFFFu, (r[1][2] >> 4) & 0xFFFFFFu, uint8_t(r[1][3] >> 4),
                    !((r[1][3] >> 15) & 1u));
         }
+        if (trackSpan)
+        {
+            const uint32_t vertEnd = uint32_t(frame_.vertices.size());
+            if (vertEnd > vertStart)
+            {
+                auto &spans = frame_.interp.overlaySpans;
+                if (!spans.empty() && spans.back().anchorIdx == curOverlayAnchor_ &&
+                    spans.back().firstVert + spans.back().vertCount == vertStart)
+                    spans.back().vertCount += (vertEnd - vertStart);
+                else
+                    spans.push_back({vertStart, vertEnd - vertStart, curOverlayAnchor_});
+            }
+        }
         ++screenDraws_;
     }
     // Screen draws over the world (enemy gauges projected from their actor, sfexa_native_list.cpp): with 16:9 they
     // keep the 4:3 coordinates but are not cut at the 4:3 middle, so they follow their object into the side columns.
-    void worldOverlay(bool on)
+    void worldOverlay(bool on, uint32_t anchorIdx = kNone)
     {
         if (on != overlay_)
             flushDraw(), overlay_ = on;
+        curOverlayAnchor_ = on ? anchorIdx : kNone;
     }
     void centeredArt() { centeredArt_ = true; }
 
@@ -462,6 +478,8 @@ private:
         put(-0.5f, -0.5f, s0, t0), put(511.5f, -0.5f, s1, t0), put(-0.5f, 415.5f, s0, t1);
         put(511.5f, -0.5f, s1, t0), put(511.5f, 415.5f, s1, t1), put(-0.5f, 415.5f, s0, t1);
         frame_.draws.push_back({first, 6u, stateIndex(st)});
+        if (trackPhases_)
+            drawPhases_.push_back(10u); // RenderPhase::DisplayCopy
         curState_ = kNone;
         dirty_ = true;
         ++texStats_.displayCopies;
@@ -487,12 +505,39 @@ private:
         auto put = [&](float x, float y) { frame_.vertices.push_back({x, y, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0u}); };
         put(0.0f, 0.0f), put(x1, 0.0f), put(0.0f, y1), put(x1, 0.0f), put(x1, y1), put(0.0f, y1);
         frame_.draws.push_back({first, 6u, stateIndex(st)});
+        if (trackPhases_)
+            drawPhases_.push_back(0u); // RenderPhase::FrameStart
         curState_ = kNone;
         dirty_ = true;
         ++texStats_.clears;
     }
 
 public:
+
+    void setTrackPhases(bool on)
+    {
+        trackPhases_ = on;
+        if (!on)
+        {
+            curDrawPhase_ = 0u;
+            drawPhases_.clear();
+        }
+        else if (drawPhases_.size() < frame_.draws.size())
+        {
+            drawPhases_.resize(frame_.draws.size(), 0u);
+        }
+    }
+
+    void setDrawPhase(uint8_t phase)
+    {
+        if (!trackPhases_)
+            return;
+        if (phase != curDrawPhase_)
+        {
+            flushDraw();
+            curDrawPhase_ = phase;
+        }
+    }
 
     // End of the engine's frame list: the frame goes to the renderer. `copied`: the engine swapped since the last
     // list (0x1A23F0 sends 0x1A1880's packet: the draw buffer as one 512 x 416 sprite into the display buffer).
@@ -508,6 +553,33 @@ public:
                          std::min(displayH_, kMainHeight), 4.0f / 3.0f};
         if (ps2_host_menu::sideExpansion())
             sideExpand(f);
+        if (f.rmv.active || f.interp.valid)
+            finalizeRmvBoundaries(f);
+        if (f.interp.valid)
+        {
+            f.interp.last3dDrawIdx = f.rmv.last3dDrawIdx;
+            f.interp.firstHudDrawIdx = f.rmv.firstHudDrawIdx;
+            f.interp.hasExplicitPhase = f.rmv.hasExplicitPhase;
+            bool hasTerrain = false;
+            for (const Draw &d : f.draws)
+            {
+                if (d.mesh != kNone && d.mesh < f.meshDraws.size() && f.meshDraws[d.mesh].fns[0][0] == 214u)
+                {
+                    hasTerrain = true;
+                    break;
+                }
+            }
+            f.interp.hasWorldTerrain = hasTerrain;
+            if (!f.rmv.active)
+            {
+                f.rmv.last3dDrawIdx = kNone;
+                f.rmv.firstHudDrawIdx = kNone;
+                f.rmv.hasExplicitPhase = false;
+            }
+        }
+        drawPhases_.clear();
+        curDrawPhase_ = 0u;
+        trackPhases_ = false;
         f.serial = ++serial_;
         // Test hook: PS2X_TEST_SCALE_AT=frame:scale[,frame:scale] asks for the host menu's resolution at those frames.
         static const std::vector<std::pair<uint64_t, uint32_t>> scaleAt = [] {
@@ -554,6 +626,15 @@ public:
         room(frame_.meshDraws, out->meshDraws.size());
         if (!out->pt.drawMeta.empty())
             room(frame_.pt.drawMeta, out->pt.drawMeta.size());
+        if (!out->pt.dynLights.empty())
+            room(frame_.pt.dynLights, out->pt.dynLights.size());
+        if (!out->rmv.boneMatrices.empty())
+            room(frame_.rmv.boneMatrices, out->rmv.boneMatrices.size());
+        if (!out->interp.overlays3D.empty())
+            room(frame_.interp.overlays3D, out->interp.overlays3D.size());
+        if (!out->interp.overlaySpans.empty())
+            room(frame_.interp.overlaySpans, out->interp.overlaySpans.size());
+        curOverlayAnchor_ = kNone;
         targetIdx_.clear();
         textureIdx_.clear();
         stateIdx_.clear();
@@ -747,9 +828,18 @@ public:
             return 0;
         Captured &c = captured_[record];
         ++texStats_.uploadCalls;
+        const uint8_t upFmt = palette ? load<uint8_t>(record + 0x10) : load<uint8_t>(record + 0x13);
         const uint64_t storedHash = hashBytes(rdram_ + from, src.bytes);
-        if (c.bytes && c.from == from && c.storedHash == storedHash)
+        if (c.bytes && c.raw && c.from == from && c.storedHash == storedHash &&
+            c.bytes->size() == plain.bytes && c.raw->size() == src.bytes &&
+            c.upFormat == upFmt && c.upWidth == src.width && c.upHeight == src.height)
+        {
+            c.generation = ++captureGeneration_;
+            c.serial = serial_;
+            if (!captureOnly)
+                history_[c.generation] = c;
             return c.generation;
+        }
         auto bytes = palette ? std::make_shared<std::vector<uint8_t>>(rdram_ + from, rdram_ + from + src.bytes)
                              : plainPixels(record, src, plain, rdram_ + from);
         if (!bytes)
@@ -758,7 +848,7 @@ public:
         // The upload as the engine sends it (format, size, pixel bytes), for a GS-memory renderer loading a state
         // (uploadsIo): the same bytes as the plain rows unless the record's rows are repacked.
         const Texel own = texelOf(load<uint8_t>(record + 0x10));
-        c.upFormat = palette ? load<uint8_t>(record + 0x10) : load<uint8_t>(record + 0x13);
+        c.upFormat = upFmt;
         c.upWidth = src.width, c.upHeight = src.height;
         c.raw = palette || (src.format == own && own != Texel::Index4 && bytes->size() == src.bytes)
                     ? bytes
@@ -856,6 +946,13 @@ public:
             textureIdx_.clear();
             decoded_.clear();
             movies_.clear();
+            targets_.clear();
+            unknownTargets_.clear();
+            liveRecords_.clear();
+            recordMissed_.clear();
+            ctx_[0] = Ctx{};
+            ctx_[1] = Ctx{};
+            curState_ = kNone;
             dirty_ = true;
             std::fprintf(stderr, "[engine] state: %zu engine records\n", captured_.size());
         }
@@ -912,10 +1009,29 @@ public:
         for (const auto &[g, record] : order)
         {
             const Captured &c = captured_.at(record);
-            const uint32_t handle = load<uint32_t>(record + 0x14) & 0x1FFFFFFFu;
-            if (!handle || !inRam(handle, 2))
+            if (!c.raw || c.raw->empty() || c.upWidth == 0u || c.upHeight == 0u)
                 continue;
-            upload(uint32_t(load<uint16_t>(handle) & 0x7FFFu), c.upFormat, c.upWidth, c.upHeight, *c.raw);
+            const uint32_t rawHandle = load<uint32_t>(record + 0x14);
+            const uint32_t handle = rawHandle & 0x1FFFFFFFu;
+            if (!handle || (handle & 3u) != 0u || !inRam(handle, 4))
+                continue;
+            const uint32_t block = uint32_t(load<uint16_t>(handle) & 0x7FFFu);
+            if (block >= 16384u)
+                continue;
+            // Verify that `record` in live RDRAM still holds the same image or palette layout as this capture;
+            // freed/reused record addresses from earlier maps must never overwrite live GS VRAM blocks.
+            Source imgStored, imgPlain, palSrc;
+            const bool matchImg = imageLayout(record, imgStored, imgPlain) &&
+                                  load<uint8_t>(record + 0x13) == c.upFormat &&
+                                  imgStored.width == c.upWidth && imgStored.height == c.upHeight &&
+                                  imgStored.bytes == c.raw->size();
+            const bool matchPal = !matchImg && paletteLayout(record, palSrc) &&
+                                  load<uint8_t>(record + 0x10) == c.upFormat &&
+                                  palSrc.width == c.upWidth && palSrc.height == c.upHeight &&
+                                  palSrc.bytes == c.raw->size();
+            if (!matchImg && !matchPal)
+                continue;
+            upload(block, c.upFormat, c.upWidth, c.upHeight, *c.raw);
             ++sent;
         }
         return sent;
@@ -953,6 +1069,8 @@ public:
         meshWide_.resize(frame_.meshDraws.size());
         meshWide_.back() = wide;
         frame_.draws.push_back({first, count, curState_, uint32_t(frame_.meshDraws.size() - 1)});
+        if (trackPhases_)
+            drawPhases_.push_back(curDrawPhase_);
     }
 
     void addBuildTime(double ms)
@@ -1199,6 +1317,9 @@ private:
                     auto bytes = std::make_shared<std::vector<uint8_t>>(rdram_ + liveSrc, rdram_ + liveSrc + out.bytes);
                     c.from = liveSrc;
                     c.storedHash = hashBytes(bytes->data(), bytes->size());
+                    c.upFormat = load<uint8_t>(record + 0x10);
+                    c.upWidth = out.width;
+                    c.upHeight = out.height;
                     c.raw = bytes;
                     c.bytes = std::move(bytes);
                     c.hash = mix(hashBytes(c.bytes->data(), c.bytes->size()),
@@ -1208,7 +1329,7 @@ private:
                 }
             }
         }
-        if (const Captured *cap = recordCapture(record); cap && cap->bytes->size() >= out.bytes)
+        if (const Captured *cap = recordCapture(record); cap && cap->bytes->size() == out.bytes)
         {
             out.owned = cap->bytes, out.data = nullptr, out.hash = cap->hash;
             generation = cap->generation;
@@ -1249,7 +1370,7 @@ private:
         uint64_t key = mix(src.hash, b.key);
         if (ok && indexed(b.format))
         {
-            ok = paletteLayout(pal, clut) && recordPixels(pal, clut, gPal) && palette256(clut, b.paletteFormat, b.format == Texel::Index4, palette);
+            ok = paletteLayout(pal & 0x1FFFFFFFu, clut) && recordPixels(pal, clut, gPal) && palette256(clut, b.paletteFormat, b.format == Texel::Index4, palette);
             key = mix(key, clut.hash);
         }
         uint32_t index = kNone;
@@ -1795,11 +1916,16 @@ private:
         bool filled = false, outsideFrame = false, edgeFrame = false;
         std::vector<Draw> draws;
         draws.reserve(f.draws.size() + 16);
+        const bool keepPhases = !drawPhases_.empty() && drawPhases_.size() == f.draws.size();
+        std::vector<uint8_t> newPhases;
+        if (keepPhases)
+            newPhases.reserve(f.draws.size() + 16);
         constexpr float kEdge = 8.0f; // a vertex this close to a side counts as on it (blur taps sit a few pixels off)
         size_t overlayAt = 0;
         for (size_t di = 0; di < f.draws.size(); ++di)
         {
             const Draw &d = f.draws[di];
+            const uint8_t dPhase = keepPhases ? drawPhases_[di] : 0u;
             while (overlayAt < overlayDraws_.size() && overlayDraws_[overlayAt] < di)
                 ++overlayAt;
             const bool overlay = overlayAt < overlayDraws_.size() && overlayDraws_[overlayAt] == di;
@@ -1814,6 +1940,8 @@ private:
                     f.meshDraws[d.mesh].origin[0] -= o;
                 filled |= wide && onMain;
                 draws.push_back({d.first, d.count, hostState(d.state, wide ? Wide : Middle), d.mesh});
+                if (keepPhases)
+                    newPhases.push_back(dPhase);
                 continue;
             }
             const uint32_t per = st.topology == Topology::Triangles ? 3u : st.topology == Topology::Lines ? 2u : 1u;
@@ -1878,6 +2006,8 @@ private:
                         }
                     }
                     draws.push_back({d.first, d.count - d.count % 3u, hostState(d.state, Stretch), kNone});
+                    if (keepPhases)
+                        newPhases.push_back(dPhase);
                     continue;
                 }
             }
@@ -1887,7 +2017,11 @@ private:
             Mode runMode = Middle;
             auto flush = [&] {
                 if (runCount)
+                {
                     draws.push_back({runFirst, runCount, hostState(d.state, runMode), kNone});
+                    if (keepPhases)
+                        newPhases.push_back(dPhase);
+                }
                 runCount = 0;
             };
             uint32_t p = 0;
@@ -2050,11 +2184,15 @@ private:
                     }
                 }
                 draws.insert(draws.begin() + insertPos, Draw{vbase, 12u, wsi, kNone});
+                if (keepPhases)
+                    newPhases.insert(newPhases.begin() + insertPos, 8u);
                 filled = true;
             }
         }
         f.states = std::move(states);
         f.draws = std::move(draws);
+        if (keepPhases)
+            drawPhases_ = std::move(newPhases);
         if (centeredFullArt)
             filled = false;
         if (f.display.target < nt && f.display.width)
@@ -2323,17 +2461,98 @@ private:
         {
             Draw &prev = frame_.draws.empty() ? dummyDraw_ : frame_.draws.back();
             const bool prevOverlay = !overlayDraws_.empty() && overlayDraws_.back() + 1u == frame_.draws.size();
+            const bool samePhase = !trackPhases_ || drawPhases_.empty() || drawPhases_.back() == curDrawPhase_;
             if (!frame_.draws.empty() && prev.mesh == kNone && prev.state == curState_ && prev.first + prev.count == drawFirst_ &&
-                prevOverlay == overlay_)
+                prevOverlay == overlay_ && samePhase)
                 prev.count += drawCount_;
             else
             {
                 frame_.draws.push_back({drawFirst_, drawCount_, curState_});
+                if (trackPhases_)
+                    drawPhases_.push_back(curDrawPhase_);
                 if (overlay_)
                     overlayDraws_.push_back(uint32_t(frame_.draws.size() - 1u));
             }
         }
         drawCount_ = 0;
+    }
+
+    // Computes exact post-sideExpand 3D->PostFX/Hud2D boundary for Hybrid Raster Motion Vectors (Stage 4).
+    // Uses explicit Stage 1 Field render phases (PostFX=7, Hud2D=8) with safe Non-Field fallback.
+    void finalizeRmvBoundaries(Frame &f) const
+    {
+        f.rmv.last3dDrawIdx = kNone;
+        f.rmv.firstHudDrawIdx = kNone;
+        f.rmv.hasExplicitPhase = false;
+        const size_t nDraws = f.draws.size();
+        const size_t nTargets = f.targets.size();
+        if (!nDraws || !nTargets)
+            return;
+
+        // Main 3D color target (most depth-writing MeshDraws).
+        std::vector<uint32_t> target3dCount(nTargets, 0u);
+        uint32_t mainTarget = kNone;
+        uint32_t bestCount = 0u;
+        for (size_t i = 0; i < nDraws; ++i)
+        {
+            const Draw &d = f.draws[i];
+            if (d.mesh != kNone && d.state < f.states.size())
+            {
+                const State &st = f.states[d.state];
+                if (st.depthWrite && st.colorTarget < nTargets && !f.targets[st.colorTarget].depth)
+                {
+                    if (++target3dCount[st.colorTarget] > bestCount)
+                    {
+                        bestCount = target3dCount[st.colorTarget];
+                        mainTarget = st.colorTarget;
+                    }
+                }
+            }
+        }
+        if (mainTarget == kNone)
+            return;
+
+        const bool havePhases = (drawPhases_.size() == nDraws);
+        uint32_t firstPostFx = uint32_t(nDraws);
+        uint32_t firstHud = kNone;
+        if (havePhases)
+        {
+            for (size_t i = 0; i < nDraws; ++i)
+            {
+                const uint8_t ph = drawPhases_[i];
+                if (ph == 7u || ph == 8u) // RenderPhase::PostFX or RenderPhase::Hud2D
+                {
+                    f.rmv.hasExplicitPhase = true;
+                    if (firstPostFx == uint32_t(nDraws))
+                        firstPostFx = uint32_t(i);
+                    if (ph == 8u && firstHud == kNone)
+                        firstHud = uint32_t(i);
+                }
+            }
+        }
+
+        const size_t scanEnd = f.rmv.hasExplicitPhase ? size_t(firstPostFx) : nDraws;
+        uint32_t last3d = kNone;
+        for (size_t i = 0; i < scanEnd; ++i)
+        {
+            const Draw &d = f.draws[i];
+            if (d.state >= f.states.size())
+                continue;
+            const State &st = f.states[d.state];
+            if (!f.rmv.hasExplicitPhase && st.colorTarget == f.display.target && st.colorTarget != mainTarget &&
+                st.textured && st.texture < f.textures.size() &&
+                f.textures[st.texture].kind != Texture::Kind::Pixels &&
+                f.textures[st.texture].target == mainTarget && last3d != kNone)
+                break;
+            if (st.colorTarget == mainTarget && d.mesh != kNone &&
+                (st.depthWrite || st.depthTest != DepthTest::Off))
+            {
+                last3d = uint32_t(i);
+            }
+        }
+        f.rmv.last3dDrawIdx = last3d;
+        f.rmv.firstHudDrawIdx = (firstHud != kNone) ? firstHud
+                              : (f.rmv.hasExplicitPhase && firstPostFx < uint32_t(nDraws) ? firstPostFx : kNone);
     }
 
     // One frame in words: targets, display, per target the vertex bounds, the first draws' states.
@@ -2439,7 +2658,11 @@ private:
 
     Frame frame_;
     bool overlay_ = false;
+    uint32_t curOverlayAnchor_ = kNone;
     bool centeredArt_ = false;
+    bool trackPhases_ = false;
+    uint8_t curDrawPhase_ = 0u;
+    std::vector<uint8_t> drawPhases_;      // parallel to frame_.draws ONLY when RMV is active (empty when OFF)
     std::vector<uint32_t> overlayDraws_; // indices into frame_.draws of worldOverlay() draws, ascending
     std::unordered_map<uint64_t, uint32_t> targetIdx_;
     std::unordered_map<uint64_t, TexEntry> textureIdx_;

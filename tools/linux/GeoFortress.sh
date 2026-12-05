@@ -366,16 +366,37 @@ if [[ -n "$RECOMP_DATA" ]]; then
     fi
 fi
 
-# Steam Deck (1280x800, 16:10) defaults when not overridden
+# Default baseline (all heavy / experimental features strictly OFF; .settings.ini overrides these)
+export PS2X_GS_BACKEND="${PS2X_GS_BACKEND:-engine}"
+export PS2X_60FPS="${PS2X_60FPS:-1}"
+export PS2X_TARGET_FPS="${PS2X_TARGET_FPS:-60}"
+export PS2X_DYNAMIC_FPS="${PS2X_DYNAMIC_FPS:-0}"
+export PS2X_PT_MODE="${PS2X_PT_MODE:-0}"
+export PS2X_PT_DENOISER="${PS2X_PT_DENOISER:-reblur}"
+export PS2X_UPSCALER="${PS2X_UPSCALER:-off}"
+export PS2X_UPSCALER_QUALITY="${PS2X_UPSCALER_QUALITY:-quality}"
+export PS2X_DLSS_PRESET="${PS2X_DLSS_PRESET:-auto}"
+export PS2X_DLSS_RR_PRESET="${PS2X_DLSS_RR_PRESET:-auto}"
+export PS2X_UPSCALER_HUD="${PS2X_UPSCALER_HUD:-0}"
+export PS2X_FRAME_GEN="${PS2X_FRAME_GEN:-off}"
+export PS2X_PRESENT_PACING="${PS2X_PRESENT_PACING:-mailbox}"
+export PS2X_PRESENT_FILTER="${PS2X_PRESENT_FILTER:-1}"
+export PS2X_WINDOW_MODE="${PS2X_WINDOW_MODE:-borderless}"
+export PS2X_LANG="${PS2X_LANG:-auto}"
+export PS2X_PAD_PROMPTS="${PS2X_PAD_PROMPTS:-auto}"
+export PS2X_HIDE_HUD="${PS2X_HIDE_HUD:-0}"
+
+# Steam Deck (1280x800, 16:10) vs desktop Linux aspect, scale & perf bar defaults when not overridden
 if [[ "${SteamDeck:-0}" == "1" ]]; then
     export PS2X_ASPECT="${PS2X_ASPECT:-16:10}"
     export PS2X_GSN_SCALE="${PS2X_GSN_SCALE:-2}"
     export PS2X_GSN_MSAA="${PS2X_GSN_MSAA:-1}"
     export PS2X_POST_AA="${PS2X_POST_AA:-off}"
-    export PS2X_PRESENT_FILTER="${PS2X_PRESENT_FILTER:-1}"
-    export PS2X_WINDOW_MODE="${PS2X_WINDOW_MODE:-borderless}"
+    export PS2X_SHOW_FPS="${PS2X_SHOW_FPS:-bar}"
 else
-    export PS2X_PRESENT_FILTER="${PS2X_PRESENT_FILTER:-1}"
+    export PS2X_ASPECT="${PS2X_ASPECT:-16:9}"
+    export PS2X_GSN_SCALE="${PS2X_GSN_SCALE:-1}"
+    export PS2X_SHOW_FPS="${PS2X_SHOW_FPS:-1}"
 fi
 
 # Rotate logs (keep last 5 runs)
@@ -388,22 +409,18 @@ if [[ ${#OLD_LOGS[@]} -ge 5 ]]; then
 fi
 LOG_FILE="$LOG_DIR/run_$(date +%Y%m%d_%H%M%S).log"
 
-if [[ -n "$EXT_INI" ]]; then
-    rc=0
-    while true; do
-        set +e
-        "$RUNNER" "$ELF_PATH" 2> >(tee "$LOG_FILE" >&2)
-        rc=$?
-        set -e
-        if [[ -f "$RUNNER_INI" ]]; then
-            cp -f "$RUNNER_INI" "$EXT_INI" || true
-        fi
-        if [[ $rc -eq 75 ]]; then
-            continue
-        fi
-        break
-    done
-    exit "$rc"
-else
-    exec "$RUNNER" "$ELF_PATH" 2> >(tee "$LOG_FILE" >&2)
-fi
+rc=0
+while true; do
+    set +e
+    "$RUNNER" "$ELF_PATH" 2> >(tee "$LOG_FILE" >&2)
+    rc=$?
+    set -e
+    if [[ -n "$EXT_INI" && -f "$RUNNER_INI" ]]; then
+        cp -f "$RUNNER_INI" "$EXT_INI" || true
+    fi
+    if [[ $rc -eq 75 ]]; then
+        continue
+    fi
+    break
+done
+exit "$rc"

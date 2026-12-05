@@ -20,6 +20,34 @@ namespace sfexa_pt_scene
     }
     inline bool enabled() { return mode() != 0u; }
 
+    // Hybrid Raster Motion Vectors (Stage 4/5): active only when Geo RT is OFF and PS2X_RMV_MODE=1,
+    // or when a Raster Upscaler (FSR / DLSS) or Frame Generation (DLSS FG / MFG) is enabled. Strictly OFF by default.
+    inline std::atomic<bool> &rmvRequested()
+    {
+        static std::atomic<bool> v{[] {
+            const char *e = std::getenv("PS2X_RMV_MODE");
+            return e && e[0] != '\0' && e[0] != '0';
+        }()};
+        return v;
+    }
+    inline bool rasterUpscalerOrFgActive()
+    {
+        return ps2_host_menu::upscalerMode().load(std::memory_order_relaxed) != 0 ||
+               ps2_host_menu::frameGenMode().load(std::memory_order_relaxed) != 0;
+    }
+    inline bool rmvActive()
+    {
+        return !enabled() && (rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive());
+    }
+    inline bool interpActive()
+    {
+        return ps2_host_menu::nativeInterpActive();
+    }
+    inline bool captureNeeded()
+    {
+        return enabled() || rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive() || interpActive();
+    }
+
     inline engine_gfx::PtScene &liveScene()
     {
         static engine_gfx::PtScene s{};
@@ -81,7 +109,7 @@ namespace sfexa_pt_scene
 
     inline void captureMainCamera(const uint8_t *rdram, uint32_t camAddr, uint32_t caller)
     {
-        if (!enabled())
+        if (!captureNeeded())
             return;
         // Main camera check matching SfexaSideCamera: caller == 0x1D9CEC && *(MainPointer) == camAddr.
         const uint32_t mainPtrAddr = sfexa_region::addr(0x451244u) & 0x1FFFFFFFu;
@@ -219,11 +247,14 @@ namespace sfexa_pt_scene
             out.valid = false;
             out.mode = 0;
             out.drawMeta.clear();
+            out.dynLights.clear();
             return;
         }
         auto savedDrawMeta = std::move(out.drawMeta);
+        auto savedDynLights = std::move(out.dynLights);
         out = liveScene();
         out.drawMeta = std::move(savedDrawMeta);
+        out.dynLights = std::move(savedDynLights);
         out.mode = mode();
         frameL2() = LatchedL2{};
         frameBaseLatched() = false;

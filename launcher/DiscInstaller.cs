@@ -224,6 +224,37 @@ public static class ExaDiscInstaller
         new RegionSpec { ElfName = "SLPM_666.46", Serial = "SLPM-66646", Region = "NTSC-J", Sha256 = "BC5EE157FA4E61E34895652EC623754EC2BF5787B28B30AC8E060F2257882548" }
     };
 
+    public static string DetectFolderRegion(string sourceFolder) {
+        try {
+            sourceFolder = Path.GetFullPath(sourceFolder);
+            if (!Directory.Exists(sourceFolder)) return null;
+            if (File.Exists(Path.Combine(sourceFolder, "SLPM_666.46"))) return "jp";
+            if (File.Exists(Path.Combine(sourceFolder, "SLUS_215.67"))) return "us";
+        } catch { }
+        return null;
+    }
+
+    public static string DetectDiscRegion(string discFile) {
+        try {
+            using (var stream = new FileStream(discFile, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                SectorLayout layout = DetectLayout(stream);
+                byte[] descriptor = null;
+                for (int sector = 16; sector < 80; sector++) {
+                    var volume = ReadLogical(stream, layout, (long)sector * 2048, 2048);
+                    if (Encoding.ASCII.GetString(volume, 1, 5) != "CD001") return null;
+                    if (volume[0] == 1) { descriptor = volume; break; }
+                    if (volume[0] == 255) break;
+                }
+                if (descriptor == null || descriptor[6] != 1 || BitConverter.ToUInt16(descriptor, 128) != 2048) return null;
+                var files = new List<Entry>();
+                Walk(stream, layout, (long)U32(descriptor, 158) * 2048, checked((int)U32(descriptor, 166)), "", files, new HashSet<long>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0);
+                if (files.Any(f => f.Path.Equals("SLPM_666.46", StringComparison.OrdinalIgnoreCase))) return "jp";
+                if (files.Any(f => f.Path.Equals("SLUS_215.67", StringComparison.OrdinalIgnoreCase))) return "us";
+            }
+        } catch { }
+        return null;
+    }
+
     public static void Install(string discFile, string destination, string expectedElfHash, string progressFile) {
         destination = Path.GetFullPath(destination);
         if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Game data already exists. The installer never overwrites an installation.");

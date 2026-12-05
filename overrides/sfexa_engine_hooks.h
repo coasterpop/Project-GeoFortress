@@ -103,6 +103,8 @@ namespace sfexa_engine_hooks
         float aspect = 0.0f;
         float fovDeg = 0.0f;
         float rollDeg = 0.0f;
+        int16_t rollS16 = 0;
+        uint16_t fovU16 = 0u;
         float viewport[4] = {};
         float projM00 = 0.0f;
         float projM11 = 0.0f;
@@ -270,4 +272,5 @@ namespace sfexa_engine_hooks
     float currentRoomFadeAlpha();
     uint32_t currentModelIndex();
     uint32_t currentMaterialIndex();
+    uint32_t currentOverlay3DCount();
 }

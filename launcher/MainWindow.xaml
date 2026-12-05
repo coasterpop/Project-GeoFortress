@@ -1,54 +1,55 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
- Title="Project Geo-Fortress" Width="1440" Height="902" MinWidth="960" MinHeight="601"
- WindowStyle="None" ResizeMode="CanResize" BorderThickness="1" BorderBrush="#D6C7B0"
- WindowStartupLocation="CenterScreen" Background="#FAF6EE"
- FontFamily="Segoe UI" FontWeight="Normal" Foreground="#172B40"
+ Title="Project Geo-Fortress" Width="1040" Height="680" MinWidth="880" MinHeight="580"
+ WindowStyle="None" ResizeMode="CanResize" BorderThickness="1" BorderBrush="#D4C9B8"
+ WindowStartupLocation="CenterScreen" Background="#F6F1E7"
+ FontFamily="Segoe UI, Meiryo UI, Microsoft YaHei UI" FontWeight="Normal" Foreground="#182230"
  TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="ClearType">
  <shell:WindowChrome.WindowChrome>
   <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
  </shell:WindowChrome.WindowChrome>
+
  <Window.Resources>
+  <!-- Obsidian Primary Button (Deep Matte Obsidian + Subtle Warm Relief) -->
   <Style x:Key="PrimaryButton" TargetType="Button">
-   <Setter Property="Height" Value="62"/>
-   <Setter Property="FontFamily" Value="Georgia"/>
-   <Setter Property="FontSize" Value="24"/>
+   <Setter Property="Height" Value="50"/>
+   <Setter Property="FontFamily" Value="Georgia, Segoe UI"/>
+   <Setter Property="FontSize" Value="17.5"/>
    <Setter Property="FontWeight" Value="Bold"/>
-   <Setter Property="Foreground" Value="#FCF8F0"/>
+   <Setter Property="Foreground" Value="#FAF7F0"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="10" BorderThickness="1.5" BorderBrush="#C89B54" Padding="24,0">
+      <Border x:Name="Bd" CornerRadius="6" BorderBrush="#0B0E14" BorderThickness="1" Padding="20,0">
        <Border.Background>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-         <GradientStop Color="#1B3552" Offset="0"/>
-         <GradientStop Color="#13263C" Offset="1"/>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+         <GradientStop Color="#1F2530" Offset="0"/>
+         <GradientStop Color="#11151D" Offset="1"/>
         </LinearGradientBrush>
        </Border.Background>
        <Border.Effect>
-        <DropShadowEffect Color="#3A2510" ShadowDepth="3" BlurRadius="14" Opacity="0.24" Direction="270"/>
+        <DropShadowEffect Color="#0C1018" ShadowDepth="4" BlurRadius="14" Opacity="0.24" Direction="270"/>
        </Border.Effect>
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#E3BA72"/>
         <Setter TargetName="Bd" Property="Background">
          <Setter.Value>
-          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-           <GradientStop Color="#25476D" Offset="0"/>
-           <GradientStop Color="#1A3350" Offset="1"/>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+           <GradientStop Color="#2A3242" Offset="0"/>
+           <GradientStop Color="#181E29" Offset="1"/>
           </LinearGradientBrush>
          </Setter.Value>
         </Setter>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#0F1F30"/>
+        <Setter TargetName="Bd" Property="Background" Value="#0C1017"/>
        </Trigger>
        <Trigger Property="IsEnabled" Value="False">
-        <Setter TargetName="Bd" Property="Opacity" Value="0.55"/>
+        <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
         <Setter Property="Cursor" Value="Arrow"/>
        </Trigger>
       </ControlTemplate.Triggers>
@@ -57,32 +58,58 @@
    </Setter>
   </Style>
 
+  <!-- Home Quick-Preset Segment Pill -->
+  <Style x:Key="HomePresetButton" TargetType="Button">
+   <Setter Property="Height" Value="32"/>
+   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontSize" Value="12.5"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="#5C5449"/>
+   <Setter Property="Background" Value="#E7DFCF"/>
+   <Setter Property="BorderBrush" Value="#D6CBB8"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="8,0">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#FAF7F0"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#B89960"/>
+        <Setter Property="Foreground" Value="#141C27"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Clean Editorial Secondary Button (Warm Paper) -->
   <Style x:Key="SecondaryButton" TargetType="Button">
-   <Setter Property="Height" Value="54"/>
-   <Setter Property="FontFamily" Value="Georgia"/>
-   <Setter Property="FontSize" Value="20"/>
+   <Setter Property="Height" Value="42"/>
+   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontSize" Value="14.5"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Foreground" Value="#1B324A"/>
+   <Setter Property="Foreground" Value="#1C2C40"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="10" Background="#EBFAF5EC" BorderBrush="#CBB696" BorderThickness="1.25" Padding="20,0">
-       <Border.Effect>
-        <DropShadowEffect Color="#5E4A32" ShadowDepth="2" BlurRadius="10" Opacity="0.10" Direction="270"/>
-       </Border.Effect>
+      <Border x:Name="Bd" CornerRadius="6" Background="#FAF6EE" BorderBrush="#CFC4B0" BorderThickness="1" Padding="14,0">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#FFFDF9"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#B68740"/>
+        <Setter TargetName="Bd" Property="Background" Value="#FFFFFF"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#9E927E"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#EFE4D2"/>
+        <Setter TargetName="Bd" Property="Background" Value="#ECE4D5"/>
        </Trigger>
        <Trigger Property="IsEnabled" Value="False">
-        <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+        <Setter TargetName="Bd" Property="Opacity" Value="0.48"/>
         <Setter Property="Cursor" Value="Arrow"/>
        </Trigger>
       </ControlTemplate.Triggers>
@@ -91,27 +118,32 @@
    </Setter>
   </Style>
 
+  <!-- Compact Modal Action Button -->
   <Style x:Key="ModalActionButton" TargetType="Button">
-   <Setter Property="Height" Value="42"/>
+   <Setter Property="Height" Value="36"/>
    <Setter Property="FontFamily" Value="Segoe UI"/>
-   <Setter Property="FontSize" Value="16"/>
+   <Setter Property="FontSize" Value="13.5"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Foreground" Value="#1B324A"/>
+   <Setter Property="Foreground" Value="#1D2F45"/>
    <Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Margin" Value="0,0,10,8"/>
+   <Setter Property="Margin" Value="0,0,8,8"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="7" Background="#F4EDE0" BorderBrush="#CEBC9F" BorderThickness="1" Padding="16,0">
+      <Border x:Name="Bd" CornerRadius="5" Background="#F4EFE4" BorderBrush="#CFC4B0" BorderThickness="1" Padding="14,0">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#FFFBF2"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#B68740"/>
+        <Setter TargetName="Bd" Property="Background" Value="#FFFFFF"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#988B76"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#E9DEC9"/>
+        <Setter TargetName="Bd" Property="Background" Value="#E7DEC9"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Bd" Property="Opacity" Value="0.48"/>
+        <Setter Property="Cursor" Value="Arrow"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -119,27 +151,27 @@
    </Setter>
   </Style>
 
+  <!-- Primary Modal Action Button -->
   <Style x:Key="ModalPrimaryButton" TargetType="Button">
-   <Setter Property="Height" Value="44"/>
-   <Setter Property="MinWidth" Value="120"/>
+   <Setter Property="Height" Value="38"/>
+   <Setter Property="MinWidth" Value="108"/>
    <Setter Property="FontFamily" Value="Segoe UI"/>
-   <Setter Property="FontSize" Value="17"/>
+   <Setter Property="FontSize" Value="14"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Foreground" Value="#FCF8F0"/>
+   <Setter Property="Foreground" Value="#FAF7F0"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="8" Background="#19334E" BorderBrush="#C89B54" BorderThickness="1.2" Padding="24,0">
+      <Border x:Name="Bd" CornerRadius="5" Background="#1D2F45" BorderBrush="#152436" BorderThickness="1" Padding="20,0">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#24466A"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#E3BA72"/>
+        <Setter TargetName="Bd" Property="Background" Value="#28405E"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#102235"/>
+        <Setter TargetName="Bd" Property="Background" Value="#142233"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -147,29 +179,27 @@
    </Setter>
   </Style>
 
-  <Style x:Key="SettingsTabButton" TargetType="Button">
-   <Setter Property="Height" Value="40"/>
+  <!-- Settings Left Rail Tab Button -->
+  <Style x:Key="RailTabButton" TargetType="Button">
+   <Setter Property="Height" Value="38"/>
    <Setter Property="FontFamily" Value="Segoe UI"/>
-   <Setter Property="FontSize" Value="15.5"/>
+   <Setter Property="FontSize" Value="14"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="HorizontalContentAlignment" Value="Left"/>
    <Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Margin" Value="3,2"/>
+   <Setter Property="Margin" Value="0,0,0,3"/>
    <Setter Property="Background" Value="Transparent"/>
-   <Setter Property="Foreground" Value="#1F3347"/>
+   <Setter Property="Foreground" Value="#3D4959"/>
    <Setter Property="BorderBrush" Value="Transparent"/>
-   <Setter Property="BorderThickness" Value="1.2"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="10,0">
-       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <Border x:Name="Bd" CornerRadius="5" Background="{TemplateBinding Background}" Padding="12,0">
+       <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Opacity" Value="0.92"/>
-       </Trigger>
-       <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Opacity" Value="0.82"/>
+        <Setter TargetName="Bd" Property="Opacity" Value="0.9"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -177,23 +207,56 @@
    </Setter>
   </Style>
 
-  <Style x:Key="WindowChromeBtn" TargetType="Button">
-   <Setter Property="Width" Value="42"/>
-   <Setter Property="Height" Value="42"/>
+  <!-- Quick Preset Rail Button -->
+  <Style x:Key="PresetRailButton" TargetType="Button">
+   <Setter Property="Height" Value="31"/>
    <Setter Property="FontFamily" Value="Segoe UI"/>
-   <Setter Property="FontSize" Value="18"/>
-   <Setter Property="Foreground" Value="#3E362E"/>
+   <Setter Property="FontSize" Value="12.5"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="HorizontalContentAlignment" Value="Left"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Margin" Value="0,0,0,3"/>
+   <Setter Property="Foreground" Value="#3C4654"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="4" Background="#EAE2D3" BorderBrush="#D9CEBC" BorderThickness="1" Padding="10,0">
+       <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#FAF6EE"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="#B4A48D"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#DDD3C0"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Clean Editorial Window Chrome Buttons (Minimize, Maximize/Restore, Close) -->
+  <Style x:Key="WindowChromeBtn" TargetType="Button">
+   <Setter Property="Width" Value="32"/>
+   <Setter Property="Height" Value="30"/>
+   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontSize" Value="13.5"/>
+   <Setter Property="Foreground" Value="#48505C"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="21" Background="#CCFAF6EE" BorderBrush="#D6C6AE" BorderThickness="1">
+      <Border x:Name="Bd" CornerRadius="4" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#FFFDF9"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#B68740"/>
+        <Setter TargetName="Bd" Property="Background" Value="#E2DAC9"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#D4C9B6"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -205,13 +268,16 @@
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="21" Background="#CCFAF6EE" BorderBrush="#D6C6AE" BorderThickness="1">
+      <Border x:Name="Bd" CornerRadius="4" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#C43B35"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#A52E28"/>
+        <Setter TargetName="Bd" Property="Background" Value="#B53835"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#8F2826"/>
         <Setter Property="Foreground" Value="#FFFFFF"/>
        </Trigger>
       </ControlTemplate.Triggers>
@@ -219,350 +285,650 @@
     </Setter.Value>
    </Setter>
   </Style>
+
+  <!-- Custom Flat Editorial ComboBox (Eliminates Default Win32 Grey Gradients) -->
+  <Style TargetType="ComboBox">
+   <Setter Property="Foreground" Value="#182230"/>
+   <Setter Property="Background" Value="#FAF6EE"/>
+   <Setter Property="BorderBrush" Value="#CFC4B0"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Height" Value="34"/>
+   <Setter Property="FontSize" Value="13.5"/>
+   <Setter Property="Padding" Value="10,0,28,0"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ComboBox">
+      <Grid>
+       <ToggleButton x:Name="ToggleButton" ClickMode="Press" Focusable="False"
+                     IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+        <ToggleButton.Template>
+         <ControlTemplate TargetType="ToggleButton">
+          <Border x:Name="Border" CornerRadius="5" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                  BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}" BorderThickness="1">
+           <Grid>
+            <Grid.ColumnDefinitions>
+             <ColumnDefinition Width="*"/>
+             <ColumnDefinition Width="26"/>
+            </Grid.ColumnDefinitions>
+            <Path Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  Data="M 0 0 L 4.5 4.5 L 9 0 Z" Fill="#556070"/>
+           </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="Border" Property="Background" Value="#FFFFFF"/>
+            <Setter TargetName="Border" Property="BorderBrush" Value="#9E927E"/>
+           </Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate>
+        </ToggleButton.Template>
+       </ToggleButton>
+       <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                         Content="{TemplateBinding SelectionBoxItem}"
+                         ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                         Margin="10,0,28,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+       <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+              AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+        <Border x:Name="DropDownBorder" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="260"
+                Background="#FAF6EE" BorderBrush="#BEB19B" BorderThickness="1" CornerRadius="5" Margin="0,3,0,0" Padding="3">
+         <Border.Effect>
+          <DropShadowEffect Color="#1A2230" ShadowDepth="3" BlurRadius="12" Opacity="0.16"/>
+         </Border.Effect>
+         <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel IsItemsHost="True"/>
+         </ScrollViewer>
+        </Border>
+       </Popup>
+      </Grid>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <Style TargetType="ComboBoxItem">
+   <Setter Property="Padding" Value="9,6"/>
+   <Setter Property="FontSize" Value="13.5"/>
+   <Setter Property="Foreground" Value="#182230"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ComboBoxItem">
+      <Border x:Name="Bd" CornerRadius="4" Background="Transparent" Padding="{TemplateBinding Padding}">
+       <ContentPresenter VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsHighlighted" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#EAE2D3"/>
+       </Trigger>
+       <Trigger Property="IsSelected" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="#1D2F45"/>
+        <Setter Property="Foreground" Value="#FAF7F0"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value="0.45"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Round-Knob Pill Toggle Switch (Off/On Options) -->
+  <Style x:Key="ToggleSwitch" TargetType="CheckBox">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="CheckBox">
+      <Border x:Name="Track" Width="46" Height="24" CornerRadius="12" Background="#CFC5B4" BorderBrush="#B8AC99" BorderThickness="1">
+       <Grid>
+        <Ellipse x:Name="Knob" Width="18" Height="18" Fill="#FAF7F0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0">
+         <Ellipse.Effect>
+          <DropShadowEffect Color="#141C27" ShadowDepth="1" BlurRadius="3" Opacity="0.26" Direction="270"/>
+         </Ellipse.Effect>
+        </Ellipse>
+       </Grid>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="Track" Property="Background" Value="#182332"/>
+        <Setter TargetName="Track" Property="BorderBrush" Value="#101824"/>
+        <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+        <Setter TargetName="Knob" Property="Margin" Value="0,0,2,0"/>
+       </Trigger>
+       <MultiTrigger>
+        <MultiTrigger.Conditions>
+         <Condition Property="IsMouseOver" Value="True"/>
+         <Condition Property="IsChecked" Value="False"/>
+        </MultiTrigger.Conditions>
+        <Setter TargetName="Track" Property="Background" Value="#C2B7A4"/>
+        <Setter TargetName="Track" Property="BorderBrush" Value="#A89B86"/>
+       </MultiTrigger>
+       <MultiTrigger>
+        <MultiTrigger.Conditions>
+         <Condition Property="IsMouseOver" Value="True"/>
+         <Condition Property="IsChecked" Value="True"/>
+        </MultiTrigger.Conditions>
+        <Setter TargetName="Track" Property="Background" Value="#24354B"/>
+       </MultiTrigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value="0.42"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Diagnostic Card Border Style -->
+  <Style x:Key="DiagCard" TargetType="Border">
+   <Setter Property="Background" Value="#F3EDE1"/>
+   <Setter Property="BorderBrush" Value="#DDD2BF"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="7"/>
+   <Setter Property="Padding" Value="14,12"/>
+   <Setter Property="Margin" Value="5"/>
+  </Style>
  </Window.Resources>
 
- <Viewbox Stretch="Uniform">
-  <Grid Width="1584" Height="992" Background="#FAF6EE">
-   <Image x:Name="Artwork" Stretch="Uniform" Height="880" Margin="0,56,42,56" HorizontalAlignment="Right" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+ <!-- Adaptive Root Grid (Free Resize, Aero Snap, Maximize/Restore — Light Obsidian Editorial) -->
+ <Grid x:Name="RootGrid">
+  <Grid.Background>
+   <RadialGradientBrush Center="0.80,0.28" GradientOrigin="0.80,0.28" RadiusX="0.88" RadiusY="0.95">
+    <GradientStop Color="#FCF9F2" Offset="0"/>
+    <GradientStop Color="#F6F1E6" Offset="0.52"/>
+    <GradientStop Color="#ECE4D5" Offset="1"/>
+   </RadialGradientBrush>
+  </Grid.Background>
+  <Grid.RowDefinitions>
+   <RowDefinition Height="52"/>
+   <RowDefinition Height="*"/>
+   <RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
 
-   <Rectangle IsHitTestVisible="False">
-    <Rectangle.Fill>
-     <LinearGradientBrush StartPoint="0,0.5" EndPoint="0.62,0.5">
-      <GradientStop Color="#F4FAF6EE" Offset="0.0"/>
-      <GradientStop Color="#E6FAF6EE" Offset="0.58"/>
-      <GradientStop Color="#99FAF6EE" Offset="0.80"/>
-      <GradientStop Color="#00FAF6EE" Offset="1.0"/>
-     </LinearGradientBrush>
-    </Rectangle.Fill>
-   </Rectangle>
-
-   <Border BorderBrush="#CBB89C" BorderThickness="1" IsHitTestVisible="False"/>
-   <Border x:Name="DragBar" VerticalAlignment="Top" Height="74" Background="Transparent"/>
-
-   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,24,0">
-    <Button x:Name="Minimize" Content="&#x2013;" Style="{StaticResource WindowChromeBtn}" Margin="0,0,10,0" AutomationProperties.Name="Minimize"/>
-    <Button x:Name="Close" Content="&#x2715;" Style="{StaticResource WindowCloseBtn}" AutomationProperties.Name="Close"/>
+  <!-- Top Bar: Unified 48px Left Anchor + Full Drag Strip + Language Selector + Window Chrome -->
+  <Border x:Name="DragBar" Grid.Row="0" Background="Transparent"/>
+  <Grid Grid.Row="0" Margin="48,0,16,0">
+   <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+    <TextBlock Text="GEO-FORTRESS" FontFamily="Consolas" FontSize="11.5" FontWeight="Bold" Foreground="#8C6930" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    <TextBlock Text="  //  " FontFamily="Consolas" FontSize="11.5" Foreground="#B8AC99" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    <TextBlock FontFamily="Consolas" FontSize="11.5" Foreground="#7A7060" VerticalAlignment="Center" IsHitTestVisible="False"><Run x:Name="VersionLabel" Text="v0.8.1.1 Beta"/></TextBlock>
+    <TextBlock Text="  //  " FontFamily="Consolas" FontSize="11.5" Foreground="#B8AC99" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    <Button x:Name="RegionSwitchBtn" Cursor="Hand" VerticalAlignment="Center" Padding="0" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Game Region">
+     <Button.Template>
+      <ControlTemplate TargetType="Button">
+       <Border x:Name="Bd" CornerRadius="4" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="6,2">
+        <ContentPresenter VerticalAlignment="Center"/>
+       </Border>
+       <ControlTemplate.Triggers>
+        <MultiTrigger>
+         <MultiTrigger.Conditions>
+          <Condition Property="IsMouseOver" Value="True"/>
+          <Condition Property="IsEnabled" Value="True"/>
+         </MultiTrigger.Conditions>
+         <Setter TargetName="Bd" Property="Background" Value="#EAE2D2"/>
+         <Setter TargetName="Bd" Property="BorderBrush" Value="#C8B99D"/>
+        </MultiTrigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate>
+     </Button.Template>
+     <TextBlock x:Name="RegionTag" Text="NTSC-U" FontFamily="Consolas" FontSize="11.5" FontWeight="Bold" Foreground="#5E5549"/>
+    </Button>
    </StackPanel>
 
-   <Grid HorizontalAlignment="Left" Width="640" Margin="68,46,0,34">
-    <Grid.RowDefinitions>
-     <RowDefinition Height="*"/>
-     <RowDefinition Height="Auto"/>
-     <RowDefinition Height="Auto"/>
-    </Grid.RowDefinitions>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+    <ComboBox x:Name="HomeLangCombo" Width="140" Height="28" FontSize="12" Padding="8,0,24,0" Margin="0,0,10,0" AutomationProperties.Name="Language"/>
+    <Button x:Name="Minimize" Content="&#x2013;" Style="{StaticResource WindowChromeBtn}" Margin="0,0,2,0" AutomationProperties.Name="Minimize"/>
+    <Button x:Name="Maximize" Content="&#x25A1;" Style="{StaticResource WindowChromeBtn}" Margin="0,0,2,0" AutomationProperties.Name="Maximize"/>
+    <Button x:Name="Close" Content="&#x2715;" Style="{StaticResource WindowCloseBtn}" AutomationProperties.Name="Close"/>
+   </StackPanel>
+  </Grid>
 
-    <StackPanel Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Center" Width="500">
-     <Grid Height="370" HorizontalAlignment="Center" Margin="0,0,0,10">
-      <Image x:Name="Emblem" Height="370" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality">
-       <Image.Effect>
-        <DropShadowEffect Color="#7A5B32" ShadowDepth="2" BlurRadius="16" Opacity="0.16"/>
-       </Image.Effect>
-      </Image>
-      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,42,0,0" IsHitTestVisible="False">
-       <TextBlock Text="Project" FontFamily="Georgia" FontSize="48" FontWeight="Bold" Foreground="#1E2B38" HorizontalAlignment="Center" Margin="0,0,0,-6">
-        <TextBlock.Effect>
-         <DropShadowEffect Color="#FFFDF7" ShadowDepth="0" BlurRadius="12" Opacity="1"/>
-        </TextBlock.Effect>
-       </TextBlock>
-       <TextBlock Text="Geo-Fortress" FontFamily="Georgia" FontSize="66" FontWeight="Bold" Foreground="#162638" HorizontalAlignment="Center">
-        <TextBlock.Effect>
-         <DropShadowEffect Color="#FFFDF7" ShadowDepth="0" BlurRadius="14" Opacity="1"/>
-        </TextBlock.Effect>
-       </TextBlock>
-      </StackPanel>
-     </Grid>
+  <!-- Center Stage: 2-Column Adaptive Grid Guaranteeing Zero Overlap Between Hero & Right Astrolabe -->
+  <Grid Grid.Row="1" Margin="48,0,44,0">
+   <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="Auto"/>
+    <ColumnDefinition Width="*"/>
+   </Grid.ColumnDefinitions>
 
-     <Grid Width="310" Margin="0,2,0,10">
-      <Rectangle Height="1.2" VerticalAlignment="Center">
-       <Rectangle.Fill>
-        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-         <GradientStop Color="#00C49A55" Offset="0"/>
-         <GradientStop Color="#C49A55" Offset="0.5"/>
-         <GradientStop Color="#00C49A55" Offset="1"/>
-        </LinearGradientBrush>
-       </Rectangle.Fill>
-      </Rectangle>
-      <Polygon Points="0,6 6,0 12,6 6,12" Fill="#C49A55" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-     </Grid>
-
-     <TextBlock Text="Shining Force EXA Recompiled" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#233344" HorizontalAlignment="Center" Margin="0,0,0,26"/>
-
-     <StackPanel Width="340" HorizontalAlignment="Center">
-      <Button x:Name="Play" Content="Play" Style="{StaticResource PrimaryButton}" Margin="0,0,0,12" AutomationProperties.Name="Play"/>
-      <Grid Margin="0,0,0,12">
-       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*"/>
-        <ColumnDefinition Width="12"/>
-        <ColumnDefinition Width="*"/>
-       </Grid.ColumnDefinitions>
-       <Button x:Name="Settings" Grid.Column="0" Content="Settings" Style="{StaticResource SecondaryButton}" AutomationProperties.Name="Settings"/>
-       <Button x:Name="Exit" Grid.Column="2" Content="Exit" Style="{StaticResource SecondaryButton}" AutomationProperties.Name="Exit"/>
-      </Grid>
-      <Button x:Name="SystemCheck" Content="System Compatibility Check" Style="{StaticResource SecondaryButton}" Height="44" FontSize="16" Margin="0,0,0,8" AutomationProperties.Name="System Compatibility Check"/>
-      <Button x:Name="UpdateBanner" Visibility="Collapsed" Cursor="Hand" Margin="0,2,0,0" AutomationProperties.Name="Update Available">
-       <Button.Template>
-        <ControlTemplate TargetType="Button">
-         <Border x:Name="Bd" CornerRadius="9" Background="#FFF6E2" BorderBrush="#C89B54" BorderThickness="1.25" Padding="14,9">
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-           <Ellipse Width="9" Height="9" Fill="#C89B54" VerticalAlignment="Center" Margin="0,0,9,0"/>
-           <TextBlock x:Name="UpdateBannerText" Text="Update available" FontFamily="Segoe UI" FontSize="15" FontWeight="SemiBold" Foreground="#1B324A" VerticalAlignment="Center"/>
-          </StackPanel>
-         </Border>
-         <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True">
-           <Setter TargetName="Bd" Property="Background" Value="#FFFDF5"/>
-           <Setter TargetName="Bd" Property="BorderBrush" Value="#A87A32"/>
-          </Trigger>
-         </ControlTemplate.Triggers>
-        </ControlTemplate>
-       </Button.Template>
-      </Button>
-     </StackPanel>
+   <!-- Left Hero Block (Strict 48px Left Anchor + Flush 500px Action & Preset Alignment) -->
+   <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Left" Width="500">
+    <!-- Kicker Row -->
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
+     <Rectangle Width="36" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="#A62E30" VerticalAlignment="Center" Margin="0,0,12,0"/>
+     <TextBlock Text="PROJECT GEO-FORTRESS  ·  NATIVE PC PORT" FontFamily="Segoe UI" FontSize="11.5" FontWeight="SemiBold" Foreground="#8C6930" VerticalAlignment="Center"/>
     </StackPanel>
 
-    <StackPanel Grid.Row="1" HorizontalAlignment="Center" Margin="0,0,0,14">
-     <Border HorizontalAlignment="Center" Background="#E6FAF5EC" BorderBrush="#D6C6AE" BorderThickness="1" CornerRadius="18" Padding="18,9" Margin="0,0,0,10">
-      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-       <Ellipse x:Name="StatusDot" Width="11" Height="11" Fill="#BE3A34" VerticalAlignment="Center" Margin="0,1,10,0"/>
-       <TextBlock FontFamily="Segoe UI" FontSize="15.5" VerticalAlignment="Center">
-        <Run x:Name="StatusText" Text="Checking game files..." FontWeight="SemiBold" Foreground="#1E3347"/>
-        <Run x:Name="ConfigSummary" Text="" Foreground="#7A6D5E"/>
-       </TextBlock>
+    <!-- Display Title & Subtitle (Clean, No Duplicate Japanese Text) -->
+    <TextBlock Text="Geo-Fortress" FontFamily="Palatino Linotype, Georgia" FontSize="62" FontWeight="Bold" Foreground="#131B26" Margin="-2,-4,0,6"/>
+    <TextBlock Text="Shining Force EXA Recompiled" FontFamily="Georgia" FontSize="19" Foreground="#4C5868" Margin="0,0,0,28"/>
+
+    <!-- Flush Action Row (Exact 500px Width) -->
+    <Grid Width="500" Margin="0,0,0,14">
+     <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="210"/>
+      <ColumnDefinition Width="10"/>
+      <ColumnDefinition Width="*"/>
+      <ColumnDefinition Width="10"/>
+      <ColumnDefinition Width="*"/>
+     </Grid.ColumnDefinitions>
+     <Button x:Name="Play" Grid.Column="0" Style="{StaticResource PrimaryButton}" AutomationProperties.Name="Play">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+       <TextBlock Text="&#x25B6;" FontSize="11.5" Foreground="#D4494B" VerticalAlignment="Center" Margin="0,1,9,0"/>
+       <TextBlock x:Name="PlayBtnText" Text="Play" VerticalAlignment="Center"/>
       </StackPanel>
-     </Border>
-     <TextBlock FontFamily="Segoe UI" FontSize="13.5" HorizontalAlignment="Center" TextAlignment="Center" VerticalAlignment="Center">
-      <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/coasterpop/Project-GeoFortress" Foreground="#1B4874" TextDecorations="None">GitHub: coasterpop/Project-GeoFortress</Hyperlink>
-      <Run Text="  &#x2022;  " Foreground="#A59580"/>
-      <Hyperlink x:Name="CheckUpdatesLink" Foreground="#8C6429" TextDecorations="None">Check for updates</Hyperlink>
-      <Run x:Name="VersionLabel" Text="" Foreground="#8E8070"/>
-     </TextBlock>
-    </StackPanel>
+     </Button>
+     <Button x:Name="Settings" Grid.Column="2" Content="Settings" Style="{StaticResource SecondaryButton}" Height="50" FontSize="13.5" AutomationProperties.Name="Settings"/>
+     <Button x:Name="DataSavesBtn" Grid.Column="4" Content="Data &amp; Saves" Style="{StaticResource SecondaryButton}" Height="50" FontSize="13.5" AutomationProperties.Name="Data &amp; Saves"/>
+    </Grid>
 
-    <TextBlock x:Name="LegalFooter" Grid.Row="2" xml:space="preserve" Width="580" HorizontalAlignment="Center" TextAlignment="Center" FontFamily="Georgia" FontSize="11" LineHeight="15.5" Foreground="#877E73" TextWrapping="Wrap" IsHitTestVisible="False"><Italic>Project Geo-Fortress </Italic><Run Text="is a non-commercial fan project. The original game "/><Italic>Shining Force EXA</Italic><Run Text=" (&#169; 2007 SEGA) was developed by Neverland Co., Ltd. and published by SEGA. "/><Italic>Shining Force</Italic><Run Text=", all related characters, logos, and original assets are trademarks or registered trademarks of SEGA Corporation. This project is not affiliated with, endorsed, sponsored, or specifically approved by SEGA."/></TextBlock>
-   </Grid>
-
-   <Grid x:Name="SettingsPanel" Visibility="Collapsed" Background="#66101B28">
-    <Border Width="920" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,30,38,28" VerticalAlignment="Center">
-     <Border.Effect>
-      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
-     </Border.Effect>
-     <StackPanel>
-      <Grid Margin="0,0,0,16">
-       <StackPanel>
-        <TextBlock Text="SETTINGS" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
-        <TextBlock Text="Display, Graphics &amp; Game Data" FontFamily="Palatino Linotype, Georgia" FontSize="30" FontWeight="Bold" Foreground="#142940"/>
-       </StackPanel>
-       <TextBlock Text="In-game menu: R1 + SELECT / F1  &#x2022;  Overlay: F3" FontSize="13.5" Foreground="#7A6D5E" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,4"/>
-      </Grid>
-
-      <Border Background="#EFE6D7" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="11" Padding="4" Margin="0,0,0,18">
-       <UniformGrid Columns="6">
-        <Button x:Name="TabDisplay" Content="Display" Style="{StaticResource SettingsTabButton}"/>
-        <Button x:Name="TabGraphics" Content="Graphics" Style="{StaticResource SettingsTabButton}"/>
-        <Button x:Name="TabRtUpscaling" Content="RT &amp; Upscaling" Style="{StaticResource SettingsTabButton}"/>
-        <Button x:Name="TabGameplay" Content="Gameplay" Style="{StaticResource SettingsTabButton}"/>
-        <Button x:Name="TabData" Content="Game Data" Style="{StaticResource SettingsTabButton}"/>
-        <Button x:Name="TabDebug" Content="Debug" Style="{StaticResource SettingsTabButton}"/>
-       </UniformGrid>
-      </Border>
-
-      <Grid Height="430">
-       <ScrollViewer x:Name="DisplayTabView" VerticalScrollBarVisibility="Auto">
-        <Grid x:Name="DisplayOptionsGrid">
-         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="320"/>
-         </Grid.ColumnDefinitions>
-        </Grid>
-       </ScrollViewer>
-
-       <ScrollViewer x:Name="GraphicsTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-        <StackPanel>
-         <Grid x:Name="GraphicsOptionsGrid">
-          <Grid.ColumnDefinitions>
-           <ColumnDefinition Width="*"/>
-           <ColumnDefinition Width="320"/>
-          </Grid.ColumnDefinitions>
-         </Grid>
-         <Border Background="#F3EBDD" BorderBrush="#DFD0B8" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,12,0,0">
-          <TextBlock x:Name="OptionsHint" FontSize="14.5" TextWrapping="Wrap" Foreground="#5E5245"/>
-         </Border>
-        </StackPanel>
-       </ScrollViewer>
-
-       <ScrollViewer x:Name="RtUpscalingTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-        <StackPanel>
-         <Grid x:Name="RtUpscalingOptionsGrid">
-          <Grid.ColumnDefinitions>
-           <ColumnDefinition Width="*"/>
-           <ColumnDefinition Width="320"/>
-          </Grid.ColumnDefinitions>
-         </Grid>
-         <Border Background="#F3EBDD" BorderBrush="#DFD0B8" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,12,0,0">
-          <StackPanel>
-           <TextBlock Text="Upscaler &amp; Ray Reconstruction Libraries (Downloaded from Official AMD / NVIDIA Releases)" FontSize="13.5" FontWeight="SemiBold" Foreground="#19334E"/>
-           <TextBlock x:Name="UpscalerStatusText" FontSize="13" Margin="0,4,0,8" TextWrapping="Wrap" Foreground="#5E5245"/>
-           <StackPanel Orientation="Horizontal">
-            <Button x:Name="DownloadFsrBtn" Content="Download AMD FSR 3.1/4" Padding="12,6" Margin="0,0,8,0" FontSize="13" Background="#19334E" Foreground="#FCF8F0" BorderThickness="0" Cursor="Hand"/>
-            <Button x:Name="DownloadDlssBtn" Content="Download NVIDIA DLSS 4/4.5 + RR + FG" Padding="12,6" FontSize="13" Background="#19334E" Foreground="#FCF8F0" BorderThickness="0" Cursor="Hand"/>
-           </StackPanel>
-          </StackPanel>
-         </Border>
-        </StackPanel>
-       </ScrollViewer>
-
-       <ScrollViewer x:Name="GameplayTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-        <StackPanel>
-         <Grid x:Name="GameplayOptionsGrid">
-          <Grid.ColumnDefinitions>
-           <ColumnDefinition Width="*"/>
-           <ColumnDefinition Width="320"/>
-          </Grid.ColumnDefinitions>
-         </Grid>
-         <Border Background="#F3EBDD" BorderBrush="#DFD0B8" BorderThickness="1" CornerRadius="8" Padding="16,12" Margin="0,14,0,0">
-          <CheckBox x:Name="HidePlaying" Content="Hide launcher window while playing" FontSize="16.5" Foreground="#1E3347"/>
-         </Border>
-        </StackPanel>
-       </ScrollViewer>
-
-       <StackPanel x:Name="DataTabView" Visibility="Collapsed">
-        <Border Background="#F4EDE0" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="10" Padding="20,16" Margin="0,0,0,14">
-         <StackPanel>
-          <TextBlock Text="GAME INSTALLATION" FontSize="12.5" FontWeight="SemiBold" Foreground="#9A7643" Margin="0,0,0,4"/>
-          <TextBlock Text="Install or reinstall Shining Force EXA (NTSC-U, Undub, or NTSC-J) from a disc image or extracted folder." FontSize="14.5" Foreground="#5A4F44" TextWrapping="Wrap" Margin="0,0,0,12"/>
-          <WrapPanel>
-           <Button x:Name="InstallGame" Content="Install Image (.iso/.chd/.bin/.cue)" Style="{StaticResource ModalActionButton}"/>
-           <Button x:Name="InstallFolder" Content="Install Folder" Style="{StaticResource ModalActionButton}"/>
-          </WrapPanel>
-         </StackPanel>
-        </Border>
-        <Border Background="#F4EDE0" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="10" Padding="20,16" Margin="0,0,0,14">
-         <StackPanel>
-          <TextBlock Text="SAVES &amp; DIAGNOSTICS" FontSize="12.5" FontWeight="SemiBold" Foreground="#9A7643" Margin="0,0,0,4"/>
-          <TextBlock Text="Import existing PS2 / PCSX2 saves (automatic backup) or open local save and log directories." FontSize="14.5" Foreground="#5A4F44" TextWrapping="Wrap" Margin="0,0,0,12"/>
-          <WrapPanel>
-           <Button x:Name="ImportSaves" Content="Import PS2 / PCSX2 Saves" Style="{StaticResource ModalActionButton}"/>
-           <Button x:Name="Saves" Content="Open Save Folder" Style="{StaticResource ModalActionButton}"/>
-           <Button x:Name="Logs" Content="Open Logs Folder" Style="{StaticResource ModalActionButton}" Margin="0,0,0,8"/>
-          </WrapPanel>
-         </StackPanel>
-        </Border>
-       </StackPanel>
-
-       <ScrollViewer x:Name="DebugTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-        <StackPanel>
-         <Grid x:Name="DebugOptionsGrid">
-          <Grid.ColumnDefinitions>
-           <ColumnDefinition Width="*"/>
-           <ColumnDefinition Width="320"/>
-          </Grid.ColumnDefinitions>
-         </Grid>
-         <Border Background="#F4EDE0" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="9" Padding="14,12" Margin="0,10,4,4">
-          <StackPanel>
-           <TextBlock Text="CUSTOM ENVIRONMENT VARIABLES (KEY=VALUE, ONE PER LINE)" FontSize="12" FontWeight="SemiBold" Foreground="#9A7643" Margin="0,0,0,4"/>
-           <TextBlock Text="Overrides any hidden PS2X_* knob on launch (e.g. PS2X_60FPS_CAMLOG=C:\sfexa\cam.log or PS2X_60FPS_FADEHALF=0)." FontSize="12.5" Foreground="#6E6254" TextWrapping="Wrap" Margin="0,0,0,8"/>
-           <TextBox x:Name="DebugEnvBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="74" FontFamily="Consolas" FontSize="13.5" Padding="8,6" Background="#FFFDF9" BorderBrush="#CBB89C" Foreground="#172B40"/>
-          </StackPanel>
-         </Border>
-        </StackPanel>
-       </ScrollViewer>
-      </Grid>
-
-      <Rectangle Height="1" Fill="#DFD3C0" Margin="0,12,0,16"/>
-      <Grid>
-       <Button x:Name="ResetDefaults" Content="Reset Defaults" Style="{StaticResource ModalActionButton}" Height="44" MinWidth="140" Margin="0" HorizontalAlignment="Left"/>
-       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-        <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource ModalActionButton}" Height="44" MinWidth="110" Margin="0,0,12,0"/>
-        <Button x:Name="SaveSettings" Content="Save" Style="{StaticResource ModalPrimaryButton}"/>
-       </StackPanel>
-      </Grid>
-     </StackPanel>
+    <!-- Flush Live Preset Strip (Exact 500px Width, Aligned Left & Right With Action Row) -->
+    <Border Width="500" Background="#EFE8DB" BorderBrush="#D6CBB7" BorderThickness="1" CornerRadius="7" Padding="6,5">
+     <Grid>
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="Auto"/>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition Width="4"/>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition Width="4"/>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition Width="4"/>
+       <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock x:Name="HomePresetLabel" Grid.Column="0" Text="PROFILE" FontSize="10" FontWeight="Bold" Foreground="#847765" VerticalAlignment="Center" Margin="8,0,10,0"/>
+      <Button x:Name="HomePresetPs2" Grid.Column="1" Content="PS2 Authentic" Style="{StaticResource HomePresetButton}" FontSize="12"/>
+      <Button x:Name="HomePresetHd" Grid.Column="3" Content="HD Classic" Style="{StaticResource HomePresetButton}" FontSize="12"/>
+      <Button x:Name="HomePresetHandheld" Grid.Column="5" Content="Handheld" Style="{StaticResource HomePresetButton}" FontSize="12"/>
+      <Button x:Name="HomePresetGeoRt" Grid.Column="7" Content="Geo RT" Style="{StaticResource HomePresetButton}" FontSize="12"/>
+     </Grid>
     </Border>
-   </Grid>
 
-   <Grid x:Name="InstallSourcePanel" Visibility="Collapsed" Background="#66101B28">
-    <Border Width="640" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,32" VerticalAlignment="Center">
-     <Border.Effect>
-      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
-     </Border.Effect>
-     <StackPanel>
-      <TextBlock Text="GAME DATA REQUIRED" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
-      <TextBlock Text="Install Shining Force EXA" FontFamily="Palatino Linotype, Georgia" FontSize="30" FontWeight="Bold" Foreground="#142940" Margin="0,2,0,10"/>
-      <TextBlock Text="Select a disc backup image or a folder with extracted disc files. Your original files are never modified." FontSize="15.5" TextWrapping="Wrap" Foreground="#5A4F44" LineHeight="22" Margin="0,0,0,14"/>
-      <Border Background="#F2EAE0" BorderBrush="#D9C8AE" BorderThickness="1" CornerRadius="8" Padding="14,9" Margin="0,0,0,22">
-       <TextBlock FontFamily="Segoe UI" FontSize="13.5" HorizontalAlignment="Center" TextAlignment="Center" Foreground="#4A4035">
-        <Run Text="Supported:  " FontWeight="SemiBold" Foreground="#8C6429"/>
-        <Run Text="NTSC-U (SLUS-21567)" FontWeight="SemiBold" Foreground="#1B324A"/>
-        <Run Text="  &#x2022;  " Foreground="#B5A38C"/>
-        <Run Text="Undub" FontWeight="SemiBold" Foreground="#1B324A"/>
-        <Run Text="  &#x2022;  " Foreground="#B5A38C"/>
-        <Run Text="NTSC-J (SLPM-66646)" FontWeight="SemiBold" Foreground="#1B324A"/>
-       </TextBlock>
-      </Border>
-      <Button x:Name="PickDiscImage" Content="Select Disc Image  (.iso, .chd, .bin, .cue)" Style="{StaticResource PrimaryButton}" Height="56" FontSize="20" Margin="0,0,0,12"/>
-      <Button x:Name="PickDiscFolder" Content="Select Extracted Game Folder" Style="{StaticResource SecondaryButton}" Height="52" FontSize="19" Margin="0,0,0,20"/>
-      <Button x:Name="CancelInstallSource" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="110" Margin="0"/>
-     </StackPanel>
-    </Border>
-   </Grid>
-
-   <Grid x:Name="ImportSavePanel" Visibility="Collapsed" Background="#66101B28">
-    <Border Width="640" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,32" VerticalAlignment="Center">
-     <Border.Effect>
-      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
-     </Border.Effect>
-     <StackPanel>
-      <TextBlock Text="SAVE DATA IMPORT" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
-      <TextBlock Text="Import PS2 / PCSX2 Saves" FontFamily="Palatino Linotype, Georgia" FontSize="30" FontWeight="Bold" Foreground="#142940" Margin="0,2,0,12"/>
-      <TextBlock Text="Import Shining Force EXA (SLUS-21567 / SLPM-66646) saves from a memory card image (.ps2, .mcd), a save archive (.psu), or a folder memory card / save folder. Existing saves are backed up automatically before overwriting." FontSize="15.5" TextWrapping="Wrap" Foreground="#5A4F44" LineHeight="22" Margin="0,0,0,22"/>
-      <Button x:Name="PickSaveFile" Content="Select Memory Card / Save File  (.ps2, .psu, .mcd)" Style="{StaticResource PrimaryButton}" Height="56" FontSize="19" Margin="0,0,0,12"/>
-      <Button x:Name="PickSaveFolder" Content="Select PCSX2 / PS2 Save Folder" Style="{StaticResource SecondaryButton}" Height="52" FontSize="19" Margin="0,0,0,20"/>
-      <Button x:Name="CancelImportSave" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="110" Margin="0"/>
-     </StackPanel>
-    </Border>
-   </Grid>
-
-   <Grid x:Name="CompatPanel" Visibility="Collapsed" Background="#66101B28">
-    <Border Width="760" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,30,38,26" VerticalAlignment="Center">
-     <Border.Effect>
-      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
-     </Border.Effect>
-     <StackPanel>
-      <Grid Margin="0,0,0,12">
-       <StackPanel>
-        <TextBlock Text="PRE-LAUNCH DIAGNOSTICS" FontFamily="Segoe UI" FontSize="13" FontWeight="SemiBold" Foreground="#9A7643"/>
-        <TextBlock Text="System Compatibility Check" FontFamily="Palatino Linotype, Georgia" FontSize="29" FontWeight="Bold" Foreground="#142940"/>
-       </StackPanel>
-       <Border x:Name="CompatBadge" VerticalAlignment="Center" HorizontalAlignment="Right" CornerRadius="8" Padding="14,6" Background="#E6F4EA" BorderBrush="#4C9A63" BorderThickness="1">
-        <TextBlock x:Name="CompatVerdict" Text="CHECKING..." FontFamily="Segoe UI" FontSize="14" FontWeight="Bold" Foreground="#1E6B36"/>
+    <!-- Conditional GitHub Update Banner (Flush 500px Width When Visible) -->
+    <Button x:Name="UpdateBanner" Width="500" Visibility="Collapsed" Cursor="Hand" Margin="0,12,0,0" AutomationProperties.Name="Update Available">
+     <Button.Template>
+      <ControlTemplate TargetType="Button">
+       <Border x:Name="Bd" CornerRadius="6" Background="#FBF1DD" BorderBrush="#C89B54" BorderThickness="1" Padding="14,8">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+         <Ellipse Width="7" Height="7" Fill="#A62E30" VerticalAlignment="Center" Margin="0,0,10,0"/>
+         <TextBlock x:Name="UpdateBannerText" Text="Update available" FontSize="12.5" FontWeight="SemiBold" Foreground="#1B2E44" VerticalAlignment="Center"/>
+        </StackPanel>
        </Border>
-      </Grid>
-      <TextBlock x:Name="CompatSummary" Text="Probing CPU, memory, and Vulkan graphics capabilities..." FontSize="15" TextWrapping="Wrap" Foreground="#4A4035" Margin="0,0,0,14"/>
-      <Border Background="#F2EAE0" BorderBrush="#D6C6AE" BorderThickness="1" CornerRadius="9" Padding="14,12" Margin="0,0,0,18">
-       <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto">
-        <TextBox x:Name="CompatReport" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="Consolas" FontSize="13.5" Foreground="#1B2E42" TextWrapping="Wrap" AcceptsReturn="True"/>
-       </ScrollViewer>
-      </Border>
-      <DockPanel LastChildFill="False">
-       <Button x:Name="CopyCompatReport" Content="Copy Report" Style="{StaticResource ModalActionButton}" DockPanel.Dock="Left" MinWidth="130" Margin="0"/>
-       <Button x:Name="CloseCompat" Content="Close" Style="{StaticResource PrimaryButton}" Height="42" FontSize="17" DockPanel.Dock="Right" MinWidth="120"/>
-      </DockPanel>
-     </StackPanel>
-    </Border>
-   </Grid>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+         <Setter TargetName="Bd" Property="Background" Value="#FFFBF0"/>
+        </Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate>
+     </Button.Template>
+    </Button>
+   </StackPanel>
 
-   <Grid x:Name="BusyPanel" Visibility="Collapsed" Background="#66101B28">
-    <Border Width="580" Background="#FAF6EE" BorderBrush="#C8A979" BorderThickness="1.5" CornerRadius="14" Padding="38,34" VerticalAlignment="Center">
-     <Border.Effect>
-      <DropShadowEffect Color="#000000" ShadowDepth="8" BlurRadius="30" Opacity="0.32"/>
-     </Border.Effect>
-     <StackPanel>
-      <TextBlock x:Name="SessionText" Text="Starting game..." FontFamily="Palatino Linotype, Georgia" FontSize="28" FontWeight="Bold" Foreground="#142940" TextWrapping="Wrap" Margin="0,0,0,18"/>
-      <ProgressBar x:Name="InstallProgress" Minimum="0" Maximum="100" Height="14" Margin="0,0,0,16" Visibility="Collapsed" Foreground="#B98A42" Background="#E7DDD0"/>
-      <TextBlock x:Name="ProgressHint" Text="Close the game window to return to the launcher." FontSize="17" TextWrapping="Wrap" Foreground="#6A5F52"/>
-     </StackPanel>
-    </Border>
+   <!-- Right Architectural Stage: Balanced Non-Overlapping Vector Astrolabe + Vertical Japanese Rail -->
+   <Grid Grid.Column="1" Margin="18,0,0,0" IsHitTestVisible="False">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="*"/>
+     <ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
+
+    <Viewbox Grid.Column="0" MaxWidth="364" MaxHeight="364" HorizontalAlignment="Center" VerticalAlignment="Center"
+             Margin="4,0,20,0" Stretch="Uniform" Opacity="0.64">
+     <Canvas Width="400" Height="400">
+      <Ellipse Width="352" Height="352" Canvas.Left="24" Canvas.Top="24" Stroke="#CFC3AC" StrokeThickness="1.2"/>
+      <Ellipse Width="268" Height="268" Canvas.Left="66" Canvas.Top="66" Stroke="#C7B89C" StrokeThickness="1.1" StrokeDashArray="4 5"/>
+      <Ellipse Width="164" Height="164" Canvas.Left="118" Canvas.Top="118" Stroke="#CFC3AC" StrokeThickness="1.1"/>
+      <Polygon Points="200,24 376,200 200,376 24,200" Stroke="#BFB096" StrokeThickness="1.1"/>
+      <Polygon Points="200,66 334,200 200,334 66,200" Stroke="#D2C5AE" StrokeThickness="1.1"/>
+      <Line X1="200" Y1="4" X2="200" Y2="396" Stroke="#D6CAB5" StrokeThickness="1.0"/>
+      <Line X1="4" Y1="200" X2="396" Y2="200" Stroke="#D6CAB5" StrokeThickness="1.0"/>
+      <Ellipse Width="9" Height="9" Canvas.Left="195.5" Canvas.Top="19.5" Fill="#A62E30"/>
+      <Ellipse Width="8" Height="8" Canvas.Left="372" Canvas.Top="196" Fill="#9A763B"/>
+      <Ellipse Width="7" Height="7" Canvas.Left="196.5" Canvas.Top="196.5" Fill="#1B2330" Opacity="0.52"/>
+     </Canvas>
+    </Viewbox>
+
+    <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+               FontFamily="Yu Mincho, Meiryo UI, Yu Gothic UI" FontSize="17.5" Foreground="#9B8C74" Opacity="0.62"
+               TextAlignment="Center" LineHeight="25" LineStackingStrategy="BlockLineHeight"
+               Text="シ&#x0A;ャ&#x0A;イ&#x0A;ニ&#x0A;ン&#x0A;グ&#x0A;・&#x0A;フ&#x0A;ォ&#x0A;&#x2502;&#x0A;ス&#x0A;&#x0A;イ&#x0A;ク&#x0A;サ"/>
    </Grid>
   </Grid>
- </Viewbox>
+
+  <!-- Bottom Telemetry Strip (Unified 48px Left / 44px Right Margins) -->
+  <Border Grid.Row="2" Background="#EDE6D8" BorderBrush="#D8CEBC" BorderThickness="0,1,0,0" Padding="48,14,44,15">
+   <StackPanel>
+    <Grid Margin="0,0,0,8">
+     <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*"/>
+      <ColumnDefinition Width="Auto"/>
+     </Grid.ColumnDefinitions>
+     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+      <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#C04038" VerticalAlignment="Center" Margin="0,1,8,0"/>
+      <TextBlock x:Name="StatusText" Text="Checking game files..." FontSize="13" FontWeight="SemiBold" Foreground="#141E2B" VerticalAlignment="Center"/>
+      <TextBlock Text="   ·   " FontSize="12" Foreground="#B2A692" VerticalAlignment="Center"/>
+      <TextBlock x:Name="ConfigSummary" Text="" FontFamily="Consolas" FontSize="12" Foreground="#4E5B6B" VerticalAlignment="Center"/>
+      <TextBlock Text="   ·   " FontSize="12" Foreground="#B2A692" VerticalAlignment="Center"/>
+      <TextBlock x:Name="HomeGpuText" Text="Checking GPU..." FontFamily="Consolas" FontSize="11.5" Foreground="#6C6357" MaxWidth="250" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+     </StackPanel>
+
+     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+      <TextBlock FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center">
+       <Hyperlink x:Name="SystemCheckLink" Foreground="#245B8A" TextDecorations="None"><Run x:Name="SystemCheckLinkText" Text="System Check"/> &#x2197;</Hyperlink>
+      </TextBlock>
+      <TextBlock Text="   ·   " FontSize="12" Foreground="#B2A692" VerticalAlignment="Center"/>
+      <TextBlock FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center">
+       <Hyperlink x:Name="CheckUpdatesLink" Foreground="#8A652A" TextDecorations="None">Updates</Hyperlink>
+      </TextBlock>
+      <TextBlock Text="   ·   " FontSize="12" Foreground="#B2A692" VerticalAlignment="Center"/>
+      <TextBlock FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center">
+       <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/coasterpop/Project-GeoFortress" Foreground="#245B8A" TextDecorations="None">GitHub</Hyperlink>
+      </TextBlock>
+     </StackPanel>
+    </Grid>
+
+    <Grid>
+     <TextBlock x:Name="HomeHotkeysFooter" Text="In-game: F1 Menu  ·  F2 HUD  ·  F3 Stats  ·  F12 Screenshot" FontFamily="Consolas" FontSize="10.5" Foreground="#7E7466" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+     <TextBlock x:Name="LegalFooter" xml:space="preserve" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="Georgia" FontSize="10" Foreground="#887E70" IsHitTestVisible="False"><Run Text="Non-commercial fan project. "/><Italic>Shining Force EXA</Italic><Run Text=" &#169; 2007 SEGA / Neverland Co., Ltd."/></TextBlock>
+    </Grid>
+   </StackPanel>
+  </Border>
+
+  <!-- ==================== SETTINGS MODAL (v5 2-Column Editorial) ==================== -->
+  <Grid x:Name="SettingsPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
+   <Border MaxWidth="960" MaxHeight="650" Margin="24" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8">
+    <Border.Effect>
+     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+    </Border.Effect>
+    <Grid>
+     <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="216"/>
+      <ColumnDefinition Width="*"/>
+     </Grid.ColumnDefinitions>
+
+     <!-- Left Navigation Rail -->
+     <Border Grid.Column="0" Background="#F2ECE0" BorderBrush="#DFD5C4" BorderThickness="0,0,1,0" CornerRadius="8,0,0,8" Padding="16,20,16,16">
+      <DockPanel LastChildFill="False">
+       <StackPanel DockPanel.Dock="Top">
+        <TextBlock x:Name="SettingsRailTitle" Text="SETTINGS" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="10,0,0,12"/>
+        <Button x:Name="TabDisplay" Content="Display" Style="{StaticResource RailTabButton}"/>
+        <Button x:Name="TabGraphics" Content="Graphics" Style="{StaticResource RailTabButton}"/>
+        <Button x:Name="TabRtUpscaling" Content="RT &amp; Upscaling" Style="{StaticResource RailTabButton}"/>
+        <Button x:Name="TabAudioQol" Content="Audio &amp; QoL" Style="{StaticResource RailTabButton}"/>
+        <Button x:Name="TabData" Content="Data &amp; Saves" Style="{StaticResource RailTabButton}"/>
+
+        <Rectangle Height="1" Fill="#DDD2BF" Margin="4,14,4,12"/>
+        <TextBlock x:Name="PresetsRailTitle" Text="QUICK PRESETS" FontSize="10.5" FontWeight="Bold" Foreground="#8C7E6A" Margin="10,0,0,8"/>
+        <Button x:Name="PresetPs2" Content="PS2 Authentic" Style="{StaticResource PresetRailButton}"/>
+        <Button x:Name="PresetHd" Content="HD Classic" Style="{StaticResource PresetRailButton}"/>
+        <Button x:Name="PresetHandheld" Content="Handheld" Style="{StaticResource PresetRailButton}"/>
+        <Button x:Name="PresetGeoRt" Content="Geo RT" Style="{StaticResource PresetRailButton}"/>
+       </StackPanel>
+
+       <Button x:Name="ResetDefaults" DockPanel.Dock="Bottom" Content="Reset to Defaults" Style="{StaticResource ModalActionButton}" Margin="0" HorizontalAlignment="Stretch"/>
+      </DockPanel>
+     </Border>
+
+     <!-- Right Content Area -->
+     <Grid Grid.Column="1" Margin="26,20,26,18">
+      <Grid.RowDefinitions>
+       <RowDefinition Height="Auto"/>
+       <RowDefinition Height="*"/>
+       <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <!-- Active Tab Header -->
+      <Grid Grid.Row="0" Margin="0,0,0,12">
+       <TextBlock x:Name="SettingsHeaderTitle" Text="Display" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#162333"/>
+       <TextBlock Text="In-game: R1+Select / F1  &#x00B7;  Perf: F3" FontFamily="Consolas" FontSize="11.5" Foreground="#7A7060" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
+      </Grid>
+
+      <!-- Scrollable Tab Views -->
+      <Grid Grid.Row="1">
+       <ScrollViewer x:Name="DisplayTabView" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+        <StackPanel x:Name="DisplayOptionsHost"/>
+       </ScrollViewer>
+
+       <ScrollViewer x:Name="GraphicsTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+        <StackPanel>
+         <StackPanel x:Name="GraphicsOptionsHost"/>
+         <Border Background="#F2ECE0" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="12,9" Margin="0,12,0,4">
+          <TextBlock x:Name="OptionsHint" FontSize="12.5" TextWrapping="Wrap" Foreground="#5A5247"/>
+         </Border>
+        </StackPanel>
+       </ScrollViewer>
+
+       <ScrollViewer x:Name="RtUpscalingTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+        <StackPanel>
+         <StackPanel x:Name="RtUpscalingOptionsHost"/>
+         <Border Background="#F2ECE0" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="14,12" Margin="0,14,0,4">
+          <StackPanel>
+           <TextBlock Text="Upscaler &amp; Ray Reconstruction Libraries (Official AMD / NVIDIA Releases)" FontSize="13" FontWeight="SemiBold" Foreground="#1D2F45"/>
+           <TextBlock x:Name="UpscalerStatusText" FontFamily="Consolas" FontSize="12" Margin="0,4,0,10" TextWrapping="Wrap" Foreground="#5A5247"/>
+           <WrapPanel>
+            <Button x:Name="DownloadFsrBtn" Content="Download AMD FSR 3.1/4" Style="{StaticResource ModalPrimaryButton}" Height="34" FontSize="12.5" Margin="0,0,8,4"/>
+            <Button x:Name="DownloadDlssBtn" Content="Download NVIDIA DLSS 4/4.5 + RR + FG" Style="{StaticResource ModalPrimaryButton}" Height="34" FontSize="12.5" Margin="0,0,0,4"/>
+           </WrapPanel>
+          </StackPanel>
+         </Border>
+        </StackPanel>
+       </ScrollViewer>
+
+       <ScrollViewer x:Name="AudioQolTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+        <StackPanel>
+         <StackPanel x:Name="AudioQolOptionsHost"/>
+         <Border BorderBrush="#E4DCCE" BorderThickness="0,1,0,0" Padding="2,11,2,6" Margin="0,6,0,0">
+          <Grid>
+           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+           </Grid.ColumnDefinitions>
+           <TextBlock x:Name="HidePlayingLabel" Grid.Column="0" Text="Hide launcher window while playing" FontSize="14" FontWeight="SemiBold" Foreground="#182230" VerticalAlignment="Center" Margin="0,0,16,0"/>
+           <CheckBox x:Name="HidePlaying" Grid.Column="1" Style="{StaticResource ToggleSwitch}" AutomationProperties.Name="Hide launcher window while playing"/>
+          </Grid>
+         </Border>
+        </StackPanel>
+       </ScrollViewer>
+
+       <ScrollViewer x:Name="DataTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+        <StackPanel>
+         <Border Background="#F3EDE1" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="16,14" Margin="0,0,0,12">
+          <StackPanel>
+           <TextBlock x:Name="DataInstallHeader" Text="GAME INSTALLATION" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,4"/>
+           <TextBlock x:Name="DataInstallDesc" Text="Install or switch between Shining Force EXA USA (NTSC-U / Undub) and Japan (NTSC-J). Both regions can be installed side by side without affecting saves." FontSize="13" Foreground="#5A5247" TextWrapping="Wrap" Margin="0,0,0,10"/>
+           <Grid Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+             <ColumnDefinition Width="*"/>
+             <ColumnDefinition Width="260"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+             <TextBlock x:Name="RegionSelectLabel" Text="Active game region" FontSize="13.5" FontWeight="SemiBold" Foreground="#182230"/>
+             <TextBlock x:Name="RegionStatusText" Text="Checking installed regions..." FontFamily="Consolas" FontSize="11.5" Foreground="#6D6458" Margin="0,2,0,0"/>
+            </StackPanel>
+            <ComboBox x:Name="RegionCombo" Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="Active game region"/>
+           </Grid>
+           <WrapPanel>
+            <Button x:Name="InstallGame" Content="Install Image (.iso/.chd/.bin/.cue)" Style="{StaticResource ModalActionButton}"/>
+            <Button x:Name="InstallFolder" Content="Install Folder" Style="{StaticResource ModalActionButton}"/>
+           </WrapPanel>
+          </StackPanel>
+         </Border>
+
+         <Border Background="#F3EDE1" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="16,14" Margin="0,0,0,12">
+          <StackPanel>
+           <TextBlock x:Name="DataSavesHeader" Text="SAVES, MEDIA &amp; CACHE" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,4"/>
+           <TextBlock Text="Import existing PS2 / PCSX2 saves (with automatic backup), access local folders, clear Vulkan shader cache, or run diagnostics." FontSize="13" Foreground="#5A5247" TextWrapping="Wrap" Margin="0,0,0,10"/>
+           <WrapPanel>
+            <Button x:Name="ImportSaves" Content="Import PS2 / PCSX2 Saves" Style="{StaticResource ModalActionButton}"/>
+            <Button x:Name="Saves" Content="Open Save Folder" Style="{StaticResource ModalActionButton}"/>
+            <Button x:Name="ScreenshotsBtn" Content="Open Screenshots Folder" Style="{StaticResource ModalActionButton}"/>
+            <Button x:Name="ClearCacheBtn" Content="Clear Shader Cache" Style="{StaticResource ModalActionButton}"/>
+            <Button x:Name="Logs" Content="Open Logs Folder" Style="{StaticResource ModalActionButton}"/>
+            <Button x:Name="RunCompatFromDataBtn" Content="Run System Check" Style="{StaticResource ModalActionButton}"/>
+           </WrapPanel>
+          </StackPanel>
+         </Border>
+
+         <!-- Collapsible Advanced / Developer Environment Section -->
+         <Border Background="#F3EDE1" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,6">
+          <Expander x:Name="AdvancedExpander" Header="Advanced / Developer Environment" FontSize="13" FontWeight="SemiBold" Foreground="#1D2F45">
+           <StackPanel Margin="0,10,0,2">
+            <StackPanel x:Name="DebugOptionsHost"/>
+            <TextBlock Text="CUSTOM ENVIRONMENT VARIABLES (KEY=VALUE, ONE PER LINE)" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,10,0,4"/>
+            <TextBox x:Name="DebugEnvBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="76" FontFamily="Consolas" FontSize="12.5" Padding="8,6" Background="#FAF6EE" BorderBrush="#CFC4B0" Foreground="#182230"/>
+           </StackPanel>
+          </Expander>
+         </Border>
+        </StackPanel>
+       </ScrollViewer>
+      </Grid>
+
+      <!-- Modal Footer -->
+      <Border Grid.Row="2" BorderBrush="#DFD5C4" BorderThickness="0,1,0,0" Padding="0,14,0,0" Margin="0,10,0,0">
+       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource ModalActionButton}" Height="38" MinWidth="96" Margin="0,0,10,0"/>
+        <Button x:Name="SaveSettings" Content="Save" Style="{StaticResource ModalPrimaryButton}"/>
+       </StackPanel>
+      </Border>
+     </Grid>
+    </Grid>
+   </Border>
+  </Grid>
+
+  <!-- ==================== SYSTEM COMPATIBILITY CHECK MODAL (v5 2x2 Cards) ==================== -->
+  <Grid x:Name="CompatPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
+   <Border MaxWidth="860" MaxHeight="640" Margin="24" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8" Padding="26,22,26,20">
+    <Border.Effect>
+     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+    </Border.Effect>
+    <Grid>
+     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+     </Grid.RowDefinitions>
+
+     <!-- Header + Overall Verdict Badge -->
+     <Grid Grid.Row="0" Margin="0,0,0,8">
+      <StackPanel>
+       <TextBlock x:Name="CompatKicker" Text="PRE-LAUNCH DIAGNOSTICS" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A"/>
+       <TextBlock x:Name="CompatTitle" Text="System Compatibility Check" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#162333"/>
+      </StackPanel>
+      <Border x:Name="CompatBadge" VerticalAlignment="Center" HorizontalAlignment="Right" CornerRadius="5" Padding="12,5" Background="#E4F2E8" BorderBrush="#4C9A63" BorderThickness="1">
+       <TextBlock x:Name="CompatVerdict" Text="CHECKING..." FontSize="12.5" FontWeight="Bold" Foreground="#1F6E4A"/>
+      </Border>
+     </Grid>
+
+     <TextBlock x:Name="CompatSummary" Grid.Row="1" Text="Probing CPU, memory, and Vulkan graphics capabilities..." FontSize="13.5" TextWrapping="Wrap" Foreground="#4C5664" Margin="0,0,0,12"/>
+
+     <!-- 2x2 Structured Cards + Compact Copyable Report -->
+     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+       <UniformGrid Columns="2" Margin="-5,0,-5,8">
+        <Border Style="{StaticResource DiagCard}">
+         <StackPanel>
+          <TextBlock x:Name="CardSysTitle" Text="SYSTEM &amp; CPU" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,6"/>
+          <TextBlock x:Name="CardSysBody" Text="Checking..." FontFamily="Consolas" FontSize="12" LineHeight="18" Foreground="#182230" TextWrapping="Wrap"/>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource DiagCard}">
+         <StackPanel>
+          <TextBlock x:Name="CardGpuTitle" Text="ACTIVE VULKAN GPU" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,6"/>
+          <TextBlock x:Name="CardGpuBody" Text="Checking..." FontFamily="Consolas" FontSize="12" LineHeight="18" Foreground="#182230" TextWrapping="Wrap"/>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource DiagCard}">
+         <StackPanel>
+          <TextBlock x:Name="CardRenTitle" Text="RENDERERS" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,6"/>
+          <TextBlock x:Name="CardRenBody" Text="Checking..." FontFamily="Consolas" FontSize="12" LineHeight="18" Foreground="#182230" TextWrapping="Wrap"/>
+         </StackPanel>
+        </Border>
+        <Border Style="{StaticResource DiagCard}">
+         <StackPanel>
+          <TextBlock x:Name="CardRtTitle" Text="GEO RT, UPSCALING &amp; FG" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,6"/>
+          <TextBlock x:Name="CardRtBody" Text="Checking..." FontFamily="Consolas" FontSize="12" LineHeight="18" Foreground="#182230" TextWrapping="Wrap"/>
+         </StackPanel>
+        </Border>
+       </UniformGrid>
+
+       <Border Background="#F2ECE0" BorderBrush="#D6C9B4" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,2,0,4">
+        <ScrollViewer MaxHeight="145" VerticalScrollBarVisibility="Auto">
+         <TextBox x:Name="CompatReport" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="Consolas" FontSize="11.5" Foreground="#243142" TextWrapping="Wrap" AcceptsReturn="True"/>
+        </ScrollViewer>
+       </Border>
+      </StackPanel>
+     </ScrollViewer>
+
+     <!-- Footer -->
+     <DockPanel Grid.Row="3" LastChildFill="False" Margin="0,12,0,0">
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+       <Button x:Name="CopyCompatReport" Content="Copy Full Report" Style="{StaticResource ModalActionButton}" Margin="0,0,8,0"/>
+       <Button x:Name="RerunCompatBtn" Content="Re-run Check" Style="{StaticResource ModalActionButton}" Margin="0"/>
+      </StackPanel>
+      <Button x:Name="CloseCompat" Content="Close" Style="{StaticResource ModalPrimaryButton}" DockPanel.Dock="Right"/>
+     </DockPanel>
+    </Grid>
+   </Border>
+  </Grid>
+
+  <!-- ==================== DISC INSTALL SOURCE MODAL ==================== -->
+  <Grid x:Name="InstallSourcePanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
+   <Border Width="560" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
+    <Border.Effect>
+     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+    </Border.Effect>
+    <StackPanel>
+     <TextBlock Text="GAME DATA REQUIRED" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A"/>
+     <TextBlock Text="Install Shining Force EXA" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#162333" Margin="0,2,0,8"/>
+     <TextBlock Text="Select a disc backup image or a folder with extracted disc files. Your original files are never modified." FontSize="13.5" TextWrapping="Wrap" Foreground="#5A5247" LineHeight="20" Margin="0,0,0,14"/>
+     <Border Background="#F2ECE0" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="5" Padding="12,8" Margin="0,0,0,18">
+      <TextBlock FontSize="12.5" HorizontalAlignment="Center" Foreground="#3C4654">
+       <Run Text="Supported: " FontWeight="SemiBold" Foreground="#8C7E6A"/>
+       <Run Text="NTSC-U (SLUS-21567)" FontWeight="SemiBold"/>
+       <Run Text="  &#x00B7;  " Foreground="#B4A896"/>
+       <Run Text="Undub" FontWeight="SemiBold"/>
+       <Run Text="  &#x00B7;  " Foreground="#B4A896"/>
+       <Run Text="NTSC-J (SLPM-66646)" FontWeight="SemiBold"/>
+      </TextBlock>
+     </Border>
+     <Button x:Name="PickDiscImage" Content="Select Disc Image (.iso, .chd, .bin, .cue)" Style="{StaticResource PrimaryButton}" Height="44" FontSize="15" Margin="0,0,0,10"/>
+     <Button x:Name="PickDiscFolder" Content="Select Extracted Game Folder" Style="{StaticResource SecondaryButton}" Height="40" FontSize="14.5" Margin="0,0,0,16"/>
+     <Button x:Name="CancelInstallSource" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="96" Margin="0"/>
+    </StackPanel>
+   </Border>
+  </Grid>
+
+  <!-- ==================== IMPORT PS2 SAVES MODAL ==================== -->
+  <Grid x:Name="ImportSavePanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
+   <Border Width="560" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
+    <Border.Effect>
+     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+    </Border.Effect>
+    <StackPanel>
+     <TextBlock Text="SAVE DATA IMPORT" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A"/>
+     <TextBlock Text="Import PS2 / PCSX2 Saves" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#162333" Margin="0,2,0,8"/>
+     <TextBlock Text="Import Shining Force EXA (SLUS-21567 / SLPM-66646) saves from a memory card image (.ps2, .mcd), a save archive (.psu), or a folder memory card. Existing saves are backed up automatically." FontSize="13.5" TextWrapping="Wrap" Foreground="#5A5247" LineHeight="20" Margin="0,0,0,18"/>
+     <Button x:Name="PickSaveFile" Content="Select Memory Card / Save File (.ps2, .psu, .mcd)" Style="{StaticResource PrimaryButton}" Height="44" FontSize="15" Margin="0,0,0,10"/>
+     <Button x:Name="PickSaveFolder" Content="Select PCSX2 / PS2 Save Folder" Style="{StaticResource SecondaryButton}" Height="40" FontSize="14.5" Margin="0,0,0,16"/>
+     <Button x:Name="CancelImportSave" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="96" Margin="0"/>
+    </StackPanel>
+   </Border>
+  </Grid>
+
+  <!-- ==================== BUSY / PROGRESS MODAL ==================== -->
+  <Grid x:Name="BusyPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
+   <Border Width="480" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
+    <Border.Effect>
+     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+    </Border.Effect>
+    <StackPanel>
+     <TextBlock x:Name="SessionText" Text="Starting game..." FontFamily="Georgia" FontSize="22" FontWeight="Bold" Foreground="#162333" TextWrapping="Wrap" Margin="0,0,0,14"/>
+     <ProgressBar x:Name="InstallProgress" Minimum="0" Maximum="100" Height="10" Margin="0,0,0,12" Visibility="Collapsed" Foreground="#1D2F45" Background="#E4DCCE" BorderThickness="0"/>
+     <TextBlock x:Name="ProgressHint" Text="Close the game window to return to the launcher." FontSize="14" TextWrapping="Wrap" Foreground="#5A5247"/>
+    </StackPanel>
+   </Border>
+  </Grid>
+ </Grid>
 </Window>

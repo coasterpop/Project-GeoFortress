@@ -61,10 +61,17 @@ namespace sfexa_engine_hooks
         constexpr uint32_t kAddrCamBuildMatrices = sfexa_region::addr(0x001ABE00u);
         constexpr uint32_t kAddrCamProject3DTo2D = sfexa_region::addr(0x001ABF00u);
         constexpr uint32_t kAddrFieldWorldPass = sfexa_region::addr(0x001BDA50u);
+        constexpr uint32_t kAddrCharaDrawShadows = sfexa_region::addr(0x001C5220u);
         constexpr uint32_t kAddrCharaDrawAll = sfexa_region::addr(0x001C5280u);
         constexpr uint32_t kAddrOutlineDrawPass = sfexa_region::addr(0x0028A690u);
         constexpr uint32_t kAddrPostFxApply = sfexa_region::addr(0x001E0B40u);
         constexpr uint32_t kAddrHud2DStart = sfexa_region::addr(0x001E0D90u);
+        // Gameplay-only HUD draw functions (US & JP delta 0; dialogs 0x220EC0, menus, R2 map 0x2BFA40, and fades stay visible).
+        constexpr uint32_t kAddrFieldHudDraw = sfexa_region::addr(0x002A7630u);
+        constexpr uint32_t kAddrFortressRadarDraw = sfexa_region::addr(0x00330440u);
+        constexpr uint32_t kAddrEnemyGaugesDraw = sfexa_region::addr(0x001D2740u);
+        constexpr uint32_t kAddrDamageNumbersDraw = sfexa_region::addr(0x001E6050u);
+        constexpr uint32_t kAddrChargeGaugeDraw = sfexa_region::addr(0x001CC550u);
         constexpr uint32_t kAddrSceneDrawBucket = sfexa_region::addr(0x00285CE0u);
         constexpr uint32_t kAddrFrustumCull = sfexa_region::addr(0x00199AF0u);
         constexpr uint32_t kAddrRoomFadeDraw = sfexa_region::addr(0x0027A400u);
@@ -184,9 +191,25 @@ namespace sfexa_engine_hooks
                    ((consumerFlags().load(std::memory_order_relaxed) & kConsumerExpandedCull) != 0u);
         }
 
+        // Automatically enable expanded frustum culling (0x199AF0) whenever Geo RT is active,
+        // and guarantee clearing the bit whenever Geo RT turns OFF (0.00 ms Raster OFF overhead).
+        inline void syncRtExpandedCullConsumer()
+        {
+            static bool s_prevRt = false;
+            const bool rtOn = sfexa_pt_scene::enabled();
+            if (rtOn != s_prevRt)
+            {
+                if (rtOn)
+                    consumerFlags().fetch_or(kConsumerExpandedCull, std::memory_order_relaxed);
+                else
+                    consumerFlags().fetch_and(~kConsumerExpandedCull, std::memory_order_relaxed);
+                s_prevRt = rtOn;
+            }
+        }
+
         inline bool captureActive()
         {
-            return sfexa_pt_scene::enabled() || diagLogEnabled() ||
+            return sfexa_pt_scene::captureNeeded() || diagLogEnabled() ||
                    ((consumerFlags().load(std::memory_order_relaxed) & kConsumerMetadata) != 0u);
         }
 
@@ -281,8 +304,10 @@ namespace sfexa_engine_hooks
             readBytes(rdram, camAddr + 0x10u, c.target, 12u);
             readBytes(rdram, camAddr + 0x20u, c.view, 64u);
             readBytes(rdram, camAddr + 0x60u, c.viewProj, 64u);
-            c.rollDeg = float(readS16(rdram, camAddr + 0xA0u)) * (360.0f / 65536.0f);
-            c.fovDeg = float(readU16(rdram, camAddr + 0xA2u)) * (360.0f / 65536.0f);
+            c.rollS16 = readS16(rdram, camAddr + 0xA0u);
+            c.fovU16 = readU16(rdram, camAddr + 0xA2u);
+            c.rollDeg = float(c.rollS16) * (360.0f / 65536.0f);
+            c.fovDeg = float(c.fovU16) * (360.0f / 65536.0f);
             c.nearPlane = readF32(rdram, camAddr + 0xA4u);
             c.farPlane = readF32(rdram, camAddr + 0xA8u);
             c.aspect = readF32(rdram, camAddr + 0xACu);
@@ -521,7 +546,8 @@ namespace sfexa_engine_hooks
         // Avoids division by cw and correctly retains large chunks straddling the near plane (1 <= outNear <= 7)
         // while still rejecting boxes wholly outside any single expanded frustum plane (out* == 8).
         bool passesExpandedFrustum(const uint8_t *rdram, uint32_t aabbAddr, uint32_t mvpAddr,
-                                   float nearPlane, float farPlane, float padX, float padY)
+                                   float nearPlane, float farPlane, float padX, float padY,
+                                   float behindPad, float refWx, float refWy)
         {
             float box[8];
             float m[16];
@@ -532,7 +558,7 @@ namespace sfexa_engine_hooks
             const float maxX = box[4], maxY = box[5], maxZ = box[6];
             const float drawScale = std::max(1.0f, ps2_host_menu::drawDistanceScale());
             const float maxFar = farPlane * drawScale;
-            const float minNear = std::max(1.0f, nearPlane * 0.5f);
+            const float minNear = (behindPad > 0.0f) ? -behindPad : std::max(1.0f, nearPlane * 0.5f);
             const float limX = 1.0f + padX;
             const float limY = 1.0f + padY;
 
@@ -547,12 +573,17 @@ namespace sfexa_engine_hooks
                 const float cy = m[1] * x + m[5] * y + m[9] * z + m[13];
                 const float cw = m[3] * x + m[7] * y + m[11] * z + m[15];
 
+                // When behindPad > 0 (Geo RT only), retain off-camera shadow/reflection casters behind and beside
+                // the near plane using a positive reference depth floor so lateral/vertical bounds stay valid for cw <= 0.
+                const float effWx = (behindPad > 0.0f) ? std::max(cw, refWx) : cw;
+                const float effWy = (behindPad > 0.0f) ? std::max(cw, refWy) : cw;
+
                 if (cw < minNear) ++outNear;
                 if (cw > maxFar) ++outFar;
-                if (cx < -limX * cw) ++outLeft;
-                if (cx > limX * cw) ++outRight;
-                if (cy < -limY * cw) ++outBottom;
-                if (cy > limY * cw) ++outTop;
+                if (cx < -limX * effWx) ++outLeft;
+                if (cx > limX * effWx) ++outRight;
+                if (cy < -limY * effWy) ++outBottom;
+                if (cy > limY * effWy) ++outTop;
             }
             return !(outNear == 8 || outFar == 8 || outLeft == 8 || outRight == 8 || outBottom == 8 || outTop == 8);
         }
@@ -563,10 +594,16 @@ namespace sfexa_engine_hooks
         PS2Runtime::RecompiledFunction s_origCamBuildMatrices{};  // 0x1ABE00
         PS2Runtime::RecompiledFunction s_origCamProject3DTo2D{};  // 0x1ABF00
         PS2Runtime::RecompiledFunction s_origFieldWorldPass{};    // 0x1BDA50
+        PS2Runtime::RecompiledFunction s_origCharaDrawShadows{};  // 0x1C5220
         PS2Runtime::RecompiledFunction s_origCharaDrawAll{};      // 0x1C5280
         PS2Runtime::RecompiledFunction s_origOutlineDrawPass{};   // 0x28A690
         PS2Runtime::RecompiledFunction s_origPostFxApply{};       // 0x1E0B40
         PS2Runtime::RecompiledFunction s_origHud2DStart{};        // 0x1E0D90
+        PS2Runtime::RecompiledFunction s_origFieldHudDraw{};      // 0x2A7630
+        PS2Runtime::RecompiledFunction s_origFortressRadarDraw{}; // 0x330440 (JP 0x330290)
+        PS2Runtime::RecompiledFunction s_origEnemyGaugesDraw{};   // 0x1D2740
+        PS2Runtime::RecompiledFunction s_origDamageNumbersDraw{}; // 0x1E6050
+        PS2Runtime::RecompiledFunction s_origChargeGaugeDraw{};   // 0x1CC550
         PS2Runtime::RecompiledFunction s_origSceneDrawBucket{};   // 0x285CE0
         PS2Runtime::RecompiledFunction s_origFrustumCull{};       // 0x199AF0
         PS2Runtime::RecompiledFunction s_origRoomFadeDraw{};      // 0x27A400
@@ -616,6 +653,7 @@ namespace sfexa_engine_hooks
                 s_origDisplayCopy(rdram, ctx, runtime);
                 return;
             }
+            syncRtExpandedCullConsumer();
             if (captureActive())
             {
                 RuntimeState &s = state();
@@ -649,6 +687,7 @@ namespace sfexa_engine_hooks
                 s_origCamBuildMatrices(rdram, ctx, runtime);
                 return;
             }
+            syncRtExpandedCullConsumer();
             const uint32_t camAddr = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
             const uint32_t caller = GPR_U32(ctx, 31);
             s_origCamBuildMatrices(rdram, ctx, runtime);
@@ -782,6 +821,20 @@ namespace sfexa_engine_hooks
             s_origFieldWorldPass(rdram, ctx, runtime);
         }
 
+        void hookCharaDrawShadows(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (ctx->pc != kAddrCharaDrawShadows || !captureActive())
+            {
+                s_origCharaDrawShadows(rdram, ctx, runtime);
+                return;
+            }
+            RuntimeState &s = state();
+            const SceneObjectClass prevCls = s.activeObjClass;
+            s.activeObjClass = SceneObjectClass::CharacterShadow;
+            s_origCharaDrawShadows(rdram, ctx, runtime);
+            s.activeObjClass = prevCls;
+        }
+
         void hookCharaDrawAll(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             if (ctx->pc != kAddrCharaDrawAll || !captureActive())
@@ -840,6 +893,20 @@ namespace sfexa_engine_hooks
                 state().activeMaterialIndex = kInvalidIndex;
             }
             s_origHud2DStart(rdram, ctx, runtime);
+        }
+
+        // Gameplay HUD toggle (PS2X_HIDE_HUD / F2): skips fixed field HUD, enemy HP gauges,
+        // damage numbers, and charge gauge draws while leaving HUD state updates (0x2A7590),
+        // dialogs/menus (0x220EC0), R2 large map (0x2BFA40), and screen fades intact.
+        template <uint32_t EntryAddr, PS2Runtime::RecompiledFunction *OrigFn>
+        void hookHideableHudDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (ctx->pc == EntryAddr && ps2_host_menu::hideHud().load(std::memory_order_relaxed))
+            {
+                ctx->pc = GPR_U32(ctx, 31);
+                return;
+            }
+            (*OrigFn)(rdram, ctx, runtime);
         }
 
         // 0x285CE0(bucketListHeader a0, uint32_t pass a1): tags active bucket class during scene draw
@@ -919,9 +986,18 @@ namespace sfexa_engine_hooks
                 const float sidePad = ps2_host_menu::sideExpansion()
                                           ? std::max(0.35f, ps2_host_menu::sideColumns() / 256.0f)
                                           : 0.0f;
-                const float padX = sfexa_pt_scene::enabled() ? std::max(1.25f, 0.75f + sidePad) : (0.50f + sidePad);
-                const float padY = sfexa_pt_scene::enabled() ? 0.90f : 0.35f;
-                if (passesExpandedFrustum(rdram, aabbAddr, mvpAddr, nearPlane, farPlane, padX, padY))
+                const bool rtOn = sfexa_pt_scene::enabled();
+                // Bucket 0 (kCullCallerNodeSingle) holds large landmark roofs/buildings (often room-fade, excluded from
+                // static shadowCache so they fade cleanly indoors): keep them within the full 25 m RT shadow radius so
+                // their shadows never pop when walking laterally or south across the village.
+                const bool isLargeNode = rtOn && (bucket == 0u);
+                const float padX = isLargeNode ? std::max(1.80f, 1.40f + sidePad)
+                                               : (rtOn ? std::max(0.85f, 0.55f + sidePad) : (0.50f + sidePad));
+                const float padY = isLargeNode ? 1.35f : (rtOn ? 0.65f : 0.35f);
+                const float behindPad = isLargeNode ? 2800.0f : (rtOn ? 1800.0f : 0.0f);
+                const float refWx = isLargeNode ? 2400.0f : 1500.0f;
+                const float refWy = isLargeNode ? 2400.0f : 1600.0f;
+                if (passesExpandedFrustum(rdram, aabbAddr, mvpAddr, nearPlane, farPlane, padX, padY, behindPad, refWx, refWy))
                 {
                     SET_GPR_U64(ctx, 2, 0u); // 0 = VISIBLE
                     if (doCap)
@@ -1354,6 +1430,7 @@ namespace sfexa_engine_hooks
             installHook(runtime, kAddrCamBuildMatrices, s_origCamBuildMatrices, &hookCamBuildMatrices);
             installHook(runtime, kAddrCamProject3DTo2D, s_origCamProject3DTo2D, &hookCamProject3DTo2D);
             installHook(runtime, kAddrFieldWorldPass, s_origFieldWorldPass, &hookFieldWorldPass);
+            installHook(runtime, kAddrCharaDrawShadows, s_origCharaDrawShadows, &hookCharaDrawShadows);
             installHook(runtime, kAddrCharaDrawAll, s_origCharaDrawAll, &hookCharaDrawAll);
             installHook(runtime, kAddrOutlineDrawPass, s_origOutlineDrawPass, &hookOutlineDrawPass);
             installHook(runtime, kAddrPostFxApply, s_origPostFxApply, &hookPostFxApply);
@@ -1379,6 +1456,20 @@ namespace sfexa_engine_hooks
             installHook(runtime, kAddrMatApply, s_origMatApply, &hookMatApply);
             installHook(runtime, kAddrTexBindBankIdx, s_origTexBindBankIdx, &hookTexBindBankIdx);
 
+            // Live gameplay HUD toggle (works across Geo renderer, Geo RT, and paraLLEl-GS)
+            installHook(runtime, kAddrFieldHudDraw, s_origFieldHudDraw,
+                        &hookHideableHudDraw<kAddrFieldHudDraw, &s_origFieldHudDraw>);
+            installHook(runtime, kAddrFortressRadarDraw, s_origFortressRadarDraw,
+                        &hookHideableHudDraw<kAddrFortressRadarDraw, &s_origFortressRadarDraw>);
+            installHook(runtime, kAddrEnemyGaugesDraw, s_origEnemyGaugesDraw,
+                        &hookHideableHudDraw<kAddrEnemyGaugesDraw, &s_origEnemyGaugesDraw>);
+            installHook(runtime, kAddrDamageNumbersDraw, s_origDamageNumbersDraw,
+                        &hookHideableHudDraw<kAddrDamageNumbersDraw, &s_origDamageNumbersDraw>);
+            installHook(runtime, kAddrChargeGaugeDraw, s_origChargeGaugeDraw,
+                        &hookHideableHudDraw<kAddrChargeGaugeDraw, &s_origChargeGaugeDraw>);
+
+            syncRtExpandedCullConsumer();
+
             if (diagLogEnabled())
             {
                 std::fprintf(stderr, "[sfexa:hooks] installed minimal engine hook layer (%s, 23 hooks, expandedCull=%u)\n",
@@ -1403,6 +1494,7 @@ namespace sfexa_engine_hooks
     float currentRoomFadeAlpha() { return state().activeIsRoomFade ? state().activeRoomFadeAlpha : 1.0f; }
     uint32_t currentModelIndex() { return state().activeModelIndex; }
     uint32_t currentMaterialIndex() { return state().activeMaterialIndex; }
+    uint32_t currentOverlay3DCount() { return uint32_t(state().live.overlays3D.size()); }
 }
 
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA unified engine hooks", sfexa_region::kElfName, 0x100008u, 0u, &sfexa_engine_hooks::apply)
