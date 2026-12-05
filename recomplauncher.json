@@ -460,8 +460,8 @@
         { "label": "Off (Default)", "set": { "PS2X_DYNAMIC_FPS": "0" } },
         { "label": "On (No slow-mo)", "set": { "PS2X_DYNAMIC_FPS": "1" } }
       ],
-      "defaults": { "PS2X_DYNAMIC_FPS": "0", "PS2X_GS_BACKEND": "engine" },
-      "when": { "PS2X_GS_BACKEND": "engine" }
+      "defaults": { "PS2X_DYNAMIC_FPS": "0", "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" }
     },
     {
       "id": "audio_volume",

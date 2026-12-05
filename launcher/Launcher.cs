@@ -813,6 +813,8 @@ namespace GeoFortress
                 };
                 int scaleIdx = _optionControls.ContainsKey("PS2X_GSN_SCALE") ? _optionControls["PS2X_GSN_SCALE"].SelectedIndex : 0; // >=4 is 5x..10x
                 bool fps60On = _optionControls.ContainsKey("PS2X_60FPS") && _optionControls["PS2X_60FPS"].SelectedIndex != 0;
+                if (fgOn && _optionControls.ContainsKey("PS2X_TARGET_FPS") && _optionControls["PS2X_TARGET_FPS"].SelectedIndex != 0)
+                    _optionControls["PS2X_TARGET_FPS"].SelectedIndex = 0; // FG and >60 FPS interpolation are mutually exclusive
                 bool interpOn = native && fps60On && _optionControls.ContainsKey("PS2X_TARGET_FPS") && _optionControls["PS2X_TARGET_FPS"].SelectedIndex != 0;
                 setEn("PS2X_GS_BACKEND", true);
                 setEn("PS2X_GSN_MSAA", native && !rtOn && !anyUp && !fgOn && scaleIdx < 4);
@@ -1969,6 +1971,7 @@ namespace GeoFortress
 
             _resetDefaults.Click += (s, e) =>
             {
+                _geoBackup.Clear();
                 foreach (var spec in OptionSpecs)
                 {
                     int idx = Array.IndexOf(spec.Values, spec.Default);
