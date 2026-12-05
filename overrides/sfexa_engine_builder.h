@@ -828,9 +828,18 @@ public:
             return 0;
         Captured &c = captured_[record];
         ++texStats_.uploadCalls;
+        const uint8_t upFmt = palette ? load<uint8_t>(record + 0x10) : load<uint8_t>(record + 0x13);
         const uint64_t storedHash = hashBytes(rdram_ + from, src.bytes);
-        if (c.bytes && c.from == from && c.storedHash == storedHash)
+        if (c.bytes && c.raw && c.from == from && c.storedHash == storedHash &&
+            c.bytes->size() == plain.bytes && c.raw->size() == src.bytes &&
+            c.upFormat == upFmt && c.upWidth == src.width && c.upHeight == src.height)
+        {
+            c.generation = ++captureGeneration_;
+            c.serial = serial_;
+            if (!captureOnly)
+                history_[c.generation] = c;
             return c.generation;
+        }
         auto bytes = palette ? std::make_shared<std::vector<uint8_t>>(rdram_ + from, rdram_ + from + src.bytes)
                              : plainPixels(record, src, plain, rdram_ + from);
         if (!bytes)
@@ -839,7 +848,7 @@ public:
         // The upload as the engine sends it (format, size, pixel bytes), for a GS-memory renderer loading a state
         // (uploadsIo): the same bytes as the plain rows unless the record's rows are repacked.
         const Texel own = texelOf(load<uint8_t>(record + 0x10));
-        c.upFormat = palette ? load<uint8_t>(record + 0x10) : load<uint8_t>(record + 0x13);
+        c.upFormat = upFmt;
         c.upWidth = src.width, c.upHeight = src.height;
         c.raw = palette || (src.format == own && own != Texel::Index4 && bytes->size() == src.bytes)
                     ? bytes
@@ -937,6 +946,13 @@ public:
             textureIdx_.clear();
             decoded_.clear();
             movies_.clear();
+            targets_.clear();
+            unknownTargets_.clear();
+            liveRecords_.clear();
+            recordMissed_.clear();
+            ctx_[0] = Ctx{};
+            ctx_[1] = Ctx{};
+            curState_ = kNone;
             dirty_ = true;
             std::fprintf(stderr, "[engine] state: %zu engine records\n", captured_.size());
         }
@@ -993,10 +1009,29 @@ public:
         for (const auto &[g, record] : order)
         {
             const Captured &c = captured_.at(record);
-            const uint32_t handle = load<uint32_t>(record + 0x14) & 0x1FFFFFFFu;
-            if (!handle || !inRam(handle, 2))
+            if (!c.raw || c.raw->empty() || c.upWidth == 0u || c.upHeight == 0u)
                 continue;
-            upload(uint32_t(load<uint16_t>(handle) & 0x7FFFu), c.upFormat, c.upWidth, c.upHeight, *c.raw);
+            const uint32_t rawHandle = load<uint32_t>(record + 0x14);
+            const uint32_t handle = rawHandle & 0x1FFFFFFFu;
+            if (!handle || (handle & 3u) != 0u || !inRam(handle, 4))
+                continue;
+            const uint32_t block = uint32_t(load<uint16_t>(handle) & 0x7FFFu);
+            if (block >= 16384u)
+                continue;
+            // Verify that `record` in live RDRAM still holds the same image or palette layout as this capture;
+            // freed/reused record addresses from earlier maps must never overwrite live GS VRAM blocks.
+            Source imgStored, imgPlain, palSrc;
+            const bool matchImg = imageLayout(record, imgStored, imgPlain) &&
+                                  load<uint8_t>(record + 0x13) == c.upFormat &&
+                                  imgStored.width == c.upWidth && imgStored.height == c.upHeight &&
+                                  imgStored.bytes == c.raw->size();
+            const bool matchPal = !matchImg && paletteLayout(record, palSrc) &&
+                                  load<uint8_t>(record + 0x10) == c.upFormat &&
+                                  palSrc.width == c.upWidth && palSrc.height == c.upHeight &&
+                                  palSrc.bytes == c.raw->size();
+            if (!matchImg && !matchPal)
+                continue;
+            upload(block, c.upFormat, c.upWidth, c.upHeight, *c.raw);
             ++sent;
         }
         return sent;
@@ -1282,6 +1317,9 @@ private:
                     auto bytes = std::make_shared<std::vector<uint8_t>>(rdram_ + liveSrc, rdram_ + liveSrc + out.bytes);
                     c.from = liveSrc;
                     c.storedHash = hashBytes(bytes->data(), bytes->size());
+                    c.upFormat = load<uint8_t>(record + 0x10);
+                    c.upWidth = out.width;
+                    c.upHeight = out.height;
                     c.raw = bytes;
                     c.bytes = std::move(bytes);
                     c.hash = mix(hashBytes(c.bytes->data(), c.bytes->size()),
@@ -1291,7 +1329,7 @@ private:
                 }
             }
         }
-        if (const Captured *cap = recordCapture(record); cap && cap->bytes->size() >= out.bytes)
+        if (const Captured *cap = recordCapture(record); cap && cap->bytes->size() == out.bytes)
         {
             out.owned = cap->bytes, out.data = nullptr, out.hash = cap->hash;
             generation = cap->generation;
@@ -1332,7 +1370,7 @@ private:
         uint64_t key = mix(src.hash, b.key);
         if (ok && indexed(b.format))
         {
-            ok = paletteLayout(pal, clut) && recordPixels(pal, clut, gPal) && palette256(clut, b.paletteFormat, b.format == Texel::Index4, palette);
+            ok = paletteLayout(pal & 0x1FFFFFFFu, clut) && recordPixels(pal, clut, gPal) && palette256(clut, b.paletteFormat, b.format == Texel::Index4, palette);
             key = mix(key, clut.hash);
         }
         uint32_t index = kNone;

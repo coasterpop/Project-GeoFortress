@@ -93,6 +93,10 @@
         "PS2X_AUDIO_VOLUME": "100",
         "PS2X_AUDIO_INTERP": "sinc",
         "PS2X_AUDIO_MUTE": "0",
+        "PS2X_LANG": "auto",
+        "PS2X_SHOW_FPS": "1",
+        "PS2X_PAD_PROMPTS": "auto",
+        "PS2X_HIDE_HUD": "0",
         "PS2X_SKIP_INTRO": "off"
       }
     }
@@ -123,6 +127,17 @@
   },
   "settings": [
     {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Display",
+      "help": "Native Vulkan Geo renderer for full HD scaling, ultrawide aspects, and Geo RT, or paraLLEl-GS (up to 16:9).",
+      "choices": [
+        { "label": "Geo renderer (Vulkan)", "set": { "PS2X_GS_BACKEND": "engine" } },
+        { "label": "paraLLEl-GS", "set": { "PS2X_GS_BACKEND": "parallel" } }
+      ],
+      "defaults": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
       "id": "window_mode",
       "label": "Display mode",
       "group": "Display",
@@ -148,18 +163,6 @@
       "defaults": { "PS2X_ASPECT": "16:9" }
     },
     {
-      "id": "vsync",
-      "label": "VSync",
-      "group": "Display",
-      "help": "FIFO sync, low-latency Mailbox (no tearing), or Off (60 Hz timer / VRR).",
-      "choices": [
-        { "label": "On", "set": { "PS2X_PRESENT_PACING": "vsync" } },
-        { "label": "Mailbox (fast)", "set": { "PS2X_PRESENT_PACING": "mailbox" } },
-        { "label": "Off (60 Hz timer)", "set": { "PS2X_PRESENT_PACING": "0" } }
-      ],
-      "defaults": { "PS2X_PRESENT_PACING": "mailbox" }
-    },
-    {
       "id": "output_filter",
       "label": "Output filter",
       "group": "Display",
@@ -171,15 +174,54 @@
       "defaults": { "PS2X_PRESENT_FILTER": "1" }
     },
     {
-      "id": "renderer",
-      "label": "Renderer",
-      "group": "Graphics",
-      "help": "Native Vulkan Geo renderer for full HD scaling, ultrawide aspects, and Geo RT, or paraLLEl-GS (up to 16:9).",
+      "id": "fps60",
+      "label": "Frame rate",
+      "group": "Display",
+      "help": "Native 60 FPS rendering, camera and animations while preserving original game logic. 30 FPS matches the PS2 original.",
       "choices": [
-        { "label": "Geo renderer (Vulkan)", "set": { "PS2X_GS_BACKEND": "engine" } },
-        { "label": "paraLLEl-GS", "set": { "PS2X_GS_BACKEND": "parallel" } }
+        { "label": "60 FPS", "set": { "PS2X_60FPS": "1" } },
+        { "label": "30 FPS (Original)", "set": { "PS2X_60FPS": "0" } }
       ],
-      "defaults": { "PS2X_GS_BACKEND": "engine" }
+      "defaults": { "PS2X_60FPS": "1" }
+    },
+    {
+      "id": "target_fps",
+      "label": "High-FPS 3D interpolation",
+      "group": "Display",
+      "help": "Native 3D frame interpolation above 60 FPS while keeping game simulation at 60 Hz (Geo renderer, mutually exclusive with DLSS Frame Generation).",
+      "choices": [
+        { "label": "60 FPS (Default)", "set": { "PS2X_TARGET_FPS": "60" } },
+        { "label": "120 FPS (Interp)", "set": { "PS2X_TARGET_FPS": "120" } },
+        { "label": "144 FPS (Interp)", "set": { "PS2X_TARGET_FPS": "144" } },
+        { "label": "240 FPS (Interp)", "set": { "PS2X_TARGET_FPS": "240" } },
+        { "label": "Match Hz", "set": { "PS2X_TARGET_FPS": "auto" } }
+      ],
+      "defaults": { "PS2X_TARGET_FPS": "60", "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1", "PS2X_FRAME_GEN": "off" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1", "PS2X_FRAME_GEN": "off" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Display",
+      "help": "FIFO sync, low-latency Mailbox (no tearing), or Off (timer / VRR).",
+      "choices": [
+        { "label": "On", "set": { "PS2X_PRESENT_PACING": "vsync" } },
+        { "label": "Mailbox (fast)", "set": { "PS2X_PRESENT_PACING": "mailbox" } },
+        { "label": "Off (timer / VRR)", "set": { "PS2X_PRESENT_PACING": "0" } }
+      ],
+      "defaults": { "PS2X_PRESENT_PACING": "mailbox" }
+    },
+    {
+      "id": "dynamic_fps",
+      "label": "Dynamic FPS",
+      "group": "Display",
+      "help": "Decouples 60 Hz game logic from GPU frame rate to prevent slow-motion when FPS drops below 60 (automatically active above 60 FPS).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_DYNAMIC_FPS": "0" } },
+        { "label": "On", "set": { "PS2X_DYNAMIC_FPS": "1" } }
+      ],
+      "defaults": { "PS2X_DYNAMIC_FPS": "0", "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" }
     },
     {
       "id": "resolution",
@@ -212,20 +254,21 @@
         { "label": "4x", "set": { "PS2X_GSN_MSAA": "4" } },
         { "label": "8x", "set": { "PS2X_GSN_MSAA": "8" } }
       ],
-      "defaults": { "PS2X_GSN_MSAA": "1", "PS2X_GS_BACKEND": "engine" },
-      "when": { "PS2X_GS_BACKEND": "engine" }
+      "defaults": { "PS2X_GSN_MSAA": "1", "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "off" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "off" }
     },
     {
       "id": "post_aa",
-      "label": "Post AA",
+      "label": "Post-process AA",
       "group": "Graphics",
-      "help": "Post-process edge anti-aliasing pass.",
+      "help": "Post-process edge anti-aliasing pass (disabled while FSR / DLSS upscaler is active).",
       "choices": [
         { "label": "Off", "set": { "PS2X_POST_AA": "off" } },
         { "label": "FXAA", "set": { "PS2X_POST_AA": "fxaa" } },
         { "label": "SMAA", "set": { "PS2X_POST_AA": "smaa" } }
       ],
-      "defaults": { "PS2X_POST_AA": "off" }
+      "defaults": { "PS2X_POST_AA": "off", "PS2X_UPSCALER": "off" },
+      "when": { "PS2X_UPSCALER": "off" }
     },
     {
       "id": "aniso",
@@ -255,7 +298,7 @@
     },
     {
       "id": "native_blur",
-      "label": "Native blur",
+      "label": "Dialog & DoF blur",
       "group": "Graphics",
       "help": "Matches native 1x blur softness for dialog backgrounds and depth-of-field at high resolutions.",
       "choices": [
@@ -267,7 +310,7 @@
     },
     {
       "id": "anti_blur",
-      "label": "Anti-blur",
+      "label": "PS2 anti-blur",
       "group": "Graphics",
       "help": "Removes PS2 interlace and half-pixel anti-flicker softening.",
       "choices": [
@@ -414,59 +457,9 @@
       "when": { "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" }
     },
     {
-      "id": "upscaler_hud",
-      "label": "Show on-screen upscaler indicator",
-      "group": "RT & Upscaling",
-      "help": "Show active renderer, DLSS/FSR version, preset, frame generation, and render resolution in-game.",
-      "choices": [
-        { "label": "Off", "set": { "PS2X_UPSCALER_HUD": "0" } },
-        { "label": "On", "set": { "PS2X_UPSCALER_HUD": "1" } }
-      ],
-      "defaults": { "PS2X_UPSCALER_HUD": "0", "PS2X_GS_BACKEND": "engine" },
-      "when": { "PS2X_GS_BACKEND": "engine" }
-    },
-    {
-      "id": "fps60",
-      "label": "Frame rate",
-      "group": "Gameplay",
-      "help": "Native 60 FPS rendering, camera and animations while preserving original game logic. 30 FPS matches the PS2 original.",
-      "choices": [
-        { "label": "60 FPS", "set": { "PS2X_60FPS": "1" } },
-        { "label": "30 FPS (Original)", "set": { "PS2X_60FPS": "0" } }
-      ],
-      "defaults": { "PS2X_60FPS": "1" }
-    },
-    {
-      "id": "target_fps",
-      "label": "Target frame rate",
-      "group": "Gameplay",
-      "help": "Native 3D frame interpolation above 60 FPS while keeping game simulation at 60 Hz (Geo renderer, mutually exclusive with DLSS Frame Generation).",
-      "choices": [
-        { "label": "60 FPS (Default)", "set": { "PS2X_TARGET_FPS": "60" } },
-        { "label": "120 FPS (Interp)", "set": { "PS2X_TARGET_FPS": "120" } },
-        { "label": "144 FPS (Interp)", "set": { "PS2X_TARGET_FPS": "144" } },
-        { "label": "240 FPS (Interp)", "set": { "PS2X_TARGET_FPS": "240" } },
-        { "label": "Match refresh", "set": { "PS2X_TARGET_FPS": "auto" } }
-      ],
-      "defaults": { "PS2X_TARGET_FPS": "60", "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1", "PS2X_FRAME_GEN": "off" },
-      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1", "PS2X_FRAME_GEN": "off" }
-    },
-    {
-      "id": "dynamic_fps",
-      "label": "Dynamic FPS",
-      "group": "Gameplay",
-      "help": "Decouples 60 Hz game logic from GPU frame rate to prevent slow-motion when FPS drops below 60 (automatically active above 60 FPS).",
-      "choices": [
-        { "label": "Off (Default)", "set": { "PS2X_DYNAMIC_FPS": "0" } },
-        { "label": "On (No slow-mo)", "set": { "PS2X_DYNAMIC_FPS": "1" } }
-      ],
-      "defaults": { "PS2X_DYNAMIC_FPS": "0", "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" },
-      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" }
-    },
-    {
       "id": "audio_volume",
       "label": "Master volume",
-      "group": "Gameplay",
+      "group": "Audio & QoL",
       "help": "Overall game audio output volume (0% to 100%).",
       "choices": [
         { "label": "100%", "set": { "PS2X_AUDIO_VOLUME": "100" } },
@@ -484,9 +477,20 @@
       "defaults": { "PS2X_AUDIO_VOLUME": "100" }
     },
     {
+      "id": "audio_mute",
+      "label": "Mute audio (M)",
+      "group": "Audio & QoL",
+      "help": "Enable or mute game audio (can also be toggled in-game with M).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_AUDIO_MUTE": "0" } },
+        { "label": "On", "set": { "PS2X_AUDIO_MUTE": "1" } }
+      ],
+      "defaults": { "PS2X_AUDIO_MUTE": "0" }
+    },
+    {
       "id": "audio_interp",
       "label": "Audio interpolation",
-      "group": "Gameplay",
+      "group": "Audio & QoL",
       "help": "SPU2 voice resampling filter: authentic PS2 Gaussian, Cubic Hermite, or 8-tap Windowed Sinc.",
       "choices": [
         { "label": "Gaussian (PS2)", "set": { "PS2X_AUDIO_INTERP": "gaussian" } },
@@ -496,20 +500,62 @@
       "defaults": { "PS2X_AUDIO_INTERP": "sinc" }
     },
     {
-      "id": "audio_mute",
-      "label": "Audio",
-      "group": "Gameplay",
-      "help": "Enable or mute game audio (can also be toggled in-game with M).",
+      "id": "language",
+      "label": "Language",
+      "group": "Audio & QoL",
+      "help": "Interface language for the in-game menu and launcher (Auto detects OS language).",
       "choices": [
-        { "label": "On", "set": { "PS2X_AUDIO_MUTE": "0" } },
-        { "label": "Muted", "set": { "PS2X_AUDIO_MUTE": "1" } }
+        { "label": "Auto (System)", "set": { "PS2X_LANG": "auto" } },
+        { "label": "中文（简体）", "set": { "PS2X_LANG": "zh" } },
+        { "label": "English", "set": { "PS2X_LANG": "en" } },
+        { "label": "Français", "set": { "PS2X_LANG": "fr" } },
+        { "label": "日本語", "set": { "PS2X_LANG": "ja" } },
+        { "label": "Português", "set": { "PS2X_LANG": "pt" } },
+        { "label": "Русский", "set": { "PS2X_LANG": "ru" } },
+        { "label": "Español", "set": { "PS2X_LANG": "es" } }
       ],
-      "defaults": { "PS2X_AUDIO_MUTE": "0" }
+      "defaults": { "PS2X_LANG": "auto" }
+    },
+    {
+      "id": "perf_overlay",
+      "label": "Performance overlay (F3)",
+      "group": "Audio & QoL",
+      "help": "On-screen FPS, frame time and hardware telemetry style (hotkey: F3).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_SHOW_FPS": "0" } },
+        { "label": "Compact", "set": { "PS2X_SHOW_FPS": "1" } },
+        { "label": "Top Bar (Handheld)", "set": { "PS2X_SHOW_FPS": "bar" } },
+        { "label": "Detailed", "set": { "PS2X_SHOW_FPS": "2" } }
+      ],
+      "defaults": { "PS2X_SHOW_FPS": "1" }
+    },
+    {
+      "id": "pad_prompts",
+      "label": "Button prompts",
+      "group": "Audio & QoL",
+      "help": "Gamepad icon style shown in menu hints (Auto detects PlayStation vs Xbox/Steam Deck).",
+      "choices": [
+        { "label": "Auto (Detect)", "set": { "PS2X_PAD_PROMPTS": "auto" } },
+        { "label": "PlayStation (X/O)", "set": { "PS2X_PAD_PROMPTS": "ps" } },
+        { "label": "Xbox / Steam Deck (A/B)", "set": { "PS2X_PAD_PROMPTS": "xbox" } }
+      ],
+      "defaults": { "PS2X_PAD_PROMPTS": "auto" }
+    },
+    {
+      "id": "hide_hud",
+      "label": "Hide gameplay HUD (F2)",
+      "group": "Audio & QoL",
+      "help": "Hide gameplay HUD (HP/MP, minimap, enemy bars, damage numbers) while keeping dialogs and menus visible (hotkey: F2).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_HIDE_HUD": "0" } },
+        { "label": "On", "set": { "PS2X_HIDE_HUD": "1" } }
+      ],
+      "defaults": { "PS2X_HIDE_HUD": "0" }
     },
     {
       "id": "skip_intro",
       "label": "Skip intro",
-      "group": "Gameplay",
+      "group": "Audio & QoL",
       "help": "Automatically skip boot logos, the opening movie, or both on startup.",
       "choices": [
         { "label": "Off", "set": { "PS2X_SKIP_INTRO": "off" } },

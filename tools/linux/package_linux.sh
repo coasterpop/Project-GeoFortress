@@ -29,11 +29,12 @@ if command -v python3 >/dev/null 2>&1; then
     python3 -m json.tool "$STAGE/recomplauncher.json" >/dev/null
 fi
 
-# Fresh default settings (PS2X_ASPECT and PS2X_GSN_SCALE are intentionally provided by GeoFortress.sh
-# so SteamDeck=1 gets 16:10 / 2x and desktop Linux gets 16:9 / 1x until customized in the in-game menu).
+# Fresh default settings (PS2X_ASPECT, PS2X_GSN_SCALE, and PS2X_SHOW_FPS are intentionally provided by GeoFortress.sh
+# so SteamDeck=1 gets 16:10 / 2x / bar and desktop Linux gets 16:9 / 1x / 1 until customized in the in-game menu).
 cat > "$STAGE/ps2EntryRunner.settings.ini" <<'EOF'
 # Default settings for Project Geo-Fortress (Linux / Steam Deck).
-# PS2X_ASPECT and PS2X_GSN_SCALE default via GeoFortress.sh (16:10 / 2x on Steam Deck, 16:9 / 1x on desktop).
+# PS2X_ASPECT, PS2X_GSN_SCALE, and PS2X_SHOW_FPS default via GeoFortress.sh
+# (16:10 / 2x / bar on Steam Deck, 16:9 / 1x / 1 on desktop).
 PS2X_60FPS=1
 PS2X_ANTI_BLUR=1
 PS2X_AUDIO_INTERP=sinc
@@ -49,8 +50,11 @@ PS2X_GSN_ANISO=1
 PS2X_GSN_MSAA=1
 PS2X_GSN_SPRITE_FILTER=0
 PS2X_GS_BACKEND=engine
+PS2X_HIDE_HUD=0
+PS2X_LANG=auto
 PS2X_NATIVE_BLUR=1
 PS2X_OUTLINES=1
+PS2X_PAD_PROMPTS=auto
 PS2X_POST_AA=off
 PS2X_PRESENT_FILTER=1
 PS2X_PRESENT_PACING=mailbox

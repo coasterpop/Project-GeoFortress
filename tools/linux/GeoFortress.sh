@@ -382,16 +382,21 @@ export PS2X_FRAME_GEN="${PS2X_FRAME_GEN:-off}"
 export PS2X_PRESENT_PACING="${PS2X_PRESENT_PACING:-mailbox}"
 export PS2X_PRESENT_FILTER="${PS2X_PRESENT_FILTER:-1}"
 export PS2X_WINDOW_MODE="${PS2X_WINDOW_MODE:-borderless}"
+export PS2X_LANG="${PS2X_LANG:-auto}"
+export PS2X_PAD_PROMPTS="${PS2X_PAD_PROMPTS:-auto}"
+export PS2X_HIDE_HUD="${PS2X_HIDE_HUD:-0}"
 
-# Steam Deck (1280x800, 16:10) vs desktop Linux aspect & scale defaults when not overridden
+# Steam Deck (1280x800, 16:10) vs desktop Linux aspect, scale & perf bar defaults when not overridden
 if [[ "${SteamDeck:-0}" == "1" ]]; then
     export PS2X_ASPECT="${PS2X_ASPECT:-16:10}"
     export PS2X_GSN_SCALE="${PS2X_GSN_SCALE:-2}"
     export PS2X_GSN_MSAA="${PS2X_GSN_MSAA:-1}"
     export PS2X_POST_AA="${PS2X_POST_AA:-off}"
+    export PS2X_SHOW_FPS="${PS2X_SHOW_FPS:-bar}"
 else
     export PS2X_ASPECT="${PS2X_ASPECT:-16:9}"
     export PS2X_GSN_SCALE="${PS2X_GSN_SCALE:-1}"
+    export PS2X_SHOW_FPS="${PS2X_SHOW_FPS:-1}"
 fi
 
 # Rotate logs (keep last 5 runs)

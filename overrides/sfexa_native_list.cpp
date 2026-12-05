@@ -2469,6 +2469,28 @@ uint32_t resolveEngineDrawMeta(uint32_t pack, uint8_t entryPhase)
             out.renderPhase = uint8_t(md.phase);
         out.isSkinned = md.isSkinned;
         out.hasWorldMat = md.hasWorldMat;
+        auto hasAsciiCi = [](const char *hay, const char *needle) -> bool {
+            if (!hay || !needle || !*needle)
+                return false;
+            const size_t nlen = std::strlen(needle);
+            for (const char *p = hay; *p; ++p)
+            {
+                size_t k = 0u;
+                while (k < nlen && p[k])
+                {
+                    char a = p[k], b = needle[k];
+                    if (a >= 'A' && a <= 'Z') a = char(a - 'A' + 'a');
+                    if (b >= 'A' && b <= 'Z') b = char(b - 'A' + 'a');
+                    if (a != b) break;
+                    ++k;
+                }
+                if (k == nlen)
+                    return true;
+            }
+            return false;
+        };
+        if (hasAsciiCi(md.nodeName, "enkei"))
+            out.isDistantScenery = 1u;
         if (md.hasWorldMat)
             std::memcpy(out.worldMat, md.worldMat, sizeof(out.worldMat));
         out.boneOffset = md.boneOffset;
@@ -3182,7 +3204,8 @@ void vu1StateIo(ps2x::StateIo &s)
     uint32_t version = 1u, maker = s_engine ? 1u : 2u;
     std::vector<uint32_t> programs;
     std::vector<uint8_t> rows;
-    if (s.saving() && s_engine)
+    const uint32_t clipperPacket = sfexa_region::addr(0x35B1D0u);
+    if (s.saving())
     {
         std::vector<std::pair<uint64_t, uint32_t>> order;
         for (const auto &[packet, serial] : s_vuPrograms)
@@ -3190,24 +3213,39 @@ void vu1StateIo(ps2x::StateIo &s)
         std::sort(order.begin(), order.end());
         for (const auto &[serial, packet] : order)
             programs.push_back(packet);
-        const uint8_t *v = reinterpret_cast<const uint8_t *>(s_vu.vu);
-        rows.assign(v, v + sizeof(s_vu.vu));
+        if (s_engine)
+        {
+            const uint8_t *v = reinterpret_cast<const uint8_t *>(s_vu.vu);
+            rows.assign(v, v + sizeof(s_vu.vu));
+        }
+        else if (s_stateRuntime)
+        {
+            const uint8_t *v = s_stateRuntime->memory().getVU1Data();
+            rows.assign(v, v + PS2_VU1_DATA_SIZE);
+        }
     }
     s.io(version), s.io(maker), s.io(programs), s.io(rows);
     if (!s.loading() || s.failed() || version != 1u || !s_stateRuntime)
         return;
     PS2Memory &mem = s_stateRuntime->memory();
+    // Always preserve tracked VU1 program packets across both Geo and paraLLEl-GS loads so PGS -> Geo -> PGS
+    // never loses static boot microcode (e.g. 0x35B1D0 clipper).
+    if (!programs.empty())
+    {
+        s_vuPrograms.clear();
+        s_vuProgramSerial = 0;
+        for (uint32_t packet : programs)
+            s_vuPrograms[packet] = ++s_vuProgramSerial;
+    }
+    else if (s_vuPrograms.find(clipperPacket) == s_vuPrograms.end())
+    {
+        s_vuPrograms[clipperPacket] = ++s_vuProgramSerial;
+    }
     if (s_engine)
     {
         // The engine renderer's own model: from its state, else from the VU1 data a GS-memory renderer saved.
         if (maker == 1u && rows.size() == sizeof(s_vu.vu))
-        {
             std::memcpy(s_vu.vu, rows.data(), rows.size());
-            s_vuPrograms.clear();
-            s_vuProgramSerial = 0;
-            for (uint32_t packet : programs)
-                s_vuPrograms[packet] = ++s_vuProgramSerial;
-        }
         else if (maker == 2u)
             std::memcpy(s_vu.vu, mem.getVU1Data(), sizeof(s_vu.vu));
         return;
@@ -3215,6 +3253,10 @@ void vu1StateIo(ps2x::StateIo &s)
     if (maker != 1u || rows.size() != PS2_VU1_DATA_SIZE)
         return;
     const uint8_t *rdram = mem.getRDRAM();
+    // Ensure the static boot clipper packet (0x35B1D0) is always uploaded first even when loading older states
+    // that passed through paraLLEl-GS before program tracking was enabled there.
+    if (std::find(programs.begin(), programs.end(), clipperPacket) == programs.end())
+        programs.insert(programs.begin(), clipperPacket);
     std::vector<uint8_t> stream;
     uint32_t sent = 0;
     for (uint32_t packet : programs)
@@ -3247,17 +3289,39 @@ void addRecordSections(PS2Runtime &runtime)
     s_stateRuntime = &runtime;
     runtime.addStateSection("engine-records", [](ps2x::StateIo &s) {
         s_builder.stateIo(s);
-        // Always flush GPU targets, texture/mesh caches, PBR maps, RT shadow caches, and denoiser history
-        // on savestate load so old states never retain stale renderer state or pixels from previous builds.
-        if (s.loading() && s_engine && engine_gfx::running())
-            engine_gfx::restoreColorTargets({});
+        if (s.loading())
+        {
+            // Drop any half-built draw lists and transient per-frame/per-pass hook state from before the load
+            // so stale RDRAM pointers from the previous scene are never translated on the first post-load kick.
+            s_lists.clear();
+            s_listStart.clear();
+            s_pendingBatch = {};
+            s_sampleTarget = {};
+            s_explicitBind = {};
+            s_shadowPalette = 0u;
+            s_movieBind = 0u;
+            s_glowPass = 0;
+            s_typedDepth = 0;
+            s_envSent = 0u;
+            s_producer = 0u;
+            s_producer2 = 0u;
+            s_worldOverlay = false;
+            s_overlay3dHook = false;
+            s_partCache.clear();
+            // Always flush GPU targets, texture/mesh caches, PBR maps, RT shadow caches, and denoiser history
+            // on savestate load so old states never retain stale renderer state or pixels from previous builds.
+            if (s_engine && engine_gfx::running())
+                engine_gfx::restoreColorTargets({});
+        }
     });
     runtime.addStateSection("engine-uploads", [](ps2x::StateIo &s) {
         uint32_t maker = s_engine ? 1u : 2u;
         s_builder.uploadsIo(s, maker);
-        if (!s.loading() || s.failed() || s_engine || maker != 1u || !s_stateRuntime)
+        if (!s.loading() || s.failed() || s_engine || !s_stateRuntime)
             return;
         GS &gs = s_stateRuntime->gs();
+        if (maker != 1u && !gs.needsResidentUploadRestore())
+            return;
         const uint32_t sent = s_builder.residentUploads([&gs](uint32_t block, uint8_t format, uint32_t width, uint32_t height,
                                                               const std::vector<uint8_t> &bytes) {
             const uint64_t bitbltbuf = uint64_t(block) << 32 | uint64_t((width + 63u) >> 6) << 48 | uint64_t(format) << 56;
@@ -3365,6 +3429,13 @@ void captureHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     s_engineOriginal[Index](rdram, ctx, runtime);
 }
 
+void captureProgramHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    if (ctx->pc == kProgramRef)
+        noteProgram(GPR_U32(ctx, 5));
+    s_original[2](rdram, ctx, runtime);
+}
+
 bool registerCaptureHooks(PS2Runtime &runtime)
 {
     static constexpr int kIdx[] = {8, 9, 17, 45, 46, 47};
@@ -3378,6 +3449,8 @@ bool registerCaptureHooks(PS2Runtime &runtime)
         }
     for (size_t i = 0; i < std::size(kIdx); ++i)
         runtime.registerFunction(kEngineHookAddress[kIdx[i]], hooks[i]);
+    if ((s_original[2] = runtime.lookupFunction(kProgramRef)))
+        runtime.registerFunction(kProgramRef, captureProgramHook);
     return true;
 }
 

@@ -11,7 +11,7 @@ foreach($directory in @('launcher\assets','launcher\tools','runtime','licenses',
 Copy-Item -LiteralPath (Join-Path $root 'launcher\GeoFortress.exe') -Destination (Join-Path $destination 'GeoFortress.exe')
 Copy-Item -LiteralPath (Join-Path $root 'recomplauncher.json') -Destination (Join-Path $destination 'recomplauncher.json')
 Copy-Item -LiteralPath (Join-Path $root 'launcher\tools\GeoChdTool.exe') -Destination (Join-Path $destination 'launcher\tools')
-foreach($name in @('launcher-art-boar.png','reference-emblem.png','clean-emblem.png','launcher.ico','project-sword.ico')) {
+foreach($name in @('launcher.ico','project-sword.ico')) {
  Copy-Item -LiteralPath (Join-Path $root ('launcher\assets\'+$name)) -Destination (Join-Path $destination 'launcher\assets')
 }
 $runner='C:\sfexa\PS2Recomp\out\build-clang\ps2xRuntime\ps2EntryRunner.exe'
@@ -20,7 +20,7 @@ $runnerJp='C:\sfexa\PS2Recomp\out\build-clang-jp\ps2xRuntime\ps2EntryRunner_jp.e
 if(Test-Path -LiteralPath $runnerJp){Copy-Item -LiteralPath $runnerJp -Destination (Join-Path $destination 'runtime')}
 Get-ChildItem -LiteralPath (Split-Path $runner -Parent) -File -Filter '*.dll' | Copy-Item -Destination (Join-Path $destination 'runtime')
 # Fresh defaults, never copy the owner's settings, memory cards, logs or caches.
-$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_INTERP=sinc','PS2X_AUDIO_MUTE=0','PS2X_AUDIO_VOLUME=100','PS2X_DISTANCE_CULLING=original','PS2X_DLSS_PRESET=auto','PS2X_DLSS_RR_PRESET=auto','PS2X_DRAW_DISTANCE=1','PS2X_DYNAMIC_FPS=0','PS2X_FRAME_GEN=off','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_NATIVE_BLUR=1','PS2X_OUTLINES=1','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=mailbox','PS2X_PT_DENOISER=reblur','PS2X_PT_MODE=0','PS2X_SKIP_INTRO=off','PS2X_TARGET_FPS=60','PS2X_UPSCALER=off','PS2X_UPSCALER_HUD=0','PS2X_UPSCALER_QUALITY=quality','PS2X_WINDOW_MODE=borderless')
+$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_INTERP=sinc','PS2X_AUDIO_MUTE=0','PS2X_AUDIO_VOLUME=100','PS2X_DISTANCE_CULLING=original','PS2X_DLSS_PRESET=auto','PS2X_DLSS_RR_PRESET=auto','PS2X_DRAW_DISTANCE=1','PS2X_DYNAMIC_FPS=0','PS2X_FRAME_GEN=off','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_HIDE_HUD=0','PS2X_LANG=auto','PS2X_NATIVE_BLUR=1','PS2X_OUTLINES=1','PS2X_PAD_PROMPTS=auto','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=mailbox','PS2X_PT_DENOISER=reblur','PS2X_PT_MODE=0','PS2X_SHOW_FPS=1','PS2X_SKIP_INTRO=off','PS2X_TARGET_FPS=60','PS2X_UPSCALER=off','PS2X_UPSCALER_HUD=0','PS2X_UPSCALER_QUALITY=quality','PS2X_WINDOW_MODE=borderless')
 [IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner.settings.ini'),$defaults)
 if(Test-Path -LiteralPath $runnerJp){[IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner_jp.settings.ini'),$defaults)}
 $repoTag = ''
@@ -45,7 +45,7 @@ Get-ChildItem -LiteralPath (Join-Path $destination 'source\launcher\chd') -Filte
 Copy-Item -LiteralPath (Join-Path $root 'third_party\libchdr') -Destination (Join-Path $destination 'source\third_party\libchdr') -Recurse
 Copy-Item -LiteralPath (Join-Path $root 'third_party\libchdr\LICENSE.txt') -Destination (Join-Path $destination 'licenses\libchdr-BSD-3-Clause.txt')
 [void](New-Item -ItemType Directory -Force -Path (Join-Path $destination 'source\launcher\assets'))
-foreach($name in @('launcher.ico','project-sword.ico','sword-icon.png','clean-emblem.png','reference-emblem.png')) {
+foreach($name in @('launcher.ico','project-sword.ico')) {
  Copy-Item -LiteralPath (Join-Path $root ('launcher\assets\'+$name)) -Destination (Join-Path $destination 'source\launcher\assets')
 }
 Get-ChildItem -LiteralPath (Join-Path $root 'patches') -File -Filter '*.patch' | Copy-Item -Destination (Join-Path $destination 'source\patches')
