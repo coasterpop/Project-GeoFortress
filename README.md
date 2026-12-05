@@ -174,13 +174,13 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 | Shortcut | Action |
 | --- | --- |
-| `R1 + Select` / `Esc` / `F1` | Toggle in-game settings overlay |
-| `Alt + Enter` | Toggle windowed / borderless fullscreen |
-| `F3` | Cycle performance overlay (compact / detailed / off) |
-| `F12` | Save lossless PNG screenshot to `screenshots/` |
-| `M` | Toggle audio mute |
-| `F5` / `F9` | Save / load savestate |
-| `F6` / `F7` | Previous / next savestate slot |
+| `R1 + Select` / `Esc` / `F1` | Toggle the in-game settings overlay (Display, Graphics, RT & Upscaling, Gameplay, States, System) |
+| `Alt + Enter` | Switch between windowed and borderless fullscreen display modes |
+| `F3` | Cycle the live performance overlay (compact stats, detailed telemetry, or off) |
+| `F12` | Capture a lossless PNG screenshot to `screenshots/` with automatic black-bar cropping |
+| `M` | Mute or unmute game audio on the fly |
+| `F5` / `F9` | Quick-save or quick-load the active savestate slot across Geo and `paraLLEl-GS` |
+| `F6` / `F7` | Select the previous or next savestate slot (slots 1–9) |
 
 Launcher and in-game settings stay synchronized in `ps2EntryRunner.settings.ini`.
 
