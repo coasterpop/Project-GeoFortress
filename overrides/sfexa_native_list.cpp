@@ -1639,6 +1639,32 @@ void submitFrame(PS2Runtime *runtime)
                 pt.cameraCut = hm.camera.cameraCut;
                 pt.cutReasonMask = hm.camera.cutReasonMask;
             }
+            pt.dynLights.clear();
+            const auto &lightsSnap = hm.lights.valid ? hm.lights : sfexa_engine_hooks::lastCompletedFrame().lights;
+            if (lightsSnap.valid && !lightsSnap.dynLights.empty())
+            {
+                pt.dynLights.reserve(lightsSnap.dynLights.size());
+                for (const auto &dl : lightsSnap.dynLights)
+                {
+                    if (dl.type != 2 || dl.radius <= 1.0f || dl.invRadius <= 0.0f)
+                        continue;
+                    if ((dl.color[0] + dl.color[1] + dl.color[2]) <= 0.01f)
+                        continue;
+                    engine_gfx::PtDynLight outL{};
+                    outL.pos[0] = dl.pos[0];
+                    outL.pos[1] = dl.pos[1];
+                    outL.pos[2] = dl.pos[2];
+                    outL.radius = dl.radius;
+                    outL.color[0] = dl.color[0];
+                    outL.color[1] = dl.color[1];
+                    outL.color[2] = dl.color[2];
+                    outL.intensity = dl.intensity;
+                    outL.invRadius = dl.invRadius;
+                    outL.type = dl.type;
+                    outL.slotIndex = dl.slotIndex;
+                    pt.dynLights.push_back(outL);
+                }
+            }
         }
         s_builder.endFrame(s_displayCopies != s_displayCopiesSeen);
         s_displayCopiesSeen = s_displayCopies;
@@ -2289,8 +2315,11 @@ uint32_t resolveEngineDrawMeta(uint32_t pack)
     {
         const auto &md = hm.models[m14 - 1u];
         out.hasModel = 1u;
+        out.modelInst = md.modelInst;
+        out.nodePtr = md.nodePtr;
         out.isRoomFade = md.isRoomFade;
         out.roomFadeAlpha = md.roomFadeAlpha;
+        out.vu1MulAlpha = md.vu1ColorMul[3];
         out.objectClass = uint8_t(md.objectClass);
     }
     if (t14 > 0u && (t14 - 1u) < hm.materials.size())

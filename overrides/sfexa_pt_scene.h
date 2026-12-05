@@ -219,11 +219,14 @@ namespace sfexa_pt_scene
             out.valid = false;
             out.mode = 0;
             out.drawMeta.clear();
+            out.dynLights.clear();
             return;
         }
         auto savedDrawMeta = std::move(out.drawMeta);
+        auto savedDynLights = std::move(out.dynLights);
         out = liveScene();
         out.drawMeta = std::move(savedDrawMeta);
+        out.dynLights = std::move(savedDynLights);
         out.mode = mode();
         frameL2() = LatchedL2{};
         frameBaseLatched() = false;

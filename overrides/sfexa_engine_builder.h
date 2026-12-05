@@ -554,6 +554,8 @@ public:
         room(frame_.meshDraws, out->meshDraws.size());
         if (!out->pt.drawMeta.empty())
             room(frame_.pt.drawMeta, out->pt.drawMeta.size());
+        if (!out->pt.dynLights.empty())
+            room(frame_.pt.dynLights, out->pt.dynLights.size());
         targetIdx_.clear();
         textureIdx_.clear();
         stateIdx_.clear();

@@ -184,6 +184,22 @@ namespace sfexa_engine_hooks
                    ((consumerFlags().load(std::memory_order_relaxed) & kConsumerExpandedCull) != 0u);
         }
 
+        // Automatically enable expanded frustum culling (0x199AF0) whenever Geo RT is active,
+        // and guarantee clearing the bit whenever Geo RT turns OFF (0.00 ms Raster OFF overhead).
+        inline void syncRtExpandedCullConsumer()
+        {
+            static bool s_prevRt = false;
+            const bool rtOn = sfexa_pt_scene::enabled();
+            if (rtOn != s_prevRt)
+            {
+                if (rtOn)
+                    consumerFlags().fetch_or(kConsumerExpandedCull, std::memory_order_relaxed);
+                else
+                    consumerFlags().fetch_and(~kConsumerExpandedCull, std::memory_order_relaxed);
+                s_prevRt = rtOn;
+            }
+        }
+
         inline bool captureActive()
         {
             return sfexa_pt_scene::enabled() || diagLogEnabled() ||
@@ -616,6 +632,7 @@ namespace sfexa_engine_hooks
                 s_origDisplayCopy(rdram, ctx, runtime);
                 return;
             }
+            syncRtExpandedCullConsumer();
             if (captureActive())
             {
                 RuntimeState &s = state();
@@ -649,6 +666,7 @@ namespace sfexa_engine_hooks
                 s_origCamBuildMatrices(rdram, ctx, runtime);
                 return;
             }
+            syncRtExpandedCullConsumer();
             const uint32_t camAddr = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
             const uint32_t caller = GPR_U32(ctx, 31);
             s_origCamBuildMatrices(rdram, ctx, runtime);
@@ -919,8 +937,8 @@ namespace sfexa_engine_hooks
                 const float sidePad = ps2_host_menu::sideExpansion()
                                           ? std::max(0.35f, ps2_host_menu::sideColumns() / 256.0f)
                                           : 0.0f;
-                const float padX = sfexa_pt_scene::enabled() ? std::max(1.25f, 0.75f + sidePad) : (0.50f + sidePad);
-                const float padY = sfexa_pt_scene::enabled() ? 0.90f : 0.35f;
+                const float padX = sfexa_pt_scene::enabled() ? std::max(0.65f, 0.45f + sidePad) : (0.50f + sidePad);
+                const float padY = sfexa_pt_scene::enabled() ? 0.55f : 0.35f;
                 if (passesExpandedFrustum(rdram, aabbAddr, mvpAddr, nearPlane, farPlane, padX, padY))
                 {
                     SET_GPR_U64(ctx, 2, 0u); // 0 = VISIBLE
@@ -1378,6 +1396,8 @@ namespace sfexa_engine_hooks
             // Materials & texture bank binds
             installHook(runtime, kAddrMatApply, s_origMatApply, &hookMatApply);
             installHook(runtime, kAddrTexBindBankIdx, s_origTexBindBankIdx, &hookTexBindBankIdx);
+
+            syncRtExpandedCullConsumer();
 
             if (diagLogEnabled())
             {
