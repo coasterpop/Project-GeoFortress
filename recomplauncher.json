@@ -74,6 +74,7 @@
         "PS2X_POST_AA": "off",
         "PS2X_GSN_ANISO": "1",
         "PS2X_GSN_SPRITE_FILTER": "0",
+        "PS2X_NATIVE_BLUR": "1",
         "PS2X_ANTI_BLUR": "1",
         "PS2X_DRAW_DISTANCE": "1",
         "PS2X_DISTANCE_CULLING": "original",
@@ -87,7 +88,10 @@
         "PS2X_FRAME_GEN": "off",
         "PS2X_UPSCALER_HUD": "0",
         "PS2X_60FPS": "1",
-        "PS2X_AUDIO_MUTE": "0"
+        "PS2X_AUDIO_VOLUME": "100",
+        "PS2X_AUDIO_INTERP": "sinc",
+        "PS2X_AUDIO_MUTE": "0",
+        "PS2X_SKIP_INTRO": "off"
       }
     }
   ],
@@ -338,14 +342,14 @@
       "id": "upscaler",
       "label": "Upscaler",
       "group": "RT & Upscaling",
-      "help": "Temporal upscaling for Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5.",
+      "help": "Temporal upscaling for Geo renderer and Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5.",
       "choices": [
         { "label": "Off", "set": { "PS2X_UPSCALER": "off" } },
         { "label": "AMD FSR 3.1/4", "set": { "PS2X_UPSCALER": "fsr" } },
         { "label": "NVIDIA DLSS 3/4/4.5", "set": { "PS2X_UPSCALER": "dlss" } }
       ],
-      "defaults": { "PS2X_UPSCALER": "off", "PS2X_PT_MODE": "2" },
-      "when": { "PS2X_PT_MODE": "2" }
+      "defaults": { "PS2X_UPSCALER": "off", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
     },
     {
       "id": "upscaler_quality",
@@ -359,8 +363,8 @@
         { "label": "Performance", "set": { "PS2X_UPSCALER_QUALITY": "performance" } },
         { "label": "Ultra Performance", "set": { "PS2X_UPSCALER_QUALITY": "ultra_performance" } }
       ],
-      "defaults": { "PS2X_UPSCALER_QUALITY": "quality", "PS2X_PT_MODE": "2" },
-      "when": { "PS2X_PT_MODE": "2" }
+      "defaults": { "PS2X_UPSCALER_QUALITY": "quality", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
     },
     {
       "id": "dlss_preset",
@@ -376,8 +380,8 @@
         { "label": "Preset E (DLSS 3 CNN)", "set": { "PS2X_DLSS_PRESET": "e" } },
         { "label": "Preset F (DLSS 3 CNN DLAA/UP)", "set": { "PS2X_DLSS_PRESET": "f" } }
       ],
-      "defaults": { "PS2X_DLSS_PRESET": "auto", "PS2X_UPSCALER": "dlss" },
-      "when": { "PS2X_UPSCALER": "dlss" }
+      "defaults": { "PS2X_DLSS_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "dlss" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "dlss" }
     },
     {
       "id": "dlss_rr_preset",
@@ -390,8 +394,8 @@
         { "label": "Preset E (DLSS 4 RR)", "set": { "PS2X_DLSS_RR_PRESET": "e" } },
         { "label": "Preset F (DLSS 4.5 RR)", "set": { "PS2X_DLSS_RR_PRESET": "f" } }
       ],
-      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" },
-      "when": { "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" }
+      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" },
+      "when": { "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" }
     },
     {
       "id": "frame_gen",
@@ -404,20 +408,20 @@
         { "label": "DLSS MFG (3x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_3x" } },
         { "label": "DLSS MFG (4x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_4x" } }
       ],
-      "defaults": { "PS2X_FRAME_GEN": "off", "PS2X_PT_MODE": "2" },
-      "when": { "PS2X_PT_MODE": "2" }
+      "defaults": { "PS2X_FRAME_GEN": "off", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
     },
     {
       "id": "upscaler_hud",
       "label": "Show on-screen upscaler indicator",
       "group": "RT & Upscaling",
-      "help": "Show active Geo RT, DLSS/FSR version, preset, denoiser, and render resolution in-game.",
+      "help": "Show active renderer, DLSS/FSR version, preset, frame generation, and render resolution in-game.",
       "choices": [
         { "label": "Off", "set": { "PS2X_UPSCALER_HUD": "0" } },
         { "label": "On", "set": { "PS2X_UPSCALER_HUD": "1" } }
       ],
-      "defaults": { "PS2X_UPSCALER_HUD": "0", "PS2X_PT_MODE": "2" },
-      "when": { "PS2X_PT_MODE": "2" }
+      "defaults": { "PS2X_UPSCALER_HUD": "0", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
     },
     {
       "id": "fps60",

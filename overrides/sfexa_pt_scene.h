@@ -20,8 +20,8 @@ namespace sfexa_pt_scene
     }
     inline bool enabled() { return mode() != 0u; }
 
-    // Hybrid Raster Motion Vectors (Stage 4): active only when Geo RT is OFF and PS2X_RMV_MODE=1
-    // (or enabled by a future Raster Upscaler / Frame Generation host consumer). Strictly OFF by default.
+    // Hybrid Raster Motion Vectors (Stage 4/5): active only when Geo RT is OFF and PS2X_RMV_MODE=1,
+    // or when a Raster Upscaler (FSR / DLSS) or Frame Generation (DLSS FG / MFG) is enabled. Strictly OFF by default.
     inline std::atomic<bool> &rmvRequested()
     {
         static std::atomic<bool> v{[] {
@@ -30,8 +30,19 @@ namespace sfexa_pt_scene
         }()};
         return v;
     }
-    inline bool rmvActive() { return !enabled() && rmvRequested().load(std::memory_order_relaxed); }
-    inline bool captureNeeded() { return enabled() || rmvRequested().load(std::memory_order_relaxed); }
+    inline bool rasterUpscalerOrFgActive()
+    {
+        return ps2_host_menu::upscalerMode().load(std::memory_order_relaxed) != 0 ||
+               ps2_host_menu::frameGenMode().load(std::memory_order_relaxed) != 0;
+    }
+    inline bool rmvActive()
+    {
+        return !enabled() && (rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive());
+    }
+    inline bool captureNeeded()
+    {
+        return enabled() || rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive();
+    }
 
     inline engine_gfx::PtScene &liveScene()
     {

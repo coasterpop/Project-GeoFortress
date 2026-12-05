@@ -1639,6 +1639,7 @@ void submitFrame(PS2Runtime *runtime)
                 pt.gameMode = hm.camera.gameMode;
                 pt.cameraCut = hm.camera.cameraCut;
                 pt.cutReasonMask = hm.camera.cutReasonMask;
+                pt.fovDeg = hm.camera.fovDeg;
             }
             pt.dynLights.clear();
             const auto &lightsSnap = hm.lights.valid ? hm.lights : sfexa_engine_hooks::lastCompletedFrame().lights;
@@ -1681,6 +1682,7 @@ void submitFrame(PS2Runtime *runtime)
                 rmv.areaId = hm.camera.areaId;
                 rmv.cameraCut = hm.camera.cameraCut;
                 rmv.cutReasonMask = hm.camera.cutReasonMask;
+                rmv.fovDeg = hm.camera.fovDeg;
             }
             if (livePt.valid)
             {

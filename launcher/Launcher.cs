@@ -147,11 +147,11 @@ namespace GeoFortress
             // RT & Upscaling
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_PT_MODE", Label="Geo RT", Description="Real-time hardware ray-traced soft shadows, reflections & GI (requires RT GPU).", Values=new[]{"0","2"}, Shown=new[]{"Off","On"}, Default="0", NativeOnly=true },
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_PT_DENOISER", Label="Denoiser", Description="RT denoiser: cross-vendor ReBLUR (all GPUs), NVIDIA DLSS Ray Reconstruction, or fast SVGF.", Values=new[]{"reblur","dlss_rr","svgf"}, Shown=new[]{"ReBLUR (Cross-Vendor)","NVIDIA DLSS RR (4/4.5)","SVGF (Fast)"}, Default="reblur", NativeOnly=true },
-            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER", Label="Upscaler", Description="Temporal upscaling for Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5 (download official libraries below).", Values=new[]{"off","fsr","dlss"}, Shown=new[]{"Off","AMD FSR 3.1/4","NVIDIA DLSS 3/4/4.5"}, Default="off", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER", Label="Upscaler", Description="Temporal upscaling for Geo renderer and Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5 (download official libraries below).", Values=new[]{"off","fsr","dlss"}, Shown=new[]{"Off","AMD FSR 3.1/4","NVIDIA DLSS 3/4/4.5"}, Default="off", NativeOnly=true },
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER_QUALITY", Label="Upscaler quality", Description="Internal render scale for FSR / DLSS (from Native AA / DLAA down to Ultra Performance).", Values=new[]{"native","quality","balanced","performance","ultra_performance"}, Shown=new[]{"Native AA / DLAA (1.0x)","Quality (0.67x)","Balanced (0.58x)","Performance (0.50x)","Ultra Performance (0.33x)"}, Default="quality", NativeOnly=true },
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_DLSS_PRESET", Label="DLSS model preset", Description="Select DLSS 4/4.5 Transformer (K/L/M/J) or fast DLSS 3 CNN (E/F, ideal for RTX 20/30).", Values=new[]{"auto","k","l","m","j","e","f"}, Shown=new[]{"Auto (DLSS 4.5)","Preset K (DLSS 4)","Preset L (DLSS 4.5)","Preset M (DLSS 4.5)","Preset J (DLSS 4)","Preset E (DLSS 3 CNN)","Preset F (DLSS 3 CNN)"}, Default="auto", NativeOnly=true },
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_DLSS_RR_PRESET", Label="DLSS RR preset", Description="Select DLSS Ray Reconstruction Transformer preset: D / E (DLSS 4.0) or F (DLSS 4.5, default).", Values=new[]{"auto","d","e","f"}, Shown=new[]{"Auto (DLSS 4.5 F)","Preset D (DLSS 4 RR)","Preset E (DLSS 4 RR)","Preset F (DLSS 4.5 RR)"}, Default="auto", NativeOnly=true },
-            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER_HUD", Label="Show on-screen upscaler indicator", Description="Show compact on-screen badge with active Geo RT, DLSS/FSR version, preset, denoiser & resolution.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="0", NativeOnly=true },
+            new OptionSpec { Tab="RtUpscaling", Key="PS2X_UPSCALER_HUD", Label="Show on-screen upscaler indicator", Description="Show compact on-screen badge with active renderer, DLSS/FSR version, preset, FG & resolution.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="0", NativeOnly=true },
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_FRAME_GEN", Label="Frame generation", Description="NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+).", Values=new[]{"off","dlss_fg","dlss_mfg_3x","dlss_mfg_4x"}, Shown=new[]{"Off","DLSS FG (2x)","DLSS MFG (3x)","DLSS MFG (4x)"}, Default="off", NativeOnly=true },
             // Gameplay
             new OptionSpec { Tab="Gameplay", Key="PS2X_60FPS", Label="Frame rate", Description="Native 60 FPS rendering, camera & animations while preserving original game logic.", Values=new[]{"0","1"}, Shown=new[]{"30 FPS - Original","60 FPS"}, Default="1" },
@@ -772,21 +772,23 @@ namespace GeoFortress
                 }
                 bool rtOn = native && _optionControls.ContainsKey("PS2X_PT_MODE") && _optionControls["PS2X_PT_MODE"].SelectedIndex != 0;
                 int upIdx = _optionControls.ContainsKey("PS2X_UPSCALER") ? _optionControls["PS2X_UPSCALER"].SelectedIndex : 0; // 0=off,1=fsr,2=dlss
-                bool dlssAllowed = rtOn && upIdx == 2;
+                bool fgOn = native && _optionControls.ContainsKey("PS2X_FRAME_GEN") && _optionControls["PS2X_FRAME_GEN"].SelectedIndex != 0;
+                bool dlssSrAllowed = native && upIdx == 2;
+                bool dlssRrAllowed = rtOn && upIdx == 2;
                 if (_optionControls.ContainsKey("PS2X_PT_DENOISER"))
                 {
                     var dnCombo = _optionControls["PS2X_PT_DENOISER"];
-                    if (!dlssAllowed && dnCombo.SelectedIndex == 1)
-                        dnCombo.SelectedIndex = 0; // force ReBLUR when Upscaler is not NVIDIA DLSS
+                    if (!dlssRrAllowed && dnCombo.SelectedIndex == 1)
+                        dnCombo.SelectedIndex = 0; // force ReBLUR when Geo RT + NVIDIA DLSS is not active
                     if (dnCombo.Items.Count > 1)
                     {
                         var rrItem = dnCombo.Items[1] as ComboBoxItem;
-                        if (rrItem != null) { rrItem.IsEnabled = dlssAllowed; rrItem.Opacity = dlssAllowed ? 1.0 : 0.45; }
+                        if (rrItem != null) { rrItem.IsEnabled = dlssRrAllowed; rrItem.Opacity = dlssRrAllowed ? 1.0 : 0.45; }
                     }
                 }
                 int dnIdx = _optionControls.ContainsKey("PS2X_PT_DENOISER") ? _optionControls["PS2X_PT_DENOISER"].SelectedIndex : 0;
-                bool rrOn = dlssAllowed && dnIdx == 1;
-                bool anyUp = rtOn && upIdx != 0;
+                bool rrOn = dlssRrAllowed && dnIdx == 1;
+                bool anyUp = native && upIdx != 0;
                 Action<string, bool> setEn = delegate(string k, bool en)
                 {
                     if (_optionControls.ContainsKey(k))
@@ -797,14 +799,14 @@ namespace GeoFortress
                 };
                 int scaleIdx = _optionControls.ContainsKey("PS2X_GSN_SCALE") ? _optionControls["PS2X_GSN_SCALE"].SelectedIndex : 0; // >=4 is 5x..10x
                 setEn("PS2X_GS_BACKEND", true);
-                setEn("PS2X_GSN_MSAA", native && !rtOn && !anyUp && scaleIdx < 4);
+                setEn("PS2X_GSN_MSAA", native && !rtOn && !anyUp && !fgOn && scaleIdx < 4);
                 setEn("PS2X_PT_DENOISER", rtOn);
-                setEn("PS2X_UPSCALER", rtOn);
+                setEn("PS2X_UPSCALER", native);
                 setEn("PS2X_UPSCALER_QUALITY", anyUp);
-                setEn("PS2X_DLSS_PRESET", dlssAllowed && !rrOn);
-                setEn("PS2X_DLSS_RR_PRESET", dlssAllowed && rrOn);
-                setEn("PS2X_UPSCALER_HUD", rtOn);
-                setEn("PS2X_FRAME_GEN", rtOn);
+                setEn("PS2X_DLSS_PRESET", dlssSrAllowed && !rrOn);
+                setEn("PS2X_DLSS_RR_PRESET", dlssRrAllowed && rrOn);
+                setEn("PS2X_UPSCALER_HUD", native);
+                setEn("PS2X_FRAME_GEN", native);
                 _optionsHint.Text = native
                     ? "Resolution scales 3D targets; sprite filtering controls 2D portraits, HUD & sprites."
                     : "paraLLEl-GS uses safe 4:3–16:9 settings (Geo RT, upscaling, MSAA and ultrawide require Geo renderer).";
@@ -1968,6 +1970,7 @@ namespace GeoFortress
             _optionControls["PS2X_PT_MODE"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_PT_DENOISER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_UPSCALER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            _optionControls["PS2X_FRAME_GEN"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _lastNativeRenderer = _optionControls["PS2X_GS_BACKEND"].SelectedIndex == 0;
             UpdateOptionAvailability();
             UpdateReadyStatus();
