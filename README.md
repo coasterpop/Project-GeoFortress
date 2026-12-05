@@ -174,10 +174,10 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 | Shortcut | Action |
 | --- | --- |
-| `R1 + Select` / `Esc` / `F1` | Toggle the in-game settings overlay (Display, Graphics, RT & Upscaling, Gameplay, States, System) |
+| `R1 + Select`, `Esc`, `F1` | Toggle in-game settings overlay (Display, Graphics, RT & Upscaling, Gameplay, States, System) |
 | `Alt + Enter` | Switch between windowed and borderless fullscreen display modes |
 | `F3` | Cycle the live performance overlay (compact stats, detailed telemetry, or off) |
-| `F12` | Capture a lossless PNG screenshot to `screenshots/` with automatic black-bar cropping |
+| `F12` | Save a lossless PNG screenshot to `screenshots/` with automatic black-bar cropping |
 | `M` | Mute or unmute game audio on the fly |
 | `F5` / `F9` | Quick-save or quick-load the active savestate slot across Geo and `paraLLEl-GS` |
 | `F6` / `F7` | Select the previous or next savestate slot (slots 1–9) |
