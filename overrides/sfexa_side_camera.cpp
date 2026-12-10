@@ -1,6 +1,7 @@
 // Main-camera side expansion; requires the matching host GS implementation.
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "ps2x/iop/state_io.h"
 #include "game_overrides.h"
 #include "sfexa_region.h"
 #include "sfexa_side_camera_policy.h"
@@ -8,14 +9,44 @@
 #include "runtime/ps2_host_menu.h"
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 
 namespace SfexaSideCameraOverride {
 PS2Runtime::RecompiledFunction original{};
 PS2Runtime::RecompiledFunction fogSetupOriginal{};
 bool s_hasRawFog = false;
 float s_rawFogNear = 0.f, s_rawFogFar = 0.f, s_rawFogMin = 0.f, s_rawFogMax = 255.f;
+int32_t s_rawFogMapId = -1, s_rawFogAreaId = -1;
 int s_appliedFogMode = -1;
 float s_appliedFogDrawScale = -1.f;
+
+void readCurrentMapArea(const uint8_t *rdram, int32_t &mapId, int32_t &areaId) {
+    mapId = -1;
+    areaId = -1;
+    const uint32_t mapAddr = sfexa_region::addr(0x495B80u) & 0x1FFFFFFFu;
+    const uint32_t areaAddr = sfexa_region::addr(0x495B84u) & 0x1FFFFFFFu;
+    if (mapAddr + 4u <= 0x02000000u && areaAddr + 4u <= 0x02000000u) {
+        std::memcpy(&mapId, rdram + mapAddr, sizeof(mapId));
+        std::memcpy(&areaId, rdram + areaAddr, sizeof(areaId));
+    }
+}
+
+void sideCameraStateIo(ps2x::StateIo &s) {
+    if (s.loading()) {
+        s_hasRawFog = false;
+        s_rawFogMapId = -1;
+        s_rawFogAreaId = -1;
+        s_appliedFogMode = -1;
+        s_appliedFogDrawScale = -1.f;
+    }
+    s.io(s_hasRawFog);
+    s.io(s_rawFogNear);
+    s.io(s_rawFogFar);
+    s.io(s_rawFogMin);
+    s.io(s_rawFogMax);
+    s.io(s_rawFogMapId);
+    s.io(s_rawFogAreaId);
+}
 
 void transformFogParams(float &nearDist, float &farDist, float &minFog, float &maxFog, int mode, float drawScale) {
     if (farDist >= 9500.f || farDist <= nearDist)
@@ -39,6 +70,12 @@ void transformFogParams(float &nearDist, float &farDist, float &minFog, float &m
 void reapplyFogIfChanged(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime) {
     if (!s_hasRawFog || !fogSetupOriginal)
         return;
+    int32_t curMapId = -1, curAreaId = -1;
+    readCurrentMapArea(rdram, curMapId, curAreaId);
+    if (curMapId != s_rawFogMapId || curAreaId != s_rawFogAreaId) {
+        s_hasRawFog = false;
+        return;
+    }
     const int mode = ps2_host_menu::distanceCullingMode().load(std::memory_order_relaxed);
     const float drawScale = ps2_host_menu::drawDistanceScale();
     if (mode == s_appliedFogMode && drawScale == s_appliedFogDrawScale)
@@ -68,6 +105,7 @@ void fogSetup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
     s_rawFogFar = ctx->f[13];
     s_rawFogMin = ctx->f[14];
     s_rawFogMax = ctx->f[15];
+    readCurrentMapArea(rdram, s_rawFogMapId, s_rawFogAreaId);
     s_hasRawFog = true;
     const int mode = ps2_host_menu::distanceCullingMode().load(std::memory_order_relaxed);
     const float drawScale = ps2_host_menu::drawDistanceScale();
@@ -83,6 +121,7 @@ void fogSetup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
 }
 
 bool enabled(const char *name) { const char *value=std::getenv(name);return value && value[0]=='1'; }
+bool diagSideLog() { static const bool on = []{ const char *v=std::getenv("PS2X_DIAG_LOG"); return v && v[0] && v[0]!='0'; }(); return on; }
 void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const bool is1ABE00 = (ctx->pc == 0x1ABE00u);
     const uint32_t camAddr = is1ABE00 ? GPR_U32(ctx, 4) : 0u;
@@ -92,11 +131,11 @@ void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
         const auto address=camAddr&0x1FFFFFFFu;
         const float targetWidth=ps2_host_menu::expandedWidth();
         if(!ps2_host_menu::sideExpansion() || targetWidth<=512.f) {
-            if(SfexaSideCamera::restore(rdram,0x02000000u,address,camCaller))
+            if(SfexaSideCamera::restore(rdram,0x02000000u,address,camCaller) && diagSideLog())
                 std::fprintf(stderr,"[sfexa:side-camera] main=%08x back to width=512 (4:3)\n",address);
         } else if(SfexaSideCamera::expand(rdram,0x02000000u,address,camCaller,targetWidth)) {
             static unsigned reports=0;
-            if(reports++<8)std::fprintf(stderr,"[sfexa:side-camera] main=%08x width=%.0f height=416\n",address,targetWidth);
+            if(diagSideLog() && reports++<8)std::fprintf(stderr,"[sfexa:side-camera] main=%08x width=%.0f height=416\n",address,targetWidth);
         }
     }
     original(rdram,ctx,runtime);
@@ -140,7 +179,7 @@ void project(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
         s_damagePatched=true;
         SfexaSideCamera::writeFloat(rdram,out,256.f);
     }
-    // Always on: each caller once, so every screen element placed through the widened camera is named.
+    if(!diagSideLog()) return;
     static uint32_t seen[64];static unsigned count=0;
     for(unsigned i=0;i<count;++i)if(seen[i]==caller)return;
     if(count<64){seen[count++]=caller;std::fprintf(stderr,"[sfexa:side-camera] screen point of the widened camera for %08x: x back to 4:3 (-%.0f)%c",caller,side,10);}
@@ -165,6 +204,7 @@ void mapTile(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const bool extraRight=expandTile && origX==384.f;
     const uint32_t savedA0=GPR_U32(ctx,4);
     mapTileOriginal(rdram,ctx,runtime);
+    if(ctx->pc!=caller) return;
     if(extraLeft || extraRight) {
         const int cols=int(std::ceil(side/128.f));
         for(int c=1;c<=cols;++c) {
@@ -174,6 +214,10 @@ void mapTile(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
             SET_GPR_U32(ctx,31,caller);
             ctx->pc=0x275930u;
             mapTileOriginal(rdram,ctx,runtime);
+            if(ctx->pc!=caller) {
+                SfexaSideCamera::writeFloat(rdram,desc,origX);
+                return;
+            }
         }
         SfexaSideCamera::writeFloat(rdram,desc,origX);
     }
@@ -280,6 +324,7 @@ void blobShadowGroundY(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     }
 }
 void apply(PS2Runtime &runtime) {
+    runtime.addStateSection("side-camera", &sideCameraStateIo);
     fogSetupOriginal=runtime.lookupFunction(0x12E7C0u);
     if(fogSetupOriginal)runtime.registerFunction(0x12E7C0u,fogSetup);
     drawRadiusOriginal=runtime.lookupFunction(0x1DAE30u);

@@ -546,7 +546,7 @@ namespace sfexa_engine_hooks
         // Avoids division by cw and correctly retains large chunks straddling the near plane (1 <= outNear <= 7)
         // while still rejecting boxes wholly outside any single expanded frustum plane (out* == 8).
         bool passesExpandedFrustum(const uint8_t *rdram, uint32_t aabbAddr, uint32_t mvpAddr,
-                                   float nearPlane, float farPlane, float padX, float padY,
+                                   float nearPlane, float farPlane, float padX, float padY, float padYTop,
                                    float behindPad, float refWx, float refWy)
         {
             float box[8];
@@ -560,7 +560,8 @@ namespace sfexa_engine_hooks
             const float maxFar = farPlane * drawScale;
             const float minNear = (behindPad > 0.0f) ? -behindPad : std::max(1.0f, nearPlane * 0.5f);
             const float limX = 1.0f + padX;
-            const float limY = 1.0f + padY;
+            const float limYBottom = 1.0f + padY;
+            const float limYTop = 1.0f + padYTop;
 
             int outNear = 0, outFar = 0, outLeft = 0, outRight = 0, outBottom = 0, outTop = 0;
             for (int c = 0; c < 8; ++c)
@@ -582,8 +583,8 @@ namespace sfexa_engine_hooks
                 if (cw > maxFar) ++outFar;
                 if (cx < -limX * effWx) ++outLeft;
                 if (cx > limX * effWx) ++outRight;
-                if (cy < -limY * effWy) ++outBottom;
-                if (cy > limY * effWy) ++outTop;
+                if (cy < -limYBottom * effWy) ++outBottom;
+                if (cy > limYTop * effWy) ++outTop;
             }
             return !(outNear == 8 || outFar == 8 || outLeft == 8 || outRight == 8 || outBottom == 8 || outTop == 8);
         }
@@ -994,10 +995,13 @@ namespace sfexa_engine_hooks
                 const float padX = isLargeNode ? std::max(1.80f, 1.40f + sidePad)
                                                : (rtOn ? std::max(0.85f, 0.55f + sidePad) : (0.50f + sidePad));
                 const float padY = isLargeNode ? 1.35f : (rtOn ? 0.65f : 0.35f);
+                // Asymmetric upper frustum expansion for buckets 1..3 under Geo RT so upper walls/arches/balconies
+                // above the screen top stay live in polished-floor reflections.
+                const float padYTop = (rtOn && bucket >= 1u) ? 1.50f : padY;
                 const float behindPad = isLargeNode ? 2800.0f : (rtOn ? 1800.0f : 0.0f);
                 const float refWx = isLargeNode ? 2400.0f : 1500.0f;
                 const float refWy = isLargeNode ? 2400.0f : 1600.0f;
-                if (passesExpandedFrustum(rdram, aabbAddr, mvpAddr, nearPlane, farPlane, padX, padY, behindPad, refWx, refWy))
+                if (passesExpandedFrustum(rdram, aabbAddr, mvpAddr, nearPlane, farPlane, padX, padY, padYTop, behindPad, refWx, refWy))
                 {
                     SET_GPR_U64(ctx, 2, 0u); // 0 = VISIBLE
                     if (doCap)

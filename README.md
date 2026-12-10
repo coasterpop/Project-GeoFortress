@@ -5,7 +5,7 @@
 Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)
 
 <p>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.1.1%20Beta-C88A2E?style=flat&labelColor=1C2128" alt="Version 0.8.1.1 Beta" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.0%20Beta-C88A2E?style=flat&labelColor=1C2128" alt="Version 0.9.0 Beta" /></a>
   <a href="https://github.com/coasterpop/Project-GeoFortress/releases"><img src="https://img.shields.io/badge/platform-Windows%20%26%20Linux%20x64-2F6F9F?style=flat&labelColor=1C2128" alt="Windows and Linux x64" /></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/renderer-Vulkan%201.2%2B-A63A3A?style=flat&labelColor=1C2128&logo=vulkan&logoColor=white" alt="Vulkan 1.2+" /></a>
   <a href="#features"><img src="https://img.shields.io/badge/disc-USA%20%26%20Japan-2E7D5B?style=flat&labelColor=1C2128" alt="USA and Japan" /></a>
@@ -17,6 +17,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 </p>
 
 <p>
+  <a href="#geo-rt-v2-showcase">Video</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
   <a href="#quick-start">Quick Start</a> ·
@@ -42,15 +43,70 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 **Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 executable for Windows and Linux / Steam Deck on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Emotion Engine game code and IOP sound drivers are statically recompiled to C++ and paired with a custom Vulkan 1.2+ Geo renderer drawing directly from engine-level geometry, textures, and UI.
 
 > [!IMPORTANT]
-> **Status** — `0.8.1.1 Beta`, playable at native 60 FPS on Windows x64 (plus an experimental Linux x64 / Steam Deck build) for both USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases. Includes an optional experimental **Geo RT** prototype (hardware ray tracing) alongside AMD FSR 3.1/4 (with FSR 3.1 built in on Linux), NVIDIA DLSS 3/4/4.5, DLSS Ray Reconstruction, and DLSS Frame Generation (all disabled by default). See [CHANGELOG.md](CHANGELOG.md) for recent changes. A full start-to-finish playthrough has not been verified yet.
+> **Status** — `0.9.0 Beta`, playable on Windows x64 (plus an experimental Linux x64 / Steam Deck build) for both USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases at native 60 FPS, with optional 120/144/240 Hz 3D interpolation and Dynamic FPS. Includes the upgraded optional Geo RT renderer (`Normal` and `High` quality tiers), AMD FSR 3.1/4 (with FSR 3.1.4 built in on Linux), NVIDIA DLSS 3/4/4.5, DLSS Ray Reconstruction, and hardware-gated DLSS Frame Generation (all disabled by default). See [CHANGELOG.md](CHANGELOG.md) for recent changes. A full start-to-finish playthrough has not been verified yet.
 
 > [!WARNING]
 > **Bring your own disc** — This repository and its releases contain no copyrighted game assets. You must supply your own USA (`SLUS-21567`) or Japan (`SLPM-66646`) copy of _Shining Force EXA_.
 
 ---
 
+## Geo RT v2 Showcase
+
+<p align="center">
+  <a href="https://youtu.be/U5VAZos8LMg">
+    <img src="https://img.youtube.com/vi/U5VAZos8LMg/maxresdefault.jpg" alt="Project Geo-Fortress 0.9.0 Beta — Geo RT v2 Showcase on YouTube" width="840" />
+  </a><br />
+  <sub><b>Watch on YouTube:</b> <a href="https://youtu.be/U5VAZos8LMg">Project Geo-Fortress 0.9.0 Beta — Geo RT v2 Showcase</a></sub>
+</p>
+
+**Geo RT v2 (rebuilt nearly from the ground up for `0.9.0 Beta`)** — Compared to the initial `0.8.0` preview, the optional hardware ray-tracing renderer has been re-architected into a 5-pass wavefront Vulkan Ray Query pipeline (`Normal` and `High` quality tiers) driven by an offline 236-stage lighting database and a 2,820-material PBR database. It introduces ReSTIR direct illumination with emissive CDF importance sampling, GGX VNDF reflections, physical water and crystal Snell refraction with Beer-Lambert depth absorption and caustics, High-tier 2-ray architectural contact RTAO and 4-pass ray-traced volumetric lighting, full NVIDIA DLSS Ray Reconstruction guide buffers, and native model outlines — paired with `120 / 144 / 240 Hz` 3D interpolation and live DLSS Frame Generation.
+
+> [!NOTE]
+> **Geo RT status** — Geo RT is disabled by default (`0.00 ms` / `0 B` overhead when off) and remains under active development. Visual bugs, lighting edge cases, and scene-specific glitches still exist across parts of the game and will be addressed in future releases.
+
 ## Screenshots
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/v0.9.0/geo-fortress-quarters.jpg" alt="Geo-Fortress living quarters in Geo RT v2" width="100%" /><br />
+      <sub><b>Geo-Fortress Quarters</b> — GGX polished marble reflections &amp; architectural contact AO</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/v0.9.0/geo-fortress-sanctum.jpg" alt="Geo-Fortress fire sanctum with ray-traced volumetrics" width="100%" /><br />
+      <sub><b>Fire Sanctum</b> — High-tier ray-traced volumetric lighting &amp; torchlight reflections</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/v0.9.0/river-bridge.jpg" alt="Stone bridge over clear river in Geo RT v2" width="100%" /><br />
+      <sub><b>River Bridge</b> — Clear Beer-Lambert water, pillar reflections &amp; sunlit foliage</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/v0.9.0/shallow-marsh-water.jpg" alt="Shallow freshwater marsh with caustics and reflections" width="100%" /><br />
+      <sub><b>Shallow Water &amp; Caustics</b> — Snell refraction, depth absorption &amp; crisp surface reflections</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/v0.9.0/dungeon-lightning-combat.jpg" alt="Dungeon combat with dynamic lightning spell lighting" width="100%" /><br />
+      <sub><b>Dungeon Combat</b> — Dynamic emissive spell lighting &amp; wet-stone specular response</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/v0.9.0/crystal-cavern.jpg" alt="Glowing blue crystal in wet cavern" width="100%" /><br />
+      <sub><b>Crystal Cavern</b> — Emissive crystal GI, crystal refraction &amp; soft RT shadows</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/v0.9.0/dungeon-orbs-ruins.jpg" alt="Ancient ruins lit by dual glowing orbs" width="100%" /><br />
+  <sub><b>Ancient Ruins</b> — Multi-light ReSTIR direct illumination &amp; dual-orb emissive shadows</sub>
+</p>
+
+<details>
+<summary>Classic Geo renderer screenshots (16:9 &amp; 32:9)</summary>
+<br />
 <table>
   <tr>
     <td align="center" width="50%">
@@ -78,10 +134,6 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
   <img src="docs/screenshots/fortress-hall-32x9.jpg" alt="Geo-Fortress main hall in 32:9 super-ultrawide" width="100%" /><br />
   <sub><b>32:9 Super-Ultrawide</b> — Expanded 3D viewport with unstretched HUD</sub>
 </p>
-
-<details>
-<summary>More 32:9 screenshots</summary>
-<br />
 <p align="center">
   <img src="docs/screenshots/fortress-exterior-32x9.jpg" alt="Geo-Fortress exterior in 32:9 super-ultrawide" width="100%" /><br />
   <sub><b>Geo-Fortress Exterior</b> — 32:9</sub>
@@ -92,46 +144,18 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 </p>
 </details>
 
-### Geo RT Preview Build
-
-> [!NOTE]
-> **Geo RT** is an early experimental prototype introduced in `0.8.0 Beta` to preview real-time Vulkan Ray Query shadows, reflections, ambient occlusion, and emissive GI alongside optional AMD FSR 3.1/4 (with FSR 3.1 built in on Linux), NVIDIA DLSS 3/4/4.5, DLSS Ray Reconstruction, and DLSS Frame Generation. It is disabled by default (zero overhead when off) and may pause for 1–2 seconds on first enable for warmup. Visual glitches and scene-specific edge cases are expected while in prototype stage.
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/v0.8.0/rt-off-1.jpg" alt="Dungeon crystal cavern — Geo RT Off" width="100%" /><br />
-      <sub><b>Geo RT Off</b> — Standard Geo renderer</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/v0.8.0/rt-on-1.jpg" alt="Dungeon crystal cavern — Geo RT On" width="100%" /><br />
-      <sub><b>Geo RT On</b> — Emissive crystal GI, wet stone and RT shadows</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/v0.8.0/rt-off-5.jpg" alt="Geo-Fortress central fountain hall — Geo RT Off" width="100%" /><br />
-      <sub><b>Geo RT Off</b> — Standard Geo renderer</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/v0.8.0/rt-on-5.jpg" alt="Geo-Fortress central fountain hall — Geo RT On" width="100%" /><br />
-      <sub><b>Geo RT On</b> — Marble reflections, contact AO and translucent fountain</sub>
-    </td>
-  </tr>
-</table>
-
 ---
 
 ## Features
 
-- **Vulkan Geo Renderer** — Draws directly from game meshes, skinning, textures, and 2D producers. Supports live `1×–10×` (`~480p–~8K`) scaling, MSAA (up to `4×` scale for softer edges at lower resolutions), anisotropic filtering, FXAA/SMAA, native blur, anti-blur, model outlines, distance culling, draw distance scaling, sprite filtering, explicit Vulkan GPU selection, validated shader cache, and seamless switching with `paraLLEl-GS` (up to `16:9`) with automatic setting save/restore.
-- **Geo RT & Upscaling** — Optional Vulkan Ray Query hardware ray tracing (soft shadows, reflections, contact AO, emissive GI, water reflections, and on-the-fly GPU PBR maps) paired with ReBLUR / NVIDIA DLSS Ray Reconstruction (`D/E/F` presets) / SVGF denoisers, AMD FSR 3.1/4 (with FSR 3.1 built in on Linux), NVIDIA DLSS 3/4/4.5 (CNN `E/F` & Transformer `K/L/M/J` presets), and NVIDIA DLSS Frame Generation / Multi-Frame Generation (2x/3x/4x), all off by default.
-- **Widescreen & Ultrawide** — Live `4:3`, `16:10`, `16:9`, `21:9`, and `32:9` horizontal camera expansion. World-space gauges, damage numbers, and the large map extend to the full frame while HUD, portraits, and FMVs stay properly framed.
-- **Native 60 FPS & Mailbox VSync** — 60 FPS rendering, camera, and animations with original game logic preserved (30 FPS remains selectable). Defaults to tear-free `Mailbox` VSync with a low-latency frame pacer, with `FIFO` and `Off` modes switchable live.
-- **Dual-Region Support** — Full feature parity for USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases, with automatic region detection and save import for both `BASLUS-21567` and `BISLPM-66646`.
-- **In-Game Overlay & Quality of Life** — 6-tab overlay (`Display`, `Graphics`, `RT & Upscaling`, `Gameplay`, `States`, `System`) with a built-in save states manager (slots 1–9), instant intro skip (`Logos`, `Intro movie`, `All`), and lossless `F12` screenshots with automatic black-bar cropping.
-- **Native Audio, Video & Input** — Recompiled IOP sound drivers on a 48 kHz 32-bit float host mixer with 8-tap Blackman-Harris Sinc interpolation (default), PS2 reverb, soft limiter, Dynamic Rate Control, live master volume, FFmpeg-decoded FMVs (`libmpeg` HLE), SDL3 controller support with rumble, file-backed memory cards, and cross-renderer savestates.
-- **Launcher, Disc Installer & Save Import** — `GeoFortress.exe` verifies and extracts `.iso`, `.chd`, `.bin/.cue`, or disc folders without modifying source files, runs a pre-launch system compatibility check (including Geo RT / FSR / DLSS / FG readiness), imports PS2 saves (`.ps2`, `.mcd`, `.psu`, folder cards), and checks GitHub for updates.
+- **Vulkan 1.2+ Geo Renderer** — Draws directly from game meshes, skinning, textures, and 2D producers using cross-vendor SPIR-V 1.5 shaders. Supports live `1×–10×` scaling, MSAA, anisotropic filtering, FXAA/SMAA, output scaling filters with RCAS sharpening, model outlines, draw distance and culling controls, plus live switching to `paraLLEl-GS` (up to `16:9`).
+- **Geo RT v2 & Upscaling** — Optional hardware ray tracing (`Normal` and `High` tiers) with soft shadows, reflections, GI, refraction, RTAO, and volumetric lighting, denoised by ReBLUR, DLSS Ray Reconstruction, or SVGF. AMD FSR 3.1/4, NVIDIA DLSS 3/4/4.5, and live DLSS Frame Generation (`2x`–`4x` on Windows) work on both Classic Geo and Geo RT — all off by default.
+- **Widescreen & Ultrawide** — Live `4:3`, `16:10`, `16:9`, `21:9`, and `32:9` aspect ratios with unstretched HUD, portraits, and FMVs.
+- **60 FPS & High-FPS Interpolation** — Native 60 FPS gameplay (30 FPS optional), `120 / 144 / 240 Hz` and `Match Hz` 3D interpolation, `Dynamic FPS`, and live `Mailbox` / `FIFO` / `Off` VSync modes.
+- **Dual-Region & Unicode Support** — Full parity for USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases side by side, with automatic region detection, separate savestates, and full Unicode path support.
+- **In-Game Overlay & QoL** — 7-language UI with `Light` / `Dark` / `Auto` themes, save states manager with thumbnails (slots 1–9), `F2` HUD toggle, performance telemetry (`F3`), intro skip, gamepad prompts, and `F12` cropped PNG screenshots.
+- **Audio, Video & Input** — Recompiled IOP sound drivers on a 48 kHz host mixer with reverb and live volume control, FFmpeg FMV playback, SDL3 gamepad support with rumble, and file-backed memory cards.
+- **Launcher & Disc Installer** — `GeoFortress.exe` verifies and extracts `.iso`, `.chd`, `.bin/.cue`, or disc folders, runs a pre-launch system check, imports PS2/PCSX2 saves, and checks GitHub for updates.
 
 ---
 
@@ -174,9 +198,10 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 | Shortcut | Action |
 | --- | --- |
-| `R1 + Select`, `Esc`, `F1` | Toggle in-game settings overlay (Display, Graphics, RT & Upscaling, Gameplay, States, System) |
+| `R1 + Select`, `Esc`, `F1` | Toggle in-game settings overlay (`Display`, `Graphics`, `RT & Upscaling`, `Audio & QoL`, `States`, `System`) |
 | `Alt + Enter` | Switch between windowed and borderless fullscreen display modes |
-| `F3` | Cycle the live performance overlay (compact stats, detailed telemetry, or off) |
+| `F2` | Hide or show gameplay HUD while keeping dialogs and menus visible |
+| `F3` | Cycle the live performance overlay (`Compact`, `Top Bar`, `Detailed`, or `Off`) |
 | `F12` | Save a lossless PNG screenshot to `screenshots/` with automatic black-bar cropping |
 | `M` | Mute or unmute game audio on the fly |
 | `F5` / `F9` | Quick-save or quick-load the active savestate slot across Geo and `paraLLEl-GS` |
@@ -218,8 +243,12 @@ Set before launch (values saved in `ps2EntryRunner.settings.ini` take precedence
 
 | Variable | Effect |
 | --- | --- |
-| `PS2X_60FPS=0` | Run at original 30 FPS |
+| `PS2X_60FPS=0` | Run at original 30 FPS (`1` = native 60 FPS default) |
+| `PS2X_TARGET_FPS=60` | High-FPS 3D interpolation target (`60` default, `120`, `144`, `240`, `auto` Match Hz) |
+| `PS2X_DYNAMIC_FPS=0` | Decouple 60 Hz game logic below 60 FPS (`0` default, `1` on; automatic above 60 FPS) |
 | `PS2X_ASPECT=21:9` | Aspect ratio (`4:3`, `16:10`, `16:9`, `21:9`, `32:9`) |
+| `PS2X_PRESENT_FILTER=1` | Output scaling filter (`0` Sharp, `1` Smooth default, `lanczos`, `fsr1`) |
+| `PS2X_SHARPEN=0` | Hybrid RCAS output sharpening (`0` off default, `10`–`100`) |
 | `PS2X_GSN_SCALE=1` | Internal resolution scale (`1` = ~480p to `10` = ~8K) |
 | `PS2X_DRAW_DISTANCE=1` | Draw distance scale (`1` = PS2 default, `1.5`, `2`, `3`) |
 | `PS2X_DISTANCE_CULLING=original` | Distance haze/culling (`original`, `match`, `light`, `off`) |
@@ -227,16 +256,22 @@ Set before launch (values saved in `ps2EntryRunner.settings.ini` take precedence
 | `PS2X_GSN_SPRITE_FILTER=0` | Sprite filtering (`0` = nearest default, `1` = bilinear) |
 | `PS2X_GS_BACKEND=parallel` | Use `paraLLEl-GS` instead of the default Geo renderer |
 | `PS2X_WINDOW_MODE=borderless` | Window mode (`windowed` or `borderless`) |
-| `PS2X_PRESENT_PACING=mailbox` | VSync mode (`mailbox` default, `vsync` FIFO, `0` off / 60 Hz timer) |
+| `PS2X_PRESENT_PACING=mailbox` | VSync mode (`mailbox` default, `vsync` FIFO, `0` off / timer) |
+| `PS2X_LANG=auto` | Interface language (`auto` default, `zh`, `en`, `fr`, `ja`, `pt`, `ru`, `es`) |
+| `PS2X_THEME=light` | Interface theme (`light` default, `dark`, `auto`) |
+| `PS2X_SHOW_FPS=1` | Performance overlay (`0` Off, `1` Compact default, `bar` Top Bar, `2` Detailed) |
+| `PS2X_PAD_PROMPTS=auto` | Gamepad button prompts (`auto` default, `ps`, `xbox`) |
+| `PS2X_HIDE_HUD=0` | Hide gameplay HUD (`0` default, `1` hidden; `F2` toggles in-game) |
 | `PS2X_SKIP_INTRO=all` | Intro skip (`off` default, `logos`, `movie`, `all`) |
-| `PS2X_PT_MODE=2` | Enable experimental Geo RT prototype (`0` = off default, `2` = on) |
+| `PS2X_PT_MODE=2` | Enable Geo RT (`0` = off default, `2` = on) |
+| `PS2X_RT_QUALITY=high` | Geo RT quality tier (`normal` or `high` default) |
 | `PS2X_VK_GPU=auto` | Preferred Vulkan GPU adapter (`auto`, 0-based index, or device name substring) |
 | `PS2X_PT_DENOISER=reblur` | Geo RT denoiser (`reblur` default, `dlss_rr`, `svgf`) |
-| `PS2X_UPSCALER=dlss` | Temporal upscaler for Geo RT (`off` default, `fsr`, `dlss`) |
+| `PS2X_UPSCALER=dlss` | Temporal upscaler for Geo renderer & Geo RT (`off` default, `fsr`, `dlss`) |
 | `PS2X_UPSCALER_QUALITY=quality` | Upscaler quality (`native`, `quality`, `balanced`, `performance`, `ultra_performance`) |
 | `PS2X_DLSS_PRESET=auto` | DLSS SR preset (`auto`, `k`, `l`, `m`, `j`, or DLSS 3 CNN `e`, `f`) |
 | `PS2X_DLSS_RR_PRESET=auto` | DLSS Ray Reconstruction preset (`auto`, `d`, `e`, `f`) |
-| `PS2X_FRAME_GEN=off` | NVIDIA DLSS Frame Generation (`off` default, `2x`, `3x`, `4x`) |
+| `PS2X_FRAME_GEN=off` | Hardware-gated NVIDIA DLSS Frame Generation on Windows (`off` default, `dlss_fg`, `dlss_mfg_3x`, `dlss_mfg_4x`) |
 | `PS2X_NATIVE_BLUR=1` | Scale-matched native blur softness (`1` default, `0` off) |
 | `PS2X_AUDIO_INTERP=sinc` | SPU2 voice interpolation (`sinc` default, `cubic`, `gaussian`) |
 | `PS2X_AUDIO_MUTE=1` | Start muted (`M` toggles in-game) |
@@ -268,26 +303,31 @@ Reference notes: [native_audit.md](notes/native_audit.md) · [disc.md](notes/dis
 ## Roadmap
 
 ### Graphics & Rendering
-- **Geo RT stabilization & polish** — Ongoing refinement of the experimental Geo RT prototype (lighting edge cases, material rules, and scene coverage across the full campaign).
-- **Unlocked framerate (`120+ FPS`)** — Scene interpolation beyond 60 FPS while preserving original game timing.
-- **D3D11 / OpenGL renderer backends** — Alternative Geo renderer backends alongside Vulkan 1.2+ for broader hardware support.
+- **Geo RT ongoing polish** — Continued scene coverage, material refinement, and lighting consistency across the full campaign.
+- **D3D11 / OpenGL renderer backends** — Alternative Geo renderer backends alongside Vulkan 1.2+ for broader legacy GPU support.
 - **HD HUD & HD textures** — High-resolution interface elements, fonts, and texture replacement pipeline.
-- ~~**Geo RT prototype, FSR 3.1/4, DLSS 4/4.5, DLSS RR & Frame Generation**~~ ✅ *(v0.8.0 Beta — experimental prototype)*
+- ~~**Unlocked framerate (`120+ FPS`)**~~ ✅ *(v0.9.0 Beta — 120/144/240 Hz & Match Hz 3D interpolation + Dynamic FPS)*
+- ~~**Geo RT v2 Quality Overhaul, FSR 3.1/4, DLSS 4/4.5, DLSS RR & Live Frame Generation**~~ ✅ *(v0.8.0–v0.9.0 Beta — Classic Geo & Geo RT)*
+- ~~**Output scaling filters (`Lanczos AR`, `FSR 1.0 EASU`) & Hybrid `RCAS` sharpening**~~ ✅ *(v0.9.0 Beta)*
 - ~~**Native blur & 8-tap Sinc audio engine**~~ ✅ *(v0.8.0 Beta)*
 - ~~**Ultrawide screens (`16:10`, `21:9`, `32:9`)**~~ ✅ *(v0.7.1 Beta)*
 - ~~**Draw distance scaling & crisp sprite filtering**~~ ✅ *(v0.7.2 Beta)*
 
 ### Platforms & Performance
-- **Native Linux x64 / Steam Deck build** — Experimental build shipped in v0.7.7 Beta; real-hardware verification and AppImage packaging planned next.
+- **Native Linux x64 / Steam Deck build** — Portable `glibc 2.35` build with built-in AMD FSR 3.1.4; real-hardware verification and AppImage packaging planned next.
+- **macOS (Apple Silicon / MoltenVK)** — Native macOS port planned for a future release.
 - **Low-spec PC profile** — Lightweight preset tuned for older CPUs and integrated GPUs.
 
 ### Regions & Compatibility
-- ~~**Japanese version (`SLPM-66646`) support**~~ ✅ *(v0.7.5 Beta — full NTSC-J parity with auto-detection)*
+- ~~**Japanese version (`SLPM-66646`) support**~~ ✅ *(v0.7.5 Beta — full NTSC-J parity with auto-detection & Redump verification)*
 - ~~**Undub support**~~ ✅ *(community Undub patches on USA `SLUS-21567` work out of the box)*
+- ~~**Full Windows Unicode path support**~~ ✅ *(v0.9.0 Beta — end-to-end UTF-16 support for non-ASCII install directories)*
 
 ### Quality of Life & QA
-- ~~**Tabbed in-game menu & Save States manager**~~ ✅ *(v0.7.2 Beta)*
+- ~~**7-language UI, embedded OFL typography & Light/Dark/Auto themes**~~ ✅ *(v0.9.0 Beta)*
+- ~~**Save states thumbnails, Hide HUD (`F2`), fast `Restart Now` & handheld `Top Bar`**~~ ✅ *(v0.9.0 Beta)*
 - ~~**Instant intro skip & `F12` screenshots**~~ ✅ *(v0.7.8 Beta)*
+- ~~**Tabbed in-game menu & Save States manager**~~ ✅ *(v0.7.2 Beta)*
 - **Full campaign verification** — End-to-end playthrough testing across all chapters, cutscenes, and bosses.
 
 ---
@@ -299,4 +339,4 @@ Project Geo-Fortress is an independent, non-commercial fan project and is not af
 This repository and its releases do not contain or distribute copyrighted game binaries, disc data, or BIOS files. You must provide your own legally obtained USA (`SLUS-21567`) or Japan (`SLPM-66646`) copy of _Shining Force EXA_.
 
 - **Project license** — Source code is licensed under GNU GPL v3.0 ([LICENSE](LICENSE)), matching [PS2Recomp](https://github.com/ran-j/PS2Recomp).
-- **Third-party components** — [PS2Recomp](https://github.com/ran-j/PS2Recomp) (GPL-3.0), [libchdr](https://github.com/rtissera/libchdr) (BSD-3-Clause), SDL3 (zlib), FFmpeg (LGPL/GPL), Dear ImGui (MIT), paraLLEl-GS (MIT), and SMAA (MIT). Full license texts are included in `licenses/` in each release package.
+- **Third-party components** — [PS2Recomp](https://github.com/ran-j/PS2Recomp) (GPL-3.0), [libchdr](https://github.com/rtissera/libchdr) (BSD-3-Clause), AMD FidelityFX SDK (MIT, built in on Linux), SDL3 (zlib), FFmpeg (LGPL/GPL), Dear ImGui (MIT), paraLLEl-GS (MIT), SMAA (MIT), and embedded SIL OFL 1.1 fonts (Cinzel, Plus Jakarta Sans, JetBrains Mono). Full license texts are included in `licenses/` in each release package.

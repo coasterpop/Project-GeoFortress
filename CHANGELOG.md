@@ -4,6 +4,37 @@ Notable changes to Project Geo-Fortress.
 
 ---
 
+## [0.9.0 Beta] — 2026-12-10
+
+### Added
+- **Geo RT Quality Overhaul (`Normal` & `High` tiers)** — Major upgrade to the optional Vulkan Ray Query renderer (`PS2X_RT_QUALITY=normal|high`, default `high` when Geo RT is enabled; zero overhead when off):
+  - 236-stage lighting database (matching USA and Japan stage metadata) and 2,820-material PBR database.
+  - ReSTIR direct illumination with emissive CDF importance sampling and balance MIS, Dupuy-Benyoub GGX VNDF reflections, crystal and water Snell refraction with freshwater Beer-Lambert depth absorption and caustics, and backlit subsurface scattering.
+  - High-tier 2-ray architectural contact RTAO, RT-lit reflections, and a lazy 4-pass ray-traced volumetric lighting pipeline (`0 B` VRAM and `0.00 ms` on `Normal` or `Off`).
+  - Full NVIDIA DLSS Ray Reconstruction guide-buffer contract (planar depth, specular hit distance, linear normal/roughness and specular albedo guides, and per-frame camera matrices) alongside native model outlines in Geo RT.
+  - Dynamic character BLAS capacity scaling (`charBlas_` starts at 262,144 vertices and grows automatically in dense arena encounters without dropping meshes).
+- **High-FPS 3D interpolation & Dynamic FPS** — Added `120 FPS`, `144 FPS`, `240 FPS`, and `Match Hz` native 3D scene interpolation (`PS2X_TARGET_FPS`) while preserving 60 Hz game simulation, plus `Dynamic FPS` (`PS2X_DYNAMIC_FPS`) to decouple 60 Hz logic from frame rate drops below 60 FPS (gated to 60 FPS mode and active automatically above 60 FPS or with DLSS Frame Generation).
+- **Temporal upscaling & Frame Generation on Classic Geo** — Added hybrid raster motion vectors (`RasterMvHost`) and a shared upscaler host so AMD FSR 3.1/4, NVIDIA DLSS 3/4/4.5, and NVIDIA DLSS Frame Generation / Multi-Frame Generation work directly on the Classic Geo renderer without enabling Geo RT.
+- **Output scaling filters & Hybrid RCAS sharpening** — Added `Sharp`, `Smooth`, `Lanczos (AR)`, and `FSR 1.0 (EASU)` present scaling filters (`PS2X_PRESENT_FILTER`) and adaptive `Hybrid RCAS` contrast sharpening (`PS2X_SHARPEN=0..100`) without outline halos or noise amplification.
+- **7-language interface, embedded OFL typography & themes** — Localized the Windows launcher and in-game overlay across 7 languages (Chinese, English, French, Japanese, Portuguese, Russian, Spanish; `PS2X_LANG`), embedded SIL OFL 1.1 fonts (`Cinzel`, `Plus Jakarta Sans`, `JetBrains Mono`) with automatic Cyrillic and CJK fallbacks, and added `Light` (new default), `Dark`, and `Auto` themes (`PS2X_THEME`).
+- **Save states thumbnails, Hide HUD (`F2`), fast Restart Now & handheld Top Bar** — Added live PNG thumbnail previews and isolated per-region (`states/` vs `states/jp/`) storage to the built-in 9-slot `States` manager, `F2` gameplay HUD toggle (`PS2X_HIDE_HUD`, keeping dialogs and menus visible), one-click `Restart Now` auto-resume (with gamepad `[Y / Triangle]` shortcut) for restart-required settings, `Top Bar` handheld telemetry mode (`PS2X_SHOW_FPS=bar`), and selectable gamepad button prompts (`PS2X_PAD_PROMPTS`).
+- **Live hardware-gated DLSS Frame Generation (`MAX_FG_MULT`)** — `--check-gpu`, the F1 menu, and `GeoFortress.exe` detect hardware Frame Generation limits (`2x` on RTX 40, `3x/4x` on RTX 50 on Windows; disabled on unsupported GPUs or when `shaderStorageImageExtendedFormats` is absent), support live toggling without restart, link `Frame rate` as the display output target (with automatic decoupled pacing), and allow `VSync = On (FIFO)` alongside DLSS Frame Generation.
+- **Full Windows Unicode path support** — Switched ELF, CD/ISO, VFS, IOP, memory card, savestate, settings, shader cache, upscaler DLL, and `GeoChdTool` paths to wide UTF-16 Windows APIs so non-ASCII and non-ACP install folders (Cyrillic, CJK, accented characters) work end to end.
+
+### Changed
+- **One-time v0.9.0 settings & shader cache refresh** — First launch on `0.9.0 Beta` performs a one-time settings schema v2 migration (per region for USA and Japan) and clears pre-0.9.0 Vulkan pipeline caches (backing up the previous `.settings.ini` to `.v08.bak` while preserving saves, savestates, installed game data, upscaler libraries, and selected language).
+- **Cross-vendor Vulkan 1.2+ / SPIR-V 1.5 target** — Compiled all 279 shaders to SPIR-V 1.5 (`vulkan1.2`) with decorated bindless `NonUniformResourceIndex` accesses, zero subgroup/wave dependencies, zero inverted `smoothstep` calls, and spec-safe MSAA format limits and resolve transitions.
+- **Portable packaging, RecompLauncher sync & licenses** — Trimmed unused Windows runtime DLLs (~10 MB smaller archive), stripped dynamic `libatomic.so`/`libGL.so` dependencies from Linux builds (`libc.so.6` and `libm.so.6` only on `glibc 2.35`), added Japan (`SLPM-66646`) Redump verification, atomic `game_us`/`game_jp` extraction in `GeoFortress.sh`, `PS2X_UPSCALER_DIR` support for RecompLauncher, `SMAA-MIT.txt` / `FidelityFX-SDK-MIT.txt` / `fonts-OFL-1.1.txt` licenses, refreshed `patches/sfexa-engine.patch`, and 16 MB capped session logs.
+
+### Fixed
+- **Live aspect, resolution, and quality resize stability with DLSS FG/RR** — Added deferred 8-frame `PtRenderer`/`RasterMvHost` resource retirement, fresh-frame FG token gating, render-thread Reflex pacing markers, explicit Streamline resource release and reset on resize or denoiser change, swapchain `TRANSFER_DST_BIT` usage, and single-init Streamline isolation from `paraLLEl-GS`.
+- **Geo RT terrain, water, ice & architectural contact shading** — Eliminated hard polygonal seams on blended terrain transitions, opaque river self-shadowing (shadow-exempt water BLAS), ice boulder/floor translucency holes, Central Hall polished-floor bleed-through, and coplanar decal RTAO darkening while preserving 3D step/stair/wall contact shadows.
+- **Missing minimap and combat VFX in dense ultrawide/Geo RT scenes** — Removed the fixed PS2 packet-ring headroom cap in native engine mode by snapshotting recorded screen rows and wrapping guest RDRAM tag/staging cursors safely before overflow (`paraLLEl-GS` unaffected).
+- **Graceful fallback without `shaderStorageImageExtendedFormats`** — Prevented black frames when Geo RT is requested on GPUs lacking extended storage image formats by falling back cleanly to Classic Geo and reporting capability status in System Check.
+- **Static-ROP stencil, SMAA, CHD & Wayland/CJK fixes** — Fixed `VK_DYNAMIC_STATE_STENCIL_REFERENCE` on Vulkan 1.2 static-ROP pipelines, SMAA push-descriptor bindings on Classic Geo, raw-sector `.chd` extraction in `GeoChdTool`, Wayland swapchain extent clamping and ImGui loader issues, CJK monospace glyph merging and Windows font fallbacks, and side-camera savestate persistence.
+
+---
+
 ## [0.8.1.1 Beta] — 2026-12-04
 
 ### Added

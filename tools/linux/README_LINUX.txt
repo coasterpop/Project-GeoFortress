@@ -1,13 +1,12 @@
 ================================================================
-Project Geo-Fortress — Linux x64 & Steam Deck Manual
-(Experimental Build)
+Project Geo-Fortress (v0.9.0) — Linux x64 & Steam Deck Manual
 ================================================================
 
 1. SYSTEM REQUIREMENTS
 ----------------------
 - OS:      64-bit Linux (x86-64 with SSE4.2+, glibc 2.35+)
-           Tested / compatible with SteamOS (Steam Deck), Ubuntu 22.04+,
-           Debian 12+, LMDE 6+, Fedora, Arch, Bazzite, and similar distros.
+           Compatible with SteamOS (Steam Deck), Ubuntu 22.04+, Debian 12+,
+           LMDE 6+, Fedora, Arch, Bazzite, and similar distros.
 - GPU:     Vulkan 1.2+ capable GPU (AMD RADV, NVIDIA, Intel ANV / Mesa).
 - Audio:   PipeWire, PulseAudio, or ALSA (detected automatically).
 - Display: Native Wayland (including SteamOS Gamescope) or X11.
@@ -23,39 +22,41 @@ Project Geo-Fortress — Linux x64 & Steam Deck Manual
 2. Place your Shining Force EXA disc image or extracted disc files into the
    `data/` subfolder:
    - Option A (Automatic extraction):
-     Drop your `.iso` or `.chd` file directly into `data/`.
-     On the first run, `GeoFortress.sh` will automatically extract the disc
-     into `data/` using the bundled `GeoChdTool` (no external tools or root
-     permissions required).
+     Drop your `.iso`, `.chd`, `.bin`/`.cue`, or `.img` file into `data/`.
+     On first run, `GeoFortress.sh` extracts the disc into `data/game_us/` or
+     `data/game_jp/` using the bundled `GeoChdTool` (supports 2048, 2336, 2352,
+     and 2448-byte sectors; no external tools or root permissions required).
    - Option B (Pre-extracted files):
      Copy the extracted disc contents (`SLUS_215.67` or `SLPM_666.46`,
      `DIRIMAGE.DAT`, `DIRINFO.BIN`, `SFBGM.AFS`, `MODULES.BIN`, etc.) into
-     `data/`.
+     `data/` (or `data/game_us/` and `data/game_jp/` side by side).
 3. Launch the game:
      ./GeoFortress.sh
 
-   You can also pass a disc image or folder directly:
+   Optional arguments and environment switches:
      ./GeoFortress.sh /path/to/ShiningForceEXA.chd
      ./GeoFortress.sh /path/to/extracted_disc_folder
+     SFEXA_REGION=JP ./GeoFortress.sh   # Force NTSC-J when both are installed
+     SFEXA_REGION=US ./GeoFortress.sh   # Force NTSC-U when both are installed
 
 
 3. STEAM DECK SETUP (GAME MODE)
 -------------------------------
 1. Switch to Desktop Mode and extract this archive (e.g. ~/Games/ProjectGeoFortress).
-2. Drop your `.iso` or `.chd` (or extracted disc files) into `data/`.
-   Tip: If using `.iso` or `.chd`, run `./GeoFortress.sh` once in Desktop Mode
-   (or Konsole) to watch extraction progress, or let it extract automatically
-   on first launch. After extraction completes, you may delete the `.iso`/`.chd`
-   from `data/` to save SSD space.
-3. Make sure the scripts/binaries are executable (already set inside the archive):
+2. Drop your `.iso`, `.chd`, or `.bin`/`.cue` (or extracted disc files) into `data/`.
+   Tip: Run `./GeoFortress.sh` once in Desktop Mode (or Konsole) to watch
+   extraction progress, or let it extract automatically on first launch. After
+   extraction completes, you may remove the disc image from `data/` to save space.
+3. Make sure the scripts and binaries are executable (already set inside the archive):
      chmod +x GeoFortress.sh ps2EntryRunner ps2EntryRunner_jp GeoChdTool
 4. In Steam (Desktop Mode), choose:
      Games -> Add a Non-Steam Game to My Library -> Browse -> GeoFortress.sh
-5. Return to Game Mode and launch Project Geo-Fortress!
+5. Return to Game Mode and launch Project Geo-Fortress.
 
 Steam Deck Automatic Defaults (`SteamDeck=1`):
 - Display:    Borderless Fullscreen, 16:10 (1280x800)
 - Graphics:   2x internal resolution, MSAA off, Post AA off, Smooth output filter
+- Telemetry:  Compact Top Bar performance overlay (`PS2X_SHOW_FPS=bar`)
 - Everything else stays at built-in defaults.
 - Any changes made in the in-game menu are saved to
   `ps2EntryRunner.settings.ini` (or `ps2EntryRunner_jp.settings.ini`) and
@@ -65,46 +66,71 @@ Steam Deck Automatic Defaults (`SteamDeck=1`):
 4. IN-GAME MENU & CONTROLS
 --------------------------
 Open / Close Settings & Save States Overlay:
-- Gamepad:   R1 + Select
+- Gamepad:   R1 + Select (or RB + View)
 - Keyboard:  F1 or Esc
 
-Menu Navigation (PlayStation button prompts):
-- L1 / R1:               Switch tabs (Display, Graphics, Gameplay, States, System)
+Menu Navigation:
+- L1 / R1 (LB / RB):     Switch tabs (Display, Graphics, RT & Upscaling,
+                         Audio & QoL, States, System)
 - D-pad or Left Stick:   Move selection & change values
-- X (Cross):             Apply / Confirm / Load or Save state
-- O (Circle):            Close menu
+- X / A:                 Apply / Confirm / Load or Save state
+- O / B:                 Close menu
 - Mouse:                 Full hover & click support
 
-Useful Keyboard Shortcuts:
+Keyboard Shortcuts:
 - F1 / Esc:     In-game settings & save states menu
-- F3:           Performance & hardware telemetry overlay (FPS, CPU, GPU, VRAM)
+- F2:           Hide / show gameplay HUD (keeps dialogs & menus visible)
+- F3:           Cycle performance overlay (Compact / Top Bar / Detailed / Off)
+- F5 / F9:      Quick save / load savestate
+- F6 / F7:      Previous / next savestate slot (1-9)
+- F12:          Save clean PNG screenshot to `screenshots/`
 - Alt + Enter:  Toggle fullscreen / windowed
 - M:            Mute / unmute audio
 
 In-Game Features:
 - Seamless renderer switching between Geo renderer and paraLLEl-GS
   (Display -> Renderer).
-- Built-in save states manager with 9 slots (States tab).
-- Native 60 FPS mode, aspect ratios (4:3, 16:10, 16:9, 21:9, 32:9),
-  resolution scaling (1x to 10x), anisotropic filtering, draw distance,
-  model outlines, and post-processing options.
+- Built-in save states manager with 9 slots and live thumbnail previews (States tab).
+- 7 interface languages, embedded OFL fonts, and Light (default) / Dark / Auto themes (Audio & QoL tab).
+- Native 60 FPS mode, high-FPS 3D interpolation, aspect ratios
+  (4:3, 16:10, 16:9, 21:9, 32:9), output scaling filters (Sharp, Smooth,
+  Lanczos AR, FSR 1.0 EASU) + Hybrid RCAS sharpening (0–100%), resolution
+  scaling (1x to 10x), anisotropic filtering, draw distance, model outlines,
+  Geo RT (Normal / High quality), and temporal upscaling.
 
 
-5. SAVES, SETTINGS & LOGS
--------------------------
+5. SAVES, SETTINGS, UPGRADING & LOGS
+------------------------------------
 - Memory cards:  `mc0/` and `mc1/` (created next to the runner)
-- Save states:   `states/slot1.state` .. `slot9.state`
+- Save states:   `states/slot1.state` .. `slot9.state` (+ `slotN.png`; `states/jp/` for NTSC-J)
+- Screenshots:   `screenshots/`
 - Settings:      `ps2EntryRunner.settings.ini` / `ps2EntryRunner_jp.settings.ini`
-- Run logs:      `logs/run_YYYYMMDD_HHMMSS.log` (last 5 runs kept automatically)
+- Upgrading:     On first launch after upgrading from v0.8.x to v0.9.0,
+                 settings and shader caches perform a one-time refresh
+                 (previous `.settings.ini` is backed up to `.v08.bak`; language,
+                 saves, save states, game data, and upscalers are preserved).
+- Run logs:      `logs/run_YYYYMMDD_HHMMSS.log` (last 5 runs kept automatically, capped at 16 MB)
 
 
 6. TROUBLESHOOTING & DIAGNOSTICS
 --------------------------------
 - Check Vulkan 1.2+ GPU detection:
     ./GeoFortress.sh --check-gpu
-- Geo RT upscalers on Linux:
+- Upscalers on Linux:
     - AMD FSR 3.1.4 Vulkan is built into the Linux binaries out of the box.
     - For NVIDIA DLSS 3/4/4.5, run `./GeoFortress.sh --download-upscalers`
       (requires the proprietary NVIDIA Linux driver with `libnvidia-ngx.so.1`).
 - If you report an issue, please attach the latest log file from `logs/`
   and the output of `./GeoFortress.sh --check-gpu`.
+
+
+7. LEGAL & LICENSES
+-------------------
+- Project Geo-Fortress is an independent, non-commercial fan project and is not
+  affiliated with SEGA Corporation or Neverland Co., Ltd. No copyrighted game
+  assets or BIOS files are included in this release.
+- Source code is licensed under GNU GPL-3.0 (`LICENSE`), matching PS2Recomp.
+- Third-party license texts are included in `licenses/`, covering PS2Recomp
+  (GPL-3.0), libchdr (BSD-3-Clause), AMD FidelityFX SDK (MIT), SMAA (MIT),
+  embedded SIL OFL 1.1 fonts (Cinzel, Plus Jakarta Sans, JetBrains Mono),
+  SDL3, FFmpeg, Dear ImGui, paraLLEl-GS, VMA, and Volk.

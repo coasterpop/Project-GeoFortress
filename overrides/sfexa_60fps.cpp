@@ -242,19 +242,26 @@ namespace
                         normWall += wallMs, normCyc += cycM, normIdle += double(wait[3] - prevWait[3]) / 1000.0,
                             normBuild += double(wait[4] - prevWait[4]) / 1000.0;
                     }
+                    static const bool kDiag60 = [] {
+                        const char *v = std::getenv("PS2X_DIAG_LOG");
+                        return v && v[0] && v[0] != '0';
+                    }();
                     if (dSeq != 1u)
                     {
                         ++(dSeq == 0u ? cross0 : cross2);
-                        if (dSeq >= 2u)
-                            sfexaEeSamplerDump(prevEndNs, endNs);
-                        if (crossLogged++ < 400u)
-                            std::fprintf(stderr, "[60fps:cross] frame %u vblanks %u wall %.2f ms, EE thread %.1f Mcyc (%.1f on a normal frame), end %.2f ms after the last VBlank post, latch %.2f ms after it, tick %d update %u counter %d; waits: pacing %.2f ms, GS queue full %.2f ms, GS idle %.2f ms, no guest event %.2f ms; engine build %.2f ms (renderer queue %.2f ms)%c",
-                                         sfexa_hitch::g_frames.load(std::memory_order_relaxed), dSeq, wallMs,
-                                         cycM, cycPerMsAvg, double(endNs - viNs) / 1e6,
-                                         double(latchNs - viNs) / 1e6, s_tick ? 1 : 0, s_update, vblanks, double(wait[0] - prevWait[0]) / 1000.0,
-                                         double(wait[1] - prevWait[1]) / 1000.0, double(wait[2] - prevWait[2]) / 1000.0,
-                                         double(wait[3] - prevWait[3]) / 1000.0, double(wait[4] - prevWait[4]) / 1000.0,
-                                         double(wait[5] - prevWait[5]) / 1000.0, 10);
+                        if (kDiag60)
+                        {
+                            if (dSeq >= 2u)
+                                sfexaEeSamplerDump(prevEndNs, endNs);
+                            if (crossLogged++ < 400u)
+                                std::fprintf(stderr, "[60fps:cross] frame %u vblanks %u wall %.2f ms, EE thread %.1f Mcyc (%.1f on a normal frame), end %.2f ms after the last VBlank post, latch %.2f ms after it, tick %d update %u counter %d; waits: pacing %.2f ms, GS queue full %.2f ms, GS idle %.2f ms, no guest event %.2f ms; engine build %.2f ms (renderer queue %.2f ms)%c",
+                                             sfexa_hitch::g_frames.load(std::memory_order_relaxed), dSeq, wallMs,
+                                             cycM, cycPerMsAvg, double(endNs - viNs) / 1e6,
+                                             double(latchNs - viNs) / 1e6, s_tick ? 1 : 0, s_update, vblanks, double(wait[0] - prevWait[0]) / 1000.0,
+                                             double(wait[1] - prevWait[1]) / 1000.0, double(wait[2] - prevWait[2]) / 1000.0,
+                                             double(wait[3] - prevWait[3]) / 1000.0, double(wait[4] - prevWait[4]) / 1000.0,
+                                             double(wait[5] - prevWait[5]) / 1000.0, 10);
+                        }
                     }
                 }
                 prevSeq = seq;
@@ -263,10 +270,17 @@ namespace
                 std::memcpy(prevWait, wait, sizeof(wait));
                 if (nowTp - crossReport >= std::chrono::seconds(5))
                 {
-                    const double nf = std::max(1.0, double(normFrames));
-                    std::fprintf(stderr, "[60fps:cross] 5 s: %u frames, %u ended in the same VBlank as the previous, %u crossed one; "
-                                         "normal frames: wall %.2f ms, EE thread %.1f Mcyc, no guest event %.2f ms, engine build %.2f ms%c",
-                                 crossFrames, cross0, cross2, normWall / nf, normCyc / nf, normIdle / nf, normBuild / nf, 10);
+                    static const bool kDiag60 = [] {
+                        const char *v = std::getenv("PS2X_DIAG_LOG");
+                        return v && v[0] && v[0] != '0';
+                    }();
+                    if (kDiag60)
+                    {
+                        const double nf = std::max(1.0, double(normFrames));
+                        std::fprintf(stderr, "[60fps:cross] 5 s: %u frames, %u ended in the same VBlank as the previous, %u crossed one; "
+                                             "normal frames: wall %.2f ms, EE thread %.1f Mcyc, no guest event %.2f ms, engine build %.2f ms%c",
+                                     crossFrames, cross0, cross2, normWall / nf, normCyc / nf, normIdle / nf, normBuild / nf, 10);
+                    }
                     normFrames = 0u, normWall = normCyc = normIdle = normBuild = 0.0;
                     crossReport = nowTp;
                     crossFrames = cross0 = cross2 = 0u;
@@ -289,19 +303,26 @@ namespace
                 ++(s_tick ? tickLate : restLate);
             if (++frames == 600u)
             {
-                std::fprintf(stderr, "[60fps:frames] vblanks at wait 0:%u 1:%u 2:%u 3+:%u, frame %.1f ms avg %.1f max, %u late swaps; late %u of %u tick frames, %u of %u others\n",
-                             late[0], late[1], late[2], late[3], sumMs / frames, maxMs, s_lateSwaps,
-                             tickLate, tickFrames, restLate, frames - tickFrames);
-                tickFrames = tickLate = restLate = 0;
-                std::string waiters = "[60fps:vsync-waits]";
-                for (const auto &w : s_vsyncWaiters)
+                static const bool kDiag60 = [] {
+                    const char *v = std::getenv("PS2X_DIAG_LOG");
+                    return v && v[0] && v[0] != '0';
+                }();
+                if (kDiag60)
                 {
-                    char item[48];
-                    std::snprintf(item, sizeof(item), " %s/%x=%u", (w.first >> 28) == 1u ? "adx" : "syncv",
-                                  w.first & 0x0FFFFFFFu, w.second);
-                    waiters += item;
+                    std::fprintf(stderr, "[60fps:frames] vblanks at wait 0:%u 1:%u 2:%u 3+:%u, frame %.1f ms avg %.1f max, %u late swaps; late %u of %u tick frames, %u of %u others\n",
+                                 late[0], late[1], late[2], late[3], sumMs / frames, maxMs, s_lateSwaps,
+                                 tickLate, tickFrames, restLate, frames - tickFrames);
+                    std::string waiters = "[60fps:vsync-waits]";
+                    for (const auto &w : s_vsyncWaiters)
+                    {
+                        char item[48];
+                        std::snprintf(item, sizeof(item), " %s/%x=%u", (w.first >> 28) == 1u ? "adx" : "syncv",
+                                      w.first & 0x0FFFFFFFu, w.second);
+                        waiters += item;
+                    }
+                    std::fprintf(stderr, "%s\n", waiters.c_str());
                 }
-                std::fprintf(stderr, "%s\n", waiters.c_str());
+                tickFrames = tickLate = restLate = 0;
                 s_vsyncWaiters.clear();
                 frames = 0;
                 late[0] = late[1] = late[2] = late[3] = 0;

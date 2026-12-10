@@ -200,9 +200,12 @@ public static class Ps2SaveImporter
 
     private static Dictionary<string, Dictionary<string, byte[]>> ReadSavesFromPsu(string path)
     {
-        byte[] data = File.ReadAllBytes(path);
-        if (data.Length < 512)
+        var fi = new FileInfo(path);
+        if (!fi.Exists || fi.Length < 512)
             throw new InvalidDataException("The selected .psu file is too small or corrupted.");
+        if (fi.Length > 16L * 1024L * 1024L)
+            throw new InvalidDataException("The selected .psu file exceeds the maximum PS2 save archive size (16 MB).");
+        byte[] data = File.ReadAllBytes(path);
 
         ushort dirMode = ReadU16(data, 0x00);
         uint entryCount = ReadU32(data, 0x04);
@@ -211,7 +214,7 @@ public static class Ps2SaveImporter
         if ((dirMode & DfDirectory) == 0 || entryCount < 2 || entryCount > 256)
             throw new InvalidDataException("The selected file is not a valid PS2 .psu save archive.");
         if (!IsExaSaveName(saveName))
-            throw new InvalidDataException("This .psu save is for '" + saveName + "', not Shining Force EXA (USA / SLUS-21567).");
+            throw new InvalidDataException("This .psu save is for '" + saveName + "', not Shining Force EXA (USA SLUS-21567 / Japan SLPM-66646).");
 
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         int pos = 512;
@@ -229,14 +232,18 @@ public static class Ps2SaveImporter
             if ((mode & DfFile) == 0)
                 continue;
 
-            int padded = (int)(((size + 1023u) / 1024u) * 1024u);
+            if (size > 8u * 1024u * 1024u)
+                throw new InvalidDataException("Entry '" + name + "' in .psu exceeds maximum PS2 save file size.");
+            long padded = (((long)size + 1023L) / 1024L) * 1024L;
             if (pos + (long)size > data.Length)
                 throw new InvalidDataException("Unexpected end of .psu file while reading '" + name + "'.");
 
             byte[] content = new byte[size];
             Buffer.BlockCopy(data, pos, content, 0, (int)size);
             files[name] = content;
-            pos += padded;
+            if (pos + padded > data.Length && i + 1 < entryCount)
+                throw new InvalidDataException("Corrupt .psu archive padding after '" + name + "'.");
+            pos += (int)padded;
         }
 
         var result = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);

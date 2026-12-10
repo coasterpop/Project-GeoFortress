@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #if defined(_WIN32)
@@ -78,6 +79,11 @@ static DiscLayout layout(chd_file* chd, const chd_header* h) {
     return result;
 }
 
+static std::string pathToUtf8(const fs::path& p) {
+    const auto u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
 static FILE* openReadBinary(const fs::path& p) {
 #if defined(_WIN32)
     return _wfopen(p.c_str(), L"rb");
@@ -111,16 +117,52 @@ struct SectorReader {
 struct IsoSectorReader final : SectorReader {
     FILE* file = nullptr;
     uint64_t sectors = 0;
+    uint64_t stride = 2048;
+    uint64_t dataOffset = 0;
 
     explicit IsoSectorReader(const fs::path& path) {
         file = openReadBinary(path);
         if (!file)
-            throw std::runtime_error("Cannot open ISO image for reading: " + path.string());
+            throw std::runtime_error("Cannot open disc image for reading: " + pathToUtf8(path));
         std::error_code ec;
-        uint64_t sz = fs::file_size(path, ec);
-        if (ec || sz < 2048 * 17)
-            throw std::runtime_error("ISO image is too small or unreadable.");
-        sectors = sz / 2048;
+        const uint64_t sz = fs::file_size(path, ec);
+        if (ec || sz < 2048ULL * 17ULL)
+            throw std::runtime_error("Disc image is too small or unreadable.");
+
+        struct Scheme { uint64_t stride; uint64_t offset; };
+        constexpr Scheme kSchemes[] = {
+            {2048, 0},
+            {2352, 16},
+            {2352, 24},
+            {2448, 16},
+            {2448, 24},
+            {2336, 8},
+        };
+        uint8_t probe[2048];
+        bool detected = false;
+        for (const Scheme& sc : kSchemes) {
+            const uint64_t count = sz / sc.stride;
+            if (count <= 16) continue;
+            const uint64_t limit = std::min<uint64_t>(count, 80);
+            for (uint64_t lba = 16; lba < limit; ++lba) {
+                const uint64_t pos = lba * sc.stride + sc.offset;
+                if (pos + 2048 > sz) break;
+                if (!seek64(file, pos) || std::fread(probe, 1, 2048, file) != 2048) break;
+                if (probe[0] == 1 && std::memcmp(probe + 1, "CD001", 5) == 0 && probe[6] == 1) {
+                    stride = sc.stride;
+                    dataOffset = sc.offset;
+                    sectors = count;
+                    detected = true;
+                    break;
+                }
+            }
+            if (detected) break;
+        }
+        if (!detected) {
+            stride = 2048;
+            dataOffset = 0;
+            sectors = sz / 2048;
+        }
     }
     ~IsoSectorReader() override {
         if (file) std::fclose(file);
@@ -128,9 +170,9 @@ struct IsoSectorReader final : SectorReader {
     uint64_t totalSectors() const override { return sectors; }
     void readSector(uint64_t lba, uint8_t out[2048]) override {
         if (lba >= sectors)
-            throw std::runtime_error("ISO sector out of range: " + std::to_string(lba));
-        if (!seek64(file, lba * 2048ULL) || std::fread(out, 1, 2048, file) != 2048)
-            throw std::runtime_error("Failed to read ISO sector " + std::to_string(lba));
+            throw std::runtime_error("Disc sector out of range: " + std::to_string(lba));
+        if (!seek64(file, lba * stride + dataOffset) || std::fread(out, 1, 2048, file) != 2048)
+            throw std::runtime_error("Failed to read disc sector " + std::to_string(lba));
     }
 };
 
@@ -145,7 +187,7 @@ struct ChdSectorReader final : SectorReader {
     explicit ChdSectorReader(const fs::path& path) {
         file = openReadBinary(path);
         if (!file)
-            throw std::runtime_error("Cannot open CHD image for reading: " + path.string());
+            throw std::runtime_error("Cannot open CHD image for reading: " + pathToUtf8(path));
         chd_error err = chd_open_file(file, CHD_OPEN_READ, nullptr, &chd);
         if (err != CHDERR_NONE) {
             std::fclose(file);
@@ -224,12 +266,16 @@ static std::string cleanIsoName(const uint8_t* raw, size_t len) {
 }
 
 static void walkIsoDir(SectorReader& reader, uint32_t dirLba, uint32_t dirSize, const fs::path& relDir,
-                       std::vector<IsoEntry>& out, int depth = 0) {
+                       std::vector<IsoEntry>& out, std::unordered_set<uint32_t>& visitedDirs, int depth = 0) {
     if (depth > 16)
         throw std::runtime_error("ISO9660 directory nesting too deep.");
-    const uint32_t secCount = (dirSize + 2047u) / 2048u;
+    if (!visitedDirs.insert(dirLba).second)
+        throw std::runtime_error("ISO9660 directory loop detected.");
+    const uint64_t secCount = (uint64_t(dirSize) + 2047ULL) / 2048ULL;
+    if (uint64_t(dirLba) + secCount > reader.totalSectors())
+        throw std::runtime_error("ISO9660 directory extends past end of disc image.");
     uint8_t sec[2048];
-    for (uint32_t s = 0; s < secCount; ++s) {
+    for (uint64_t s = 0; s < secCount; ++s) {
         reader.readSector(uint64_t(dirLba) + s, sec);
         size_t pos = 0;
         while (pos < 2048) {
@@ -246,11 +292,16 @@ static void walkIsoDir(SectorReader& reader, uint32_t dirLba, uint32_t dirSize, 
             const uint8_t* namePtr = sec + pos + 33;
             const bool isDot = (nameLen == 1 && (namePtr[0] == 0x00 || namePtr[0] == 0x01));
             if (!isDot) {
+                if (flags & 0x80)
+                    throw std::runtime_error("Multi-extent ISO9660 files are unsupported.");
                 const std::string name = cleanIsoName(namePtr, nameLen);
                 const fs::path rel = relDir.empty() ? fs::path(name) : (relDir / name);
                 if (flags & 0x02) {
-                    walkIsoDir(reader, entryLba, entrySize, rel, out, depth + 1);
+                    walkIsoDir(reader, entryLba, entrySize, rel, out, visitedDirs, depth + 1);
                 } else {
+                    const uint64_t fileSecs = (uint64_t(entrySize) + 2047ULL) / 2048ULL;
+                    if (uint64_t(entryLba) + fileSecs > reader.totalSectors())
+                        throw std::runtime_error("ISO9660 file extends past end of disc image: " + name);
                     out.push_back({entryLba, entrySize, rel});
                 }
             }
@@ -262,9 +313,9 @@ static void walkIsoDir(SectorReader& reader, uint32_t dirLba, uint32_t dirSize, 
 static void extractFilesystem(SectorReader& reader, const fs::path& outDir) {
     uint8_t pvd[2048];
     bool foundPvd = false;
-    for (uint64_t s = 16; s < 32 && s < reader.totalSectors(); ++s) {
+    for (uint64_t s = 16; s < 80 && s < reader.totalSectors(); ++s) {
         reader.readSector(s, pvd);
-        if (pvd[0] == 1 && std::memcmp(pvd + 1, "CD001", 5) == 0) {
+        if (pvd[0] == 1 && std::memcmp(pvd + 1, "CD001", 5) == 0 && pvd[6] == 1) {
             foundPvd = true;
             break;
         }
@@ -279,7 +330,8 @@ static void extractFilesystem(SectorReader& reader, const fs::path& outDir) {
         throw std::runtime_error("Invalid ISO9660 root directory.");
 
     std::vector<IsoEntry> entries;
-    walkIsoDir(reader, rootLba, rootSize, {}, entries);
+    std::unordered_set<uint32_t> visitedDirs;
+    walkIsoDir(reader, rootLba, rootSize, {}, entries, visitedDirs);
     if (entries.empty())
         throw std::runtime_error("ISO9660 filesystem contains no files.");
 
@@ -298,7 +350,7 @@ static void extractFilesystem(SectorReader& reader, const fs::path& outDir) {
             fs::create_directories(dest.parent_path());
         FILE* f = openWriteBinary(dest);
         if (!f)
-            throw std::runtime_error("Cannot create output file: " + dest.string());
+            throw std::runtime_error("Cannot create output file: " + pathToUtf8(dest));
         uint32_t remaining = e.size;
         uint64_t lba = e.lba;
         while (remaining > 0) {
@@ -306,7 +358,7 @@ static void extractFilesystem(SectorReader& reader, const fs::path& outDir) {
             const size_t chunk = std::min<uint32_t>(remaining, 2048u);
             if (std::fwrite(sec, 1, chunk, f) != chunk) {
                 std::fclose(f);
-                throw std::runtime_error("Write failed (check free disk space): " + dest.string());
+                throw std::runtime_error("Write failed (check free disk space): " + pathToUtf8(dest));
             }
             remaining -= static_cast<uint32_t>(chunk);
             doneBytes += chunk;
@@ -318,7 +370,7 @@ static void extractFilesystem(SectorReader& reader, const fs::path& outDir) {
             }
         }
         if (std::fclose(f) != 0)
-            throw std::runtime_error("Failed to finalize output file: " + dest.string());
+            throw std::runtime_error("Failed to finalize output file: " + pathToUtf8(dest));
     }
     if (lastPercent < 100) {
         std::printf("PROGRESS 100\n");

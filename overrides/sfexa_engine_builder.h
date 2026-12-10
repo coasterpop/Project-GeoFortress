@@ -650,9 +650,42 @@ public:
             evictDecoded();
     }
 
+    static bool diagLog()
+    {
+        static const bool on = [] {
+            const char *v = std::getenv("PS2X_DIAG_LOG");
+            return v && v[0] && v[0] != '0';
+        }();
+        return on;
+    }
+
     void report()
     {
         const Stats r = engine_gfx::stats();
+        if (r.gpuFrames)
+        {
+            // Since the last report too (the scene of the moment), and over the run.
+            static uint64_t lastFrames = 0;
+            static double lastMs = 0.0;
+            const uint64_t n = r.gpuFrames - lastFrames;
+            std::fprintf(stderr, "[engine:gputime] %.3f ms per frame since the last report (%llu frames); run %.3f avg, %.3f max\n",
+                         n ? (r.gpuMs - lastMs) / double(n) : 0.0, (unsigned long long)n, r.gpuMs / double(r.gpuFrames), r.maxGpuMs);
+            lastFrames = r.gpuFrames, lastMs = r.gpuMs;
+        }
+        if (!diagLog())
+        {
+            static uint64_t lastErrSum = 0;
+            const uint64_t errSum = approx_.texMiss + approx_.clutMiss + approx_.convertMiss + approx_.targetMiss + r.dropped;
+            if (errSum > lastErrSum)
+            {
+                lastErrSum = errSum;
+                std::fprintf(stderr, "[engine:warn] misses: tex=%llu clut=%llu conv=%llu target=%llu dropped=%llu\n",
+                             (unsigned long long)approx_.texMiss, (unsigned long long)approx_.clutMiss,
+                             (unsigned long long)approx_.convertMiss, (unsigned long long)approx_.targetMiss,
+                             (unsigned long long)r.dropped);
+            }
+            return;
+        }
         const double frames = std::max<double>(1.0, double(stats_.frames));
         std::fprintf(stderr,
                      "[engine] frames %llu: per frame %.0f vertices, %.1f draws, %.1f states, %.1f textures (decoded %llu); build %.2f ms avg %.2f max; renderer %.2f ms avg %.2f max, "
@@ -665,16 +698,6 @@ public:
                      (unsigned long long)r.targetReads, (unsigned long long)r.splitDraws, (unsigned long long)r.sumDraws, (unsigned long long)r.overshootDraws,
                      (unsigned long long)r.overshootGroups, (unsigned long long)r.markPlaneSwitches,
                      (unsigned long long)r.cachedTextures, (unsigned long long)r.dropped);
-        if (r.gpuFrames)
-        {
-            // Since the last report too (the scene of the moment), and over the run.
-            static uint64_t lastFrames = 0;
-            static double lastMs = 0.0;
-            const uint64_t n = r.gpuFrames - lastFrames;
-            std::fprintf(stderr, "[engine:gputime] %.3f ms per frame since the last report (%llu frames); run %.3f avg, %.3f max\n",
-                         n ? (r.gpuMs - lastMs) / double(n) : 0.0, (unsigned long long)n, r.gpuMs / double(r.gpuFrames), r.maxGpuMs);
-            lastFrames = r.gpuFrames, lastMs = r.gpuMs;
-        }
         std::fprintf(stderr,
                      "[engine] approximations: partial colour mask %llu, partial alpha mask %llu, region wrap %llu, 16-bit target %llu, "
                      "prim 7 %llu, texture alpha above 1 %llu, blend 1 + w %llu, alpha test fail writes %llu, other texture function %llu; "
@@ -1998,7 +2021,7 @@ private:
                                       !tex ? "untextured" : tex->kind == Texture::Kind::Pixels ? "picture" : "target",
                                       tex ? tex->width : 0u, tex ? tex->height : 0u, d.count / 3u, y0, y1,
                                       int(st.blend));
-                        if (sideStats_.layerShown < 60 && sideStats_.edgeSeen.insert(sig).second)
+                        if (diagLog() && sideStats_.layerShown < 60 && sideStats_.edgeSeen.insert(sig).second)
                         {
                             ++sideStats_.layerShown;
                             std::fprintf(stderr, "[engine:side] frame %llu: screen layer stretched to 16:9: %s%c",
@@ -2061,7 +2084,7 @@ private:
                     else if (outside && onMain)
                     {
                         ++sideStats_.outsidePrims, outsideFrame = true;
-                        if (sideStats_.outsideShown < 12)
+                        if (diagLog() && sideStats_.outsideShown < 12)
                         {
                             ++sideStats_.outsideShown;
                             float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
@@ -2207,7 +2230,7 @@ private:
         sideStats_.outsideFrames += outsideFrame && filled;
         sideStats_.edgeFrames += edgeFrame && filled;
         ps2_host_menu::sidesFilled(filled);
-        if (filled != sideStats_.last && sideStats_.switches++ < 64)
+        if (diagLog() && filled != sideStats_.last && sideStats_.switches++ < 64)
             std::fprintf(stderr, "[engine:side] frame %llu: %s (%zu draws)\n", (unsigned long long)(serial_ + 1u),
                          filled ? "16:9" : "4:3 middle", f.draws.size());
         sideStats_.last = filled;
@@ -2556,9 +2579,10 @@ private:
     }
 
     // One frame in words: targets, display, per target the vertex bounds, the first draws' states.
+    // Opt-in via PS2X_ENGINE_LOG_FRAME=<frame> (default 0 = off in release builds).
     static uint64_t logFrameAt()
     {
-        static const uint64_t at = [] { const char *v = std::getenv("PS2X_ENGINE_LOG_FRAME"); return v ? std::strtoull(v, nullptr, 10) : 300ull; }();
+        static const uint64_t at = [] { const char *v = std::getenv("PS2X_ENGINE_LOG_FRAME"); return v ? std::strtoull(v, nullptr, 10) : 0ull; }();
         return at;
     }
     void logFrame(const Frame &f) const

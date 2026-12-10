@@ -1,61 +1,82 @@
-Project Geo-Fortress (0.7.2 Beta)
+Project Geo-Fortress (0.9.0 Beta)
 Static Recompilation & Native Windows PC Port of Shining Force EXA (PS2, 2007)
 Repository: https://github.com/coasterpop/Project-GeoFortress
 
 CURRENT STATUS
-Playable on Windows 10/11 (64-bit) at native 60 FPS with the Vulkan 1.3
-Geo renderer. The game has not been fully tested from start to finish yet.
+Playable on Windows 10/11 (64-bit) at native 60 FPS (with optional high-FPS
+3D interpolation, hardware Geo RT Normal/High, temporal upscaling, and
+anti-ringing Lanczos / FSR 1.0 EASU + Hybrid RCAS output scaling) using the
+native Vulkan 1.2+ Geo renderer or paraLLEl-GS. Both USA (NTSC-U / Undub) and
+Japan (NTSC-J) editions are supported side by side.
 
 REQUIREMENTS
-- Windows 10 or 11 (64-bit) with a Vulkan 1.3-capable GPU and current drivers
+- Windows 10 or 11 (64-bit) with a Vulkan 1.2+ capable GPU and current drivers
   (32-bit Windows and Windows 7/8 are not supported)
-- Your own original USA / NTSC-U Shining Force EXA disc (SLUS-21567)
-  Expected SLUS_215.67 SHA-1: 88cb9d8f5fec9a565fff6d38d10defb2b73904df
-- ~4.5 GB of free disk space for the installed game files
+- Microsoft Visual C++ 2015-2022 Redistributable (x64)
+- Your own legally obtained copy of Shining Force EXA:
+  - USA / NTSC-U (SLUS-21567, including Undub)
+  - Japan / NTSC-J (SLPM-66646)
+- ~4.5 GB of free disk space per installed region
 - Gamepad (recommended, with SDL3 rumble support) or keyboard
 
 QUICK START
 1. Extract the entire release folder to a writable directory
    (for example C:\Games\ProjectGeoFortress -- avoid Program Files).
 2. Run GeoFortress.exe and click Play
-   (or Settings > Install Image (.iso/.chd/.bin/.cue) / Install Folder).
+   (or Data & Saves > Install Image / Install Folder).
 3. Select your local disc backup image (.iso, .chd, .bin, .cue, .img) or a
-   folder containing the extracted files from your own SLUS-21567 disc.
+   folder containing the extracted files from your own disc.
    Your original backup files are read-only and never modified.
 4. Wait for hash verification and extraction to finish, then click Play.
+   You can install both NTSC-U and NTSC-J side by side and switch regions
+   directly from the launcher.
 
 Supported disc formats:
 - Standard DVD .iso (2048-byte sectors)
 - Raw .bin / .cue / .img backups (2048, 2336, 2352, or 2448-byte sectors)
 - DVD .chd backups using the bundled GeoChdTool.exe (libchdr)
-- Extracted disc folders containing SLUS_215.67, SYSTEM.CNF, and game data
+- Extracted disc folders containing SLUS_215.67 or SLPM_666.46 and game data
 
 CONTROLS & HOTKEYS
 - R1 + Select, Esc, or F1 : Open / close in-game settings menu
-                            (Display, Graphics, Gameplay, Save States manager,
-                             and System tabs — renderer, display mode, VSync,
-                             resolution, MSAA, Post AA, AF, anti-blur, output &
-                             sprite filtering, draw distance, aspect, 60 FPS,
-                             audio, and slot 1-9 savestates)
+                            (Display with Sharp / Smooth / Lanczos AR / FSR 1.0 EASU
+                             & RCAS sharpening, Graphics, RT & Upscaling with
+                             Normal/High RT quality, Audio & QoL, States manager
+                             with 9 preview slots, and System — 7 languages,
+                             embedded OFL fonts, and Light default / Dark / Auto themes)
 - Alt + Enter             : Toggle windowed / borderless fullscreen
-- F3                      : Cycle performance overlay (detailed / compact / off)
+- F2                      : Hide / show gameplay HUD (keeps dialogs & menus)
+- F3                      : Cycle performance overlay
+                            (Compact / Top Bar / Detailed / Off)
+- F5 / F9                 : Quick save / load savestate
+- F6 / F7                 : Previous / next savestate slot (1-9)
+- F12                     : Save clean PNG screenshot to screenshots/
 - M                       : Toggle audio mute
-- F5 / F9                 : Save / load savestate
-- F6 / F7                 : Previous / next savestate slot
+
+OPTIONAL RT & UPSCALER LIBRARIES
+- Open Settings > RT & Upscaling in GeoFortress.exe to download official
+  AMD FidelityFX FSR 3.1/4 and NVIDIA DLSS 4/4.5 + Ray Reconstruction +
+  Frame Generation libraries into runtime/upscalers/.
+- DLSS Frame Generation requires NVIDIA RTX 40+ on Windows (2x on RTX 40,
+  MFG 3x/4x on RTX 50+) with Hardware-Accelerated GPU Scheduling enabled.
 
 FILES & UPGRADING TO A NEWER VERSION
 This release package is portable:
-- Installed game data : data/game/
+- Installed game data : data/game/ (and data/game_jp/ or data/game_us/)
 - Memory card saves   : saves/mc0 and saves/mc1
-- Settings            : runtime/ps2EntryRunner.settings.ini
+- Save states & thumbs: states/slot1.state .. slot9.state (+ slotN.png; states/jp/ for NTSC-J)
+- Screenshots         : screenshots/
+- Settings            : runtime/ps2EntryRunner.settings.ini (and _jp)
                         and generated/launcher/settings.json
 - Logs                : generated/launcher/
 - File hashes         : SHA256SUMS.txt
 - Licenses & source   : LICENSE.txt, licenses/, source/
 
-When upgrading to a newer release, keep your data/, saves/, and
-runtime/ps2EntryRunner.settings.ini when replacing the folder. The launcher
-also checks GitHub for new releases automatically.
+When upgrading from v0.8.x to v0.9.0, keep your data/, saves/, states/, and
+runtime/upscalers/. On first launch, v0.9.0 performs a one-time settings and
+shader cache refresh (backing up your previous .settings.ini to .v08.bak while
+preserving your selected language, saves, save states, and upscaler DLLs).
+The launcher also checks GitHub for new releases automatically.
 
 LEGAL & LICENSE
 Project Geo-Fortress is an independent, non-commercial fan project and is not
@@ -65,10 +86,10 @@ Co., Ltd. and published by SEGA. All trademarks, characters, logos, and
 original assets belong to their respective owners.
 
 This release contains no copyrighted game binaries, disc data, or BIOS files.
-You must supply your own legally obtained USA (SLUS-21567) copy of Shining
-Force EXA. Requests for copyrighted game files or disc images are not supported.
+You must supply your own legally obtained copy of Shining Force EXA. Requests
+for copyrighted game files or disc images are not supported.
 
 Project Geo-Fortress source code is licensed under GNU GPL-3.0 (LICENSE.txt),
 matching PS2Recomp (https://github.com/ran-j/PS2Recomp). Third-party licenses
-(libchdr BSD-3-Clause, SDL3, FFmpeg, Dear ImGui, paraLLEl-GS, SMAA) are
-included in the licenses/ folder.
+(libchdr BSD-3-Clause, OFL-1.1 fonts, SDL3, FFmpeg, Dear ImGui, paraLLEl-GS,
+SMAA, VMA, Volk) are included in the licenses/ folder.

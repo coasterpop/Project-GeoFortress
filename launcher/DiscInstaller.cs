@@ -72,9 +72,29 @@ public static class ExaDiscInstaller
         public long LogicalLength;
     }
 
+    private static int _lastProgressPct = -1;
+    private static string _lastProgressState = null;
+
     private static void Progress(string file, string state, string message, int percent) {
         percent = ProgressBase + percent * (100 - ProgressBase) / 100;
+        if (state == "installing" && _lastProgressState == "installing" && percent == _lastProgressPct)
+            return;
+        _lastProgressState = state;
+        _lastProgressPct = percent;
         ExaLauncherStatus.WriteInstall(file, state, message, percent);
+    }
+
+    private static void EnsureFreeDiskSpace(string destination, long requiredBytes) {
+        try {
+            string root = Path.GetPathRoot(destination);
+            if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal))
+                return;
+            var drive = new DriveInfo(root);
+            if (drive.AvailableFreeSpace < requiredBytes)
+                throw new IOException("Not enough free disk space for game data.");
+        } catch (ArgumentException) {
+            // UNC or non-standard mount root: skip local DriveInfo probe.
+        }
     }
 
     private static SectorLayout DetectLayout(FileStream stream) {
@@ -86,15 +106,23 @@ public static class ExaDiscInstaller
             new[] { 2448, 24 }, // Raw 2448 Mode2 + subchannel
             new[] { 2336, 8 }   // Mode2/2336
         };
-        var probe = new byte[6];
+        var probe = new byte[7];
         foreach (var c in candidates) {
             int stride = c[0], dataOffset = c[1];
-            long pos = 16L * stride + dataOffset + 1;
-            if (pos + 5 > stream.Length) continue;
-            stream.Position = pos;
-            if (stream.Read(probe, 0, 5) == 5 && Encoding.ASCII.GetString(probe, 0, 5) == "CD001") {
-                long sectors = stream.Length / stride;
-                return new SectorLayout { Stride = stride, DataOffset = dataOffset, LogicalLength = sectors * 2048L };
+            long sectors = stream.Length / stride;
+            if (sectors <= 16) continue;
+            long limit = Math.Min(sectors, 80L);
+            for (long sector = 16; sector < limit; sector++) {
+                long pos = sector * stride + dataOffset;
+                if (pos + 2048L > stream.Length) break;
+                stream.Position = pos;
+                if (stream.Read(probe, 0, 7) != 7) break;
+                if (Encoding.ASCII.GetString(probe, 1, 5) == "CD001") {
+                    if (probe[0] == 1 && probe[6] == 1) {
+                        return new SectorLayout { Stride = stride, DataOffset = dataOffset, LogicalLength = sectors * 2048L };
+                    }
+                    if (probe[0] == 255) break;
+                }
             }
         }
         throw new InvalidDataException("Select a supported PS2 disc backup (.iso, .chd, .bin, .cue) or an extracted game folder.");
@@ -228,8 +256,8 @@ public static class ExaDiscInstaller
         try {
             sourceFolder = Path.GetFullPath(sourceFolder);
             if (!Directory.Exists(sourceFolder)) return null;
-            if (File.Exists(Path.Combine(sourceFolder, "SLPM_666.46"))) return "jp";
             if (File.Exists(Path.Combine(sourceFolder, "SLUS_215.67"))) return "us";
+            if (File.Exists(Path.Combine(sourceFolder, "SLPM_666.46"))) return "jp";
         } catch { }
         return null;
     }
@@ -248,8 +276,8 @@ public static class ExaDiscInstaller
                 if (descriptor == null || descriptor[6] != 1 || BitConverter.ToUInt16(descriptor, 128) != 2048) return null;
                 var files = new List<Entry>();
                 Walk(stream, layout, (long)U32(descriptor, 158) * 2048, checked((int)U32(descriptor, 166)), "", files, new HashSet<long>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0);
-                if (files.Any(f => f.Path.Equals("SLPM_666.46", StringComparison.OrdinalIgnoreCase))) return "jp";
                 if (files.Any(f => f.Path.Equals("SLUS_215.67", StringComparison.OrdinalIgnoreCase))) return "us";
+                if (files.Any(f => f.Path.Equals("SLPM_666.46", StringComparison.OrdinalIgnoreCase))) return "jp";
             }
         } catch { }
         return null;
@@ -291,8 +319,7 @@ public static class ExaDiscInstaller
                 if (!elfHash.Equals(matchedRegion.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsupported executable revision or modified disc. Use an original " + matchedRegion.Serial + " disc.");
                 long total = files.Sum(f => f.Size);
                 if (total > layout.LogicalLength) throw new InvalidDataException("Invalid overlapping disc extents.");
-                var drive = new DriveInfo(Path.GetPathRoot(destination));
-                if (drive.AvailableFreeSpace < total + 64 * 1024 * 1024) throw new IOException("Not enough free disk space for game data.");
+                EnsureFreeDiskSpace(destination, total + 64 * 1024 * 1024);
                 Directory.CreateDirectory(staging);
                 long copied = 0;
                 foreach (var entry in files) {
@@ -363,8 +390,7 @@ public static class ExaDiscInstaller
             if (!elfHash.Equals(matchedRegion.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Unsupported executable revision or modified files. Use the original " + matchedRegion.Serial + " disc.");
             long total = files.Sum(f => f.Size);
-            var drive = new DriveInfo(Path.GetPathRoot(destination));
-            if (drive.AvailableFreeSpace < total + 64 * 1024 * 1024) throw new IOException("Not enough free disk space for game data.");
+            EnsureFreeDiskSpace(destination, total + 64 * 1024 * 1024);
             Directory.CreateDirectory(staging);
             long copied = 0;
             var buffer = new byte[1024 * 1024];

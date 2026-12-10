@@ -1,65 +1,47 @@
-# Project Geo-Fortress
+# Project Geo-Fortress Launcher
 
-Shining Force EXA Recompiled — an independent, non-commercial fan project.
+Windows WPF desktop launcher (`GeoFortress.exe`) and disc installer for Project Geo-Fortress.
 
 ## Using your game disc
 
-You need your own original USA / NTSC-U Shining Force EXA game disc
-(SLUS-21567). Supply a local backup file made from your game disc, where
-permitted by applicable law and your licence. The installer reads that file;
-it does not read an optical drive directly. The source file is never modified.
+You need your own legally obtained copy of Shining Force EXA:
+- USA / NTSC-U (`SLUS-21567`, including Undub)
+- Japan / NTSC-J (`SLPM-66646`)
 
-Run `GeoFortress.exe`, then select Play or Settings > Install game disc.
-DVD `.chd` backups are supported by the bundled `GeoChdTool.exe` decoder
-(libchdr). Compressed files are decoded temporarily, then validated and installed
-through the same NTSC-U checks. Reserve free space for the uncompressed disc
-and extracted game data. Temporary files are removed after success or failure.
-Standard DVD streams (including generic 512-byte unit headers) and single
-data-track wrappers with 2352/2448-byte sectors are supported; the decoder
-removes raw-sector headers, subcode and track padding before installation.
-Parent-dependent CHDs, audio/multitrack layouts and nonzero gaps are unsupported.
-The installer validates the region, serial and executable hash. Other games,
-regional editions and modified executables are rejected. Existing installations
-are not overwritten; failed installations remove only their new staging folder.
+Supply a local backup file or extracted folder from your own disc, where permitted by applicable law and your licence. The installer reads your source read-only and never modifies it.
 
-No original disc files or personal saves are included. The project does not
-download game files or grant a licence to use them. Use only data you are
-entitled to use. The fan-project disclaimer does not constitute permission
-from SEGA or other rights holders.
+Run `GeoFortress.exe`, then click Play or open Data & Saves > Install Image / Install Folder:
+- Standard `.iso`, raw `.bin`/`.cue`/`.img` (2048, 2336, 2352, or 2448-byte sectors), `.chd` (via bundled `GeoChdTool.exe` / libchdr), and extracted folders are supported.
+- Both NTSC-U and NTSC-J can be installed side by side (`data/game` and `data/game_jp` / `data/game_us`) and switched without affecting saves.
+- Existing installations prompt before replacing; failed installations clean up only their temporary staging folder.
 
-## Portable release and settings
+No original disc files or personal saves are included.
 
-`tools/windows/package-release.ps1` creates a folder under `releases/` using
-explicit copies of the launcher, runtime, dependencies, artwork and notices.
-The root EXE uses scripts under `launcher/`; `release.json` selects portable
-paths. No fallback to the developer's disc or memory cards is used.
+## Features
 
-- Installed disc files: `data/game`, created only by installation.
-- Memory cards: `saves/mc0` and `saves/mc1`.
-- Settings: `runtime/ps2EntryRunner.settings.ini` and `generated/launcher/settings.json`.
-- Logs: `generated/launcher`. In-game menu: R1+SELECT.
-- Integrity inventory: `SHA256SUMS.txt`.
+- Dual Light (default) / Dark / Auto themes and embedded OFL fonts (Cinzel, Plus Jakarta Sans, JetBrains Mono) synchronized with the in-game `F1` menu and overlays.
+- 7-language localization (Auto, English, Chinese, French, Japanese, Portuguese, Russian, Spanish).
+- Quick quality presets (PS2 Authentic, HD Classic, Handheld, Geo RT) synchronized with `ps2EntryRunner.settings.ini`.
+- Full Display (including Sharp / Smooth / Lanczos AR / FSR 1.0 EASU output filters and Hybrid RCAS sharpening), Graphics, RT & Upscaling (including Normal / High RT quality and one-click downloaders for official AMD FidelityFX FSR and NVIDIA Streamline/DLSS libraries), Audio & QoL, and Data & Saves controls.
+- One-time v0.9.0 settings and shader cache migration from v0.8.x (automatically backs up previous configs to `.v08.bak` while preserving language, saves, save states, and upscalers).
+- Built-in PS2 / PCSX2 save importer (`.ps2`, `.mcd`, `.psu`, or folder memory cards) with automatic backup.
+- Pre-launch System Compatibility Check (`--check-gpu`) and RecompLauncher CLI integration (`--prepare`, `--play`).
 
-`DiscInstaller.dll` runs under Windows PowerShell 5.1 without mounting software,
-Python, external extraction tools or downloading game data. The existing native
-runner is supplied; installation does not recompile the game. A writable folder,
-sufficient free space, Windows x64, .NET Framework / Windows PowerShell and
-suitable graphics drivers are required. A real retail-disc installation still
-needs manual validation. Rebuild the launcher with `launcher/build.ps1`.
-The decoder builds offline using `launcher/chd/build.ps1`; its pinned upstream
-source and licence notices are under `third_party/libchdr` (release:
-`source/third_party/libchdr`). A retail CHD installation needs manual validation.
+## Building & Packaging
 
-Settings includes aspect, renderer, display mode, VSync, internal resolution,
-AF, MSAA, post AA, anti-blur, frame rate and audio. The status is red when
-required data is missing, incomplete or installation fails; green after readiness
-validation. Installation has a percentage and progress bar. Play boots from
-the beginning without savestate/pad playback; the owner closes the game window.
+- Rebuild the launcher binary: `launcher/build.ps1` (compiles `Launcher.cs`, `LauncherI18n.cs`, `DiscInstaller.cs`, `Ps2SaveImporter.cs`, and `MainWindow.xaml` into `launcher/GeoFortress.exe`).
+- Rebuild the CHD/ISO helper: `launcher/chd/build.ps1` (builds `launcher/tools/GeoChdTool.exe` offline from `third_party/libchdr`).
+- Package a portable Windows release: `tools/windows/package-release.ps1` (writes into `releases/`, generating `release.json`, `recomplauncher.json`, `SHA256SUMS.txt`, and third-party license notices).
+
+## Portable Layout
+
+- Installed disc files: `data/game/` (and `data/game_jp/` or `data/game_us/`)
+- Memory cards: `saves/mc0` and `saves/mc1`
+- Save states & thumbnails: `states/slot1.state` .. `slot9.state` (+ `slotN.png`)
+- Screenshots: `screenshots/`
+- Settings: `runtime/ps2EntryRunner.settings.ini` (and `ps2EntryRunner_jp.settings.ini`), `generated/launcher/settings.json`
+- Logs: `generated/launcher/`
 
 ## Attribution
 
-Project Geo-Fortress is a non-commercial fan project. The original
-game Shining Force EXA (© 2007 SEGA) was developed by Neverland Co., Ltd. and
-published by SEGA. Shining Force, all related characters, logos, and original
-assets are trademarks or registered trademarks of SEGA Corporation. This project
-is not affiliated with, endorsed, sponsored, or specifically approved by SEGA.
+Project Geo-Fortress is a non-commercial fan project. The original game Shining Force EXA (© 2007 SEGA) was developed by Neverland Co., Ltd. and published by SEGA. Shining Force, all related characters, logos, and original assets are trademarks or registered trademarks of SEGA Corporation. This project is not affiliated with, endorsed, sponsored, or approved by SEGA.

@@ -1,5 +1,17 @@
 $ErrorActionPreference = 'Stop'
-if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'tools\GeoChdTool.exe'))) {
+$chdExe = Join-Path $PSScriptRoot 'tools\GeoChdTool.exe'
+$chdNeedsBuild = !(Test-Path -LiteralPath $chdExe)
+if (!$chdNeedsBuild) {
+    $exeTime = (Get-Item -LiteralPath $chdExe).LastWriteTimeUtc
+    foreach ($src in @('chd\main.cpp', 'chd\CMakeLists.txt')) {
+        $sp = Join-Path $PSScriptRoot $src
+        if ((Test-Path -LiteralPath $sp) -and ((Get-Item -LiteralPath $sp).LastWriteTimeUtc -gt $exeTime)) {
+            $chdNeedsBuild = $true
+            break
+        }
+    }
+}
+if ($chdNeedsBuild) {
     & (Join-Path $PSScriptRoot 'chd\build.ps1')
 }
 $fwDir = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319'
@@ -59,20 +71,44 @@ if ($useRoslyn) {
     )
 }
 
-$arguments += @(
-    ('/reference:' + (Join-Path $wpfDir 'PresentationFramework.dll')),
-    ('/reference:' + (Join-Path $wpfDir 'PresentationCore.dll')),
-    ('/reference:' + (Join-Path $wpfDir 'WindowsBase.dll')),
-    ('/resource:' + (Join-Path $PSScriptRoot 'MainWindow.xaml') + ',MainWindow.xaml'),
-    ('/win32icon:' + (Join-Path $PSScriptRoot 'assets\project-sword.ico')),
-    ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),
-    ('/out:' + (Join-Path $PSScriptRoot 'GeoFortress.exe')),
-    (Join-Path $PSScriptRoot 'LauncherI18n.cs'),
-    (Join-Path $PSScriptRoot 'Launcher.cs'),
-    (Join-Path $PSScriptRoot 'DiscInstaller.cs'),
-    (Join-Path $PSScriptRoot 'Ps2SaveImporter.cs')
-)
+# Pack embedded SIL OFL 1.1 TrueType fonts (Cinzel, Plus Jakarta Sans, JetBrains Mono) into a WPF .g.resources stream
+# so GeoFortress.exe remains a self-contained single-file executable with zero external font files required.
+$gResPath = Join-Path ([System.IO.Path]::GetTempPath()) ("GeoFortress_" + [Guid]::NewGuid().ToString('N') + ".g.resources")
+$fontsDir = Join-Path $PSScriptRoot 'assets\fonts'
+$fontStreams = @()
+try {
+    $rw = New-Object System.Resources.ResourceWriter($gResPath)
+    try {
+        foreach ($ttf in (Get-ChildItem -LiteralPath $fontsDir -Filter '*.ttf' | Sort-Object Name)) {
+            $key = 'fonts/' + $ttf.Name.ToLowerInvariant()
+            $fs = [System.IO.File]::OpenRead($ttf.FullName)
+            $fontStreams += $fs
+            $rw.AddResource($key, $fs)
+        }
+        $rw.Generate()
+    } finally {
+        $rw.Close()
+        foreach ($fs in $fontStreams) { $fs.Dispose() }
+    }
 
-& $compiler @arguments
-if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed.' }
+    $arguments += @(
+        ('/reference:' + (Join-Path $wpfDir 'PresentationFramework.dll')),
+        ('/reference:' + (Join-Path $wpfDir 'PresentationCore.dll')),
+        ('/reference:' + (Join-Path $wpfDir 'WindowsBase.dll')),
+        ('/resource:' + (Join-Path $PSScriptRoot 'MainWindow.xaml') + ',MainWindow.xaml'),
+        ('/resource:' + $gResPath + ',GeoFortress.g.resources'),
+        ('/win32icon:' + (Join-Path $PSScriptRoot 'assets\project-sword.ico')),
+        ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),
+        ('/out:' + (Join-Path $PSScriptRoot 'GeoFortress.exe')),
+        (Join-Path $PSScriptRoot 'LauncherI18n.cs'),
+        (Join-Path $PSScriptRoot 'Launcher.cs'),
+        (Join-Path $PSScriptRoot 'DiscInstaller.cs'),
+        (Join-Path $PSScriptRoot 'Ps2SaveImporter.cs')
+    )
+
+    & $compiler @arguments
+    if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed.' }
+} finally {
+    if (Test-Path -LiteralPath $gResPath) { Remove-Item -LiteralPath $gResPath -Force -ErrorAction SilentlyContinue }
+}
 Write-Output (Join-Path $PSScriptRoot 'GeoFortress.exe')

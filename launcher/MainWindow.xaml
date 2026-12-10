@@ -2,51 +2,189 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
  Title="Project Geo-Fortress" Width="1040" Height="680" MinWidth="880" MinHeight="580"
- WindowStyle="None" ResizeMode="CanResize" BorderThickness="1" BorderBrush="#D4C9B8"
- WindowStartupLocation="CenterScreen" Background="#F6F1E7"
- FontFamily="Segoe UI, Meiryo UI, Microsoft YaHei UI" FontWeight="Normal" Foreground="#182230"
+ WindowStyle="None" ResizeMode="CanResize" BorderThickness="1" BorderBrush="{DynamicResource ThWinBorder}"
+ WindowStartupLocation="CenterScreen" Background="{DynamicResource ThWinBg}"
+ FontFamily="pack://application:,,,/fonts/#Plus Jakarta Sans, Segoe UI, Meiryo UI, Microsoft YaHei UI" FontWeight="Normal" Foreground="{DynamicResource ThText}"
  TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="ClearType">
  <shell:WindowChrome.WindowChrome>
-  <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+  <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" NonClientFrameEdges="None" UseAeroCaptionButtons="False"/>
  </shell:WindowChrome.WindowChrome>
 
  <Window.Resources>
-  <!-- Obsidian Primary Button (Deep Matte Obsidian + Subtle Warm Relief) -->
+  <!-- Embedded Typography (Cinzel display serif, Plus Jakarta Sans UI, JetBrains Mono telemetry) with full Cyrillic/CJK fallbacks -->
+  <FontFamily x:Key="FontDisplay">pack://application:,,,/fonts/#Cinzel, Georgia, Yu Gothic UI, Microsoft YaHei UI, Segoe UI</FontFamily>
+  <FontFamily x:Key="FontUi">pack://application:,,,/fonts/#Plus Jakarta Sans, Segoe UI, Meiryo UI, Microsoft YaHei UI</FontFamily>
+  <FontFamily x:Key="FontMono">pack://application:,,,/fonts/#JetBrains Mono, Consolas</FontFamily>
+
+  <!-- Semantic Theme Palette (Light Editorial Vellum defaults; swapped live via ApplyTheme()) -->
+  <SolidColorBrush x:Key="ThWinBg" Color="#F6F1E7"/>
+  <SolidColorBrush x:Key="ThWinBorder" Color="#D4C9B8"/>
+  <RadialGradientBrush x:Key="ThRootBg" Center="0.80,0.28" GradientOrigin="0.80,0.28" RadiusX="0.88" RadiusY="0.95">
+   <GradientStop Color="#FCF9F2" Offset="0"/>
+   <GradientStop Color="#F6F1E6" Offset="0.52"/>
+   <GradientStop Color="#ECE4D5" Offset="1"/>
+  </RadialGradientBrush>
+  <SolidColorBrush x:Key="ThBottomBg" Color="#EDE6D8"/>
+  <SolidColorBrush x:Key="ThBottomBorder" Color="#D8CEBC"/>
+  <SolidColorBrush x:Key="ThText" Color="#182230"/>
+  <SolidColorBrush x:Key="ThTitle" Color="#131B26"/>
+  <SolidColorBrush x:Key="ThSub" Color="#4C5868"/>
+  <SolidColorBrush x:Key="ThMuted" Color="#6B6357"/>
+  <SolidColorBrush x:Key="ThMutedStrong" Color="#5A5247"/>
+  <SolidColorBrush x:Key="ThSep" Color="#B8AC99"/>
+  <SolidColorBrush x:Key="ThAccentGold" Color="#8C6930"/>
+  <SolidColorBrush x:Key="ThAccentCrimson" Color="#A62E30"/>
+  <SolidColorBrush x:Key="ThLinkBlue" Color="#245B8A"/>
+  <SolidColorBrush x:Key="ThLinkGold" Color="#8A652A"/>
+  <SolidColorBrush x:Key="ThChromeFg" Color="#48505C"/>
+  <SolidColorBrush x:Key="ThChromeHov" Color="#E2DAC9"/>
+  <SolidColorBrush x:Key="ThChromePress" Color="#D4C9B6"/>
+
+  <!-- Primary / Secondary / Modal Buttons -->
+  <LinearGradientBrush x:Key="ThPlayBg" StartPoint="0,0" EndPoint="0,1">
+   <GradientStop Color="#1F2530" Offset="0"/>
+   <GradientStop Color="#11151D" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="ThPlayBgHov" StartPoint="0,0" EndPoint="0,1">
+   <GradientStop Color="#2A3242" Offset="0"/>
+   <GradientStop Color="#181E29" Offset="1"/>
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="ThPlayBgPress" Color="#0C1017"/>
+  <SolidColorBrush x:Key="ThPlayBorder" Color="#0B0E14"/>
+  <SolidColorBrush x:Key="ThPlayFg" Color="#FAF7F0"/>
+  <SolidColorBrush x:Key="ThPlayTri" Color="#D4494B"/>
+
+  <SolidColorBrush x:Key="ThSecBg" Color="#FAF6EE"/>
+  <SolidColorBrush x:Key="ThSecBgHov" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="ThSecBgPress" Color="#ECE4D5"/>
+  <SolidColorBrush x:Key="ThSecBorder" Color="#CFC4B0"/>
+  <SolidColorBrush x:Key="ThSecBorderHov" Color="#9E927E"/>
+  <SolidColorBrush x:Key="ThSecFg" Color="#1C2C40"/>
+
+  <SolidColorBrush x:Key="ThModalPrimBg" Color="#1D2F45"/>
+  <SolidColorBrush x:Key="ThModalPrimBgHov" Color="#28405E"/>
+  <SolidColorBrush x:Key="ThModalPrimBgPress" Color="#142233"/>
+  <SolidColorBrush x:Key="ThModalPrimBorder" Color="#152436"/>
+  <SolidColorBrush x:Key="ThModalPrimFg" Color="#FAF7F0"/>
+
+  <SolidColorBrush x:Key="ThModalActBg" Color="#F4EFE4"/>
+  <SolidColorBrush x:Key="ThModalActBgHov" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="ThModalActBgPress" Color="#E7DEC9"/>
+
+  <!-- Home Preset Strip -->
+  <SolidColorBrush x:Key="ThPresetBarBg" Color="#EFE8DB"/>
+  <SolidColorBrush x:Key="ThPresetBarBorder" Color="#D6CBB7"/>
+  <SolidColorBrush x:Key="ThPresetBg" Color="#E7DFCF"/>
+  <SolidColorBrush x:Key="ThPresetBgHov" Color="#FAF7F0"/>
+  <SolidColorBrush x:Key="ThPresetBorder" Color="#D6CBB8"/>
+  <SolidColorBrush x:Key="ThPresetBorderHov" Color="#B89960"/>
+  <SolidColorBrush x:Key="ThPresetFg" Color="#5C5449"/>
+  <SolidColorBrush x:Key="ThPresetFgHov" Color="#141C27"/>
+
+  <!-- Astrolabe & Japanese Rail -->
+  <SolidColorBrush x:Key="ThAstroRing" Color="#CFC3AC"/>
+  <SolidColorBrush x:Key="ThAstroDash" Color="#C7B89C"/>
+  <SolidColorBrush x:Key="ThAstroDiamond" Color="#BFB096"/>
+  <SolidColorBrush x:Key="ThAstroLine" Color="#D6CAB5"/>
+  <SolidColorBrush x:Key="ThAstroCenter" Color="#1B2330"/>
+  <SolidColorBrush x:Key="ThJpFg" Color="#9B8C74"/>
+
+  <!-- Modals, Rail, Cards, Inputs, Toggles -->
+  <SolidColorBrush x:Key="ThBackdrop" Color="#66141D29"/>
+  <SolidColorBrush x:Key="ThModalBg" Color="#FAF6EE"/>
+  <SolidColorBrush x:Key="ThModalBorder" Color="#C8B9A2"/>
+  <SolidColorBrush x:Key="ThRailBg" Color="#F2ECE0"/>
+  <SolidColorBrush x:Key="ThRailBorder" Color="#DFD5C4"/>
+  <SolidColorBrush x:Key="ThCardBg" Color="#F3EDE1"/>
+  <SolidColorBrush x:Key="ThCardBorder" Color="#DDD2BF"/>
+  <SolidColorBrush x:Key="ThHairline" Color="#E4DCCE"/>
+  <SolidColorBrush x:Key="ThLogBg" Color="#F2ECE0"/>
+  <SolidColorBrush x:Key="ThInputBg" Color="#FAF6EE"/>
+  <SolidColorBrush x:Key="ThInputBgHov" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="ThInputBorder" Color="#CFC4B0"/>
+  <SolidColorBrush x:Key="ThInputArrow" Color="#556070"/>
+  <SolidColorBrush x:Key="ThPopupBg" Color="#FAF6EE"/>
+  <SolidColorBrush x:Key="ThPopupBorder" Color="#BEB19B"/>
+  <SolidColorBrush x:Key="ThPopupHov" Color="#EAE2D3"/>
+  <SolidColorBrush x:Key="ThPopupSelBg" Color="#1D2F45"/>
+  <SolidColorBrush x:Key="ThPopupSelFg" Color="#FAF7F0"/>
+  <SolidColorBrush x:Key="ThToggleOffBg" Color="#CFC5B4"/>
+  <SolidColorBrush x:Key="ThToggleOffBgHov" Color="#C2B7A4"/>
+  <SolidColorBrush x:Key="ThToggleOffBorder" Color="#B8AC99"/>
+  <SolidColorBrush x:Key="ThToggleOnBg" Color="#182332"/>
+  <SolidColorBrush x:Key="ThToggleOnBgHov" Color="#24354B"/>
+  <SolidColorBrush x:Key="ThToggleOnBorder" Color="#101824"/>
+  <SolidColorBrush x:Key="ThToggleOffKnob" Color="#FAF7F0"/>
+  <SolidColorBrush x:Key="ThToggleOnKnob" Color="#FAF7F0"/>
+  <SolidColorBrush x:Key="ThRegionHovBg" Color="#EAE2D2"/>
+  <SolidColorBrush x:Key="ThRegionHovBorder" Color="#C8B99D"/>
+  <SolidColorBrush x:Key="ThScrollTrack" Color="#EFE8DB"/>
+  <SolidColorBrush x:Key="ThScrollThumb" Color="#C6B9A3"/>
+  <SolidColorBrush x:Key="ThScrollThumbHov" Color="#A79982"/>
+
+  <!-- Sleek Themed ScrollBar -->
+  <Style TargetType="ScrollBar">
+   <Setter Property="Width" Value="9"/>
+   <Setter Property="MinWidth" Value="9"/>
+   <Setter Property="Background" Value="{DynamicResource ThScrollTrack}"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ScrollBar">
+      <Grid Background="{TemplateBinding Background}">
+       <Track x:Name="PART_Track" IsDirectionReversed="True" Margin="1,3">
+        <Track.DecreaseRepeatButton>
+         <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/>
+        </Track.DecreaseRepeatButton>
+        <Track.IncreaseRepeatButton>
+         <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/>
+        </Track.IncreaseRepeatButton>
+        <Track.Thumb>
+         <Thumb>
+          <Thumb.Template>
+           <ControlTemplate TargetType="Thumb">
+            <Border x:Name="ThumbBd" Background="{DynamicResource ThScrollThumb}" CornerRadius="3.5"/>
+            <ControlTemplate.Triggers>
+             <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="ThumbBd" Property="Background" Value="{DynamicResource ThScrollThumbHov}"/>
+             </Trigger>
+             <Trigger Property="IsDragging" Value="True">
+              <Setter TargetName="ThumbBd" Property="Background" Value="{DynamicResource ThScrollThumbHov}"/>
+             </Trigger>
+            </ControlTemplate.Triggers>
+           </ControlTemplate>
+          </Thumb.Template>
+         </Thumb>
+        </Track.Thumb>
+       </Track>
+      </Grid>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Primary Play Button (Obsidian on Light / Warm Ivory on Dark) -->
   <Style x:Key="PrimaryButton" TargetType="Button">
    <Setter Property="Height" Value="50"/>
-   <Setter Property="FontFamily" Value="Georgia, Segoe UI"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontDisplay}"/>
    <Setter Property="FontSize" Value="17.5"/>
    <Setter Property="FontWeight" Value="Bold"/>
-   <Setter Property="Foreground" Value="#FAF7F0"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThPlayFg}"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="6" BorderBrush="#0B0E14" BorderThickness="1" Padding="20,0">
-       <Border.Background>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-         <GradientStop Color="#1F2530" Offset="0"/>
-         <GradientStop Color="#11151D" Offset="1"/>
-        </LinearGradientBrush>
-       </Border.Background>
+      <Border x:Name="Bd" CornerRadius="6" Background="{DynamicResource ThPlayBg}" BorderBrush="{DynamicResource ThPlayBorder}" BorderThickness="1" Padding="20,0">
        <Border.Effect>
-        <DropShadowEffect Color="#0C1018" ShadowDepth="4" BlurRadius="14" Opacity="0.24" Direction="270"/>
+        <DropShadowEffect Color="#080C12" ShadowDepth="4" BlurRadius="14" Opacity="0.28" Direction="270"/>
        </Border.Effect>
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background">
-         <Setter.Value>
-          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-           <GradientStop Color="#2A3242" Offset="0"/>
-           <GradientStop Color="#181E29" Offset="1"/>
-          </LinearGradientBrush>
-         </Setter.Value>
-        </Setter>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThPlayBgHov}"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#0C1017"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThPlayBgPress}"/>
        </Trigger>
        <Trigger Property="IsEnabled" Value="False">
         <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
@@ -61,12 +199,12 @@
   <!-- Home Quick-Preset Segment Pill -->
   <Style x:Key="HomePresetButton" TargetType="Button">
    <Setter Property="Height" Value="32"/>
-   <Setter Property="FontFamily" Value="Segoe UI"/>
-   <Setter Property="FontSize" Value="12.5"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
+   <Setter Property="FontSize" Value="12"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Foreground" Value="#5C5449"/>
-   <Setter Property="Background" Value="#E7DFCF"/>
-   <Setter Property="BorderBrush" Value="#D6CBB8"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThPresetFg}"/>
+   <Setter Property="Background" Value="{DynamicResource ThPresetBg}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource ThPresetBorder}"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
@@ -76,9 +214,9 @@
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#FAF7F0"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#B89960"/>
-        <Setter Property="Foreground" Value="#141C27"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThPresetBgHov}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThPresetBorderHov}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ThPresetFgHov}"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -86,27 +224,27 @@
    </Setter>
   </Style>
 
-  <!-- Clean Editorial Secondary Button (Warm Paper) -->
+  <!-- Secondary Button -->
   <Style x:Key="SecondaryButton" TargetType="Button">
    <Setter Property="Height" Value="42"/>
-   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
    <Setter Property="FontSize" Value="14.5"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Foreground" Value="#1C2C40"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThSecFg}"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="6" Background="#FAF6EE" BorderBrush="#CFC4B0" BorderThickness="1" Padding="14,0">
+      <Border x:Name="Bd" CornerRadius="6" Background="{DynamicResource ThSecBg}" BorderBrush="{DynamicResource ThSecBorder}" BorderThickness="1" Padding="14,0">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#FFFFFF"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#9E927E"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThSecBgHov}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThSecBorderHov}"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#ECE4D5"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThSecBgPress}"/>
        </Trigger>
        <Trigger Property="IsEnabled" Value="False">
         <Setter TargetName="Bd" Property="Opacity" Value="0.48"/>
@@ -121,25 +259,25 @@
   <!-- Compact Modal Action Button -->
   <Style x:Key="ModalActionButton" TargetType="Button">
    <Setter Property="Height" Value="36"/>
-   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
    <Setter Property="FontSize" Value="13.5"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Foreground" Value="#1D2F45"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThSecFg}"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Margin" Value="0,0,8,8"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="5" Background="#F4EFE4" BorderBrush="#CFC4B0" BorderThickness="1" Padding="14,0">
+      <Border x:Name="Bd" CornerRadius="5" Background="{DynamicResource ThModalActBg}" BorderBrush="{DynamicResource ThSecBorder}" BorderThickness="1" Padding="14,0">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#FFFFFF"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#988B76"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThModalActBgHov}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThSecBorderHov}"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#E7DEC9"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThModalActBgPress}"/>
        </Trigger>
        <Trigger Property="IsEnabled" Value="False">
         <Setter TargetName="Bd" Property="Opacity" Value="0.48"/>
@@ -155,23 +293,23 @@
   <Style x:Key="ModalPrimaryButton" TargetType="Button">
    <Setter Property="Height" Value="38"/>
    <Setter Property="MinWidth" Value="108"/>
-   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
    <Setter Property="FontSize" Value="14"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Foreground" Value="#FAF7F0"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThModalPrimFg}"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="5" Background="#1D2F45" BorderBrush="#152436" BorderThickness="1" Padding="20,0">
+      <Border x:Name="Bd" CornerRadius="5" Background="{DynamicResource ThModalPrimBg}" BorderBrush="{DynamicResource ThModalPrimBorder}" BorderThickness="1" Padding="20,0">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#28405E"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThModalPrimBgHov}"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#142233"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThModalPrimBgPress}"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -182,14 +320,14 @@
   <!-- Settings Left Rail Tab Button -->
   <Style x:Key="RailTabButton" TargetType="Button">
    <Setter Property="Height" Value="38"/>
-   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
    <Setter Property="FontSize" Value="14"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="HorizontalContentAlignment" Value="Left"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Margin" Value="0,0,0,3"/>
    <Setter Property="Background" Value="Transparent"/>
-   <Setter Property="Foreground" Value="#3D4959"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThSub}"/>
    <Setter Property="BorderBrush" Value="Transparent"/>
    <Setter Property="Template">
     <Setter.Value>
@@ -210,26 +348,26 @@
   <!-- Quick Preset Rail Button -->
   <Style x:Key="PresetRailButton" TargetType="Button">
    <Setter Property="Height" Value="31"/>
-   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
    <Setter Property="FontSize" Value="12.5"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="HorizontalContentAlignment" Value="Left"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Margin" Value="0,0,0,3"/>
-   <Setter Property="Foreground" Value="#3C4654"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThSecFg}"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="4" Background="#EAE2D3" BorderBrush="#D9CEBC" BorderThickness="1" Padding="10,0">
+      <Border x:Name="Bd" CornerRadius="4" Background="{DynamicResource ThPresetBg}" BorderBrush="{DynamicResource ThPresetBorder}" BorderThickness="1" Padding="10,0">
        <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#FAF6EE"/>
-        <Setter TargetName="Bd" Property="BorderBrush" Value="#B4A48D"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThPresetBgHov}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThPresetBorderHov}"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#DDD3C0"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThSecBgPress}"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -237,13 +375,38 @@
    </Setter>
   </Style>
 
-  <!-- Clean Editorial Window Chrome Buttons (Minimize, Maximize/Restore, Close) -->
+  <!-- Top Bar Theme Toggle Pill -->
+  <Style x:Key="HeaderPillBtn" TargetType="Button">
+   <Setter Property="Height" Value="28"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
+   <Setter Property="FontSize" Value="12"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThText}"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="5" Background="{DynamicResource ThInputBg}" BorderBrush="{DynamicResource ThInputBorder}" BorderThickness="1" Padding="10,0">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThInputBgHov}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThSecBorderHov}"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Window Chrome Buttons -->
   <Style x:Key="WindowChromeBtn" TargetType="Button">
    <Setter Property="Width" Value="32"/>
    <Setter Property="Height" Value="30"/>
-   <Setter Property="FontFamily" Value="Segoe UI"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
    <Setter Property="FontSize" Value="13.5"/>
-   <Setter Property="Foreground" Value="#48505C"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThChromeFg}"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
@@ -253,10 +416,10 @@
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#E2DAC9"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThChromeHov}"/>
        </Trigger>
        <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#D4C9B6"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThChromePress}"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -286,11 +449,11 @@
    </Setter>
   </Style>
 
-  <!-- Custom Flat Editorial ComboBox (Eliminates Default Win32 Grey Gradients) -->
+  <!-- Flat ComboBox (Theme-Aware) -->
   <Style TargetType="ComboBox">
-   <Setter Property="Foreground" Value="#182230"/>
-   <Setter Property="Background" Value="#FAF6EE"/>
-   <Setter Property="BorderBrush" Value="#CFC4B0"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThText}"/>
+   <Setter Property="Background" Value="{DynamicResource ThInputBg}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource ThInputBorder}"/>
    <Setter Property="BorderThickness" Value="1"/>
    <Setter Property="Height" Value="34"/>
    <Setter Property="FontSize" Value="13.5"/>
@@ -313,13 +476,13 @@
              <ColumnDefinition Width="26"/>
             </Grid.ColumnDefinitions>
             <Path Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
-                  Data="M 0 0 L 4.5 4.5 L 9 0 Z" Fill="#556070"/>
+                  Data="M 0 0 L 4.5 4.5 L 9 0 Z" Fill="{DynamicResource ThInputArrow}"/>
            </Grid>
           </Border>
           <ControlTemplate.Triggers>
            <Trigger Property="IsMouseOver" Value="True">
-            <Setter TargetName="Border" Property="Background" Value="#FFFFFF"/>
-            <Setter TargetName="Border" Property="BorderBrush" Value="#9E927E"/>
+            <Setter TargetName="Border" Property="Background" Value="{DynamicResource ThInputBgHov}"/>
+            <Setter TargetName="Border" Property="BorderBrush" Value="{DynamicResource ThSecBorderHov}"/>
            </Trigger>
           </ControlTemplate.Triggers>
          </ControlTemplate>
@@ -332,9 +495,9 @@
        <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
               AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
         <Border x:Name="DropDownBorder" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="260"
-                Background="#FAF6EE" BorderBrush="#BEB19B" BorderThickness="1" CornerRadius="5" Margin="0,3,0,0" Padding="3">
+                Background="{DynamicResource ThPopupBg}" BorderBrush="{DynamicResource ThPopupBorder}" BorderThickness="1" CornerRadius="5" Margin="0,3,0,0" Padding="3">
          <Border.Effect>
-          <DropShadowEffect Color="#1A2230" ShadowDepth="3" BlurRadius="12" Opacity="0.16"/>
+          <DropShadowEffect Color="#080C12" ShadowDepth="3" BlurRadius="14" Opacity="0.28"/>
          </Border.Effect>
          <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel IsItemsHost="True"/>
@@ -350,7 +513,7 @@
   <Style TargetType="ComboBoxItem">
    <Setter Property="Padding" Value="9,6"/>
    <Setter Property="FontSize" Value="13.5"/>
-   <Setter Property="Foreground" Value="#182230"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThText}"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template">
     <Setter.Value>
@@ -360,11 +523,11 @@
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsHighlighted" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#EAE2D3"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThPopupHov}"/>
        </Trigger>
        <Trigger Property="IsSelected" Value="True">
-        <Setter TargetName="Bd" Property="Background" Value="#1D2F45"/>
-        <Setter Property="Foreground" Value="#FAF7F0"/>
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThPopupSelBg}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ThPopupSelFg}"/>
        </Trigger>
        <Trigger Property="IsEnabled" Value="False">
         <Setter Property="Opacity" Value="0.45"/>
@@ -375,26 +538,27 @@
    </Setter>
   </Style>
 
-  <!-- Round-Knob Pill Toggle Switch (Off/On Options) -->
+  <!-- Round-Knob Pill Toggle Switch (Theme-Aware) -->
   <Style x:Key="ToggleSwitch" TargetType="CheckBox">
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="VerticalAlignment" Value="Center"/>
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="CheckBox">
-      <Border x:Name="Track" Width="46" Height="24" CornerRadius="12" Background="#CFC5B4" BorderBrush="#B8AC99" BorderThickness="1">
+      <Border x:Name="Track" Width="46" Height="24" CornerRadius="12" Background="{DynamicResource ThToggleOffBg}" BorderBrush="{DynamicResource ThToggleOffBorder}" BorderThickness="1">
        <Grid>
-        <Ellipse x:Name="Knob" Width="18" Height="18" Fill="#FAF7F0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0">
+        <Ellipse x:Name="Knob" Width="18" Height="18" Fill="{DynamicResource ThToggleOffKnob}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0">
          <Ellipse.Effect>
-          <DropShadowEffect Color="#141C27" ShadowDepth="1" BlurRadius="3" Opacity="0.26" Direction="270"/>
+          <DropShadowEffect Color="#080C12" ShadowDepth="1" BlurRadius="3" Opacity="0.30" Direction="270"/>
          </Ellipse.Effect>
         </Ellipse>
        </Grid>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsChecked" Value="True">
-        <Setter TargetName="Track" Property="Background" Value="#182332"/>
-        <Setter TargetName="Track" Property="BorderBrush" Value="#101824"/>
+        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ThToggleOnBg}"/>
+        <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ThToggleOnBorder}"/>
+        <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource ThToggleOnKnob}"/>
         <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
         <Setter TargetName="Knob" Property="Margin" Value="0,0,2,0"/>
        </Trigger>
@@ -403,15 +567,14 @@
          <Condition Property="IsMouseOver" Value="True"/>
          <Condition Property="IsChecked" Value="False"/>
         </MultiTrigger.Conditions>
-        <Setter TargetName="Track" Property="Background" Value="#C2B7A4"/>
-        <Setter TargetName="Track" Property="BorderBrush" Value="#A89B86"/>
+        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ThToggleOffBgHov}"/>
        </MultiTrigger>
        <MultiTrigger>
         <MultiTrigger.Conditions>
          <Condition Property="IsMouseOver" Value="True"/>
          <Condition Property="IsChecked" Value="True"/>
         </MultiTrigger.Conditions>
-        <Setter TargetName="Track" Property="Background" Value="#24354B"/>
+        <Setter TargetName="Track" Property="Background" Value="{DynamicResource ThToggleOnBgHov}"/>
        </MultiTrigger>
        <Trigger Property="IsEnabled" Value="False">
         <Setter Property="Opacity" Value="0.42"/>
@@ -425,8 +588,8 @@
 
   <!-- Diagnostic Card Border Style -->
   <Style x:Key="DiagCard" TargetType="Border">
-   <Setter Property="Background" Value="#F3EDE1"/>
-   <Setter Property="BorderBrush" Value="#DDD2BF"/>
+   <Setter Property="Background" Value="{DynamicResource ThCardBg}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource ThCardBorder}"/>
    <Setter Property="BorderThickness" Value="1"/>
    <Setter Property="CornerRadius" Value="7"/>
    <Setter Property="Padding" Value="14,12"/>
@@ -434,29 +597,22 @@
   </Style>
  </Window.Resources>
 
- <!-- Adaptive Root Grid (Free Resize, Aero Snap, Maximize/Restore — Light Obsidian Editorial) -->
- <Grid x:Name="RootGrid">
-  <Grid.Background>
-   <RadialGradientBrush Center="0.80,0.28" GradientOrigin="0.80,0.28" RadiusX="0.88" RadiusY="0.95">
-    <GradientStop Color="#FCF9F2" Offset="0"/>
-    <GradientStop Color="#F6F1E6" Offset="0.52"/>
-    <GradientStop Color="#ECE4D5" Offset="1"/>
-   </RadialGradientBrush>
-  </Grid.Background>
+ <!-- Adaptive Root Grid -->
+ <Grid x:Name="RootGrid" Background="{DynamicResource ThRootBg}">
   <Grid.RowDefinitions>
    <RowDefinition Height="52"/>
    <RowDefinition Height="*"/>
    <RowDefinition Height="Auto"/>
   </Grid.RowDefinitions>
 
-  <!-- Top Bar: Unified 48px Left Anchor + Full Drag Strip + Language Selector + Window Chrome -->
+  <!-- Top Bar: Unified 48px Left Anchor + Theme Toggle + Language Selector + Window Chrome -->
   <Border x:Name="DragBar" Grid.Row="0" Background="Transparent"/>
   <Grid Grid.Row="0" Margin="48,0,16,0">
    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
-    <TextBlock Text="GEO-FORTRESS" FontFamily="Consolas" FontSize="11.5" FontWeight="Bold" Foreground="#8C6930" VerticalAlignment="Center" IsHitTestVisible="False"/>
-    <TextBlock Text="  //  " FontFamily="Consolas" FontSize="11.5" Foreground="#B8AC99" VerticalAlignment="Center" IsHitTestVisible="False"/>
-    <TextBlock FontFamily="Consolas" FontSize="11.5" Foreground="#7A7060" VerticalAlignment="Center" IsHitTestVisible="False"><Run x:Name="VersionLabel" Text="v0.8.1.1 Beta"/></TextBlock>
-    <TextBlock Text="  //  " FontFamily="Consolas" FontSize="11.5" Foreground="#B8AC99" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    <TextBlock Text="GEO-FORTRESS" FontFamily="{StaticResource FontMono}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    <TextBlock Text="  //  " FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    <TextBlock FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" VerticalAlignment="Center" IsHitTestVisible="False"><Run x:Name="VersionLabel" Text="v0.9.0 Beta"/></TextBlock>
+    <TextBlock Text="  //  " FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center" IsHitTestVisible="False"/>
     <Button x:Name="RegionSwitchBtn" Cursor="Hand" VerticalAlignment="Center" Padding="0" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Game Region">
      <Button.Template>
       <ControlTemplate TargetType="Button">
@@ -469,17 +625,18 @@
           <Condition Property="IsMouseOver" Value="True"/>
           <Condition Property="IsEnabled" Value="True"/>
          </MultiTrigger.Conditions>
-         <Setter TargetName="Bd" Property="Background" Value="#EAE2D2"/>
-         <Setter TargetName="Bd" Property="BorderBrush" Value="#C8B99D"/>
+         <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThRegionHovBg}"/>
+         <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThRegionHovBorder}"/>
         </MultiTrigger>
        </ControlTemplate.Triggers>
       </ControlTemplate>
      </Button.Template>
-     <TextBlock x:Name="RegionTag" Text="NTSC-U" FontFamily="Consolas" FontSize="11.5" FontWeight="Bold" Foreground="#5E5549"/>
+     <TextBlock x:Name="RegionTag" Text="NTSC-U" FontFamily="{StaticResource FontMono}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}"/>
     </Button>
    </StackPanel>
 
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+    <Button x:Name="HomeThemeBtn" Content="&#x2600; Light" Style="{StaticResource HeaderPillBtn}" Margin="0,0,8,0" AutomationProperties.Name="Theme"/>
     <ComboBox x:Name="HomeLangCombo" Width="140" Height="28" FontSize="12" Padding="8,0,24,0" Margin="0,0,10,0" AutomationProperties.Name="Language"/>
     <Button x:Name="Minimize" Content="&#x2013;" Style="{StaticResource WindowChromeBtn}" Margin="0,0,2,0" AutomationProperties.Name="Minimize"/>
     <Button x:Name="Maximize" Content="&#x25A1;" Style="{StaticResource WindowChromeBtn}" Margin="0,0,2,0" AutomationProperties.Name="Maximize"/>
@@ -496,15 +653,13 @@
 
    <!-- Left Hero Block (Strict 48px Left Anchor + Flush 500px Action & Preset Alignment) -->
    <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Left" Width="500">
-    <!-- Kicker Row -->
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
-     <Rectangle Width="36" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="#A62E30" VerticalAlignment="Center" Margin="0,0,12,0"/>
-     <TextBlock Text="PROJECT GEO-FORTRESS  ·  NATIVE PC PORT" FontFamily="Segoe UI" FontSize="11.5" FontWeight="SemiBold" Foreground="#8C6930" VerticalAlignment="Center"/>
+     <Rectangle Width="36" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{DynamicResource ThAccentCrimson}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+     <TextBlock Text="PROJECT GEO-FORTRESS  ·  NATIVE PC PORT" FontFamily="{StaticResource FontMono}" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource ThAccentGold}" VerticalAlignment="Center"/>
     </StackPanel>
 
-    <!-- Display Title & Subtitle (Clean, No Duplicate Japanese Text) -->
-    <TextBlock Text="Geo-Fortress" FontFamily="Palatino Linotype, Georgia" FontSize="62" FontWeight="Bold" Foreground="#131B26" Margin="-2,-4,0,6"/>
-    <TextBlock Text="Shining Force EXA Recompiled" FontFamily="Georgia" FontSize="19" Foreground="#4C5868" Margin="0,0,0,28"/>
+    <TextBlock Text="Geo-Fortress" FontFamily="{StaticResource FontDisplay}" FontSize="54" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" Margin="-2,-4,0,6"/>
+    <TextBlock Text="Shining Force EXA Recompiled" FontFamily="{StaticResource FontDisplay}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource ThSub}" Margin="0,0,0,28"/>
 
     <!-- Flush Action Row (Exact 500px Width) -->
     <Grid Width="500" Margin="0,0,0,14">
@@ -517,7 +672,7 @@
      </Grid.ColumnDefinitions>
      <Button x:Name="Play" Grid.Column="0" Style="{StaticResource PrimaryButton}" AutomationProperties.Name="Play">
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-       <TextBlock Text="&#x25B6;" FontSize="11.5" Foreground="#D4494B" VerticalAlignment="Center" Margin="0,1,9,0"/>
+       <TextBlock Text="&#x25B6;" FontSize="11.5" Foreground="{DynamicResource ThPlayTri}" VerticalAlignment="Center" Margin="0,1,9,0"/>
        <TextBlock x:Name="PlayBtnText" Text="Play" VerticalAlignment="Center"/>
       </StackPanel>
      </Button>
@@ -525,8 +680,8 @@
      <Button x:Name="DataSavesBtn" Grid.Column="4" Content="Data &amp; Saves" Style="{StaticResource SecondaryButton}" Height="50" FontSize="13.5" AutomationProperties.Name="Data &amp; Saves"/>
     </Grid>
 
-    <!-- Flush Live Preset Strip (Exact 500px Width, Aligned Left & Right With Action Row) -->
-    <Border Width="500" Background="#EFE8DB" BorderBrush="#D6CBB7" BorderThickness="1" CornerRadius="7" Padding="6,5">
+    <!-- Flush Live Preset Strip (Exact 500px Width) -->
+    <Border Width="500" Background="{DynamicResource ThPresetBarBg}" BorderBrush="{DynamicResource ThPresetBarBorder}" BorderThickness="1" CornerRadius="7" Padding="6,5">
      <Grid>
       <Grid.ColumnDefinitions>
        <ColumnDefinition Width="Auto"/>
@@ -538,27 +693,27 @@
        <ColumnDefinition Width="4"/>
        <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <TextBlock x:Name="HomePresetLabel" Grid.Column="0" Text="PROFILE" FontSize="10" FontWeight="Bold" Foreground="#847765" VerticalAlignment="Center" Margin="8,0,10,0"/>
-      <Button x:Name="HomePresetPs2" Grid.Column="1" Content="PS2 Authentic" Style="{StaticResource HomePresetButton}" FontSize="12"/>
-      <Button x:Name="HomePresetHd" Grid.Column="3" Content="HD Classic" Style="{StaticResource HomePresetButton}" FontSize="12"/>
-      <Button x:Name="HomePresetHandheld" Grid.Column="5" Content="Handheld" Style="{StaticResource HomePresetButton}" FontSize="12"/>
-      <Button x:Name="HomePresetGeoRt" Grid.Column="7" Content="Geo RT" Style="{StaticResource HomePresetButton}" FontSize="12"/>
+      <TextBlock x:Name="HomePresetLabel" Grid.Column="0" Text="PROFILE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource ThMuted}" VerticalAlignment="Center" Margin="8,0,10,0"/>
+      <Button x:Name="HomePresetPs2" Grid.Column="1" Content="PS2 Authentic" Style="{StaticResource HomePresetButton}"/>
+      <Button x:Name="HomePresetHd" Grid.Column="3" Content="HD Classic" Style="{StaticResource HomePresetButton}"/>
+      <Button x:Name="HomePresetHandheld" Grid.Column="5" Content="Handheld" Style="{StaticResource HomePresetButton}"/>
+      <Button x:Name="HomePresetGeoRt" Grid.Column="7" Content="Geo RT" Style="{StaticResource HomePresetButton}"/>
      </Grid>
     </Border>
 
-    <!-- Conditional GitHub Update Banner (Flush 500px Width When Visible) -->
+    <!-- Conditional GitHub Update Banner -->
     <Button x:Name="UpdateBanner" Width="500" Visibility="Collapsed" Cursor="Hand" Margin="0,12,0,0" AutomationProperties.Name="Update Available">
      <Button.Template>
       <ControlTemplate TargetType="Button">
-       <Border x:Name="Bd" CornerRadius="6" Background="#FBF1DD" BorderBrush="#C89B54" BorderThickness="1" Padding="14,8">
+       <Border x:Name="Bd" CornerRadius="6" Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThAccentGold}" BorderThickness="1" Padding="14,8">
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-         <Ellipse Width="7" Height="7" Fill="#A62E30" VerticalAlignment="Center" Margin="0,0,10,0"/>
-         <TextBlock x:Name="UpdateBannerText" Text="Update available" FontSize="12.5" FontWeight="SemiBold" Foreground="#1B2E44" VerticalAlignment="Center"/>
+         <Ellipse Width="7" Height="7" Fill="{DynamicResource ThAccentCrimson}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+         <TextBlock x:Name="UpdateBannerText" Text="Update available" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource ThText}" VerticalAlignment="Center"/>
         </StackPanel>
        </Border>
        <ControlTemplate.Triggers>
         <Trigger Property="IsMouseOver" Value="True">
-         <Setter TargetName="Bd" Property="Background" Value="#FFFBF0"/>
+         <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThInputBgHov}"/>
         </Trigger>
        </ControlTemplate.Triggers>
       </ControlTemplate>
@@ -576,28 +731,28 @@
     <Viewbox Grid.Column="0" MaxWidth="364" MaxHeight="364" HorizontalAlignment="Center" VerticalAlignment="Center"
              Margin="4,0,20,0" Stretch="Uniform" Opacity="0.64">
      <Canvas Width="400" Height="400">
-      <Ellipse Width="352" Height="352" Canvas.Left="24" Canvas.Top="24" Stroke="#CFC3AC" StrokeThickness="1.2"/>
-      <Ellipse Width="268" Height="268" Canvas.Left="66" Canvas.Top="66" Stroke="#C7B89C" StrokeThickness="1.1" StrokeDashArray="4 5"/>
-      <Ellipse Width="164" Height="164" Canvas.Left="118" Canvas.Top="118" Stroke="#CFC3AC" StrokeThickness="1.1"/>
-      <Polygon Points="200,24 376,200 200,376 24,200" Stroke="#BFB096" StrokeThickness="1.1"/>
-      <Polygon Points="200,66 334,200 200,334 66,200" Stroke="#D2C5AE" StrokeThickness="1.1"/>
-      <Line X1="200" Y1="4" X2="200" Y2="396" Stroke="#D6CAB5" StrokeThickness="1.0"/>
-      <Line X1="4" Y1="200" X2="396" Y2="200" Stroke="#D6CAB5" StrokeThickness="1.0"/>
-      <Ellipse Width="9" Height="9" Canvas.Left="195.5" Canvas.Top="19.5" Fill="#A62E30"/>
-      <Ellipse Width="8" Height="8" Canvas.Left="372" Canvas.Top="196" Fill="#9A763B"/>
-      <Ellipse Width="7" Height="7" Canvas.Left="196.5" Canvas.Top="196.5" Fill="#1B2330" Opacity="0.52"/>
+      <Ellipse Width="352" Height="352" Canvas.Left="24" Canvas.Top="24" Stroke="{DynamicResource ThAstroRing}" StrokeThickness="1.2"/>
+      <Ellipse Width="268" Height="268" Canvas.Left="66" Canvas.Top="66" Stroke="{DynamicResource ThAstroDash}" StrokeThickness="1.1" StrokeDashArray="4 5"/>
+      <Ellipse Width="164" Height="164" Canvas.Left="118" Canvas.Top="118" Stroke="{DynamicResource ThAstroRing}" StrokeThickness="1.1"/>
+      <Polygon Points="200,24 376,200 200,376 24,200" Stroke="{DynamicResource ThAstroDiamond}" StrokeThickness="1.1"/>
+      <Polygon Points="200,66 334,200 200,334 66,200" Stroke="{DynamicResource ThAstroRing}" StrokeThickness="1.1"/>
+      <Line X1="200" Y1="4" X2="200" Y2="396" Stroke="{DynamicResource ThAstroLine}" StrokeThickness="1.0"/>
+      <Line X1="4" Y1="200" X2="396" Y2="200" Stroke="{DynamicResource ThAstroLine}" StrokeThickness="1.0"/>
+      <Ellipse Width="9" Height="9" Canvas.Left="195.5" Canvas.Top="19.5" Fill="{DynamicResource ThAccentCrimson}"/>
+      <Ellipse Width="8" Height="8" Canvas.Left="372" Canvas.Top="196" Fill="{DynamicResource ThAccentGold}"/>
+      <Ellipse Width="7" Height="7" Canvas.Left="196.5" Canvas.Top="196.5" Fill="{DynamicResource ThAstroCenter}" Opacity="0.52"/>
      </Canvas>
     </Viewbox>
 
     <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
-               FontFamily="Yu Mincho, Meiryo UI, Yu Gothic UI" FontSize="17.5" Foreground="#9B8C74" Opacity="0.62"
+               FontFamily="Yu Mincho, Meiryo UI, Yu Gothic UI" FontSize="17.5" Foreground="{DynamicResource ThJpFg}" Opacity="0.62"
                TextAlignment="Center" LineHeight="25" LineStackingStrategy="BlockLineHeight"
                Text="シ&#x0A;ャ&#x0A;イ&#x0A;ニ&#x0A;ン&#x0A;グ&#x0A;・&#x0A;フ&#x0A;ォ&#x0A;&#x2502;&#x0A;ス&#x0A;&#x0A;イ&#x0A;ク&#x0A;サ"/>
    </Grid>
   </Grid>
 
   <!-- Bottom Telemetry Strip (Unified 48px Left / 44px Right Margins) -->
-  <Border Grid.Row="2" Background="#EDE6D8" BorderBrush="#D8CEBC" BorderThickness="0,1,0,0" Padding="48,14,44,15">
+  <Border Grid.Row="2" Background="{DynamicResource ThBottomBg}" BorderBrush="{DynamicResource ThBottomBorder}" BorderThickness="0,1,0,0" Padding="48,14,44,15">
    <StackPanel>
     <Grid Margin="0,0,0,8">
      <Grid.ColumnDefinitions>
@@ -606,40 +761,40 @@
      </Grid.ColumnDefinitions>
      <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
       <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#C04038" VerticalAlignment="Center" Margin="0,1,8,0"/>
-      <TextBlock x:Name="StatusText" Text="Checking game files..." FontSize="13" FontWeight="SemiBold" Foreground="#141E2B" VerticalAlignment="Center"/>
-      <TextBlock Text="   ·   " FontSize="12" Foreground="#B2A692" VerticalAlignment="Center"/>
-      <TextBlock x:Name="ConfigSummary" Text="" FontFamily="Consolas" FontSize="12" Foreground="#4E5B6B" VerticalAlignment="Center"/>
-      <TextBlock Text="   ·   " FontSize="12" Foreground="#B2A692" VerticalAlignment="Center"/>
-      <TextBlock x:Name="HomeGpuText" Text="Checking GPU..." FontFamily="Consolas" FontSize="11.5" Foreground="#6C6357" MaxWidth="250" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      <TextBlock x:Name="StatusText" Text="Checking game files..." FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThTitle}" VerticalAlignment="Center"/>
+      <TextBlock Text="   ·   " FontSize="12" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center"/>
+      <TextBlock x:Name="ConfigSummary" Text="" FontFamily="{StaticResource FontMono}" FontSize="12" Foreground="{DynamicResource ThSub}" VerticalAlignment="Center"/>
+      <TextBlock Text="   ·   " FontSize="12" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center"/>
+      <TextBlock x:Name="HomeGpuText" Text="Checking GPU..." FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" MaxWidth="250" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
      </StackPanel>
 
      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
       <TextBlock FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center">
-       <Hyperlink x:Name="SystemCheckLink" Foreground="#245B8A" TextDecorations="None"><Run x:Name="SystemCheckLinkText" Text="System Check"/> &#x2197;</Hyperlink>
+       <Hyperlink x:Name="SystemCheckLink" Foreground="{DynamicResource ThLinkBlue}" TextDecorations="None"><Run x:Name="SystemCheckLinkText" Text="System Check"/> &#x2197;</Hyperlink>
       </TextBlock>
-      <TextBlock Text="   ·   " FontSize="12" Foreground="#B2A692" VerticalAlignment="Center"/>
+      <TextBlock Text="   ·   " FontSize="12" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center"/>
       <TextBlock FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center">
-       <Hyperlink x:Name="CheckUpdatesLink" Foreground="#8A652A" TextDecorations="None">Updates</Hyperlink>
+       <Hyperlink x:Name="CheckUpdatesLink" Foreground="{DynamicResource ThLinkGold}" TextDecorations="None">Updates</Hyperlink>
       </TextBlock>
-      <TextBlock Text="   ·   " FontSize="12" Foreground="#B2A692" VerticalAlignment="Center"/>
+      <TextBlock Text="   ·   " FontSize="12" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center"/>
       <TextBlock FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center">
-       <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/coasterpop/Project-GeoFortress" Foreground="#245B8A" TextDecorations="None">GitHub</Hyperlink>
+       <Hyperlink x:Name="RepoLink" NavigateUri="https://github.com/coasterpop/Project-GeoFortress" Foreground="{DynamicResource ThLinkBlue}" TextDecorations="None">GitHub</Hyperlink>
       </TextBlock>
      </StackPanel>
     </Grid>
 
     <Grid>
-     <TextBlock x:Name="HomeHotkeysFooter" Text="In-game: F1 Menu  ·  F2 HUD  ·  F3 Stats  ·  F12 Screenshot" FontFamily="Consolas" FontSize="10.5" Foreground="#7E7466" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-     <TextBlock x:Name="LegalFooter" xml:space="preserve" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="Georgia" FontSize="10" Foreground="#887E70" IsHitTestVisible="False"><Run Text="Non-commercial fan project. "/><Italic>Shining Force EXA</Italic><Run Text=" &#169; 2007 SEGA / Neverland Co., Ltd."/></TextBlock>
+     <TextBlock x:Name="HomeHotkeysFooter" Text="In-game: F1 Menu  ·  F2 HUD  ·  F3 Stats  ·  F12 Screenshot" FontFamily="{StaticResource FontMono}" FontSize="10.5" Foreground="{DynamicResource ThMuted}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+     <TextBlock x:Name="LegalFooter" xml:space="preserve" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="{StaticResource FontUi}" FontSize="10" Foreground="{DynamicResource ThMuted}" IsHitTestVisible="False"><Run Text="Non-commercial fan project. "/><Italic>Shining Force EXA</Italic><Run Text=" &#169; 2007 SEGA / Neverland Co., Ltd."/></TextBlock>
     </Grid>
    </StackPanel>
   </Border>
 
-  <!-- ==================== SETTINGS MODAL (v5 2-Column Editorial) ==================== -->
-  <Grid x:Name="SettingsPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
-   <Border MaxWidth="960" MaxHeight="650" Margin="24" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8">
+  <!-- ==================== SETTINGS MODAL ==================== -->
+  <Grid x:Name="SettingsPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource ThBackdrop}">
+   <Border MaxWidth="960" MaxHeight="650" Margin="24" Background="{DynamicResource ThModalBg}" BorderBrush="{DynamicResource ThModalBorder}" BorderThickness="1" CornerRadius="8">
     <Border.Effect>
-     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+     <DropShadowEffect Color="#080C12" ShadowDepth="8" BlurRadius="28" Opacity="0.38"/>
     </Border.Effect>
     <Grid>
      <Grid.ColumnDefinitions>
@@ -648,18 +803,18 @@
      </Grid.ColumnDefinitions>
 
      <!-- Left Navigation Rail -->
-     <Border Grid.Column="0" Background="#F2ECE0" BorderBrush="#DFD5C4" BorderThickness="0,0,1,0" CornerRadius="8,0,0,8" Padding="16,20,16,16">
+     <Border Grid.Column="0" Background="{DynamicResource ThRailBg}" BorderBrush="{DynamicResource ThRailBorder}" BorderThickness="0,0,1,0" CornerRadius="8,0,0,8" Padding="16,20,16,16">
       <DockPanel LastChildFill="False">
        <StackPanel DockPanel.Dock="Top">
-        <TextBlock x:Name="SettingsRailTitle" Text="SETTINGS" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="10,0,0,12"/>
+        <TextBlock x:Name="SettingsRailTitle" Text="SETTINGS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThMuted}" Margin="10,0,0,12"/>
         <Button x:Name="TabDisplay" Content="Display" Style="{StaticResource RailTabButton}"/>
         <Button x:Name="TabGraphics" Content="Graphics" Style="{StaticResource RailTabButton}"/>
         <Button x:Name="TabRtUpscaling" Content="RT &amp; Upscaling" Style="{StaticResource RailTabButton}"/>
         <Button x:Name="TabAudioQol" Content="Audio &amp; QoL" Style="{StaticResource RailTabButton}"/>
         <Button x:Name="TabData" Content="Data &amp; Saves" Style="{StaticResource RailTabButton}"/>
 
-        <Rectangle Height="1" Fill="#DDD2BF" Margin="4,14,4,12"/>
-        <TextBlock x:Name="PresetsRailTitle" Text="QUICK PRESETS" FontSize="10.5" FontWeight="Bold" Foreground="#8C7E6A" Margin="10,0,0,8"/>
+        <Rectangle Height="1" Fill="{DynamicResource ThRailBorder}" Margin="4,14,4,12"/>
+        <TextBlock x:Name="PresetsRailTitle" Text="QUICK PRESETS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource ThMuted}" Margin="10,0,0,8"/>
         <Button x:Name="PresetPs2" Content="PS2 Authentic" Style="{StaticResource PresetRailButton}"/>
         <Button x:Name="PresetHd" Content="HD Classic" Style="{StaticResource PresetRailButton}"/>
         <Button x:Name="PresetHandheld" Content="Handheld" Style="{StaticResource PresetRailButton}"/>
@@ -678,13 +833,11 @@
        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
 
-      <!-- Active Tab Header -->
       <Grid Grid.Row="0" Margin="0,0,0,12">
-       <TextBlock x:Name="SettingsHeaderTitle" Text="Display" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#162333"/>
-       <TextBlock Text="In-game: R1+Select / F1  &#x00B7;  Perf: F3" FontFamily="Consolas" FontSize="11.5" Foreground="#7A7060" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
+       <TextBlock x:Name="SettingsHeaderTitle" Text="Display" FontFamily="{StaticResource FontDisplay}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource ThTitle}"/>
+       <TextBlock Text="In-game: R1+Select / F1  &#x00B7;  Perf: F3" FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
       </Grid>
 
-      <!-- Scrollable Tab Views -->
       <Grid Grid.Row="1">
        <ScrollViewer x:Name="DisplayTabView" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
         <StackPanel x:Name="DisplayOptionsHost"/>
@@ -693,8 +846,8 @@
        <ScrollViewer x:Name="GraphicsTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
         <StackPanel>
          <StackPanel x:Name="GraphicsOptionsHost"/>
-         <Border Background="#F2ECE0" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="12,9" Margin="0,12,0,4">
-          <TextBlock x:Name="OptionsHint" FontSize="12.5" TextWrapping="Wrap" Foreground="#5A5247"/>
+         <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="12,9" Margin="0,12,0,4">
+          <TextBlock x:Name="OptionsHint" FontSize="12.5" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}"/>
          </Border>
         </StackPanel>
        </ScrollViewer>
@@ -702,10 +855,10 @@
        <ScrollViewer x:Name="RtUpscalingTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
         <StackPanel>
          <StackPanel x:Name="RtUpscalingOptionsHost"/>
-         <Border Background="#F2ECE0" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="14,12" Margin="0,14,0,4">
+         <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="14,12" Margin="0,14,0,4">
           <StackPanel>
-           <TextBlock Text="Upscaler &amp; Ray Reconstruction Libraries (Official AMD / NVIDIA Releases)" FontSize="13" FontWeight="SemiBold" Foreground="#1D2F45"/>
-           <TextBlock x:Name="UpscalerStatusText" FontFamily="Consolas" FontSize="12" Margin="0,4,0,10" TextWrapping="Wrap" Foreground="#5A5247"/>
+           <TextBlock x:Name="UpscalerLibsTitle" Text="Upscaler &amp; Ray Reconstruction Libraries (Official AMD / NVIDIA Releases)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThTitle}"/>
+           <TextBlock x:Name="UpscalerStatusText" FontFamily="{StaticResource FontMono}" FontSize="12" Margin="0,4,0,10" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}"/>
            <WrapPanel>
             <Button x:Name="DownloadFsrBtn" Content="Download AMD FSR 3.1/4" Style="{StaticResource ModalPrimaryButton}" Height="34" FontSize="12.5" Margin="0,0,8,4"/>
             <Button x:Name="DownloadDlssBtn" Content="Download NVIDIA DLSS 4/4.5 + RR + FG" Style="{StaticResource ModalPrimaryButton}" Height="34" FontSize="12.5" Margin="0,0,0,4"/>
@@ -718,13 +871,13 @@
        <ScrollViewer x:Name="AudioQolTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
         <StackPanel>
          <StackPanel x:Name="AudioQolOptionsHost"/>
-         <Border BorderBrush="#E4DCCE" BorderThickness="0,1,0,0" Padding="2,11,2,6" Margin="0,6,0,0">
+         <Border BorderBrush="{DynamicResource ThHairline}" BorderThickness="0,1,0,0" Padding="2,11,2,6" Margin="0,6,0,0">
           <Grid>
            <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
            </Grid.ColumnDefinitions>
-           <TextBlock x:Name="HidePlayingLabel" Grid.Column="0" Text="Hide launcher window while playing" FontSize="14" FontWeight="SemiBold" Foreground="#182230" VerticalAlignment="Center" Margin="0,0,16,0"/>
+           <TextBlock x:Name="HidePlayingLabel" Grid.Column="0" Text="Hide launcher window while playing" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource ThText}" VerticalAlignment="Center" Margin="0,0,16,0"/>
            <CheckBox x:Name="HidePlaying" Grid.Column="1" Style="{StaticResource ToggleSwitch}" AutomationProperties.Name="Hide launcher window while playing"/>
           </Grid>
          </Border>
@@ -733,18 +886,18 @@
 
        <ScrollViewer x:Name="DataTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
         <StackPanel>
-         <Border Background="#F3EDE1" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="16,14" Margin="0,0,0,12">
+         <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="16,14" Margin="0,0,0,12">
           <StackPanel>
-           <TextBlock x:Name="DataInstallHeader" Text="GAME INSTALLATION" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,4"/>
-           <TextBlock x:Name="DataInstallDesc" Text="Install or switch between Shining Force EXA USA (NTSC-U / Undub) and Japan (NTSC-J). Both regions can be installed side by side without affecting saves." FontSize="13" Foreground="#5A5247" TextWrapping="Wrap" Margin="0,0,0,10"/>
+           <TextBlock x:Name="DataInstallHeader" Text="GAME INSTALLATION" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" Margin="0,0,0,4"/>
+           <TextBlock x:Name="DataInstallDesc" Text="Install or switch between Shining Force EXA USA (NTSC-U / Undub) and Japan (NTSC-J). Both regions can be installed side by side without affecting saves." FontSize="13" Foreground="{DynamicResource ThMutedStrong}" TextWrapping="Wrap" Margin="0,0,0,10"/>
            <Grid Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
              <ColumnDefinition Width="*"/>
              <ColumnDefinition Width="260"/>
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-             <TextBlock x:Name="RegionSelectLabel" Text="Active game region" FontSize="13.5" FontWeight="SemiBold" Foreground="#182230"/>
-             <TextBlock x:Name="RegionStatusText" Text="Checking installed regions..." FontFamily="Consolas" FontSize="11.5" Foreground="#6D6458" Margin="0,2,0,0"/>
+             <TextBlock x:Name="RegionSelectLabel" Text="Active game region" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ThText}"/>
+             <TextBlock x:Name="RegionStatusText" Text="Checking installed regions..." FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" Margin="0,2,0,0"/>
             </StackPanel>
             <ComboBox x:Name="RegionCombo" Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="Active game region"/>
            </Grid>
@@ -755,10 +908,10 @@
           </StackPanel>
          </Border>
 
-         <Border Background="#F3EDE1" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="16,14" Margin="0,0,0,12">
+         <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="16,14" Margin="0,0,0,12">
           <StackPanel>
-           <TextBlock x:Name="DataSavesHeader" Text="SAVES, MEDIA &amp; CACHE" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,4"/>
-           <TextBlock Text="Import existing PS2 / PCSX2 saves (with automatic backup), access local folders, clear Vulkan shader cache, or run diagnostics." FontSize="13" Foreground="#5A5247" TextWrapping="Wrap" Margin="0,0,0,10"/>
+           <TextBlock x:Name="DataSavesHeader" Text="SAVES, MEDIA &amp; CACHE" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" Margin="0,0,0,4"/>
+           <TextBlock x:Name="DataSavesDesc" Text="Import existing PS2 / PCSX2 saves (with automatic backup), access local folders, clear Vulkan shader cache, or run diagnostics." FontSize="13" Foreground="{DynamicResource ThMutedStrong}" TextWrapping="Wrap" Margin="0,0,0,10"/>
            <WrapPanel>
             <Button x:Name="ImportSaves" Content="Import PS2 / PCSX2 Saves" Style="{StaticResource ModalActionButton}"/>
             <Button x:Name="Saves" Content="Open Save Folder" Style="{StaticResource ModalActionButton}"/>
@@ -770,13 +923,12 @@
           </StackPanel>
          </Border>
 
-         <!-- Collapsible Advanced / Developer Environment Section -->
-         <Border Background="#F3EDE1" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,6">
-          <Expander x:Name="AdvancedExpander" Header="Advanced / Developer Environment" FontSize="13" FontWeight="SemiBold" Foreground="#1D2F45">
+         <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,6">
+          <Expander x:Name="AdvancedExpander" Header="Advanced / Developer Environment" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThTitle}">
            <StackPanel Margin="0,10,0,2">
             <StackPanel x:Name="DebugOptionsHost"/>
-            <TextBlock Text="CUSTOM ENVIRONMENT VARIABLES (KEY=VALUE, ONE PER LINE)" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,10,0,4"/>
-            <TextBox x:Name="DebugEnvBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="76" FontFamily="Consolas" FontSize="12.5" Padding="8,6" Background="#FAF6EE" BorderBrush="#CFC4B0" Foreground="#182230"/>
+            <TextBlock x:Name="CustomEnvHeader" Text="CUSTOM ENVIRONMENT VARIABLES (KEY=VALUE, ONE PER LINE)" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" Margin="0,10,0,4"/>
+            <TextBox x:Name="DebugEnvBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="76" FontFamily="{StaticResource FontMono}" FontSize="12.5" Padding="8,6" Background="{DynamicResource ThInputBg}" BorderBrush="{DynamicResource ThInputBorder}" Foreground="{DynamicResource ThText}" CaretBrush="{DynamicResource ThText}"/>
            </StackPanel>
           </Expander>
          </Border>
@@ -785,7 +937,7 @@
       </Grid>
 
       <!-- Modal Footer -->
-      <Border Grid.Row="2" BorderBrush="#DFD5C4" BorderThickness="0,1,0,0" Padding="0,14,0,0" Margin="0,10,0,0">
+      <Border Grid.Row="2" BorderBrush="{DynamicResource ThRailBorder}" BorderThickness="0,1,0,0" Padding="0,14,0,0" Margin="0,10,0,0">
        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
         <Button x:Name="CancelSettings" Content="Cancel" Style="{StaticResource ModalActionButton}" Height="38" MinWidth="96" Margin="0,0,10,0"/>
         <Button x:Name="SaveSettings" Content="Save" Style="{StaticResource ModalPrimaryButton}"/>
@@ -796,11 +948,11 @@
    </Border>
   </Grid>
 
-  <!-- ==================== SYSTEM COMPATIBILITY CHECK MODAL (v5 2x2 Cards) ==================== -->
-  <Grid x:Name="CompatPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
-   <Border MaxWidth="860" MaxHeight="640" Margin="24" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8" Padding="26,22,26,20">
+  <!-- ==================== SYSTEM COMPATIBILITY CHECK MODAL ==================== -->
+  <Grid x:Name="CompatPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource ThBackdrop}">
+   <Border MaxWidth="860" MaxHeight="640" Margin="24" Background="{DynamicResource ThModalBg}" BorderBrush="{DynamicResource ThModalBorder}" BorderThickness="1" CornerRadius="8" Padding="26,22,26,20">
     <Border.Effect>
-     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+     <DropShadowEffect Color="#080C12" ShadowDepth="8" BlurRadius="28" Opacity="0.38"/>
     </Border.Effect>
     <Grid>
      <Grid.RowDefinitions>
@@ -810,58 +962,55 @@
       <RowDefinition Height="Auto"/>
      </Grid.RowDefinitions>
 
-     <!-- Header + Overall Verdict Badge -->
      <Grid Grid.Row="0" Margin="0,0,0,8">
       <StackPanel>
-       <TextBlock x:Name="CompatKicker" Text="PRE-LAUNCH DIAGNOSTICS" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A"/>
-       <TextBlock x:Name="CompatTitle" Text="System Compatibility Check" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#162333"/>
+       <TextBlock x:Name="CompatKicker" Text="PRE-LAUNCH DIAGNOSTICS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}"/>
+       <TextBlock x:Name="CompatTitle" Text="System Compatibility Check" FontFamily="{StaticResource FontDisplay}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource ThTitle}"/>
       </StackPanel>
-      <Border x:Name="CompatBadge" VerticalAlignment="Center" HorizontalAlignment="Right" CornerRadius="5" Padding="12,5" Background="#E4F2E8" BorderBrush="#4C9A63" BorderThickness="1">
-       <TextBlock x:Name="CompatVerdict" Text="CHECKING..." FontSize="12.5" FontWeight="Bold" Foreground="#1F6E4A"/>
+      <Border x:Name="CompatBadge" VerticalAlignment="Center" HorizontalAlignment="Right" CornerRadius="5" Padding="12,5" Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1">
+       <TextBlock x:Name="CompatVerdict" Text="CHECKING..." FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource ThSub}"/>
       </Border>
      </Grid>
 
-     <TextBlock x:Name="CompatSummary" Grid.Row="1" Text="Probing CPU, memory, and Vulkan graphics capabilities..." FontSize="13.5" TextWrapping="Wrap" Foreground="#4C5664" Margin="0,0,0,12"/>
+     <TextBlock x:Name="CompatSummary" Grid.Row="1" Text="Probing CPU, memory, and Vulkan graphics capabilities..." FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource ThSub}" Margin="0,0,0,12"/>
 
-     <!-- 2x2 Structured Cards + Compact Copyable Report -->
      <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
       <StackPanel>
        <UniformGrid Columns="2" Margin="-5,0,-5,8">
         <Border Style="{StaticResource DiagCard}">
          <StackPanel>
-          <TextBlock x:Name="CardSysTitle" Text="SYSTEM &amp; CPU" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,6"/>
-          <TextBlock x:Name="CardSysBody" Text="Checking..." FontFamily="Consolas" FontSize="12" LineHeight="18" Foreground="#182230" TextWrapping="Wrap"/>
+          <TextBlock x:Name="CardSysTitle" Text="SYSTEM &amp; CPU" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" Margin="0,0,0,6"/>
+          <TextBlock x:Name="CardSysBody" Text="Checking..." FontFamily="{StaticResource FontMono}" FontSize="12" LineHeight="18" Foreground="{DynamicResource ThText}" TextWrapping="Wrap"/>
          </StackPanel>
         </Border>
         <Border Style="{StaticResource DiagCard}">
          <StackPanel>
-          <TextBlock x:Name="CardGpuTitle" Text="ACTIVE VULKAN GPU" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,6"/>
-          <TextBlock x:Name="CardGpuBody" Text="Checking..." FontFamily="Consolas" FontSize="12" LineHeight="18" Foreground="#182230" TextWrapping="Wrap"/>
+          <TextBlock x:Name="CardGpuTitle" Text="ACTIVE VULKAN GPU" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" Margin="0,0,0,6"/>
+          <TextBlock x:Name="CardGpuBody" Text="Checking..." FontFamily="{StaticResource FontMono}" FontSize="12" LineHeight="18" Foreground="{DynamicResource ThText}" TextWrapping="Wrap"/>
          </StackPanel>
         </Border>
         <Border Style="{StaticResource DiagCard}">
          <StackPanel>
-          <TextBlock x:Name="CardRenTitle" Text="RENDERERS" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,6"/>
-          <TextBlock x:Name="CardRenBody" Text="Checking..." FontFamily="Consolas" FontSize="12" LineHeight="18" Foreground="#182230" TextWrapping="Wrap"/>
+          <TextBlock x:Name="CardRenTitle" Text="RENDERERS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" Margin="0,0,0,6"/>
+          <TextBlock x:Name="CardRenBody" Text="Checking..." FontFamily="{StaticResource FontMono}" FontSize="12" LineHeight="18" Foreground="{DynamicResource ThText}" TextWrapping="Wrap"/>
          </StackPanel>
         </Border>
         <Border Style="{StaticResource DiagCard}">
          <StackPanel>
-          <TextBlock x:Name="CardRtTitle" Text="GEO RT, UPSCALING &amp; FG" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A" Margin="0,0,0,6"/>
-          <TextBlock x:Name="CardRtBody" Text="Checking..." FontFamily="Consolas" FontSize="12" LineHeight="18" Foreground="#182230" TextWrapping="Wrap"/>
+          <TextBlock x:Name="CardRtTitle" Text="GEO RT, UPSCALING &amp; FG" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" Margin="0,0,0,6"/>
+          <TextBlock x:Name="CardRtBody" Text="Checking..." FontFamily="{StaticResource FontMono}" FontSize="12" LineHeight="18" Foreground="{DynamicResource ThText}" TextWrapping="Wrap"/>
          </StackPanel>
         </Border>
        </UniformGrid>
 
-       <Border Background="#F2ECE0" BorderBrush="#D6C9B4" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,2,0,4">
+       <Border Background="{DynamicResource ThLogBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,2,0,4">
         <ScrollViewer MaxHeight="145" VerticalScrollBarVisibility="Auto">
-         <TextBox x:Name="CompatReport" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="Consolas" FontSize="11.5" Foreground="#243142" TextWrapping="Wrap" AcceptsReturn="True"/>
+         <TextBox x:Name="CompatReport" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThSub}" CaretBrush="{DynamicResource ThText}" TextWrapping="Wrap" AcceptsReturn="True"/>
         </ScrollViewer>
        </Border>
       </StackPanel>
      </ScrollViewer>
 
-     <!-- Footer -->
      <DockPanel Grid.Row="3" LastChildFill="False" Margin="0,12,0,0">
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
        <Button x:Name="CopyCompatReport" Content="Copy Full Report" Style="{StaticResource ModalActionButton}" Margin="0,0,8,0"/>
@@ -874,22 +1023,22 @@
   </Grid>
 
   <!-- ==================== DISC INSTALL SOURCE MODAL ==================== -->
-  <Grid x:Name="InstallSourcePanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
-   <Border Width="560" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
+  <Grid x:Name="InstallSourcePanel" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource ThBackdrop}">
+   <Border Width="560" Background="{DynamicResource ThModalBg}" BorderBrush="{DynamicResource ThModalBorder}" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
     <Border.Effect>
-     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+     <DropShadowEffect Color="#080C12" ShadowDepth="8" BlurRadius="28" Opacity="0.38"/>
     </Border.Effect>
     <StackPanel>
-     <TextBlock Text="GAME DATA REQUIRED" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A"/>
-     <TextBlock Text="Install Shining Force EXA" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#162333" Margin="0,2,0,8"/>
-     <TextBlock Text="Select a disc backup image or a folder with extracted disc files. Your original files are never modified." FontSize="13.5" TextWrapping="Wrap" Foreground="#5A5247" LineHeight="20" Margin="0,0,0,14"/>
-     <Border Background="#F2ECE0" BorderBrush="#DDD2BF" BorderThickness="1" CornerRadius="5" Padding="12,8" Margin="0,0,0,18">
-      <TextBlock FontSize="12.5" HorizontalAlignment="Center" Foreground="#3C4654">
-       <Run Text="Supported: " FontWeight="SemiBold" Foreground="#8C7E6A"/>
+     <TextBlock x:Name="InstallKicker" Text="GAME DATA REQUIRED" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}"/>
+     <TextBlock x:Name="InstallTitle" Text="Install Shining Force EXA" FontFamily="{StaticResource FontDisplay}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" Margin="0,2,0,8"/>
+     <TextBlock x:Name="InstallDesc" Text="Select a disc backup image or a folder with extracted disc files. Your original files are never modified." FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}" LineHeight="20" Margin="0,0,0,14"/>
+     <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="5" Padding="12,8" Margin="0,0,0,18">
+      <TextBlock FontSize="12.5" HorizontalAlignment="Center" Foreground="{DynamicResource ThText}">
+       <Run x:Name="InstallSupportedRun" Text="Supported: " FontWeight="SemiBold" Foreground="{DynamicResource ThAccentGold}"/>
        <Run Text="NTSC-U (SLUS-21567)" FontWeight="SemiBold"/>
-       <Run Text="  &#x00B7;  " Foreground="#B4A896"/>
+       <Run Text="  &#x00B7;  " Foreground="{DynamicResource ThSep}"/>
        <Run Text="Undub" FontWeight="SemiBold"/>
-       <Run Text="  &#x00B7;  " Foreground="#B4A896"/>
+       <Run Text="  &#x00B7;  " Foreground="{DynamicResource ThSep}"/>
        <Run Text="NTSC-J (SLPM-66646)" FontWeight="SemiBold"/>
       </TextBlock>
      </Border>
@@ -901,15 +1050,15 @@
   </Grid>
 
   <!-- ==================== IMPORT PS2 SAVES MODAL ==================== -->
-  <Grid x:Name="ImportSavePanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
-   <Border Width="560" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
+  <Grid x:Name="ImportSavePanel" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource ThBackdrop}">
+   <Border Width="560" Background="{DynamicResource ThModalBg}" BorderBrush="{DynamicResource ThModalBorder}" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
     <Border.Effect>
-     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+     <DropShadowEffect Color="#080C12" ShadowDepth="8" BlurRadius="28" Opacity="0.38"/>
     </Border.Effect>
     <StackPanel>
-     <TextBlock Text="SAVE DATA IMPORT" FontSize="11" FontWeight="Bold" Foreground="#8C7E6A"/>
-     <TextBlock Text="Import PS2 / PCSX2 Saves" FontFamily="Georgia" FontSize="24" FontWeight="Bold" Foreground="#162333" Margin="0,2,0,8"/>
-     <TextBlock Text="Import Shining Force EXA (SLUS-21567 / SLPM-66646) saves from a memory card image (.ps2, .mcd), a save archive (.psu), or a folder memory card. Existing saves are backed up automatically." FontSize="13.5" TextWrapping="Wrap" Foreground="#5A5247" LineHeight="20" Margin="0,0,0,18"/>
+     <TextBlock x:Name="ImportKicker" Text="SAVE DATA IMPORT" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}"/>
+     <TextBlock x:Name="ImportTitle" Text="Import PS2 / PCSX2 Saves" FontFamily="{StaticResource FontDisplay}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" Margin="0,2,0,8"/>
+     <TextBlock x:Name="ImportDesc" Text="Import Shining Force EXA (SLUS-21567 / SLPM-66646) saves from a memory card image (.ps2, .mcd), a save archive (.psu), or a folder memory card. Existing saves are backed up automatically." FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}" LineHeight="20" Margin="0,0,0,18"/>
      <Button x:Name="PickSaveFile" Content="Select Memory Card / Save File (.ps2, .psu, .mcd)" Style="{StaticResource PrimaryButton}" Height="44" FontSize="15" Margin="0,0,0,10"/>
      <Button x:Name="PickSaveFolder" Content="Select PCSX2 / PS2 Save Folder" Style="{StaticResource SecondaryButton}" Height="40" FontSize="14.5" Margin="0,0,0,16"/>
      <Button x:Name="CancelImportSave" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="96" Margin="0"/>
@@ -918,15 +1067,15 @@
   </Grid>
 
   <!-- ==================== BUSY / PROGRESS MODAL ==================== -->
-  <Grid x:Name="BusyPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="#66141D29">
-   <Border Width="480" Background="#FAF6EE" BorderBrush="#C8B9A2" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
+  <Grid x:Name="BusyPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource ThBackdrop}">
+   <Border Width="480" Background="{DynamicResource ThModalBg}" BorderBrush="{DynamicResource ThModalBorder}" BorderThickness="1" CornerRadius="8" Padding="30,26" VerticalAlignment="Center">
     <Border.Effect>
-     <DropShadowEffect Color="#0E1520" ShadowDepth="8" BlurRadius="28" Opacity="0.30"/>
+     <DropShadowEffect Color="#080C12" ShadowDepth="8" BlurRadius="28" Opacity="0.38"/>
     </Border.Effect>
     <StackPanel>
-     <TextBlock x:Name="SessionText" Text="Starting game..." FontFamily="Georgia" FontSize="22" FontWeight="Bold" Foreground="#162333" TextWrapping="Wrap" Margin="0,0,0,14"/>
-     <ProgressBar x:Name="InstallProgress" Minimum="0" Maximum="100" Height="10" Margin="0,0,0,12" Visibility="Collapsed" Foreground="#1D2F45" Background="#E4DCCE" BorderThickness="0"/>
-     <TextBlock x:Name="ProgressHint" Text="Close the game window to return to the launcher." FontSize="14" TextWrapping="Wrap" Foreground="#5A5247"/>
+     <TextBlock x:Name="SessionText" Text="Starting game..." FontFamily="{StaticResource FontDisplay}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+     <ProgressBar x:Name="InstallProgress" Minimum="0" Maximum="100" Height="10" Margin="0,0,0,12" Visibility="Collapsed" Foreground="{DynamicResource ThModalPrimBg}" Background="{DynamicResource ThCardBg}" BorderThickness="0"/>
+     <TextBlock x:Name="ProgressHint" Text="Close the game window to return to the launcher." FontSize="14" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}"/>
     </StackPanel>
    </Border>
   </Grid>

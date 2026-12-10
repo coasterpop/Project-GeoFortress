@@ -1,0 +1,18 @@
+Bundled Fonts — SIL Open Font License 1.1 (OFL-1.1)
+
+Project Geo-Fortress embeds the following open-source fonts for the launcher UI,
+in-game menu, and performance overlays:
+
+1. Cinzel (SemiBold / Bold)
+   Copyright 2012 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
+   Licensed under the SIL Open Font License, Version 1.1.
+
+2. Plus Jakarta Sans (Regular / SemiBold)
+   Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+   Licensed under the SIL Open Font License, Version 1.1.
+
+3. JetBrains Mono (Regular / Medium)
+   Copyright 2020 JetBrains s.r.o. (https://github.com/JetBrains/JetBrainsMono)
+   Licensed under the SIL Open Font License, Version 1.1.
+
+Full SIL Open Font License 1.1 text: https://openfontlicense.org/open-font-license-official-text/

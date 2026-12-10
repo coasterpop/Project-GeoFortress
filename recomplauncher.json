@@ -39,6 +39,11 @@
           "name": "USA",
           "size": 3133505536,
           "crc32": "54abcca3"
+        },
+        {
+          "name": "Japan",
+          "size": 4698210304,
+          "crc32": "e9c63e08"
         }
       ]
     }
@@ -64,12 +69,12 @@
         { "path": "{data}/ps2EntryRunner.settings.ini" }
       ],
       "new": {
+        "PS2X_CONFIG_VERSION": "2",
         "PS2X_GS_BACKEND": "engine",
         "PS2X_WINDOW_MODE": "borderless",
-        "PS2X_ASPECT": "16:9",
         "PS2X_PRESENT_PACING": "mailbox",
         "PS2X_PRESENT_FILTER": "1",
-        "PS2X_GSN_SCALE": "1",
+        "PS2X_SHARPEN": "0",
         "PS2X_GSN_MSAA": "1",
         "PS2X_POST_AA": "off",
         "PS2X_GSN_ANISO": "1",
@@ -80,6 +85,7 @@
         "PS2X_DISTANCE_CULLING": "original",
         "PS2X_OUTLINES": "1",
         "PS2X_PT_MODE": "0",
+        "PS2X_RT_QUALITY": "high",
         "PS2X_PT_DENOISER": "reblur",
         "PS2X_UPSCALER": "off",
         "PS2X_UPSCALER_QUALITY": "quality",
@@ -94,7 +100,7 @@
         "PS2X_AUDIO_INTERP": "sinc",
         "PS2X_AUDIO_MUTE": "0",
         "PS2X_LANG": "auto",
-        "PS2X_SHOW_FPS": "1",
+        "PS2X_THEME": "light",
         "PS2X_PAD_PROMPTS": "auto",
         "PS2X_HIDE_HUD": "0",
         "PS2X_SKIP_INTRO": "off"
@@ -113,6 +119,9 @@
     ],
     "logs": [
       { "path": "{data}/logs" }
+    ],
+    "screenshots": [
+      { "path": "{data}/screenshots" }
     ],
     "data": [
       { "path": "{data}" }
@@ -166,12 +175,34 @@
       "id": "output_filter",
       "label": "Output filter",
       "group": "Display",
-      "help": "Smooth uses area filtering when scaling to your display; Sharp uses nearest-neighbor pixels.",
+      "help": "Output scaling filter: Sharp (nearest), Smooth (area), Anti-Ringing Lanczos, or FSR 1.0 EASU.",
       "choices": [
+        { "label": "Sharp", "set": { "PS2X_PRESENT_FILTER": "0" } },
         { "label": "Smooth", "set": { "PS2X_PRESENT_FILTER": "1" } },
-        { "label": "Sharp", "set": { "PS2X_PRESENT_FILTER": "0" } }
+        { "label": "Lanczos (AR)", "set": { "PS2X_PRESENT_FILTER": "lanczos" } },
+        { "label": "FSR 1.0 (EASU)", "set": { "PS2X_PRESENT_FILTER": "fsr1" } }
       ],
       "defaults": { "PS2X_PRESENT_FILTER": "1" }
+    },
+    {
+      "id": "sharpening",
+      "label": "Sharpening",
+      "group": "Display",
+      "help": "Adaptive Hybrid RCAS contrast sharpening without outline halos or noise amplification.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_SHARPEN": "0" } },
+        { "label": "10%", "set": { "PS2X_SHARPEN": "10" } },
+        { "label": "20%", "set": { "PS2X_SHARPEN": "20" } },
+        { "label": "30%", "set": { "PS2X_SHARPEN": "30" } },
+        { "label": "40%", "set": { "PS2X_SHARPEN": "40" } },
+        { "label": "50%", "set": { "PS2X_SHARPEN": "50" } },
+        { "label": "60%", "set": { "PS2X_SHARPEN": "60" } },
+        { "label": "70%", "set": { "PS2X_SHARPEN": "70" } },
+        { "label": "80%", "set": { "PS2X_SHARPEN": "80" } },
+        { "label": "90%", "set": { "PS2X_SHARPEN": "90" } },
+        { "label": "100%", "set": { "PS2X_SHARPEN": "100" } }
+      ],
+      "defaults": { "PS2X_SHARPEN": "0" }
     },
     {
       "id": "fps60",
@@ -188,7 +219,7 @@
       "id": "target_fps",
       "label": "High-FPS 3D interpolation",
       "group": "Display",
-      "help": "Native 3D frame interpolation above 60 FPS while keeping game simulation at 60 Hz (Geo renderer, mutually exclusive with DLSS Frame Generation).",
+      "help": "Native 3D frame interpolation above 60 FPS while keeping game simulation at 60 Hz (Geo renderer). With DLSS Frame Generation the value is the output target and the render rate is target / FG multiplier.",
       "choices": [
         { "label": "60 FPS (Default)", "set": { "PS2X_TARGET_FPS": "60" } },
         { "label": "120 FPS (Interp)", "set": { "PS2X_TARGET_FPS": "120" } },
@@ -196,8 +227,8 @@
         { "label": "240 FPS (Interp)", "set": { "PS2X_TARGET_FPS": "240" } },
         { "label": "Match Hz", "set": { "PS2X_TARGET_FPS": "auto" } }
       ],
-      "defaults": { "PS2X_TARGET_FPS": "60", "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1", "PS2X_FRAME_GEN": "off" },
-      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1", "PS2X_FRAME_GEN": "off" }
+      "defaults": { "PS2X_TARGET_FPS": "60", "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1" }
     },
     {
       "id": "vsync",
@@ -215,13 +246,13 @@
       "id": "dynamic_fps",
       "label": "Dynamic FPS",
       "group": "Display",
-      "help": "Decouples 60 Hz game logic from GPU frame rate to prevent slow-motion when FPS drops below 60 (automatically active above 60 FPS).",
+      "help": "Decouples 60 Hz game logic from GPU frame rate to prevent slow-motion when FPS drops below 60 (automatically active above 60 FPS and with DLSS Frame Generation).",
       "choices": [
         { "label": "Off", "set": { "PS2X_DYNAMIC_FPS": "0" } },
         { "label": "On", "set": { "PS2X_DYNAMIC_FPS": "1" } }
       ],
-      "defaults": { "PS2X_DYNAMIC_FPS": "0", "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" },
-      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" }
+      "defaults": { "PS2X_DYNAMIC_FPS": "0", "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1", "PS2X_TARGET_FPS": "60", "PS2X_FRAME_GEN": "off" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1", "PS2X_TARGET_FPS": "60", "PS2X_FRAME_GEN": "off" }
     },
     {
       "id": "resolution",
@@ -254,21 +285,21 @@
         { "label": "4x", "set": { "PS2X_GSN_MSAA": "4" } },
         { "label": "8x", "set": { "PS2X_GSN_MSAA": "8" } }
       ],
-      "defaults": { "PS2X_GSN_MSAA": "1", "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "off" },
-      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "off" }
+      "defaults": { "PS2X_GSN_MSAA": "1", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0", "PS2X_UPSCALER": "off", "PS2X_FRAME_GEN": "off" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0", "PS2X_UPSCALER": "off", "PS2X_FRAME_GEN": "off" }
     },
     {
       "id": "post_aa",
       "label": "Post-process AA",
       "group": "Graphics",
-      "help": "Post-process edge anti-aliasing pass (disabled while FSR / DLSS upscaler is active).",
+      "help": "Post-process edge anti-aliasing pass (disabled while FSR / DLSS upscaler or Frame Generation is active).",
       "choices": [
         { "label": "Off", "set": { "PS2X_POST_AA": "off" } },
         { "label": "FXAA", "set": { "PS2X_POST_AA": "fxaa" } },
         { "label": "SMAA", "set": { "PS2X_POST_AA": "smaa" } }
       ],
-      "defaults": { "PS2X_POST_AA": "off", "PS2X_UPSCALER": "off" },
-      "when": { "PS2X_UPSCALER": "off" }
+      "defaults": { "PS2X_POST_AA": "off", "PS2X_UPSCALER": "off", "PS2X_FRAME_GEN": "off" },
+      "when": { "PS2X_UPSCALER": "off", "PS2X_FRAME_GEN": "off" }
     },
     {
       "id": "aniso",
@@ -317,8 +348,7 @@
         { "label": "On", "set": { "PS2X_ANTI_BLUR": "1" } },
         { "label": "Off", "set": { "PS2X_ANTI_BLUR": "0" } }
       ],
-      "defaults": { "PS2X_ANTI_BLUR": "1", "PS2X_GS_BACKEND": "engine" },
-      "when": { "PS2X_GS_BACKEND": "engine" }
+      "defaults": { "PS2X_ANTI_BLUR": "1" }
     },
     {
       "id": "draw_distance",
@@ -341,7 +371,7 @@
       "choices": [
         { "label": "Original (PS2)", "set": { "PS2X_DISTANCE_CULLING": "original" } },
         { "label": "Match draw distance", "set": { "PS2X_DISTANCE_CULLING": "match" } },
-        { "label": "Light", "set": { "PS2X_DISTANCE_CULLING": "light" } },
+        { "label": "Light haze", "set": { "PS2X_DISTANCE_CULLING": "light" } },
         { "label": "Off", "set": { "PS2X_DISTANCE_CULLING": "off" } }
       ],
       "defaults": { "PS2X_DISTANCE_CULLING": "original" }
@@ -371,6 +401,18 @@
       "when": { "PS2X_GS_BACKEND": "engine" }
     },
     {
+      "id": "rt_quality",
+      "label": "RT quality",
+      "group": "RT & Upscaling",
+      "help": "Normal: soft shadows, reflections, GI & refraction. High: adds deep RTAO, RT-lit reflections & volumetric lighting.",
+      "choices": [
+        { "label": "Normal", "set": { "PS2X_RT_QUALITY": "normal" } },
+        { "label": "High", "set": { "PS2X_RT_QUALITY": "high" } }
+      ],
+      "defaults": { "PS2X_RT_QUALITY": "high", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" }
+    },
+    {
       "id": "rt_denoiser",
       "label": "RT denoiser",
       "group": "RT & Upscaling",
@@ -380,8 +422,8 @@
         { "label": "NVIDIA DLSS RR (4/4.5)", "set": { "PS2X_PT_DENOISER": "dlss_rr" } },
         { "label": "SVGF (Fast)", "set": { "PS2X_PT_DENOISER": "svgf" } }
       ],
-      "defaults": { "PS2X_PT_DENOISER": "reblur", "PS2X_PT_MODE": "2" },
-      "when": { "PS2X_PT_MODE": "2" }
+      "defaults": { "PS2X_PT_DENOISER": "reblur", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" }
     },
     {
       "id": "upscaler",
@@ -439,22 +481,22 @@
         { "label": "Preset E (DLSS 4 RR)", "set": { "PS2X_DLSS_RR_PRESET": "e" } },
         { "label": "Preset F (DLSS 4.5 RR)", "set": { "PS2X_DLSS_RR_PRESET": "f" } }
       ],
-      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" },
-      "when": { "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" }
+      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" }
     },
     {
       "id": "frame_gen",
       "label": "Frame generation",
       "group": "RT & Upscaling",
-      "help": "NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+).",
+      "help": "NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+ on Windows; live toggle). Frame rate is the output target: FG renders target / multiplier (minimum 60). Requires 60 FPS game mode.",
       "choices": [
         { "label": "Off", "set": { "PS2X_FRAME_GEN": "off" } },
         { "label": "DLSS FG (2x)", "set": { "PS2X_FRAME_GEN": "dlss_fg" } },
         { "label": "DLSS MFG (3x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_3x" } },
         { "label": "DLSS MFG (4x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_4x" } }
       ],
-      "defaults": { "PS2X_FRAME_GEN": "off", "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" },
-      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_TARGET_FPS": "60" }
+      "defaults": { "PS2X_FRAME_GEN": "off", "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1" }
     },
     {
       "id": "audio_volume",
@@ -515,6 +557,18 @@
         { "label": "Español", "set": { "PS2X_LANG": "es" } }
       ],
       "defaults": { "PS2X_LANG": "auto" }
+    },
+    {
+      "id": "theme",
+      "label": "Theme",
+      "group": "Audio & QoL",
+      "help": "Interface theme for the launcher and all in-game overlays (Auto follows OS).",
+      "choices": [
+        { "label": "Auto (System)", "set": { "PS2X_THEME": "auto" } },
+        { "label": "Light", "set": { "PS2X_THEME": "light" } },
+        { "label": "Dark", "set": { "PS2X_THEME": "dark" } }
+      ],
+      "defaults": { "PS2X_THEME": "light" }
     },
     {
       "id": "perf_overlay",
@@ -578,6 +632,12 @@
       "label": "Logs",
       "help": "Recent game session logs for troubleshooting.",
       "open": "logs"
+    },
+    {
+      "id": "screenshots",
+      "label": "Screenshots",
+      "help": "PNG screenshots captured in-game (F12).",
+      "open": "screenshots"
     },
     {
       "id": "cache",

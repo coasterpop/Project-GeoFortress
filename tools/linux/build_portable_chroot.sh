@@ -8,7 +8,7 @@ DEPS_ARGS=(
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_C_COMPILER=clang-15
     -DCMAKE_CXX_COMPILER=clang++-15
-    -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld-15 -static-libstdc++ -static-libgcc -Wl,--gc-sections -Wl,--icf=safe"
+    -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld-15 -static-libstdc++ -static-libgcc -Wl,--as-needed -Wl,--gc-sections -Wl,--icf=safe"
     -DPS2X_ENABLE_LTO=OFF
     -DPS2X_ENABLE_AGRESSIVE_LOGS=OFF
     -DPS2X_BUILD_ANALYZER=OFF
@@ -46,7 +46,7 @@ cmake -S /mnt/c/sfexa/Project-GeoFortress/launcher/chd -B /build-chd \
     -DCMAKE_CXX_COMPILER=clang++-15 \
     -DCMAKE_C_FLAGS="-O2 -msse4.2" \
     -DCMAKE_CXX_FLAGS="-O2 -msse4.2" \
-    -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld-15 -static-libstdc++ -static-libgcc -Wl,--gc-sections"
+    -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld-15 -static-libstdc++ -static-libgcc -Wl,--as-needed -Wl,--gc-sections"
 cmake --build /build-chd --target GeoChdTool -- -j 16
 
 echo "=== Stripping & inspecting ==="
@@ -59,7 +59,25 @@ strip --strip-unneeded /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/p
 strip --strip-unneeded /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/GeoChdTool
 ls -lh /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/ps2EntryRunner* /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/GeoChdTool
 ldd /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/ps2EntryRunner
+ldd /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/ps2EntryRunner_jp
 ldd /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/GeoChdTool
+for unstripped in /build-us/ps2xRuntime/ps2EntryRunner /build-jp/ps2xRuntime/ps2EntryRunner_jp; do
+    if ! nm "$unstripped" | grep -F 'ffxFsr3UpscalerContextCreate' >/dev/null; then
+        echo "ERROR: built-in Linux FSR 3.1.4 symbol missing in $unstripped" >&2
+        exit 1
+    fi
+done
+for bin in /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/ps2EntryRunner /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/ps2EntryRunner_jp; do
+    if ldd "$bin" | grep -i 'libatomic' >/dev/null; then
+        echo "ERROR: dynamic libatomic.so still linked in $bin" >&2
+        exit 1
+    fi
+    if ! strings "$bin" | grep -F 'cbFSR3UPSCALER_t' >/dev/null; then
+        echo "ERROR: built-in Linux FSR 3.1.4 shader data missing in $bin" >&2
+        exit 1
+    fi
+done
 echo "=== Max GLIBC version required ==="
 readelf -V /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/ps2EntryRunner | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5
+readelf -V /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/ps2EntryRunner_jp | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5
 readelf -V /mnt/c/sfexa/Project-GeoFortress/releases/linux-staging/GeoChdTool | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5

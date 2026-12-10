@@ -106,6 +106,7 @@ std::unordered_map<uint32_t, std::vector<Entry>> s_lists; // sub -> entries sinc
 // that CALL): the body is the recorded entries, so that CALL is not walked (it would run the body twice, and
 // past the body into tags of older frames, since the body ends only at the kick).
 std::unordered_map<uint32_t, uint32_t> s_listStart;
+std::unordered_map<uint32_t, uint32_t> s_bodyHighEnd; // high-water tagCur before any engine-mode wrap
 void noteTag(uint8_t *rdram, uint32_t sub)
 {
     if (s_lists[sub].empty())
@@ -1802,6 +1803,8 @@ void submitFrame(PS2Runtime *runtime)
 
 void logFirstFrame(uint8_t *rdram, R5900Context *ctx)
 {
+    if (!SfexaEngine::Builder::diagLog())
+        return;
     static bool logged = false;
     if (logged)
         return;
@@ -1938,7 +1941,12 @@ bool appendScreenRecords(const uint8_t *rdram, uint32_t list, const GeneratedScr
     const uint8_t ph = sfexa_engine_hooks::isCaptureActive() ? uint8_t(sfexa_engine_hooks::currentRenderPhase()) : 0u;
     if (p.records <= 1)
     {
-        s_lists[list].push_back({Kind::Rows, address + 16u, rows ? rows - 1u : 0u, layout, {}, ph});
+        const uint32_t qwc = rows ? rows - 1u : 0u;
+        const uint32_t src = (address + 16u) & 0x1FFFFFFFu;
+        Entry e{Kind::Rows, address + 16u, qwc, layout, {}, ph};
+        if (qwc && src <= PS2_RAM_SIZE && uint64_t(qwc) * 16u <= PS2_RAM_SIZE - src)
+            e.bytes.assign(rdram + src, rdram + src + size_t(qwc) * 16u);
+        s_lists[list].push_back(std::move(e));
         return true;
     }
     if (address > PS2_RAM_SIZE || rows > (PS2_RAM_SIZE - address) / 16u)
@@ -1951,9 +1959,14 @@ bool appendScreenRecords(const uint8_t *rdram, uint32_t list, const GeneratedScr
         const uint32_t vertices = load32(rdram, address) & 0x7FFFu;
         if (vertices * p.rows >= rows)
             return false;
-        records.push_back({Kind::Rows, address + 16u, vertices * p.rows, layout, {}, ph});
-        address += (vertices * p.rows + 1u) * 16u;
-        rows -= vertices * p.rows + 1u;
+        const uint32_t qwc = vertices * p.rows;
+        const uint32_t src = (address + 16u) & 0x1FFFFFFFu;
+        Entry e{Kind::Rows, address + 16u, qwc, layout, {}, ph};
+        if (qwc && src <= PS2_RAM_SIZE && uint64_t(qwc) * 16u <= PS2_RAM_SIZE - src)
+            e.bytes.assign(rdram + src, rdram + src + size_t(qwc) * 16u);
+        records.push_back(std::move(e));
+        address += (qwc + 1u) * 16u;
+        rows -= qwc + 1u;
     }
     if (rows)
         return false;
@@ -2623,9 +2636,15 @@ void engineTranslate(const uint8_t *rdram, const std::vector<Entry> &entries)
                 s_builder.setDrawPhase(e.phase);
             const uint32_t per = (e.pending >> 8) & 0xFFu;
             s_builder.worldOverlay((e.pending & kWorldOverlay) != 0, unpackOverlayAnchor(e.pending));
-            if (per && e.address < PS2_RAM_SIZE && e.address + e.qwc * 16u <= PS2_RAM_SIZE)
-                s_builder.screenRows(e.pending & 0xFFu, per == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
-                                     reinterpret_cast<const uint32_t (*)[4]>(rdram + e.address), e.qwc / per);
+            if (per && e.qwc)
+            {
+                if (e.bytes.size() >= size_t(e.qwc) * 16u)
+                    s_builder.screenRows(e.pending & 0xFFu, per == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
+                                         reinterpret_cast<const uint32_t (*)[4]>(e.bytes.data()), e.qwc / per);
+                else if (e.address < PS2_RAM_SIZE && e.address + e.qwc * 16u <= PS2_RAM_SIZE)
+                    s_builder.screenRows(e.pending & 0xFFu, per == 3u ? SfexaEngine::Builder::Rows::StRgbaXyz : SfexaEngine::Builder::Rows::RgbaXyz,
+                                         reinterpret_cast<const uint32_t (*)[4]>(rdram + e.address), e.qwc / per);
+            }
             break;
         }
         case Kind::Call:
@@ -3096,7 +3115,7 @@ void eventStillHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (x <= 1.0f && y <= 1.0f && w >= 511.0f && h >= 415.0f && (rgba >> 24) >= 0x7Fu)
         {
             static uint32_t logs = 0;
-            if (logs++ < 8u)
+            if (SfexaEngine::Builder::diagLog() && logs++ < 8u)
                 std::fprintf(stderr, "[engine:side] eventStill id=%u rect=%.0f,%.0f %.0fx%.0f rgba=%08x -> 4:3 middle\n", id, x, y, w, h, rgba);
             s_builder.centeredArt();
         }
@@ -3117,7 +3136,7 @@ void eventShutterHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         if (state == 0x10003u && group != -1 && table != 0u && progress >= 0.999f)
         {
             static uint32_t logs = 0;
-            if (logs++ < 8u)
+            if (SfexaEngine::Builder::diagLog() && logs++ < 8u)
                 std::fprintf(stderr, "[engine:side] eventShutter progress=%.3f -> 4:3 middle\n", progress);
             s_builder.centeredArt();
         }
@@ -3133,8 +3152,74 @@ void ptLightsHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     s_ptLightsOriginal(rdram, ctx, runtime);
 }
 
+constexpr uint32_t kStagingCloseCall = 0x12F420u;
+constexpr uint32_t kPacketRoomHardCall = 0x28A1D0u;
+constexpr uint32_t kPacketRoomSoftCall = 0x28A220u;
+PS2Runtime::RecompiledFunction s_stagingCloseOrig{};
+
+// In engine mode DMAC ch1 never executes the guest RDRAM DMA tag ring (kKick passes flags | 1);
+// wrap tagCur cleanly before it can spill into the adjacent staging buffer on dense scenes.
+inline void guardEngineTagBuffer(uint8_t *rdram, uint32_t sub)
+{
+    if (!s_engine)
+        return;
+    const uint32_t physSub = sub & 0x1FFFFFFFu;
+    if (physSub + 0x24u > PS2_RAM_SIZE)
+        return;
+    const uint32_t tagBase = load32(rdram, physSub + 0x00u);
+    const uint32_t tagCur = load32(rdram, physSub + 0x04u);
+    const uint32_t tagCap = load32(rdram, physSub + 0x18u);
+    if (tagCap <= 128u || tagCur < tagBase)
+        return;
+    uint32_t &hw = s_bodyHighEnd[sub];
+    if (tagCur > hw)
+        hw = tagCur;
+    const uint32_t wrapAt = tagBase + (tagCap - 64u) * 16u;
+    if (tagCur >= wrapAt)
+    {
+        // Keep the opening CALL / END header tags intact and recycle the rest of the tag ring.
+        const uint32_t resetTo = tagBase + 0x40u;
+        std::memcpy(rdram + physSub + 0x04u, &resetTo, 4u);
+    }
+}
+
+// Wrap the guest RDRAM staging cursor back to stgBase between closed chunks once < 256 KB remains.
+// Safe in engine mode because every recorded entry snapshots its staging bytes at append time.
+void stagingCloseHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    const bool entering = (ctx->pc == kStagingCloseCall);
+    const uint32_t ra = entering ? GPR_U32(ctx, 31) : 0u;
+    const uint32_t g = entering ? GPR_U32(ctx, 4) : 0u;
+    s_stagingCloseOrig(rdram, ctx, runtime);
+    if (!entering || !s_engine || ctx->pc != ra || !g)
+        return;
+    const uint32_t physSub = subOf(rdram, g) & 0x1FFFFFFFu;
+    if (physSub + 0x24u > PS2_RAM_SIZE)
+        return;
+    const uint32_t stgBase = load32(rdram, physSub + 0x08u);
+    const uint32_t stgCur = load32(rdram, physSub + 0x0Cu);
+    const uint32_t stgCapBytes = load32(rdram, physSub + 0x14u) << 4u;
+    if (stgCapBytes > 0x80000u && stgCur >= stgBase && stgCur >= stgBase + (stgCapBytes - 0x40000u))
+        std::memcpy(rdram + physSub + 0x0Cu, &stgBase, 4u);
+}
+
+// 0x28A1D0 (hard: >= 0x800 tags, >= 0x20000 staging) and 0x28A220 (soft: >= 0x1800 tags, >= 0x40000 staging)
+// drop late-frame VFX and the circular minimap (0x2B99D0) when the PS2's fixed 16384-tag / 1.61 MB packet ring
+// (0x461430) nears full. In engine mode the native draw list is unbounded and RDRAM cursors wrap safely above.
+void packetHeadroomNative(uint8_t *, R5900Context *ctx, PS2Runtime *)
+{
+    SET_GPR_U64(ctx, 2, 1u);
+    ctx->pc = GPR_U32(ctx, 31);
+}
+
 bool registerEngineHooks(PS2Runtime &runtime)
 {
+    if ((s_stagingCloseOrig = runtime.lookupFunction(kStagingCloseCall)))
+        runtime.registerFunction(kStagingCloseCall, stagingCloseHook);
+    if (runtime.lookupFunction(kPacketRoomHardCall))
+        runtime.registerFunction(kPacketRoomHardCall, packetHeadroomNative);
+    if (runtime.lookupFunction(kPacketRoomSoftCall))
+        runtime.registerFunction(kPacketRoomSoftCall, packetHeadroomNative);
     if ((s_ptLightsOriginal = runtime.lookupFunction(0x12E450u)))
         runtime.registerFunction(0x12E450u, ptLightsHook);
     if ((s_enemyGaugesOriginal = runtime.lookupFunction(0x1D2740u)))
@@ -3295,6 +3380,7 @@ void addRecordSections(PS2Runtime &runtime)
             // so stale RDRAM pointers from the previous scene are never translated on the first post-load kick.
             s_lists.clear();
             s_listStart.clear();
+            s_bodyHighEnd.clear();
             s_pendingBatch = {};
             s_sampleTarget = {};
             s_explicitBind = {};
@@ -3655,6 +3741,7 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         const uint32_t a0 = GPR_U32(ctx, 4), a1 = GPR_U32(ctx, 5), a2 = GPR_U32(ctx, 6);
         if constexpr (Index == 0 || Index == 1)
         {
+            guardEngineTagBuffer(rdram, a0);
             Entry e{Index == 0 ? Kind::Vif : Kind::Direct, a1, a2 & 0xFFFFu, load32(rdram, a0 + 0x28u), {}};
             if (Index == 1 && s_engine)
             {
@@ -3702,6 +3789,7 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         else if constexpr (Index == 2)
         {
             const uint32_t sub = a0 + 0x20u + load32(rdram, a0 + 4u) * 0x40u;
+            guardEngineTagBuffer(rdram, sub);
             noteTag(rdram, sub);
             s_lists[sub].push_back({Kind::Program, a1, 0, 0, {}});
             if (s_engine)
@@ -3709,6 +3797,7 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         }
         else if constexpr (Index == 4)
         {
+            guardEngineTagBuffer(rdram, a0);
             noteTag(rdram, a0);
             s_lists[a0].push_back({Kind::Call, a1, 0, s_engine ? 0x80000000u | s_producer2 : load32(rdram, a0 + 0x28u), {}});
         }
@@ -3717,7 +3806,7 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             const uint32_t sub = a0 + 0x20u + load32(rdram, a0 + 4u) * 0x40u;
             auto &list = s_lists[sub];
             s_bodyBegin = s_listStart[sub];
-            s_bodyEnd = load32(rdram, sub + 4u);
+            s_bodyEnd = std::max(load32(rdram, sub + 4u), s_bodyHighEnd[sub]);
             if (a1 & 1u)
                 ++s_stats.unkicked;
             else
@@ -3787,25 +3876,31 @@ void hook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
                 }
             }
             list.clear();
+            s_bodyHighEnd.erase(sub);
             if (Clock::now() >= s_reportAt)
             {
                 s_reportAt = Clock::now() + std::chrono::seconds(10);
                 std::lock_guard lock(s_queueMutex);
-                report();
+                const bool diag = SfexaEngine::Builder::diagLog();
+                if (diag)
+                    report();
                 if (s_engine)
                 {
                     s_builder.report();
-                    engineReport();
-                    std::fprintf(stderr, "[engine] CPU-sent GIF packets %llu, not read (dropped VU1/VIF1 packets: %llu); frame starts "
-                                 "from the engine: display copies %llu\n",
-                                 (unsigned long long)s_path3Packets.load(), (unsigned long long)s_otherPathGif.load(),
-                                 (unsigned long long)s_displayCopies);
-                    std::fprintf(stderr, "[engine] graphics library without hardware: draw environments %llu, GIF sends %llu, "
-                                 "image loads %llu, path syncs %llu, scratchpad copies %llu (%llu bytes), other DMA sends %llu\n",
-                                 (unsigned long long)s_gsLib.drawEnv.load(), (unsigned long long)s_gsLib.gifSends.load(),
-                                 (unsigned long long)s_gsLib.loadImages.load(), (unsigned long long)s_gsLib.syncPaths.load(),
-                                 (unsigned long long)s_gsLib.sprCopies.load(), (unsigned long long)s_gsLib.sprBytes.load(),
-                                 (unsigned long long)s_gsLib.otherSends.load());
+                    if (diag)
+                    {
+                        engineReport();
+                        std::fprintf(stderr, "[engine] CPU-sent GIF packets %llu, not read (dropped VU1/VIF1 packets: %llu); frame starts "
+                                     "from the engine: display copies %llu\n",
+                                     (unsigned long long)s_path3Packets.load(), (unsigned long long)s_otherPathGif.load(),
+                                     (unsigned long long)s_displayCopies);
+                        std::fprintf(stderr, "[engine] graphics library without hardware: draw environments %llu, GIF sends %llu, "
+                                     "image loads %llu, path syncs %llu, scratchpad copies %llu (%llu bytes), other DMA sends %llu\n",
+                                     (unsigned long long)s_gsLib.drawEnv.load(), (unsigned long long)s_gsLib.gifSends.load(),
+                                     (unsigned long long)s_gsLib.loadImages.load(), (unsigned long long)s_gsLib.syncPaths.load(),
+                                     (unsigned long long)s_gsLib.sprCopies.load(), (unsigned long long)s_gsLib.sprBytes.load(),
+                                     (unsigned long long)s_gsLib.otherSends.load());
+                    }
                 }
             }
         }
