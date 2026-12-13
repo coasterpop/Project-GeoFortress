@@ -103,7 +103,10 @@
         "PS2X_THEME": "light",
         "PS2X_PAD_PROMPTS": "auto",
         "PS2X_HIDE_HUD": "0",
-        "PS2X_SKIP_INTRO": "off"
+        "PS2X_SKIP_INTRO": "off",
+        "PS2X_INPUT_PRESET": "classic",
+        "PS2X_MOUSE_AIM": "off",
+        "PS2X_CURSOR_AUTOHIDE": "1"
       }
     }
   ],
@@ -618,6 +621,43 @@
         { "label": "Logos & intro movie", "set": { "PS2X_SKIP_INTRO": "all" } }
       ],
       "defaults": { "PS2X_SKIP_INTRO": "off" }
+    },
+    {
+      "id": "input_preset",
+      "label": "Control preset",
+      "group": "Controls",
+      "help": "Keyboard and mouse layout preset. Individual keys, mouse buttons, and hotkeys can be customized in the in-game F1 Controls tab or launcher.",
+      "choices": [
+        { "label": "Classic", "set": { "PS2X_INPUT_PRESET": "classic" } },
+        { "label": "PC Mouse + WASD", "set": { "PS2X_INPUT_PRESET": "pc_mouse" } },
+        { "label": "Keyboard Arrows", "set": { "PS2X_INPUT_PRESET": "keyboard_arrows" } },
+        { "label": "Left-Hand Mouse", "set": { "PS2X_INPUT_PRESET": "left_hand" } },
+        { "label": "Custom", "set": { "PS2X_INPUT_PRESET": "custom" } }
+      ],
+      "defaults": { "PS2X_INPUT_PRESET": "classic" }
+    },
+    {
+      "id": "mouse_aim",
+      "label": "Mouse aiming",
+      "group": "Controls",
+      "help": "Aim attacks and magic toward the mouse cursor in 3D gameplay.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_MOUSE_AIM": "off" } },
+        { "label": "Aim & Cast", "set": { "PS2X_MOUSE_AIM": "aim_cast" } },
+        { "label": "Aim Only", "set": { "PS2X_MOUSE_AIM": "aim_only" } }
+      ],
+      "defaults": { "PS2X_MOUSE_AIM": "off" }
+    },
+    {
+      "id": "cursor_autohide",
+      "label": "Auto-hide cursor",
+      "group": "Controls",
+      "help": "Automatically hide the mouse cursor when idle during gameplay or menus.",
+      "choices": [
+        { "label": "On", "set": { "PS2X_CURSOR_AUTOHIDE": "1" } },
+        { "label": "Off", "set": { "PS2X_CURSOR_AUTOHIDE": "0" } }
+      ],
+      "defaults": { "PS2X_CURSOR_AUTOHIDE": "1" }
     }
   ],
   "actions": [

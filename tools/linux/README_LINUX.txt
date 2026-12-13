@@ -1,5 +1,5 @@
 ================================================================
-Project Geo-Fortress (v0.9.0) — Linux x64 & Steam Deck Manual
+Project Geo-Fortress (v0.9.1) — Linux x64 & Steam Deck Manual
 ================================================================
 
 1. SYSTEM REQUIREMENTS
@@ -71,13 +71,21 @@ Open / Close Settings & Save States Overlay:
 
 Menu Navigation:
 - L1 / R1 (LB / RB):     Switch tabs (Display, Graphics, RT & Upscaling,
-                         Audio & QoL, States, System)
+                         Audio & QoL, Controls, States, System)
 - D-pad or Left Stick:   Move selection & change values
 - X / A:                 Apply / Confirm / Load or Save state
 - O / B:                 Close menu
 - Mouse:                 Full hover & click support
 
-Keyboard Shortcuts:
+Keyboard & Mouse Controls (Controls tab):
+- Presets:      Classic (default), PC Mouse + WASD, Keyboard Arrows,
+                Left-Hand Mouse, and Custom dual-slot remapping (keys, mouse
+                buttons, scroll wheel, and hotkeys) with conflict detection.
+- Mouse Aiming: Optional 3D cursor aiming (Off / Aim & Cast / Aim Only),
+                contextual menu confirm/cancel clicks, custom DPI-aware cursor
+                with idle auto-hide, and Hold/Toggle walk modifier.
+
+Keyboard Shortcuts (customizable in Controls tab):
 - F1 / Esc:     In-game settings & save states menu
 - F2:           Hide / show gameplay HUD (keeps dialogs & menus visible)
 - F3:           Cycle performance overlay (Compact / Top Bar / Detailed / Off)
@@ -85,7 +93,7 @@ Keyboard Shortcuts:
 - F6 / F7:      Previous / next savestate slot (1-9)
 - F12:          Save clean PNG screenshot to `screenshots/`
 - Alt + Enter:  Toggle fullscreen / windowed
-- M:            Mute / unmute audio
+- M (or F10):   Mute / unmute audio (`F10` in mouse presets)
 
 In-Game Features:
 - Seamless renderer switching between Geo renderer and paraLLEl-GS
@@ -105,10 +113,14 @@ In-Game Features:
 - Save states:   `states/slot1.state` .. `slot9.state` (+ `slotN.png`; `states/jp/` for NTSC-J)
 - Screenshots:   `screenshots/`
 - Settings:      `ps2EntryRunner.settings.ini` / `ps2EntryRunner_jp.settings.ini`
-- Upgrading:     On first launch after upgrading from v0.8.x to v0.9.0,
-                 settings and shader caches perform a one-time refresh
-                 (previous `.settings.ini` is backed up to `.v08.bak`; language,
-                 saves, save states, game data, and upscalers are preserved).
+                 (and `ps2EntryRunner.controls.ini` / `ps2EntryRunner_jp.controls.ini` when customized)
+- Upgrading:     When upgrading from v0.9.0 to v0.9.1, keep your `data/`,
+                 `mc0/`, `mc1/`, `states/`, `upscalers/`, `.settings.ini`, and
+                 `.controls.ini` files — existing settings are preserved. When
+                 upgrading from v0.8.x, first launch performs a one-time
+                 settings and shader cache refresh (previous `.settings.ini` is
+                 backed up to `.v08.bak`; language, saves, save states, game
+                 data, and upscalers are preserved).
 - Run logs:      `logs/run_YYYYMMDD_HHMMSS.log` (last 5 runs kept automatically, capped at 16 MB)
 
 

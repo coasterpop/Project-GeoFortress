@@ -20,7 +20,8 @@ foreach($name in @('launcher.ico','project-sword.ico')) {
 $runner='C:\sfexa\PS2Recomp\out\build-clang\ps2xRuntime\ps2EntryRunner.exe'
 Copy-Item -LiteralPath $runner -Destination (Join-Path $destination 'runtime')
 $runnerJp='C:\sfexa\PS2Recomp\out\build-clang-jp\ps2xRuntime\ps2EntryRunner_jp.exe'
-if(Test-Path -LiteralPath $runnerJp){Copy-Item -LiteralPath $runnerJp -Destination (Join-Path $destination 'runtime')}
+if(!(Test-Path -LiteralPath $runnerJp)){throw "Required JP runner binary is missing: $runnerJp"}
+Copy-Item -LiteralPath $runnerJp -Destination (Join-Path $destination 'runtime')
 $runnerDir = Split-Path $runner -Parent
 $requiredDlls = @(
  'avcodec-61.dll','avutil-59.dll','swscale-8.dll','swresample-5.dll',
@@ -34,14 +35,14 @@ foreach($dll in $requiredDlls) {
  Copy-Item -LiteralPath $dllPath -Destination (Join-Path $destination 'runtime')
 }
 # Fresh defaults, never copy the owner's settings, memory cards, logs or caches.
-$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_INTERP=sinc','PS2X_AUDIO_MUTE=0','PS2X_AUDIO_VOLUME=100','PS2X_CONFIG_VERSION=2','PS2X_DISTANCE_CULLING=original','PS2X_DLSS_PRESET=auto','PS2X_DLSS_RR_PRESET=auto','PS2X_DRAW_DISTANCE=1','PS2X_DYNAMIC_FPS=0','PS2X_FRAME_GEN=off','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_HIDE_HUD=0','PS2X_LANG=auto','PS2X_NATIVE_BLUR=1','PS2X_OUTLINES=1','PS2X_PAD_PROMPTS=auto','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=mailbox','PS2X_PT_DENOISER=reblur','PS2X_PT_MODE=0','PS2X_RT_QUALITY=high','PS2X_SHARPEN=0','PS2X_SHOW_FPS=1','PS2X_SKIP_INTRO=off','PS2X_TARGET_FPS=60','PS2X_THEME=light','PS2X_UPSCALER=off','PS2X_UPSCALER_HUD=0','PS2X_UPSCALER_QUALITY=quality','PS2X_WINDOW_MODE=borderless')
+$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_INTERP=sinc','PS2X_AUDIO_MUTE=0','PS2X_AUDIO_VOLUME=100','PS2X_CONFIG_VERSION=2','PS2X_CURSOR_AUTOHIDE=1','PS2X_DISTANCE_CULLING=original','PS2X_DLSS_PRESET=auto','PS2X_DLSS_RR_PRESET=auto','PS2X_DRAW_DISTANCE=1','PS2X_DYNAMIC_FPS=0','PS2X_FRAME_GEN=off','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_HIDE_HUD=0','PS2X_INPUT_PRESET=classic','PS2X_LANG=auto','PS2X_MOUSE_AIM=off','PS2X_NATIVE_BLUR=1','PS2X_OUTLINES=1','PS2X_PAD_PROMPTS=auto','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=mailbox','PS2X_PT_DENOISER=reblur','PS2X_PT_MODE=0','PS2X_RT_QUALITY=high','PS2X_SHARPEN=0','PS2X_SHOW_FPS=1','PS2X_SKIP_INTRO=off','PS2X_TARGET_FPS=60','PS2X_THEME=light','PS2X_UPSCALER=off','PS2X_UPSCALER_HUD=0','PS2X_UPSCALER_QUALITY=quality','PS2X_WINDOW_MODE=borderless')
 [IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner.settings.ini'),$defaults)
-if(Test-Path -LiteralPath $runnerJp){[IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner_jp.settings.ini'),$defaults)}
+[IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner_jp.settings.ini'),$defaults)
 $repoTag = ''
 $repoCommit = ''
 try { $repoTag = (& git -C $root describe --tags --exact-match 2>$null | Select-Object -First 1).Trim() } catch {}
 try { $repoCommit = (& git -C $root rev-parse --short HEAD 2>$null | Select-Object -First 1).Trim() } catch {}
-if (!$repoTag) { $repoTag = '0.9.0 Beta' }
+if (!$repoTag) { $repoTag = '0.9.1 Beta' }
 @{schema=1;version=$repoTag;commit=$repoCommit;repository='https://github.com/coasterpop/Project-GeoFortress';game='Shining Force EXA';region='NTSC-U / NTSC-J';serial='SLUS-21567 / SLPM-66646';elfSha256='82e4a390a0865699db094be1518bdb5b70994ba3e8c9d001c5cd626bff3afee3';jpElfSha256='bc5ee157fa4e61e34895652ec623754ec2bf5787b28b30ac8e060f2257882548';containsDiscData=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'release.json') -Encoding UTF8
 Copy-Item -LiteralPath 'C:\sfexa\PS2Recomp\LICENSE' -Destination (Join-Path $destination 'licenses\PS2Recomp-GPL-3.0.txt')
 Get-ChildItem -LiteralPath 'C:\sfexa\PS2Recomp\out\build-clang\_deps' -Directory -Filter '*-src' | ForEach-Object {
@@ -85,6 +86,7 @@ $inventory=@(Get-ChildItem -LiteralPath $destination -Recurse -File | Sort-Objec
 $bad=@(Get-ChildItem -LiteralPath $destination -Recurse -File | Where-Object {
  $_.Name -match '^(SLUS_|SLPM_|SYSTEM\.CNF|0FLIST\.DIR|dirinfo\.bin|modules\.bin|ioprp)' -or
  $_.Name -match '^(sl\..*\.dll|nvngx_.*\.dll|amd_fidelityfx_.*\.dll)$' -or
+ $_.Name -match '\.controls\.ini$' -or
  $_.Extension -in '.iso','.chd','.irx','.img','.pdb','.log','.state','.mcd','.ps2'
 })
 if($bad.Count){throw ('Unexpected disc data, upscaler DLLs, or development files in release folder: ' + (($bad | ForEach-Object Name) -join ', '))}

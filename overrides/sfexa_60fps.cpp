@@ -14,6 +14,7 @@
 #include "ps2_runtime_macros.h"
 #include "game_overrides.h"
 #include "runtime/sfexa_hitch.h"
+#include "runtime/ps2_game_mode.h"
 #include "runtime/ps2_host_menu.h"
 #include "sfexa_rate_trap.h"
 #include "sfexa_sub_tick_draws.h"
@@ -2655,10 +2656,19 @@ namespace
     {
         constexpr uint32_t kFlags = sfexa_region::addr(0x4C4FC0u);
         const uint32_t flags = FAST_READ32(kFlags);
-        if (s_tick)
-            s_listMenuRequested = (flags & 2u) != 0u;
-        else if (s_listMenuRequested)
-            FAST_WRITE32(kFlags, flags | 2u);
+        if (s_enabled)
+        {
+            if (s_tick)
+                s_listMenuRequested = (flags & 2u) != 0u;
+            else if (s_listMenuRequested)
+                FAST_WRITE32(kFlags, flags | 2u);
+            if (s_listMenuRequested)
+                ps2_game_mode::notifyListMenuFrame();
+        }
+        else if ((flags & 2u) != 0u)
+        {
+            ps2_game_mode::notifyListMenuFrame();
+        }
         s_listMenuDraw(rdram, ctx, runtime);
     }
 
@@ -4584,7 +4594,8 @@ namespace
         s_particleList = runtime.lookupFunction(sfexa_region::addr(0x2C4150u));
         install(runtime, sfexa_region::addr(0x2C4150u), &particleList60);
         s_listMenuDraw = runtime.lookupFunction(0x222590u);
-        install(runtime, 0x222590u, &listMenuDraw60);
+        if (s_listMenuDraw)
+            runtime.registerFunction(0x222590u, &listMenuDraw60);
         s_windowsUpdate = runtime.lookupFunction(0x220EC0u);
         install(runtime, 0x220EC0u, &windowsUpdate60);
         s_cameraView = runtime.lookupFunction(0x1DB1B0u);

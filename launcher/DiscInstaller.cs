@@ -283,7 +283,7 @@ public static class ExaDiscInstaller
         return null;
     }
 
-    public static void Install(string discFile, string destination, string expectedElfHash, string progressFile) {
+    public static void Install(string discFile, string destination, string progressFile) {
         destination = Path.GetFullPath(destination);
         if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Game data already exists. The installer never overwrites an installation.");
         string parent = Path.GetDirectoryName(destination);
@@ -358,7 +358,7 @@ public static class ExaDiscInstaller
         }
     }
 
-    public static void InstallFolder(string sourceFolder, string destination, string expectedElfHash, string progressFile) {
+    public static void InstallFolder(string sourceFolder, string destination, string progressFile) {
         sourceFolder = Path.GetFullPath(sourceFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         destination = Path.GetFullPath(destination);
         if (!Directory.Exists(sourceFolder)) throw new DirectoryNotFoundException("Selected game folder does not exist.");

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-v0.9.0}"
+VERSION="${1:-v0.9.1}"
 PROJ="/mnt/c/sfexa/Project-GeoFortress"
 STAGING="$PROJ/releases/linux-staging"
 STAGE="/tmp/ProjectGeoFortress-Linux"
@@ -82,6 +82,7 @@ PS2X_AUDIO_INTERP=sinc
 PS2X_AUDIO_MUTE=0
 PS2X_AUDIO_VOLUME=100
 PS2X_CONFIG_VERSION=2
+PS2X_CURSOR_AUTOHIDE=1
 PS2X_DISTANCE_CULLING=original
 PS2X_DLSS_PRESET=auto
 PS2X_DLSS_RR_PRESET=auto
@@ -93,7 +94,9 @@ PS2X_GSN_MSAA=1
 PS2X_GSN_SPRITE_FILTER=0
 PS2X_GS_BACKEND=engine
 PS2X_HIDE_HUD=0
+PS2X_INPUT_PRESET=classic
 PS2X_LANG=auto
+PS2X_MOUSE_AIM=off
 PS2X_NATIVE_BLUR=1
 PS2X_OUTLINES=1
 PS2X_PAD_PROMPTS=auto
@@ -120,6 +123,7 @@ BAD_FILES="$(find "$STAGE" -type f \( \
     -iname '0FLIST.DIR' -o -iname 'dirinfo.bin' -o -iname 'modules.bin' -o -iname 'ioprp*' -o \
     -iname '*.iso' -o -iname '*.chd' -o -iname '*.img' -o -iname '*.irx' -o \
     -iname '*.state' -o -iname '*.mcd' -o -iname '*.ps2' -o -iname '*.pdb' -o -iname '*.log' -o \
+    -iname '*.controls.ini' -o \
     -iname 'libnvidia-ngx-*.so*' -o -iname 'sl.*.dll' -o -iname 'nvngx_*.dll' -o -iname 'amd_fidelityfx_*.dll' \
 \))"
 if [[ -n "$BAD_FILES" ]]; then

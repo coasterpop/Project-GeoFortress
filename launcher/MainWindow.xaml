@@ -209,8 +209,8 @@
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Bd" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="8,0">
-       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <Border x:Name="Bd" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="5,0">
+       <TextBlock Text="{TemplateBinding Content}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
@@ -595,6 +595,92 @@
    <Setter Property="Padding" Value="14,12"/>
    <Setter Property="Margin" Value="5"/>
   </Style>
+
+  <!-- Key / Mouse Binding Slot Button -->
+  <Style x:Key="BindingSlotButton" TargetType="Button">
+   <Setter Property="Height" Value="30"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontMono}"/>
+   <Setter Property="FontSize" Value="11.5"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThText}"/>
+   <Setter Property="Background" Value="{DynamicResource ThInputBg}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource ThInputBorder}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="8,0">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThInputBgHov}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThAccentGold}"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Opacity" Value="0.86"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Theme-Aware Expander (Light & Dark) -->
+  <Style TargetType="Expander">
+   <Setter Property="Foreground" Value="{DynamicResource ThText}"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Expander">
+      <StackPanel>
+       <ToggleButton x:Name="HeaderToggle" IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                     Foreground="{TemplateBinding Foreground}" Cursor="Hand" Focusable="False" HorizontalContentAlignment="Stretch">
+        <ToggleButton.Template>
+         <ControlTemplate TargetType="ToggleButton">
+          <Border x:Name="HdrBd" CornerRadius="5" Background="Transparent" Padding="2,4">
+           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Border x:Name="ChevBox" Width="20" Height="20" CornerRadius="4" Background="{DynamicResource ThInputBg}" BorderBrush="{DynamicResource ThInputBorder}" BorderThickness="1" Margin="0,0,9,0">
+             <Path x:Name="Arrow" Data="M 0 0 L 4.5 4 L 0 8 Z" Fill="{DynamicResource ThMuted}" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+              <Path.RenderTransform>
+               <RotateTransform Angle="0"/>
+              </Path.RenderTransform>
+             </Path>
+            </Border>
+            <ContentPresenter ContentSource="Content" TextElement.Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
+           </StackPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="ChevBox" Property="Background" Value="{DynamicResource ThInputBgHov}"/>
+            <Setter TargetName="ChevBox" Property="BorderBrush" Value="{DynamicResource ThAccentGold}"/>
+            <Setter TargetName="Arrow" Property="Fill" Value="{DynamicResource ThAccentGold}"/>
+           </Trigger>
+           <Trigger Property="IsChecked" Value="True">
+            <Setter TargetName="Arrow" Property="Fill" Value="{DynamicResource ThAccentGold}"/>
+            <Setter TargetName="Arrow" Property="RenderTransform">
+             <Setter.Value>
+              <RotateTransform Angle="90"/>
+             </Setter.Value>
+            </Setter>
+           </Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate>
+        </ToggleButton.Template>
+        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+       </ToggleButton>
+       <ContentPresenter x:Name="ExpandSite" Visibility="Collapsed" Margin="0,4,0,0"/>
+      </StackPanel>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsExpanded" Value="True">
+        <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
  </Window.Resources>
 
  <!-- Adaptive Root Grid -->
@@ -611,7 +697,7 @@
    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
     <TextBlock Text="GEO-FORTRESS" FontFamily="{StaticResource FontMono}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" VerticalAlignment="Center" IsHitTestVisible="False"/>
     <TextBlock Text="  //  " FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center" IsHitTestVisible="False"/>
-    <TextBlock FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" VerticalAlignment="Center" IsHitTestVisible="False"><Run x:Name="VersionLabel" Text="v0.9.0 Beta"/></TextBlock>
+    <TextBlock FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" VerticalAlignment="Center" IsHitTestVisible="False"><Run x:Name="VersionLabel" Text="v0.9.1 Beta"/></TextBlock>
     <TextBlock Text="  //  " FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center" IsHitTestVisible="False"/>
     <Button x:Name="RegionSwitchBtn" Cursor="Hand" VerticalAlignment="Center" Padding="0" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Game Region">
      <Button.Template>
@@ -811,6 +897,7 @@
         <Button x:Name="TabGraphics" Content="Graphics" Style="{StaticResource RailTabButton}"/>
         <Button x:Name="TabRtUpscaling" Content="RT &amp; Upscaling" Style="{StaticResource RailTabButton}"/>
         <Button x:Name="TabAudioQol" Content="Audio &amp; QoL" Style="{StaticResource RailTabButton}"/>
+        <Button x:Name="TabControls" Content="Controls" Style="{StaticResource RailTabButton}"/>
         <Button x:Name="TabData" Content="Data &amp; Saves" Style="{StaticResource RailTabButton}"/>
 
         <Rectangle Height="1" Fill="{DynamicResource ThRailBorder}" Margin="4,14,4,12"/>
@@ -835,7 +922,7 @@
 
       <Grid Grid.Row="0" Margin="0,0,0,12">
        <TextBlock x:Name="SettingsHeaderTitle" Text="Display" FontFamily="{StaticResource FontDisplay}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource ThTitle}"/>
-       <TextBlock Text="In-game: R1+Select / F1  &#x00B7;  Perf: F3" FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
+       <TextBlock x:Name="SettingsHeaderHotkeys" Text="In-game: R1+Select / F1  &#x00B7;  Perf: F3" FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
       </Grid>
 
       <Grid Grid.Row="1">
@@ -878,9 +965,24 @@
             <ColumnDefinition Width="Auto"/>
            </Grid.ColumnDefinitions>
            <TextBlock x:Name="HidePlayingLabel" Grid.Column="0" Text="Hide launcher window while playing" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource ThText}" VerticalAlignment="Center" Margin="0,0,16,0"/>
-           <CheckBox x:Name="HidePlaying" Grid.Column="1" Style="{StaticResource ToggleSwitch}" AutomationProperties.Name="Hide launcher window while playing"/>
+           <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <TextBlock x:Name="HidePlayingState" Text="On" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource ThText}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <CheckBox x:Name="HidePlaying" Style="{StaticResource ToggleSwitch}" AutomationProperties.Name="Hide launcher window while playing"/>
+           </StackPanel>
           </Grid>
          </Border>
+        </StackPanel>
+       </ScrollViewer>
+
+       <ScrollViewer x:Name="ControlsTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+        <StackPanel>
+         <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="14,10,14,10" Margin="0,0,0,10">
+          <StackPanel x:Name="ControlsGeneralHost"/>
+         </Border>
+         <Border x:Name="ControlsConflictBanner" Visibility="Collapsed" CornerRadius="6" BorderThickness="1" Padding="12,8" Margin="0,0,0,10">
+          <TextBlock x:Name="ControlsConflictText" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+         </Border>
+         <StackPanel x:Name="ControlsBindingsHost"/>
         </StackPanel>
        </ScrollViewer>
 
@@ -1062,6 +1164,23 @@
      <Button x:Name="PickSaveFile" Content="Select Memory Card / Save File (.ps2, .psu, .mcd)" Style="{StaticResource PrimaryButton}" Height="44" FontSize="15" Margin="0,0,0,10"/>
      <Button x:Name="PickSaveFolder" Content="Select PCSX2 / PS2 Save Folder" Style="{StaticResource SecondaryButton}" Height="40" FontSize="14.5" Margin="0,0,0,16"/>
      <Button x:Name="CancelImportSave" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="96" Margin="0"/>
+    </StackPanel>
+   </Border>
+  </Grid>
+
+  <!-- ==================== BINDING CAPTURE MODAL ==================== -->
+  <Grid x:Name="BindingCapturePanel" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource ThBackdrop}">
+   <Border Width="470" Background="{DynamicResource ThModalBg}" BorderBrush="{DynamicResource ThAccentGold}" BorderThickness="1.5" CornerRadius="8" Padding="28,24" VerticalAlignment="Center">
+    <Border.Effect>
+     <DropShadowEffect Color="#080C12" ShadowDepth="8" BlurRadius="28" Opacity="0.42"/>
+    </Border.Effect>
+    <StackPanel>
+     <TextBlock x:Name="CaptureKicker" Text="CONTROLS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}"/>
+     <TextBlock x:Name="CaptureTitle" Text="Attack (&#x00D7;) — Slot 1" FontFamily="{StaticResource FontDisplay}" FontSize="21" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" TextWrapping="Wrap" Margin="0,3,0,10"/>
+     <TextBlock x:Name="CapturePrompt" Text="Press any key or mouse button..." FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource ThText}" Margin="0,0,0,14"/>
+     <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="5" Padding="12,8">
+      <TextBlock x:Name="CaptureHint" Text="Esc &#x2014; cancel   &#x00B7;   Backspace &#x2014; clear" FontFamily="{StaticResource FontMono}" FontSize="12" HorizontalAlignment="Center" Foreground="{DynamicResource ThMutedStrong}"/>
+     </Border>
     </StackPanel>
    </Border>
   </Grid>

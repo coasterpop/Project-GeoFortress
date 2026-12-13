@@ -256,7 +256,7 @@ verify_and_write_install_json() {
     fi
     local actual_hash="$expected_hash"
     if command -v sha256sum >/dev/null 2>&1; then
-        actual_hash="$(sha256sum "$elf_path" | awk '{print tolower($1)}')"
+        actual_hash="$(sha256sum -- "$elf_path" | awk '{sub(/^\\/, "", $1); print tolower($1)}')"
         if [[ "$actual_hash" != "$expected_hash" ]]; then
             echo "Unsupported or modified executable ($elf_name). Expected original $serial ($region) disc." >&2
             return 2
@@ -267,9 +267,12 @@ verify_and_write_install_json() {
     return 0
 }
 
+LAST_EXTRACTED_DIR=""
+
 extract_into_data_dir() {
     local img="$1"
     local dest="$2"
+    LAST_EXTRACTED_DIR=""
     mkdir -p "$dest"
     local staging="$dest/.staging.$$"
     rm -rf "$staging"
@@ -293,8 +296,10 @@ extract_into_data_dir() {
     else
         target_dir="$dest/game_us"
     fi
+    chmod -R u+w "$target_dir" 2>/dev/null || true
     rm -rf "$target_dir"
     mv "$staging" "$target_dir"
+    LAST_EXTRACTED_DIR="$target_dir"
     return 0
 }
 
@@ -333,6 +338,7 @@ if [[ "$MODE" == "prepare" ]]; then
     if [[ -d "$SRC" ]]; then
         echo "progress 0.15 Copying extracted Shining Force EXA disc files..."
         cp -a "$SRC/." "$STAGING_DIR/" || prep_rc=$?
+        chmod -R u+w "$STAGING_DIR" 2>/dev/null || true
     elif [[ -f "$SRC" ]]; then
         echo "progress 0.15 Extracting Shining Force EXA disc image..."
         extract_disc_image "$SRC" "$STAGING_DIR" >&2 || prep_rc=$?
@@ -352,6 +358,7 @@ if [[ "$MODE" == "prepare" ]]; then
         exit 2
     fi
 
+    chmod -R u+w "$TARGET_GAME_DIR" 2>/dev/null || true
     rm -rf "$TARGET_GAME_DIR"
     mkdir -p "$(dirname -- "$TARGET_GAME_DIR")"
     mv "$STAGING_DIR" "$TARGET_GAME_DIR"
@@ -383,11 +390,16 @@ else
             lower_arg="${arg,,}"
             if [[ "$lower_arg" == *.iso || "$lower_arg" == *.chd || "$lower_arg" == *.bin || "$lower_arg" == *.cue || "$lower_arg" == *.img ]]; then
                 extract_into_data_dir "$arg" "$SCRIPT_DIR/data"
-                for cand_dir in "$SCRIPT_DIR/data/game_us" "$SCRIPT_DIR/data/game_jp" "$SCRIPT_DIR/data"; do
-                    [[ -d "$cand_dir" ]] || continue
-                    ELF_PATH="$(find_elf_in_dir "$cand_dir" || true)"
-                    [[ -n "$ELF_PATH" ]] && break
-                done
+                if [[ -n "$LAST_EXTRACTED_DIR" && -d "$LAST_EXTRACTED_DIR" ]]; then
+                    ELF_PATH="$(find_elf_in_dir "$LAST_EXTRACTED_DIR" || true)"
+                fi
+                if [[ -z "$ELF_PATH" ]]; then
+                    for cand_dir in "$SCRIPT_DIR/data/game_us" "$SCRIPT_DIR/data/game_jp" "$SCRIPT_DIR/data"; do
+                        [[ -d "$cand_dir" ]] || continue
+                        ELF_PATH="$(find_elf_in_dir "$cand_dir" || true)"
+                        [[ -n "$ELF_PATH" ]] && break
+                    done
+                fi
             else
                 ELF_PATH="$arg"
             fi
@@ -437,11 +449,16 @@ else
         done
         if [[ ${#IMAGES[@]} -ge 1 ]]; then
             extract_into_data_dir "${IMAGES[0]}" "$SCRIPT_DIR/data"
-            for cand_dir in "$SCRIPT_DIR/data/game_us" "$SCRIPT_DIR/data/game_jp" "$SCRIPT_DIR/data"; do
-                [[ -d "$cand_dir" ]] || continue
-                ELF_PATH="$(find_elf_in_dir "$cand_dir" || true)"
-                [[ -n "$ELF_PATH" ]] && break
-            done
+            if [[ -n "$LAST_EXTRACTED_DIR" && -d "$LAST_EXTRACTED_DIR" ]]; then
+                ELF_PATH="$(find_elf_in_dir "$LAST_EXTRACTED_DIR" || true)"
+            fi
+            if [[ -z "$ELF_PATH" ]]; then
+                for cand_dir in "$SCRIPT_DIR/data/game_us" "$SCRIPT_DIR/data/game_jp" "$SCRIPT_DIR/data"; do
+                    [[ -d "$cand_dir" ]] || continue
+                    ELF_PATH="$(find_elf_in_dir "$cand_dir" || true)"
+                    [[ -n "$ELF_PATH" ]] && break
+                done
+            fi
         fi
     fi
 
@@ -490,6 +507,12 @@ if [[ -n "$RECOMP_DATA" ]]; then
     if [[ ! -f "$EXT_INI" && -f "$RUNNER_INI" ]]; then
         cp -f "$RUNNER_INI" "$EXT_INI" || true
     fi
+    # Migrate existing controls.ini alongside settings.ini if present (never create an empty file).
+    RUNNER_CONTROLS="${RUNNER}.controls.ini"
+    EXT_CONTROLS="$RECOMP_DATA/ps2EntryRunner.controls.ini"
+    if [[ ! -f "$EXT_CONTROLS" && -f "$RUNNER_CONTROLS" ]]; then
+        cp -f "$RUNNER_CONTROLS" "$EXT_CONTROLS" || true
+    fi
     export PS2X_SETTINGS_FILE="$EXT_INI"
 
     RECOMP_MODE="${RECOMPLAUNCHER_MODE:-}"
@@ -527,6 +550,7 @@ PS2X_AUDIO_INTERP=sinc
 PS2X_AUDIO_MUTE=0
 PS2X_AUDIO_VOLUME=100
 PS2X_CONFIG_VERSION=2
+PS2X_CURSOR_AUTOHIDE=1
 PS2X_DISTANCE_CULLING=original
 PS2X_DLSS_PRESET=auto
 PS2X_DLSS_RR_PRESET=auto
@@ -538,7 +562,9 @@ PS2X_GSN_MSAA=1
 PS2X_GSN_SPRITE_FILTER=0
 PS2X_GS_BACKEND=engine
 PS2X_HIDE_HUD=0
+PS2X_INPUT_PRESET=classic
 PS2X_LANG=${saved_lang}
+PS2X_MOUSE_AIM=off
 PS2X_NATIVE_BLUR=1
 PS2X_OUTLINES=1
 PS2X_PAD_PROMPTS=auto
@@ -640,8 +666,8 @@ export SFEXA_LAUNCHER_HANDOFF=1
 bounded_log_tee() {
     local logfile="$1"
     if command -v awk >/dev/null 2>&1; then
-        awk -v out="$logfile" -v maxb=16777216 -v cap=64 '
-            BEGIN { bytes = 0; trunc = 0; head = 0; cnt = 0 }
+        SFEXA_LOGFILE="$logfile" awk -v maxb=16777216 -v cap=64 '
+            BEGIN { out = ENVIRON["SFEXA_LOGFILE"]; bytes = 0; trunc = 0; head = 0; cnt = 0 }
             {
                 print $0
                 fflush()

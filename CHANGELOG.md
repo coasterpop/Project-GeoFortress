@@ -4,6 +4,22 @@ Notable changes to Project Geo-Fortress.
 
 ---
 
+## [0.9.1 Beta] — 2026-12-13
+
+### Added
+- **Native keyboard & mouse support with full remapping** — Added a dedicated input bindings system (`ps2EntryRunner.controls.ini`) across the runtime, in-game `F1` overlay (7th `Controls` tab), Windows launcher (`Settings → Controls`), `recomplauncher.json`, and Linux `GeoFortress.sh`:
+  - Four built-in presets (`Classic`, `PC Mouse + WASD`, `Keyboard Arrows`, `Left-Hand Mouse`) plus `Custom`, with dual-slot keyboard, mouse button, and scroll-wheel remapping, full gamepad button remapping, rebindable host hotkeys (`Ctrl`/`Alt`/`Shift` + key), and live conflict highlighting.
+  - Analog 8-way WASD / Arrow left-stick movement with a `Hold` or `Toggle` walk modifier, 3D camera-ray mouse aiming (`Off`, `Aim & Cast`, `Aim Only`), contextual left/right-click menu confirmation and cancellation, and an embedded DPI-scaled custom cursor with idle auto-hide (`PS2X_CURSOR_AUTOHIDE`).
+  - Live 7-language `Controls` tabs and dynamic hotkey labels across the launcher footer and in-game overlay while preserving existing `.settings.ini` files.
+
+### Fixed
+- **AMD Vulkan present & RHI spec hardening** — Replaced push descriptors, `GENERAL` present sampling, coarse barriers, and `vkCmdClearColorImage` on swapchain images with pooled pre-allocated descriptor sets and exact Sync2 image layout transitions in the Vulkan present path, defaulted AMD GPUs to shared-queue presentation, routed Vulkan 1.2 `*KHR` entry points cleanly, and gated bindless textures on `VkPhysicalDeviceVulkan12Properties` `UpdateAfterBind` limits, resolving black-screen output on affected AMD RDNA drivers.
+- **Geo RT modular terrain-chunk shadow & RTAO seams** — Eliminated diagonal dark seams across modular terrain boundaries on grass, desert, and glacier stages without affecting real contact shadows or runtime performance.
+- **Upscaler, hardware gating & `--check-gpu` fixes** — Fixed clean `--check-gpu` exit on Windows when NVIDIA Streamline DLSS-G DLLs are installed, aligned the Classic Geo + Windows DLSS reactive mask format (`R32Float`), added Linux NGX DLSS handle guards, and added live hardware capability gating for Geo RT and DLSS in the in-game `F1` menu.
+- **Launcher, Linux script & runtime stability** — Preserved hand-edited `controls.ini` values when saving `.settings.ini`, fixed standalone Japan (`SLPM-66646`) `Reset to defaults` clearing stale `controls.ini`, updated Linux `./GeoFortress.sh` to launch the newly extracted region directly and add write permissions after copying read-only ISO9660/DVD directories during `--prepare`, hardened audio/savestate thread-safety, and reduced periodic audio log output.
+
+---
+
 ## [0.9.0 Beta] — 2026-12-10
 
 ### Added
@@ -144,7 +160,7 @@ Notable changes to Project Geo-Fortress.
 - **5-tab in-game menu** — Reorganized the `R1 + Select` / `Esc` / `F1` overlay into `Display`, `Graphics`, `Gameplay`, `States`, and `System`.
 - **Save states manager** — Built-in `States` tab for slots 1–9 with timestamps, file sizes, save/load, and two-step delete.
 - **Draw distance (`PS2X_DRAW_DISTANCE`)** — Live scaling (`1× (PS2)` default, `1.5×`, `2×`, `3×`).
-- **Sprite filtering (`PS2X_SPRITE_FILTER`)** — Live toggle between crisp nearest-neighbor (default) and bilinear filtering in the Geo renderer.
+- **Sprite filtering (`PS2X_GSN_SPRITE_FILTER`)** — Live toggle between crisp nearest-neighbor (default) and bilinear filtering in the Geo renderer.
 - **Redesigned launcher settings** — 5-tab settings view in `GeoFortress.exe` including a `Debug` tab for `PS2X_*` diagnostic switches and `Reset Defaults`.
 
 ### Fixed

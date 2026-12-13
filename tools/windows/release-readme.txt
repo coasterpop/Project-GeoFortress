@@ -1,4 +1,4 @@
-Project Geo-Fortress (0.9.0 Beta)
+Project Geo-Fortress (0.9.1 Beta)
 Static Recompilation & Native Windows PC Port of Shining Force EXA (PS2, 2007)
 Repository: https://github.com/coasterpop/Project-GeoFortress
 
@@ -10,14 +10,14 @@ native Vulkan 1.2+ Geo renderer or paraLLEl-GS. Both USA (NTSC-U / Undub) and
 Japan (NTSC-J) editions are supported side by side.
 
 REQUIREMENTS
-- Windows 10 or 11 (64-bit) with a Vulkan 1.2+ capable GPU and current drivers
-  (32-bit Windows and Windows 7/8 are not supported)
+- Windows 10 or 11 (64-bit) on an AVX2-capable x64 CPU with a Vulkan 1.2+
+  capable GPU and current drivers (32-bit Windows and Windows 7/8 are not supported)
 - Microsoft Visual C++ 2015-2022 Redistributable (x64)
 - Your own legally obtained copy of Shining Force EXA:
   - USA / NTSC-U (SLUS-21567, including Undub)
   - Japan / NTSC-J (SLPM-66646)
 - ~4.5 GB of free disk space per installed region
-- Gamepad (recommended, with SDL3 rumble support) or keyboard
+- Gamepad (recommended, with SDL3 rumble support) or keyboard & mouse
 
 QUICK START
 1. Extract the entire release folder to a writable directory
@@ -38,11 +38,18 @@ Supported disc formats:
 - Extracted disc folders containing SLUS_215.67 or SLPM_666.46 and game data
 
 CONTROLS & HOTKEYS
+Native keyboard and mouse controls include 4 presets (Classic, PC Mouse + WASD,
+Keyboard Arrows, Left-Hand Mouse) plus Custom dual-slot remapping, 3D mouse
+aiming (Off / Aim & Cast / Aim Only), contextual menu clicks, a custom
+auto-hiding cursor, and Hold/Toggle walking — configurable in both
+GeoFortress.exe (Settings > Controls) and the in-game F1 Controls tab.
+
 - R1 + Select, Esc, or F1 : Open / close in-game settings menu
                             (Display with Sharp / Smooth / Lanczos AR / FSR 1.0 EASU
                              & RCAS sharpening, Graphics, RT & Upscaling with
-                             Normal/High RT quality, Audio & QoL, States manager
-                             with 9 preview slots, and System — 7 languages,
+                             Normal/High RT quality, Audio & QoL, Controls with
+                             presets & full remapping, States manager with
+                             9 preview slots, and System — 7 languages,
                              embedded OFL fonts, and Light default / Dark / Auto themes)
 - Alt + Enter             : Toggle windowed / borderless fullscreen
 - F2                      : Hide / show gameplay HUD (keeps dialogs & menus)
@@ -51,7 +58,7 @@ CONTROLS & HOTKEYS
 - F5 / F9                 : Quick save / load savestate
 - F6 / F7                 : Previous / next savestate slot (1-9)
 - F12                     : Save clean PNG screenshot to screenshots/
-- M                       : Toggle audio mute
+- M (F10 in mouse presets): Toggle audio mute
 
 OPTIONAL RT & UPSCALER LIBRARIES
 - Open Settings > RT & Upscaling in GeoFortress.exe to download official
@@ -67,15 +74,19 @@ This release package is portable:
 - Save states & thumbs: states/slot1.state .. slot9.state (+ slotN.png; states/jp/ for NTSC-J)
 - Screenshots         : screenshots/
 - Settings            : runtime/ps2EntryRunner.settings.ini (and _jp)
+                        runtime/ps2EntryRunner.controls.ini (and _jp, created on edit)
                         and generated/launcher/settings.json
 - Logs                : generated/launcher/
 - File hashes         : SHA256SUMS.txt
 - Licenses & source   : LICENSE.txt, licenses/, source/
 
-When upgrading from v0.8.x to v0.9.0, keep your data/, saves/, states/, and
-runtime/upscalers/. On first launch, v0.9.0 performs a one-time settings and
-shader cache refresh (backing up your previous .settings.ini to .v08.bak while
-preserving your selected language, saves, save states, and upscaler DLLs).
+When upgrading from v0.9.0 to v0.9.1, keep your data/, saves/, states/,
+runtime/upscalers/, runtime/ps2EntryRunner.settings.ini, and
+runtime/ps2EntryRunner.controls.ini (plus _jp equivalents) — your existing
+settings and controls are preserved. When upgrading from v0.8.x, first launch
+performs a one-time settings and shader cache refresh (backing up your previous
+.settings.ini to .v08.bak while preserving your selected language, saves, save
+states, and upscaler DLLs).
 The launcher also checks GitHub for new releases automatically.
 
 LEGAL & LICENSE

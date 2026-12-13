@@ -360,7 +360,10 @@ public static class Ps2SaveImporter
                 if (!visited.Add(current))
                     throw new InvalidDataException("Detected FAT loop in PS2 memory card image.");
 
-                byte[] clusterData = ReadAbsoluteCluster(_allocOffset + current);
+                ulong absCluster = (ulong)_allocOffset + (ulong)current;
+                if (absCluster >= (ulong)_clustersPerCard)
+                    throw new InvalidDataException("PS2 memory card cluster out of range: " + absCluster);
+                byte[] clusterData = ReadAbsoluteCluster((uint)absCluster);
                 int toCopy = (int)Math.Min(clusterData.Length, byteLength - written);
                 Buffer.BlockCopy(clusterData, 0, output, (int)written, toCopy);
                 written += toCopy;
