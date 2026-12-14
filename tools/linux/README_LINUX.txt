@@ -1,5 +1,5 @@
 ================================================================
-Project Geo-Fortress (v0.9.1) — Linux x64 & Steam Deck Manual
+Project Geo-Fortress (v0.9.1.1 Beta) — Linux x64 & Steam Deck Manual
 ================================================================
 
 1. SYSTEM REQUIREMENTS
@@ -33,7 +33,17 @@ Project Geo-Fortress (v0.9.1) — Linux x64 & Steam Deck Manual
 3. Launch the game:
      ./GeoFortress.sh
 
+   On desktop sessions with zenity or kdialog installed, running
+   `./GeoFortress.sh` with no disc data opens a graphical disc picker, and when
+   both NTSC-U and NTSC-J are installed with no region flag, a graphical region
+   picker lets you choose which edition to launch.
+
    Optional arguments and environment switches:
+     ./GeoFortress.sh --help
+     ./GeoFortress.sh --us              # Launch NTSC-U when both are installed
+     ./GeoFortress.sh --jp              # Launch NTSC-J when both are installed
+     ./GeoFortress.sh --region=jp       # Explicit region flag
+     ./GeoFortress.sh --install-desktop # Add application menu shortcut
      ./GeoFortress.sh /path/to/ShiningForceEXA.chd
      ./GeoFortress.sh /path/to/extracted_disc_folder
      SFEXA_REGION=JP ./GeoFortress.sh   # Force NTSC-J when both are installed
@@ -59,8 +69,8 @@ Steam Deck Automatic Defaults (`SteamDeck=1`):
 - Telemetry:  Compact Top Bar performance overlay (`PS2X_SHOW_FPS=bar`)
 - Everything else stays at built-in defaults.
 - Any changes made in the in-game menu are saved to
-  `ps2EntryRunner.settings.ini` (or `ps2EntryRunner_jp.settings.ini`) and
-  override the defaults on future launches.
+  `config/ps2EntryRunner.settings.ini` and override the defaults on future
+  launches.
 
 
 4. IN-GAME MENU & CONTROLS
@@ -70,17 +80,19 @@ Open / Close Settings & Save States Overlay:
 - Keyboard:  F1 or Esc
 
 Menu Navigation:
-- L1 / R1 (LB / RB):     Switch tabs (Display, Graphics, RT & Upscaling,
-                         Audio & QoL, Controls, States, System)
+- L1 / R1 (LB / RB):     Switch tabs (System, Display, Graphics, RT & Upscaling,
+                         Audio & QoL, Controls, States)
 - D-pad or Left Stick:   Move selection & change values
 - X / A:                 Apply / Confirm / Load or Save state
 - O / B:                 Close menu
 - Mouse:                 Full hover & click support
 
-Keyboard & Mouse Controls (Controls tab):
-- Presets:      Classic (default), PC Mouse + WASD, Keyboard Arrows,
+Keyboard, Mouse & Gamepad Controls (Controls tab):
+- KB/M Presets: Classic (default), PC Mouse + WASD, Keyboard Arrows,
                 Left-Hand Mouse, and Custom dual-slot remapping (keys, mouse
                 buttons, scroll wheel, and hotkeys) with conflict detection.
+- Gamepad:      Full 16-button dual-slot PS2 gamepad remapping and analog
+                trigger threshold (L2 / R2) with Reset gamepad.
 - Mouse Aiming: Optional 3D cursor aiming (Off / Aim & Cast / Aim Only),
                 contextual menu confirm/cancel clicks, custom DPI-aware cursor
                 with idle auto-hide, and Hold/Toggle walk modifier.
@@ -98,13 +110,18 @@ Keyboard Shortcuts (customizable in Controls tab):
 In-Game Features:
 - Seamless renderer switching between Geo renderer and paraLLEl-GS
   (Display -> Renderer).
-- Built-in save states manager with 9 slots and live thumbnail previews (States tab).
-- 7 interface languages, embedded OFL fonts, and Light (default) / Dark / Auto themes (Audio & QoL tab).
+- Built-in save states manager with 9 slots, live thumbnail previews,
+  Overwrite? confirmation, and one-step Undo (States tab).
+- 7 interface languages, embedded OFL fonts, Light (default) / Dark / Auto
+  themes, Pause in menu (Auto / On / Off), Mute in background, selectable F3
+  overlay corner, and HD button prompt overrides including Keyboard & Mouse
+  (Audio & QoL tab).
 - Native 60 FPS mode, high-FPS 3D interpolation, aspect ratios
-  (4:3, 16:10, 16:9, 21:9, 32:9), output scaling filters (Sharp, Smooth,
-  Lanczos AR, FSR 1.0 EASU) + Hybrid RCAS sharpening (0–100%), resolution
-  scaling (1x to 10x), anisotropic filtering, draw distance, model outlines,
-  Geo RT (Normal / High quality), and temporal upscaling.
+  (4:3, 16:10, 16:9, 21:9, 32:9) with extended full-width LargeMap view, output
+  scaling filters (Sharp, Smooth, Lanczos AR, FSR 1.0 EASU) + Hybrid RCAS
+  sharpening (0–100%), resolution scaling (1x to 10x), anisotropic filtering,
+  draw distance, model outlines, Geo RT (Normal / High quality), and temporal
+  upscaling.
 
 
 5. SAVES, SETTINGS, UPGRADING & LOGS
@@ -112,11 +129,12 @@ In-Game Features:
 - Memory cards:  `mc0/` and `mc1/` (created next to the runner)
 - Save states:   `states/slot1.state` .. `slot9.state` (+ `slotN.png`; `states/jp/` for NTSC-J)
 - Screenshots:   `screenshots/`
-- Settings:      `ps2EntryRunner.settings.ini` / `ps2EntryRunner_jp.settings.ini`
-                 (and `ps2EntryRunner.controls.ini` / `ps2EntryRunner_jp.controls.ini` when customized)
-- Upgrading:     When upgrading from v0.9.0 to v0.9.1, keep your `data/`,
-                 `mc0/`, `mc1/`, `states/`, `upscalers/`, `.settings.ini`, and
-                 `.controls.ini` files — existing settings are preserved. When
+- Settings:      `config/ps2EntryRunner.settings.ini`
+                 (and `config/ps2EntryRunner.controls.ini` when customized;
+                  legacy root `.settings.ini` / `.controls.ini` files are migrated automatically)
+- Upgrading:     Extract the new archive over your existing folder or keep your
+                 `data/`, `mc0/`, `mc1/`, `states/`, `config/`, and `upscalers/`
+                 folders — existing settings and controls are preserved. When
                  upgrading from v0.8.x, first launch performs a one-time
                  settings and shader cache refresh (previous `.settings.ini` is
                  backed up to `.v08.bak`; language, saves, save states, game
@@ -143,6 +161,7 @@ In-Game Features:
   assets or BIOS files are included in this release.
 - Source code is licensed under GNU GPL-3.0 (`LICENSE`), matching PS2Recomp.
 - Third-party license texts are included in `licenses/`, covering PS2Recomp
-  (GPL-3.0), libchdr (BSD-3-Clause), AMD FidelityFX SDK (MIT), SMAA (MIT),
-  embedded SIL OFL 1.1 fonts (Cinzel, Plus Jakarta Sans, JetBrains Mono),
-  SDL3, FFmpeg, Dear ImGui, paraLLEl-GS, VMA, and Volk.
+  (GPL-3.0), libchdr (BSD-3-Clause + LZMA), AMD FidelityFX SDK (MIT),
+  SMAA (MIT), embedded SIL OFL 1.1 fonts (Cinzel, Plus Jakarta Sans,
+  JetBrains Mono), SDL3 (zlib), FFmpeg (LGPL-2.1), Dear ImGui (MIT),
+  paraLLEl-GS (LGPL-3.0) with Granite (MIT), raylib (zlib), zstd, VMA, and Volk.

@@ -33,8 +33,8 @@ using System.Xml;
 [assembly: AssemblyCopyright("Copyright (c) 2026 Project Geo-Fortress")]
 [assembly: ComVisible(false)]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("0.9.1.0")]
-[assembly: AssemblyFileVersion("0.9.1.0")]
+[assembly: AssemblyVersion("0.9.1.1")]
+[assembly: AssemblyFileVersion("0.9.1.1")]
 
 namespace GeoFortress
 {
@@ -104,6 +104,155 @@ namespace GeoFortress
 
         [DllImport("user32.dll")]
         public static extern short GetKeyState(int nVirtKey);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        public static IntPtr FindExistingLauncherWindow()
+        {
+            int currentPid = Process.GetCurrentProcess().Id;
+            IntPtr foundVisible = IntPtr.Zero;
+            IntPtr foundAny = IntPtr.Zero;
+            var titleBuf = new StringBuilder(128);
+            EnumWindows((hWnd, lParam) =>
+            {
+                titleBuf.Length = 0;
+                int len = GetWindowTextW(hWnd, titleBuf, titleBuf.Capacity);
+                if (len <= 0 || !string.Equals(titleBuf.ToString(), "Project Geo-Fortress", StringComparison.Ordinal))
+                    return true;
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == 0 || (int)pid == currentPid)
+                    return true;
+                try
+                {
+                    using (var p = Process.GetProcessById((int)pid))
+                    {
+                        if (!string.Equals(p.ProcessName, "GeoFortress", StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                }
+                catch { return true; }
+                if (IsWindowVisible(hWnd) || IsIconic(hWnd))
+                {
+                    foundVisible = hWnd;
+                    return false;
+                }
+                if (foundAny == IntPtr.Zero) foundAny = hWnd;
+                return true;
+            }, IntPtr.Zero);
+            return foundVisible != IntPtr.Zero ? foundVisible : foundAny;
+        }
+
+        [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+        private class FileOpenDialogCom { }
+
+        [ComImport, Guid("42F85136-DB7E-439C-85F1-E4075D135FC8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IFileDialogCom
+        {
+            [PreserveSig] int Show(IntPtr hwndOwner);
+            void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
+            void SetFileTypeIndex(uint iFileType);
+            void GetFileTypeIndex(out uint piFileType);
+            void Advise(IntPtr pfde, out uint pdwCookie);
+            void Unadvise(uint dwCookie);
+            void SetOptions(uint fos);
+            void GetOptions(out uint pfos);
+            void SetDefaultFolder(IShellItemCom psi);
+            void SetFolder(IShellItemCom psi);
+            void GetFolder(out IShellItemCom ppsi);
+            void GetCurrentSelection(out IShellItemCom ppsi);
+            void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+            void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
+            void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+            void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+            void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+            void GetResult(out IShellItemCom ppsi);
+            void AddPlace(IShellItemCom psi, int fdap);
+            void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
+            void Close(int hr);
+            void SetClientGuid(ref Guid guid);
+            void ClearClientData();
+            void SetFilter(IntPtr pFilter);
+        }
+
+        [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellItemCom
+        {
+            void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+            void GetParent(out IShellItemCom ppsi);
+            void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
+            void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+            void Compare(IShellItemCom psi, uint hint, out int piOrder);
+        }
+
+        public static bool TryPickFolderVista(IntPtr ownerHwnd, string title, out string selectedPath)
+        {
+            selectedPath = null;
+            object comObj = null;
+            IShellItemCom item = null;
+            try
+            {
+                comObj = new FileOpenDialogCom();
+                var dlg = (IFileDialogCom)comObj;
+                uint options;
+                dlg.GetOptions(out options);
+                const uint fosPickFolders = 0x00000020;
+                const uint fosForceFileSystem = 0x00000040;
+                const uint fosPathMustExist = 0x00000800;
+                dlg.SetOptions(options | fosPickFolders | fosForceFileSystem | fosPathMustExist);
+                if (!string.IsNullOrEmpty(title)) dlg.SetTitle(title);
+                int hr = dlg.Show(ownerHwnd);
+                if (hr == 0)
+                {
+                    dlg.GetResult(out item);
+                    if (item != null)
+                    {
+                        const uint sigdnFileSysPath = 0x80058000;
+                        item.GetDisplayName(sigdnFileSysPath, out selectedPath);
+                        return !string.IsNullOrEmpty(selectedPath);
+                    }
+                }
+                else if (hr == unchecked((int)0x800704C7)) // ERROR_CANCELLED
+                {
+                    selectedPath = "";
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (item != null) { try { Marshal.ReleaseComObject(item); } catch { } }
+                if (comObj != null) { try { Marshal.ReleaseComObject(comObj); } catch { } }
+            }
+            return false;
+        }
 
         public static string ToShortPathIfNonAscii(string path)
         {
@@ -712,6 +861,21 @@ namespace GeoFortress
         public ControlsBinding Input;
     }
 
+    internal sealed class GamepadConflict
+    {
+        public string FirstKey;
+        public int FirstSlot;
+        public string SecondKey;
+        public int SecondSlot;
+        public string Token;
+    }
+
+    internal sealed class GamepadTokenDef
+    {
+        public string Token;
+        public string Label;
+    }
+
     internal sealed class ControlsRowDef
     {
         public string Section;
@@ -726,6 +890,107 @@ namespace GeoFortress
         public const int SchemaVersion = 1;
         public const int DefaultTriggerThreshold = 8192;
         public const int MaxTriggerThreshold = 32767;
+
+        public static readonly int[] TriggerThresholdValues = new[] { 3277, 4915, 6553, 8192, 11468, 16384, 21299, 26214 };
+        public static readonly string[] TriggerThresholdLabels = new[] { "10%", "15%", "20%", "25% (Default)", "35%", "50%", "65%", "80%" };
+
+        // Exact 1:1 parity with SDL3 SDL_GetGamepadStringForButton() + lefttrigger/righttrigger in ps2_input_bindings.cpp.
+        public static readonly GamepadTokenDef[] GamepadTokens = new[]
+        {
+            new GamepadTokenDef { Token = "",              Label = "\u2014" },
+            new GamepadTokenDef { Token = "a",             Label = "Cross / A" },
+            new GamepadTokenDef { Token = "b",             Label = "Circle / B" },
+            new GamepadTokenDef { Token = "x",             Label = "Square / X" },
+            new GamepadTokenDef { Token = "y",             Label = "Triangle / Y" },
+            new GamepadTokenDef { Token = "leftshoulder",  Label = "L1 / LB" },
+            new GamepadTokenDef { Token = "rightshoulder", Label = "R1 / RB" },
+            new GamepadTokenDef { Token = "lefttrigger",   Label = "L2 / LT" },
+            new GamepadTokenDef { Token = "righttrigger",  Label = "R2 / RT" },
+            new GamepadTokenDef { Token = "leftstick",     Label = "L3 / LS" },
+            new GamepadTokenDef { Token = "rightstick",    Label = "R3 / RS" },
+            new GamepadTokenDef { Token = "back",          Label = "Select / View" },
+            new GamepadTokenDef { Token = "start",         Label = "Start / Menu" },
+            new GamepadTokenDef { Token = "dpup",          Label = "D-Pad Up" },
+            new GamepadTokenDef { Token = "dpdown",        Label = "D-Pad Down" },
+            new GamepadTokenDef { Token = "dpleft",        Label = "D-Pad Left" },
+            new GamepadTokenDef { Token = "dpright",       Label = "D-Pad Right" },
+            new GamepadTokenDef { Token = "touchpad",      Label = "Touchpad" },
+            new GamepadTokenDef { Token = "paddle2",       Label = "Paddle L4" },
+            new GamepadTokenDef { Token = "paddle1",       Label = "Paddle R4" },
+            new GamepadTokenDef { Token = "paddle4",       Label = "Paddle L5" },
+            new GamepadTokenDef { Token = "paddle3",       Label = "Paddle R5" },
+            new GamepadTokenDef { Token = "misc1",         Label = "Misc" },
+        };
+
+        // All 16 PS2 digital buttons in clean Gamepad UI order (matching F1 menu).
+        public static readonly ControlsRowDef[] GamepadUiRows = new[]
+        {
+            new ControlsRowDef { Section = "GAMEPAD BUTTONS", Key = "cross",      Label = "Attack (\u00D7)",                    Description = "Weapon attack and combo; hold for Charge & Special Attack." },
+            new ControlsRowDef { Key = "circle",      Label = "Act. Button (\u25CB)",                Description = "Talk, open doors and chests, and interact." },
+            new ControlsRowDef { Key = "triangle",    Label = "Magic / Cannon (\u25B3)",             Description = "Cast selected magic or fire Cannon; hold to aim in place (Map: highlight walking route)." },
+            new ControlsRowDef { Key = "square",      Label = "Items (\u25A1)",                      Description = "Use selected quick item (Map: recenter on player)." },
+            new ControlsRowDef { Key = "l1",          Label = "Radar (L1)",                          Description = "Hold to display Radar Map overlay (Map: zoom out)." },
+            new ControlsRowDef { Key = "r1",          Label = "Fix Position (R1)",                   Description = "Hold to turn and aim in place without moving (Map: zoom in)." },
+            new ControlsRowDef { Key = "l2",          Label = "Map (L2)",                            Description = "Open or close the Map Screen." },
+            new ControlsRowDef { Key = "r2",          Label = "Wait / Compare (R2)",                 Description = "Hold to command allies to wait (Equipment menu: compare gear)." },
+            new ControlsRowDef { Key = "l3",          Label = "Left Stick (L3)",                     Description = "Unused in original game; available for custom mapping." },
+            new ControlsRowDef { Key = "r3",          Label = "Return (R3)",                         Description = "Activate Return System to teleport to Geo-Fortress." },
+            new ControlsRowDef { Key = "start",       Label = "Menu (Start)",                        Description = "Open Camp Menu (Cutscenes/FMV: skip)." },
+            new ControlsRowDef { Key = "select",      Label = "Enemy Info. (Select)",                Description = "Open Creature Data for attacked enemies." },
+            new ControlsRowDef { Key = "dpad_up",     Label = "Select Magic Up (D-Pad \u2191)",      Description = "Cycle equipped magic shortcut slot upward." },
+            new ControlsRowDef { Key = "dpad_down",   Label = "Select Magic Down (D-Pad \u2193)",    Description = "Cycle equipped magic shortcut slot downward." },
+            new ControlsRowDef { Key = "dpad_left",   Label = "Select Item Left (D-Pad \u2190)",     Description = "Cycle quick item shortcut slot left." },
+            new ControlsRowDef { Key = "dpad_right",  Label = "Select Item Right (D-Pad \u2192)",    Description = "Cycle quick item shortcut slot right." },
+        };
+
+        public static string NormalizeGamepadToken(string raw)
+        {
+            string s = (raw ?? "").Trim().ToLowerInvariant();
+            if (s.Length == 0) return "";
+            if (s == "rightpaddle1") s = "paddle1";
+            else if (s == "leftpaddle1") s = "paddle2";
+            else if (s == "rightpaddle2") s = "paddle3";
+            else if (s == "leftpaddle2") s = "paddle4";
+            for (int i = 1; i < GamepadTokens.Length; i++)
+            {
+                if (string.Equals(GamepadTokens[i].Token, s, StringComparison.OrdinalIgnoreCase))
+                    return GamepadTokens[i].Token;
+            }
+            return null;
+        }
+
+        public static int GamepadTokenIndex(string token)
+        {
+            string norm = NormalizeGamepadToken(token) ?? "";
+            for (int i = 0; i < GamepadTokens.Length; i++)
+            {
+                if (string.Equals(GamepadTokens[i].Token, norm, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return 0;
+        }
+
+        public static string FormatGamepadTokenLabel(string token)
+        {
+            int idx = GamepadTokenIndex(token);
+            return GamepadTokens[idx].Label;
+        }
+
+        public static int NearestTriggerThresholdIndex(int threshold)
+        {
+            int bestIdx = 3; // 25% (Default) == 8192
+            int bestDist = int.MaxValue;
+            for (int i = 0; i < TriggerThresholdValues.Length; i++)
+            {
+                int dist = Math.Abs(TriggerThresholdValues[i] - threshold);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestIdx = i;
+                }
+            }
+            return bestIdx;
+        }
 
         public static readonly string[] PresetIds = new[] { "classic", "pc_mouse", "keyboard_arrows", "left_hand", "custom" };
         public static readonly string[] PresetLabels = new[] { "Classic", "PC Mouse + WASD", "Keyboard Arrows", "Left-Hand Mouse", "Custom" };
@@ -804,7 +1069,7 @@ namespace GeoFortress
         public int GamepadTriggerThreshold = DefaultTriggerThreshold;
         public readonly Dictionary<string, ControlsBinding[]> Actions = new Dictionary<string, ControlsBinding[]>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, ControlsBinding[]> Hotkeys = new Dictionary<string, ControlsBinding[]>(StringComparer.OrdinalIgnoreCase);
-        public readonly Dictionary<string, string> GamepadButtons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, string[]> GamepadButtons = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         public readonly List<string> ExtraGamepadLines = new List<string>();
 
         public ControlsConfig()
@@ -817,23 +1082,82 @@ namespace GeoFortress
         private void PopulateDefaultGamepad()
         {
             GamepadTriggerThreshold = DefaultTriggerThreshold;
+            ExtraGamepadLines.Clear();
             // Exact 1:1 parity with SDL3 SDL_GetGamepadStringForButton() in ps2_input_bindings.cpp.
-            GamepadButtons["cross"] = "a";
-            GamepadButtons["circle"] = "b";
-            GamepadButtons["square"] = "x";
-            GamepadButtons["triangle"] = "y";
-            GamepadButtons["l1"] = "leftshoulder";
-            GamepadButtons["r1"] = "rightshoulder";
-            GamepadButtons["l2"] = "lefttrigger";
-            GamepadButtons["r2"] = "righttrigger";
-            GamepadButtons["r3"] = "rightstick";
-            GamepadButtons["l3"] = "leftstick";
-            GamepadButtons["start"] = "start";
-            GamepadButtons["select"] = "back,touchpad";
-            GamepadButtons["dpad_up"] = "dpup";
-            GamepadButtons["dpad_down"] = "dpdown";
-            GamepadButtons["dpad_left"] = "dpleft";
-            GamepadButtons["dpad_right"] = "dpright";
+            GamepadButtons["cross"] = new[] { "a", "" };
+            GamepadButtons["circle"] = new[] { "b", "" };
+            GamepadButtons["square"] = new[] { "x", "" };
+            GamepadButtons["triangle"] = new[] { "y", "" };
+            GamepadButtons["l1"] = new[] { "leftshoulder", "" };
+            GamepadButtons["r1"] = new[] { "rightshoulder", "" };
+            GamepadButtons["l2"] = new[] { "lefttrigger", "" };
+            GamepadButtons["r2"] = new[] { "righttrigger", "" };
+            GamepadButtons["r3"] = new[] { "rightstick", "" };
+            GamepadButtons["l3"] = new[] { "leftstick", "" };
+            GamepadButtons["start"] = new[] { "start", "" };
+            GamepadButtons["select"] = new[] { "back", "touchpad" };
+            GamepadButtons["dpad_up"] = new[] { "dpup", "" };
+            GamepadButtons["dpad_down"] = new[] { "dpdown", "" };
+            GamepadButtons["dpad_left"] = new[] { "dpleft", "" };
+            GamepadButtons["dpad_right"] = new[] { "dpright", "" };
+        }
+
+        public void ResetGamepadDefaults()
+        {
+            PopulateDefaultGamepad();
+        }
+
+        public bool SetGamepadBinding(string key, int slot, string token)
+        {
+            if (slot < 0 || slot > 1) return false;
+            string[] pair;
+            if (!GamepadButtons.TryGetValue(key, out pair) || pair == null || pair.Length < 2) return false;
+            string norm = NormalizeGamepadToken(token);
+            if (norm == null) return false;
+            int otherSlot = 1 - slot;
+            bool changed = false;
+            if (norm.Length > 0 && string.Equals(pair[otherSlot] ?? "", norm, StringComparison.OrdinalIgnoreCase))
+            {
+                pair[otherSlot] = "";
+                changed = true;
+            }
+            if (!string.Equals(pair[slot] ?? "", norm, StringComparison.OrdinalIgnoreCase))
+            {
+                pair[slot] = norm;
+                changed = true;
+            }
+            return changed;
+        }
+
+        private static string FormatGamepadPairIni(string[] pair)
+        {
+            if (pair == null) return "";
+            var parts = new List<string>(2);
+            for (int i = 0; i < pair.Length; i++)
+            {
+                string tok = NormalizeGamepadToken(pair[i]);
+                if (!string.IsNullOrEmpty(tok)) parts.Add(tok);
+            }
+            return string.Join(",", parts.ToArray());
+        }
+
+        private static bool TryParseGamepadPairIni(string value, out string[] result)
+        {
+            result = new[] { "", "" };
+            string trimmed = (value ?? "").Trim();
+            if (trimmed.Length == 0) return true;
+            string[] parts = trimmed.Split(',');
+            int slot = 0;
+            bool hadInvalid = false;
+            foreach (string raw in parts)
+            {
+                string norm = NormalizeGamepadToken(raw);
+                if (!string.IsNullOrEmpty(norm) && slot < 2)
+                    result[slot++] = norm;
+                else
+                    hadInvalid = true;
+            }
+            return slot > 0 || !hadInvalid;
         }
 
         public ControlsConfig Clone()
@@ -852,7 +1176,7 @@ namespace GeoFortress
             foreach (string k in AllHotkeyKeys)
                 c.Hotkeys[k] = new[] { Hotkeys[k][0].Clone(), Hotkeys[k][1].Clone() };
             foreach (var kv in GamepadButtons)
-                c.GamepadButtons[kv.Key] = kv.Value;
+                c.GamepadButtons[kv.Key] = new[] { kv.Value[0] ?? "", kv.Value[1] ?? "" };
             c.ExtraGamepadLines.AddRange(ExtraGamepadLines);
             return c;
         }
@@ -862,7 +1186,8 @@ namespace GeoFortress
             if (other == null) return;
             GamepadTriggerThreshold = other.GamepadTriggerThreshold;
             GamepadButtons.Clear();
-            foreach (var kv in other.GamepadButtons) GamepadButtons[kv.Key] = kv.Value;
+            foreach (var kv in other.GamepadButtons)
+                GamepadButtons[kv.Key] = new[] { kv.Value[0] ?? "", kv.Value[1] ?? "" };
             ExtraGamepadLines.Clear();
             ExtraGamepadLines.AddRange(other.ExtraGamepadLines);
         }
@@ -922,6 +1247,20 @@ namespace GeoFortress
             foreach (string k in AllHotkeyKeys)
             {
                 if (!Hotkeys[k][0].SameAs(other.Hotkeys[k][0]) || !Hotkeys[k][1].SameAs(other.Hotkeys[k][1]))
+                    return false;
+            }
+            for (int i = 0; i < Ps2ButtonCount; i++)
+            {
+                string k = AllActionKeys[i];
+                string[] a, b;
+                GamepadButtons.TryGetValue(k, out a);
+                other.GamepadButtons.TryGetValue(k, out b);
+                string a0 = (a != null && a.Length > 0) ? (a[0] ?? "") : "";
+                string a1 = (a != null && a.Length > 1) ? (a[1] ?? "") : "";
+                string b0 = (b != null && b.Length > 0) ? (b[0] ?? "") : "";
+                string b1 = (b != null && b.Length > 1) ? (b[1] ?? "") : "";
+                if (!string.Equals(a0, b0, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(a1, b1, StringComparison.OrdinalIgnoreCase))
                     return false;
             }
             return true;
@@ -1173,9 +1512,9 @@ namespace GeoFortress
             for (int i = 0; i < Ps2ButtonCount; i++)
             {
                 string k = AllActionKeys[i];
-                string gv;
+                string[] gv;
                 GamepadButtons.TryGetValue(k, out gv);
-                sb.Append(k).Append("=").Append(gv ?? "").Append("\n");
+                sb.Append(k).Append("=").Append(FormatGamepadPairIni(gv)).Append("\n");
             }
             foreach (string extra in ExtraGamepadLines)
                 sb.Append(extra).Append("\n");
@@ -1286,7 +1625,9 @@ namespace GeoFortress
                     }
                     else if (cfg.GamepadButtons.ContainsKey(k))
                     {
-                        cfg.GamepadButtons[k] = v;
+                        string[] parsedPair;
+                        if (TryParseGamepadPairIni(v, out parsedPair))
+                            cfg.GamepadButtons[k] = parsedPair;
                     }
                     else
                     {
@@ -1422,6 +1763,53 @@ namespace GeoFortress
             return conflicts;
         }
 
+        public List<GamepadConflict> FindGamepadConflicts()
+        {
+            var entries = new List<Tuple<string, int, string>>();
+            for (int i = 0; i < Ps2ButtonCount; i++)
+            {
+                string k = AllActionKeys[i];
+                string[] pair;
+                if (!GamepadButtons.TryGetValue(k, out pair) || pair == null) continue;
+                for (int s = 0; s < 2 && s < pair.Length; s++)
+                {
+                    if (!string.IsNullOrEmpty(pair[s]))
+                        entries.Add(Tuple.Create(k, s, pair[s]));
+                }
+            }
+            var conflicts = new List<GamepadConflict>();
+            for (int i = 0; i < entries.Count; i++)
+            {
+                for (int j = i + 1; j < entries.Count; j++)
+                {
+                    if (string.Equals(entries[i].Item1, entries[j].Item1, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (string.Equals(entries[i].Item3, entries[j].Item3, StringComparison.OrdinalIgnoreCase))
+                    {
+                        conflicts.Add(new GamepadConflict
+                        {
+                            FirstKey = entries[i].Item1,
+                            FirstSlot = entries[i].Item2,
+                            SecondKey = entries[j].Item1,
+                            SecondSlot = entries[j].Item2,
+                            Token = entries[i].Item3
+                        });
+                    }
+                }
+            }
+            return conflicts;
+        }
+
+        public bool HasGamepadR1SelectConflict()
+        {
+            string[] gpR1, gpSel;
+            GamepadButtons.TryGetValue("r1", out gpR1);
+            GamepadButtons.TryGetValue("select", out gpSel);
+            bool hasR1 = gpR1 != null && ((!string.IsNullOrEmpty(gpR1[0])) || (gpR1.Length > 1 && !string.IsNullOrEmpty(gpR1[1])));
+            bool hasSel = gpSel != null && ((!string.IsNullOrEmpty(gpSel[0])) || (gpSel.Length > 1 && !string.IsNullOrEmpty(gpSel[1])));
+            return !hasR1 || !hasSel;
+        }
+
         public bool HasR1SelectMenuComboConflict()
         {
             var hm = Hotkeys["host_menu"];
@@ -1436,11 +1824,7 @@ namespace GeoFortress
                     if (sel[j] != null && !sel[j].IsNone && hm[i].SameAs(sel[j])) return true;
                 }
             }
-            string gpR1, gpSel;
-            GamepadButtons.TryGetValue("r1", out gpR1);
-            GamepadButtons.TryGetValue("select", out gpSel);
-            if (string.IsNullOrWhiteSpace(gpR1) || string.IsNullOrWhiteSpace(gpSel)) return true;
-            return false;
+            return HasGamepadR1SelectConflict();
         }
 
         public static string GetRowLabel(bool isHotkey, string key)
@@ -1450,7 +1834,15 @@ namespace GeoFortress
                 if (r.IsHotkey == isHotkey && string.Equals(r.Key, key, StringComparison.OrdinalIgnoreCase))
                     return r.Label;
             }
-            return isHotkey ? "Host Menu" : "L3";
+            if (!isHotkey)
+            {
+                foreach (var r in GamepadUiRows)
+                {
+                    if (string.Equals(r.Key, key, StringComparison.OrdinalIgnoreCase))
+                        return r.Label;
+                }
+            }
+            return isHotkey ? "Host Menu" : "Left Stick (L3)";
         }
 
         public string FormatHotkeyPrimary(string hotkeyKey, string fallback = "\u2014")
@@ -1513,13 +1905,16 @@ namespace GeoFortress
             new OptionSpec { Tab="RtUpscaling", Key="PS2X_FRAME_GEN", Label="Frame generation", Description="NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+).", Values=new[]{"off","dlss_fg","dlss_mfg_3x","dlss_mfg_4x"}, Shown=new[]{"Off","DLSS FG (2x)","DLSS MFG (3x)","DLSS MFG (4x)"}, Default="off", NativeOnly=true },
 
             // Audio & QoL
-            new OptionSpec { Tab="AudioQol", Section="AUDIO", Key="PS2X_AUDIO_VOLUME", Label="Master volume", Description="Overall game audio output volume (0% to 100%).", Values=new[]{"0","10","20","30","40","50","60","70","80","90","100"}, Shown=new[]{"0%","10%","20%","30%","40%","50%","60%","70%","80%","90%","100%"}, Default="100" },
+            new OptionSpec { Tab="AudioQol", Section="AUDIO", Key="PS2X_AUDIO_VOLUME", Label="Master volume", Description="Overall game audio output volume (0% to 100%).", Values=new[]{"0","5","10","15","20","25","30","35","40","45","50","55","60","65","70","75","80","85","90","95","100"}, Shown=new[]{"0%","5%","10%","15%","20%","25%","30%","35%","40%","45%","50%","55%","60%","65%","70%","75%","80%","85%","90%","95%","100%"}, Default="100" },
             new OptionSpec { Tab="AudioQol", Key="PS2X_AUDIO_MUTE", Label="Mute audio (M)", Description="Mute all game audio output.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="0" },
+            new OptionSpec { Tab="AudioQol", Key="PS2X_MUTE_BG", Label="Mute in background", Description="Automatically mute game audio when the window loses focus.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="1" },
+            new OptionSpec { Tab="AudioQol", Key="PS2X_PAUSE_MENU", Label="Pause in menu", Description="Pause gameplay and audio while the menu is open (Auto keeps Display, Graphics & RT tabs live).", Values=new[]{"auto","on","off"}, Shown=new[]{"Auto","On","Off"}, Default="auto" },
             new OptionSpec { Tab="AudioQol", Key="PS2X_AUDIO_INTERP", Label="Audio interpolation", Description="SPU2 voice resampling filter: PS2 Gaussian, Cubic Hermite, or 8-tap Windowed Sinc.", Values=new[]{"gaussian","cubic","sinc"}, Shown=new[]{"Gaussian (PS2)","Cubic","Sinc (8-tap)"}, Default="sinc" },
             new OptionSpec { Tab="AudioQol", Section="INTERFACE & LANGUAGE", Key="PS2X_LANG", Label="Language", Description="Interface language for the launcher and in-game menu (Auto detects OS language).", Values=LauncherI18n.LangCodes, Shown=LauncherI18n.LangDisplayNames, Default="auto" },
             new OptionSpec { Tab="AudioQol", Key="PS2X_THEME", Label="Theme", Description="Interface theme for the launcher and all in-game overlays (Light default, Auto follows OS).", Values=new[]{"auto","light","dark"}, Shown=new[]{"Auto (System)","Light","Dark"}, Default="light" },
             new OptionSpec { Tab="AudioQol", Key="PS2X_SHOW_FPS", Label="Performance overlay (F3)", Description="On-screen FPS, frame time, and hardware telemetry mode.", Values=new[]{"0","1","bar","2"}, Shown=new[]{"Off","Compact","Top Bar","Detailed"}, Default="1" },
-            new OptionSpec { Tab="AudioQol", Key="PS2X_PAD_PROMPTS", Label="Button prompts", Description="Gamepad icon style in menu hints (Auto detects PlayStation vs Xbox/Steam Deck).", Values=new[]{"auto","ps","xbox"}, Shown=new[]{"Auto (Detect)","PlayStation (X/O)","Xbox / Deck (A/B)"}, Default="auto" },
+            new OptionSpec { Tab="AudioQol", Key="PS2X_FPS_POS", Label="Overlay position", Description="Screen corner for the Compact and Detailed performance overlay.", Values=new[]{"top_right","top_left","bottom_left","bottom_right"}, Shown=new[]{"Top right","Top left","Bottom left","Bottom right"}, Default="top_right" },
+            new OptionSpec { Tab="AudioQol", Key="PS2X_PAD_PROMPTS", Label="Button prompts", Description="Button icon style for in-game prompts (Geo renderer) and the F1 menu (Auto switches live between gamepad and KB/M).", Values=new[]{"auto","ps","xbox","kbm"}, Shown=new[]{"Auto","PlayStation (×/○)","Xbox / Deck (A/B)","Keyboard & Mouse"}, Default="auto" },
             new OptionSpec { Tab="AudioQol", Key="PS2X_HIDE_HUD", Label="Hide gameplay HUD (F2)", Description="Hide gameplay HUD while keeping dialogs and menus visible.", Values=new[]{"0","1"}, Shown=new[]{"Off","On"}, Default="0" },
             new OptionSpec { Tab="AudioQol", Key="PS2X_SKIP_INTRO", Label="Skip intro", Description="Automatically skip boot logos, opening movie, or both on startup.", Values=new[]{"off","logos","movie","all"}, Shown=new[]{"Off","Logos only","Intro movie only","Logos & intro"}, Default="off" },
             new OptionSpec { Tab="AudioQol", Key="PS2X_STATE_LOAD", Label="Auto-load savestate", Description="Load a savestate slot immediately on game boot.", Values=new[]{"","1","2","3","4","5","6","7","8","9"}, Shown=new[]{"Off","Slot 1","Slot 2","Slot 3","Slot 4","Slot 5","Slot 6","Slot 7","Slot 8","Slot 9"}, Default="" },
@@ -1560,7 +1955,7 @@ namespace GeoFortress
         private string _debugEnvText = "";
         private string _selectedRegion = "auto";
         private string _repoUrl = "https://github.com/coasterpop/Project-GeoFortress";
-        private string _localVersion = "0.9.1 Beta";
+        private string _localVersion = "0.9.1.1 Beta";
         private string _localCommit = "";
 
         private Window _window;
@@ -1570,46 +1965,73 @@ namespace GeoFortress
         private readonly Dictionary<string, ComboBox> _optionControls = new Dictionary<string, ComboBox>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, CheckBox> _optionToggles = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, TextBlock> _optionToggleLabels = new Dictionary<string, TextBlock>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Border> _optionRowBorders = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, TextBlock> _optionLabelBlocks = new Dictionary<string, TextBlock>(StringComparer.OrdinalIgnoreCase);
         private readonly List<Tuple<TextBlock, string>> _i18nBlocks = new List<Tuple<TextBlock, string>>();
+        private readonly List<Tuple<FrameworkElement, string>> _i18nToolTips = new List<Tuple<FrameworkElement, string>>();
         private TextBlock _hidePlayingLabel, _hidePlayingState;
         private HwndSource _hwndSource;
         private bool _settingsSessionOpen = false;
+        private string _regionAtSettingsOpen = "";
 
         private Button _play, _settingsBtn, _dataSavesBtn, _minimize, _maximize, _close;
-        private Button _installGame, _installFolder, _importSaves, _logsBtn, _savesBtn, _screenshotsBtn, _clearCacheBtn, _runCompatFromDataBtn;
+        private Button _installGame, _installFolder, _importSaves, _backupSavesBtn, _openConfigBtn, _logsBtn, _savesBtn, _screenshotsBtn, _clearCacheBtn, _runCompatFromDataBtn;
         private Button _cancelSettings, _saveSettings, _resetDefaults, _pickDiscImage, _pickDiscFolder, _cancelInstallSource;
         private Button _pickSaveFile, _pickSaveFolder, _cancelImportSave, _updateBanner;
-        private Button _copyCompatReport, _rerunCompatBtn, _closeCompat;
+        private Button _copyCompatReport, _compatOpenLogsBtn, _rerunCompatBtn, _closeCompat;
         private Button _tabDisplay, _tabGraphics, _tabRtUpscaling, _tabAudioQol, _tabControls, _tabData;
         private Button _presetPs2, _presetHd, _presetHandheld, _presetGeoRt;
-        private Button _homePresetPs2, _homePresetHd, _homePresetHandheld, _homePresetGeoRt;
+        private Button _homePresetPs2, _homePresetHd, _homePresetHandheld, _homePresetGeoRt, _homePresetUndoBtn;
         private Button _regionSwitchBtn, _homeThemeBtn;
-        private Button _downloadFsrBtn, _downloadDlssBtn;
-        private ComboBox _homeLangCombo, _regionCombo;
+        private Button _downloadFsrBtn, _downloadDlssBtn, _openUpscalersFolderBtn, _removeUpscalersBtn, _cancelUpscalerDownloadBtn;
+        private Button _captureClearBtn, _captureCancelBtn, _cancelInstallBtn, _crashOpenLogsBtn, _crashCloseBtn;
+        private Button _controlsSearchClearBtn, _jumpMovement, _jumpCombat, _jumpQuickSlots, _jumpMenu, _jumpHotkeys;
+        private Button _controlsModeKbmBtn, _controlsModeGamepadBtn, _ctrlGpResetBtn;
+        private Border _controlsGeneralCard, _controlsGamepadCard;
+        private Grid _controlsFilterRow;
+        private StackPanel _controlsGamepadHost, _controlsGamepadBindingsHost;
+        private ComboBox _ctrlGpTriggerCombo;
+        private int _controlsMode = 0; // 0 = Keyboard & Mouse, 1 = Gamepad
+        private bool _firstConflictIsGamepad = false;
+        private readonly Dictionary<string, ComboBox[]> _ctrlGpSlotCombos = new Dictionary<string, ComboBox[]>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Border> _ctrlGpRowBorders = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
+        private ComboBox _homeLangCombo, _regionCombo, _importTargetCombo;
         private bool _syncingThemeCombo, _isDarkTheme, _pendingResetDefaults;
-        private TextBlock _upscalerStatusText, _homeGpuText, _regionTag, _settingsHeaderTitle, _settingsHeaderHotkeys, _homeHotkeysFooter, _playBtnText, _homePresetLabel;
+        private TextBlock _upscalerStatusText, _upscalerProgressDetail, _homeGpuText, _regionTag, _settingsHeaderTitle, _settingsHeaderHotkeys, _homeHotkeysFooter, _playBtnText, _homePresetLabel, _homePresetToastText;
         private TextBlock _settingsRailTitle, _presetsRailTitle, _dataInstallHeader, _dataInstallDesc, _regionSelectLabel, _regionStatusText, _dataSavesHeader, _dataSavesDesc;
-        private TextBlock _upscalerLibsTitle, _customEnvHeader, _installKicker, _installTitle, _installDesc, _importKicker, _importTitle, _importDesc;
+        private TextBlock _upscalerLibsTitle, _customEnvHeader, _installKicker, _installTitle, _installDesc, _importKicker, _importTitle, _importDesc, _importTargetLabel;
+        private TextBlock _crashKicker, _crashTitle, _crashExitText, _dropOverlayTitle, _dropOverlayText, _controlsSearchPlaceholder;
         private Run _installSupportedRun;
         private TextBlock _compatKicker, _compatTitle, _compatVerdict, _compatSummary;
         private TextBlock _cardSysTitle, _cardSysBody, _cardGpuTitle, _cardGpuBody, _cardRenTitle, _cardRenBody, _cardRtTitle, _cardRtBody;
         private Expander _advancedExpander;
         private volatile bool _upscalerDownloading;
-        private Border _dragBar, _compatBadge, _controlsConflictBanner;
-        private Grid _settingsPanel, _installSourcePanel, _importSavePanel, _compatPanel, _bindingCapturePanel, _busyPanel;
-        private StackPanel _displayOptionsHost, _graphicsOptionsHost, _rtUpscalingOptionsHost, _audioQolOptionsHost, _controlsGeneralHost, _controlsBindingsHost, _debugOptionsHost;
-        private ScrollViewer _displayTabView, _graphicsTabView, _rtUpscalingTabView, _audioQolTabView, _controlsTabView, _dataTabView;
+        private CancellationTokenSource _upscalerDownloadCts;
+        private CancellationTokenSource _installCts;
+        private Border _dragBar, _compatBadge, _controlsConflictBanner, _homePresetToast, _crashLogBox;
+        private Grid _settingsPanel, _installSourcePanel, _importSavePanel, _compatPanel, _bindingCapturePanel, _busyPanel, _crashPanel, _dropOverlay, _controlsTabView;
+        private StackPanel _displayOptionsHost, _graphicsOptionsHost, _rtUpscalingOptionsHost, _audioQolOptionsHost, _controlsGeneralHost, _controlsBindingsHost, _debugOptionsHost, _upscalerProgressPanel;
+        private ScrollViewer _displayTabView, _graphicsTabView, _rtUpscalingTabView, _audioQolTabView, _controlsBindingsScroll, _dataTabView;
         private TextBlock _controlsConflictText, _captureKicker, _captureTitle, _capturePrompt, _captureHint;
         private ComboBox _ctrlPresetCombo, _ctrlMouseAimCombo, _ctrlWalkModeCombo;
         private CheckBox _ctrlMenuMouseToggle, _ctrlAutoHideToggle;
         private TextBlock _ctrlMenuMouseState, _ctrlAutoHideState;
         private Button _ctrlResetPresetBtn;
         private readonly Dictionary<string, Button[]> _ctrlSlotButtons = new Dictionary<string, Button[]>(StringComparer.OrdinalIgnoreCase);
-        private TextBox _debugEnvBox, _compatReport;
+        private readonly Dictionary<string, Border> _ctrlRowBorders = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, FrameworkElement> _ctrlSectionHeaders = new Dictionary<string, FrameworkElement>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<Tuple<ControlsRowDef, Border, string>> _ctrlFilterRows = new List<Tuple<ControlsRowDef, Border, string>>();
+        private string _firstConflictMapKey = null;
+        private DispatcherTimer _conflictHighlightTimer;
+        private Border _highlightedConflictBorder;
+        private DispatcherTimer _homePresetToastTimer;
+        private DispatcherTimer _copiedResetTimer;
+        private Dictionary<string, string> _homePresetUndoSnapshot;
+        private Dictionary<string, string> _homePresetUndoGeoBackup;
+        private TextBox _debugEnvBox, _compatReport, _controlsSearchBox, _crashErrTail;
         private TextBlock _optionsHint, _sessionText, _progressHint, _statusText, _configSummary;
         private CheckBox _hidePlaying;
-        private ProgressBar _installProgress;
+        private ProgressBar _installProgress, _upscalerProgressBar;
         private Ellipse _statusDot;
         private Run _versionLabel, _systemCheckLinkText;
         private Hyperlink _repoLink, _checkUpdatesLink, _systemCheckLink;
@@ -1635,6 +2057,8 @@ namespace GeoFortress
             _underRecompLauncher = string.Equals(Environment.GetEnvironmentVariable("RECOMPLAUNCHER"), "1", StringComparison.Ordinal);
             _recompDataDir = (Environment.GetEnvironmentVariable("RECOMPLAUNCHER_DATA") ?? "").Trim();
 
+            _portable = File.Exists(System.IO.Path.Combine(root, "release.json"));
+            bool migratedPortableConfig = false;
             if (!string.IsNullOrEmpty(_recompDataDir))
             {
                 Directory.CreateDirectory(_recompDataDir);
@@ -1643,6 +2067,38 @@ namespace GeoFortress
                 _settingsJsonPath = System.IO.Path.Combine(_recompDataDir, "launcher-settings.json");
                 _externalSettingsFile = System.IO.Path.Combine(_recompDataDir, "ps2EntryRunner.settings.ini");
                 _externalControlsFile = GetControlsPathForSettingsIni(_externalSettingsFile);
+            }
+            else if (_portable)
+            {
+                // Keep standalone portable launcher settings in a dedicated config\ folder so updates
+                // (via RecompLauncher or extracting a newer release archive) preserve user settings.
+                _dataDir = System.IO.Path.Combine(root, "generated", "launcher");
+                Directory.CreateDirectory(_dataDir);
+                string configDir = System.IO.Path.Combine(root, "config");
+                Directory.CreateDirectory(configDir);
+                _settingsJsonPath = System.IO.Path.Combine(configDir, "settings.json");
+                _externalSettingsFile = System.IO.Path.Combine(configDir, "ps2EntryRunner.settings.ini");
+                _externalControlsFile = GetControlsPathForSettingsIni(_externalSettingsFile);
+
+                string legacyJson = System.IO.Path.Combine(_dataDir, "settings.json");
+                if (!File.Exists(_settingsJsonPath) && File.Exists(legacyJson))
+                {
+                    try { File.Copy(legacyJson, _settingsJsonPath, false); migratedPortableConfig = true; } catch { }
+                }
+                string newMarker = System.IO.Path.Combine(configDir, ConfigSchemaMarkerName);
+                if (!File.Exists(newMarker))
+                {
+                    string legacyDataMarker = System.IO.Path.Combine(_dataDir, ConfigSchemaMarkerName);
+                    string legacyRuntimeMarker = System.IO.Path.Combine(root, "runtime", ConfigSchemaMarkerName);
+                    if (File.Exists(legacyDataMarker)) { try { File.Copy(legacyDataMarker, newMarker, false); } catch { } }
+                    else if (File.Exists(legacyRuntimeMarker)) { try { File.Copy(legacyRuntimeMarker, newMarker, false); } catch { } }
+                }
+                string newMarkerJp = System.IO.Path.Combine(configDir, ConfigSchemaMarkerName + "_jp");
+                if (!File.Exists(newMarkerJp))
+                {
+                    string legacyRuntimeMarkerJp = System.IO.Path.Combine(root, "runtime", ConfigSchemaMarkerName + "_jp");
+                    if (File.Exists(legacyRuntimeMarkerJp)) { try { File.Copy(legacyRuntimeMarkerJp, newMarkerJp, false); } catch { } }
+                }
             }
             else
             {
@@ -1653,7 +2109,6 @@ namespace GeoFortress
                 _externalControlsFile = null;
             }
 
-            _portable = File.Exists(System.IO.Path.Combine(root, "release.json"));
             if (_portable)
             {
                 _runnerDirectory = System.IO.Path.Combine(root, "runtime");
@@ -1673,23 +2128,50 @@ namespace GeoFortress
                     : System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner.settings.ini");
             }
             _runtimeControlsFile = GetControlsPathForSettingsIni(_runtimeSettingsFile);
-            bool iniMissingWithExistingJson = File.Exists(_settingsJsonPath) &&
+            bool iniMissingWithExistingJson = !migratedPortableConfig &&
+                File.Exists(_settingsJsonPath) &&
                 !File.Exists(_runtimeSettingsFile) &&
                 (string.IsNullOrEmpty(_externalSettingsFile) || !File.Exists(_externalSettingsFile));
-            if (!string.IsNullOrEmpty(_externalSettingsFile) && !File.Exists(_externalSettingsFile))
+            if (!iniMissingWithExistingJson && !string.IsNullOrEmpty(_externalSettingsFile) && !File.Exists(_externalSettingsFile))
             {
                 try
                 {
-                    string defaultIni = System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner.settings.ini");
-                    if (File.Exists(defaultIni)) File.Copy(defaultIni, _externalSettingsFile, false);
+                    string legacyIni = System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner.settings.ini");
+                    if (!File.Exists(legacyIni))
+                        legacyIni = System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner_jp.settings.ini");
+                    if (File.Exists(legacyIni))
+                    {
+                        bool copyLegacyIni = !migratedPortableConfig;
+                        if (migratedPortableConfig)
+                        {
+                            // Release zips no longer ship runtime\*.settings.ini, so an existing v2 INI
+                            // newer than legacy generated\launcher\settings.json holds real F1 in-game edits.
+                            string legacyJsonPath = System.IO.Path.Combine(_dataDir, "settings.json");
+                            var legacyKv = ReadIniFile(legacyIni);
+                            int legacyVer = 0;
+                            string verStr;
+                            if (legacyKv.TryGetValue("PS2X_CONFIG_VERSION", out verStr))
+                                int.TryParse(verStr, out legacyVer);
+                            if (legacyVer >= CurrentConfigVersion &&
+                                (!File.Exists(legacyJsonPath) ||
+                                 File.GetLastWriteTimeUtc(legacyIni) > File.GetLastWriteTimeUtc(legacyJsonPath).AddSeconds(1)))
+                            {
+                                copyLegacyIni = true;
+                            }
+                        }
+                        if (copyLegacyIni)
+                            File.Copy(legacyIni, _externalSettingsFile, false);
+                    }
                 }
                 catch { }
             }
-            if (!string.IsNullOrEmpty(_externalControlsFile) && !File.Exists(_externalControlsFile))
+            if (!iniMissingWithExistingJson && !string.IsNullOrEmpty(_externalControlsFile) && !File.Exists(_externalControlsFile))
             {
                 try
                 {
                     string defaultCtrl = System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner.controls.ini");
+                    if (!File.Exists(defaultCtrl))
+                        defaultCtrl = System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner_jp.controls.ini");
                     if (File.Exists(defaultCtrl)) File.Copy(defaultCtrl, _externalControlsFile, false);
                 }
                 catch { }
@@ -1698,7 +2180,7 @@ namespace GeoFortress
             if (!_skipConfigMigration)
                 EnsureShaderCacheSchema();
             LoadManifest();
-            LoadPreferences(iniMissingWithExistingJson);
+            LoadPreferences(iniMissingWithExistingJson, migratedPortableConfig);
         }
 
         private string GetGameDataDir()
@@ -1808,20 +2290,25 @@ namespace GeoFortress
             }
         }
 
-        private void LoadControlsConfig()
+        private void LoadControlsConfig(bool preferControlsFile = false)
         {
             string ctrlPath = _runtimeControlsFile;
             if (!File.Exists(ctrlPath) && !string.IsNullOrEmpty(_runnerSource))
             {
                 string srcCtrl = System.IO.Path.ChangeExtension(_runnerSource, ".controls.ini");
                 if (File.Exists(srcCtrl)) ctrlPath = srcCtrl;
+                else if (!string.IsNullOrEmpty(_runnerDirectory))
+                {
+                    string jpCtrl = System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner_jp.controls.ini");
+                    if (File.Exists(jpCtrl)) ctrlPath = jpCtrl;
+                }
             }
             string iniPath = _runtimeSettingsFile;
-            if (!File.Exists(iniPath) && !string.IsNullOrEmpty(_runnerSource))
+            if (!preferControlsFile && !File.Exists(iniPath) && !string.IsNullOrEmpty(_runnerSource))
                 iniPath = System.IO.Path.ChangeExtension(_runnerSource, ".settings.ini");
 
-            bool iniNewer = _underRecompLauncher;
-            if (!iniNewer && !string.IsNullOrEmpty(iniPath) && File.Exists(iniPath) &&
+            bool iniNewer = !preferControlsFile && _underRecompLauncher;
+            if (!preferControlsFile && !iniNewer && !string.IsNullOrEmpty(iniPath) && File.Exists(iniPath) &&
                 !string.IsNullOrEmpty(ctrlPath) && File.Exists(ctrlPath))
             {
                 try
@@ -1831,7 +2318,9 @@ namespace GeoFortress
                 }
                 catch { }
             }
-            var ini = ReadRunnerSettings();
+            var ini = preferControlsFile
+                ? (File.Exists(_runtimeSettingsFile) ? ReadIniFile(_runtimeSettingsFile) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
+                : ReadRunnerSettings();
             _controlsConfig = ControlsConfig.ResolveStartup(ctrlPath, ini, iniNewer);
         }
 
@@ -2018,7 +2507,41 @@ namespace GeoFortress
             catch { }
         }
 
-        private void LoadPreferences(bool iniMissingWithExistingJson = false)
+        private static string NormalizeAudioVolume(string val)
+        {
+            string s = (val ?? "").Trim();
+            int n;
+            if (!int.TryParse(s, out n)) return "100";
+            if (n < 0) n = 0;
+            if (n > 100) n = 100;
+            return (((n + 2) / 5) * 5).ToString();
+        }
+
+        private static string NormalizeMuteBg(string val)
+        {
+            string s = (val ?? "").Trim().ToLowerInvariant();
+            if (s == "0" || s == "false" || s == "off") return "0";
+            return "1";
+        }
+
+        private static string NormalizePauseMenu(string val)
+        {
+            string s = (val ?? "").Trim().ToLowerInvariant();
+            if (s == "on" || s == "1" || s == "true") return "on";
+            if (s == "off" || s == "0" || s == "false") return "off";
+            return "auto";
+        }
+
+        private static string NormalizeFpsPos(string val)
+        {
+            string s = (val ?? "").Trim().ToLowerInvariant();
+            if (s == "top_left" || s == "1") return "top_left";
+            if (s == "bottom_left" || s == "2") return "bottom_left";
+            if (s == "bottom_right" || s == "3") return "bottom_right";
+            return "top_right";
+        }
+
+        private void LoadPreferences(bool iniMissingWithExistingJson = false, bool migratedPortableConfig = false)
         {
             foreach (var spec in OptionSpecs)
                 _settings[spec.Key] = spec.Default;
@@ -2084,9 +2607,18 @@ namespace GeoFortress
                 _selectedGpu = "auto";
                 _geoBackup.Clear();
 
+                bool preserveExistingControls = iniMissingWithExistingJson && !jsonLegacy && !iniLegacy &&
+                    !string.IsNullOrEmpty(_runtimeControlsFile) && File.Exists(_runtimeControlsFile);
+                if (preserveExistingControls)
+                    LoadControlsConfig(true);
+
                 try
                 {
-                    SavePreferences(true);
+                    SavePreferences(true, preserveExistingControls);
+                    if (preserveExistingControls)
+                    {
+                        try { File.SetLastWriteTimeUtc(_runtimeControlsFile, DateTime.UtcNow); } catch { }
+                    }
                     if (string.IsNullOrEmpty(_externalSettingsFile))
                     {
                         string jpIniPath = System.IO.Path.Combine(_runnerDirectory, "ps2EntryRunner_jp.settings.ini");
@@ -2107,7 +2639,8 @@ namespace GeoFortress
                 }
                 catch { }
                 LauncherI18n.SetLangSetting(_settings["PS2X_LANG"]);
-                LoadControlsConfig();
+                if (!preserveExistingControls)
+                    LoadControlsConfig(true);
                 return;
             }
 
@@ -2147,13 +2680,34 @@ namespace GeoFortress
                     }
                     if (spec.Key == "PS2X_PRESENT_FILTER") val = NormalizePresentFilter(val);
                     if (spec.Key == "PS2X_SHARPEN") val = NormalizeSharpen(val);
+                    if (spec.Key == "PS2X_AUDIO_VOLUME") val = NormalizeAudioVolume(val);
+                    if (spec.Key == "PS2X_MUTE_BG") val = NormalizeMuteBg(val);
+                    if (spec.Key == "PS2X_PAUSE_MENU") val = NormalizePauseMenu(val);
+                    if (spec.Key == "PS2X_FPS_POS") val = NormalizeFpsPos(val);
                     if (Array.IndexOf(spec.Values, val) >= 0) _settings[spec.Key] = val;
                 }
             }
 
             _settings["PS2X_UNIFIED_FPS"] = ComputeUnifiedFps(_settings["PS2X_60FPS"], _settings["PS2X_TARGET_FPS"]);
-            SyncFromRunnerIni();
-            LauncherI18n.SetLangSetting(_settings["PS2X_LANG"]);
+            if (migratedPortableConfig && !File.Exists(_runtimeSettingsFile))
+            {
+                // Synthesize config\ps2EntryRunner.settings.ini directly from the migrated config\settings.json
+                // instead of falling back to factory-default runtime\ps2EntryRunner.settings.ini.
+                LoadControlsConfig(true);
+                try
+                {
+                    SavePreferences(true, true);
+                    if (!string.IsNullOrEmpty(_runtimeControlsFile) && File.Exists(_runtimeControlsFile))
+                        File.SetLastWriteTimeUtc(_runtimeControlsFile, DateTime.UtcNow);
+                }
+                catch { }
+                LauncherI18n.SetLangSetting(_settings["PS2X_LANG"]);
+            }
+            else
+            {
+                SyncFromRunnerIni();
+                LauncherI18n.SetLangSetting(_settings["PS2X_LANG"]);
+            }
         }
 
         private static Dictionary<string, string> ReadIniFile(string path)
@@ -2177,6 +2731,34 @@ namespace GeoFortress
                 }
                 if (key == "PS2X_PRESENT_FILTER") val = NormalizePresentFilter(val);
                 if (key == "PS2X_SHARPEN") val = NormalizeSharpen(val);
+                if (key == "PS2X_AUDIO_VOLUME") val = NormalizeAudioVolume(val);
+                if (key == "PS2X_MUTE_BG") val = NormalizeMuteBg(val);
+                if (key == "PS2X_PAUSE_MENU") val = NormalizePauseMenu(val);
+                if (key == "PS2X_FPS_POS") val = NormalizeFpsPos(val);
+                if (key == "PS2X_PAD_PROMPTS")
+                {
+                    string pp = val.Trim().ToLowerInvariant();
+                    if (pp == "playstation" || pp == "dualshock" || pp == "dualsense") val = "ps";
+                    else if (pp == "deck" || pp == "steamdeck") val = "xbox";
+                    else if (pp == "keyboard" || pp == "kbm" || pp == "kb" || pp == "mouse") val = "kbm";
+                    else val = pp;
+                }
+                if (key == "PS2X_SHOW_FPS")
+                {
+                    string sf = val.Trim().ToLowerInvariant();
+                    if (sf == "off" || sf == "false" || sf == "none") val = "0";
+                    else if (sf == "on" || sf == "true" || sf == "compact") val = "1";
+                    else if (sf == "topbar" || sf == "top_bar") val = "bar";
+                    else if (sf == "detailed" || sf == "full") val = "2";
+                    else val = sf;
+                }
+                if (key == "PS2X_PRESENT_PACING")
+                {
+                    string pc = val.Trim().ToLowerInvariant();
+                    if (pc == "off" || pc == "false" || pc == "none") val = "0";
+                    else if (pc == "on" || pc == "true" || pc == "1") val = "vsync";
+                    else val = pc;
+                }
                 result[key] = val;
             }
             return result;
@@ -2208,8 +2790,21 @@ namespace GeoFortress
         private bool _syncingGpuCombo = false;
         private int _detectedMaxFgMult = 1;
         private bool _gpuCapsKnown = false;
+        private bool _gpuHasRayTracing = false;
+        private bool _gpuIsNvidia = false;
+        private bool _gpuIsNvidiaRtx = false;
+        private bool _gpuHasExtStorage = true;
+
+        private static bool IsNvidiaRtxGpuName(string gpuName)
+        {
+            if (string.IsNullOrWhiteSpace(gpuName)) return false;
+            return gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   Regex.IsMatch(gpuName, @"\b(A10G?|A40|A[2456]\d{3}|L40S?|L4|T4)\b", RegexOptions.IgnoreCase);
+        }
         private int _gpuProbeGeneration = 0;
         private TextBlock _fgHardwareNote;
+        private TextBlock _rtHardwareNote;
+        private TextBlock _upscalerHardwareNote;
 
         private static int ParseMaxFgMult(Dictionary<string, string> kv)
         {
@@ -2396,7 +2991,16 @@ namespace GeoFortress
                     }
                     string primaryGpu = kv.ContainsKey("GPU_NAME") ? kv["GPU_NAME"] : "";
                     bool capsValid = kv.ContainsKey("VK_OK");
+                    bool vkOk = kv.ContainsKey("VK_OK") && kv["VK_OK"] == "1";
                     int maxFg = ParseMaxFgMult(kv);
+                    string vendorId = kv.ContainsKey("VENDOR_ID") ? kv["VENDOR_ID"] : "";
+                    bool isNvidia = vkOk && (string.Equals(vendorId, "0x10DE", StringComparison.OrdinalIgnoreCase) ||
+                                             primaryGpu.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0);
+                    bool isNvidiaRtx = isNvidia && IsNvidiaRtxGpuName(primaryGpu);
+                    bool hasExtStorage = !kv.ContainsKey("STORAGE_EXT_FORMATS") || kv["STORAGE_EXT_FORMATS"] == "1";
+                    bool hasRt = vkOk && hasExtStorage &&
+                                 kv.ContainsKey("RAY_TRACING") && kv["RAY_TRACING"] == "1" &&
+                                 kv.ContainsKey("BINDLESS") && kv["BINDLESS"] == "1";
                     if ((detected.Count > 0 || !string.IsNullOrEmpty(primaryGpu) || capsValid) && _window != null)
                     {
                         _window.Dispatcher.BeginInvoke(new Action(() =>
@@ -2406,6 +3010,10 @@ namespace GeoFortress
                             if (capsValid)
                             {
                                 _detectedMaxFgMult = maxFg;
+                                _gpuHasRayTracing = hasRt;
+                                _gpuIsNvidia = isNvidia;
+                                _gpuIsNvidiaRtx = isNvidiaRtx;
+                                _gpuHasExtStorage = hasExtStorage;
                                 _gpuCapsKnown = true;
                             }
                             if (detected.Count > 0 || !string.IsNullOrEmpty(primaryGpu))
@@ -2472,6 +3080,8 @@ namespace GeoFortress
             _settings["PS2X_TARGET_FPS"] = targetFps;
 
             Directory.CreateDirectory(_dataDir);
+            string jsonDir = System.IO.Path.GetDirectoryName(_settingsJsonPath);
+            if (!string.IsNullOrEmpty(jsonDir)) Directory.CreateDirectory(jsonDir);
             var jsonMap = new Dictionary<string, object>();
             jsonMap["configVersion"] = CurrentConfigVersion;
             jsonMap["frameRate"] = fps60 == "1" ? 60 : 30;
@@ -2493,6 +3103,8 @@ namespace GeoFortress
             ReplaceFile(tmpJson, _settingsJsonPath);
 
             Directory.CreateDirectory(_runnerDirectory);
+            string iniDir = System.IO.Path.GetDirectoryName(_runtimeSettingsFile);
+            if (!string.IsNullOrEmpty(iniDir)) Directory.CreateDirectory(iniDir);
             var ini = resetIniClean ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) : ReadRunnerSettings();
             ini["PS2X_CONFIG_VERSION"] = CurrentConfigVersion.ToString();
             ini["PS2X_60FPS"] = fps60;
@@ -3106,15 +3718,32 @@ namespace GeoFortress
 
         private void ApplyLocalization()
         {
-            if (_playBtnText != null) _playBtnText.Text = LauncherI18n.Tr("Play");
+            if (_playBtnText != null) _playBtnText.Text = LauncherI18n.Tr((_portable && !IsGameInstalled()) ? "Install Disc" : "Play");
             if (_settingsBtn != null) _settingsBtn.Content = LauncherI18n.Tr("Settings");
             if (_dataSavesBtn != null) _dataSavesBtn.Content = LauncherI18n.Tr("Data & Saves");
             if (_systemCheckLinkText != null) _systemCheckLinkText.Text = LauncherI18n.Tr("System Check");
             if (_homePresetLabel != null) _homePresetLabel.Text = LauncherI18n.Tr("PROFILE");
-            if (_homePresetPs2 != null) _homePresetPs2.Content = LauncherI18n.Tr("PS2 Authentic");
-            if (_homePresetHd != null) _homePresetHd.Content = LauncherI18n.Tr("HD Classic");
-            if (_homePresetHandheld != null) _homePresetHandheld.Content = LauncherI18n.Tr("Handheld");
-            if (_homePresetGeoRt != null) _homePresetGeoRt.Content = "Geo RT";
+            if (_homePresetPs2 != null)
+            {
+                _homePresetPs2.Content = LauncherI18n.Tr("PS2 Authentic");
+                _homePresetPs2.ToolTip = LauncherI18n.Tr("4:3 · 1x (480p) · 30 FPS · Original PS2 look");
+            }
+            if (_homePresetHd != null)
+            {
+                _homePresetHd.Content = LauncherI18n.Tr("HD Classic");
+                _homePresetHd.ToolTip = LauncherI18n.Tr("16:9 · 4x (1440p) · 60 FPS · SMAA · 16x AF · 3x Draw Distance");
+            }
+            if (_homePresetHandheld != null)
+            {
+                _homePresetHandheld.Content = LauncherI18n.Tr("Handheld");
+                _homePresetHandheld.ToolTip = LauncherI18n.Tr("16:10 · 2x (720p) · 60 FPS · 8x AF · Top Bar stats");
+            }
+            if (_homePresetGeoRt != null)
+            {
+                _homePresetGeoRt.Content = "Geo RT";
+                _homePresetGeoRt.ToolTip = LauncherI18n.Tr("16:9 · 4x · 60 FPS · Geo RT High + Upscaler (requires RT GPU)");
+            }
+            if (_homePresetUndoBtn != null) _homePresetUndoBtn.Content = LauncherI18n.Tr("Undo");
             if (_checkUpdatesLink != null)
             {
                 if (_underRecompLauncher)
@@ -3152,7 +3781,7 @@ namespace GeoFortress
             if (_presetHandheld != null) _presetHandheld.Content = LauncherI18n.Tr("Handheld");
             if (_resetDefaults != null) _resetDefaults.Content = LauncherI18n.Tr("Reset to Defaults");
             if (_cancelSettings != null) _cancelSettings.Content = LauncherI18n.Tr("Cancel");
-            if (_saveSettings != null) _saveSettings.Content = LauncherI18n.Tr("Save");
+            UpdateSaveButtonDirtyState();
             if (_hidePlayingLabel != null) _hidePlayingLabel.Text = LauncherI18n.Tr("Hide launcher window while playing");
 
             // Data & Saves
@@ -3164,18 +3793,35 @@ namespace GeoFortress
             if (_upscalerLibsTitle != null) _upscalerLibsTitle.Text = LauncherI18n.Tr("Upscaler & Ray Reconstruction Libraries (Official AMD / NVIDIA Releases)");
             if (_downloadFsrBtn != null) _downloadFsrBtn.Content = LauncherI18n.Tr("Download AMD FSR 3.1/4");
             if (_downloadDlssBtn != null) _downloadDlssBtn.Content = LauncherI18n.Tr("Download NVIDIA DLSS 4/4.5 + RR + FG");
+            if (_openUpscalersFolderBtn != null) _openUpscalersFolderBtn.Content = LauncherI18n.Tr("Open Folder");
+            if (_removeUpscalersBtn != null) _removeUpscalersBtn.Content = LauncherI18n.Tr("Remove");
+            if (_cancelUpscalerDownloadBtn != null) _cancelUpscalerDownloadBtn.Content = LauncherI18n.Tr("Cancel");
             if (_customEnvHeader != null) _customEnvHeader.Text = LauncherI18n.Tr("CUSTOM ENVIRONMENT VARIABLES (KEY=VALUE, ONE PER LINE)");
             if (_installGame != null) _installGame.Content = LauncherI18n.Tr("Install Image (.iso/.chd/.bin/.cue)");
             if (_installFolder != null) _installFolder.Content = LauncherI18n.Tr("Install Folder");
             if (_importSaves != null) _importSaves.Content = LauncherI18n.Tr("Import PS2 / PCSX2 Saves");
+            if (_backupSavesBtn != null) _backupSavesBtn.Content = LauncherI18n.Tr("Backup Saves (.zip)");
             if (_savesBtn != null) _savesBtn.Content = LauncherI18n.Tr("Open Save Folder");
+            if (_openConfigBtn != null) _openConfigBtn.Content = LauncherI18n.Tr("Open Config Folder");
             if (_screenshotsBtn != null) _screenshotsBtn.Content = LauncherI18n.Tr("Open Screenshots Folder");
             if (_clearCacheBtn != null) _clearCacheBtn.Content = LauncherI18n.Tr("Clear Shader Cache");
             if (_logsBtn != null) _logsBtn.Content = LauncherI18n.Tr("Open Logs Folder");
             if (_runCompatFromDataBtn != null) _runCompatFromDataBtn.Content = LauncherI18n.Tr("Run System Check");
             if (_advancedExpander != null) _advancedExpander.Header = LauncherI18n.Tr("Advanced / Developer Environment");
 
-            // Install & Import & Busy modals
+            // Controls filter, jump pills, mode switch & capture buttons
+            if (_controlsModeKbmBtn != null) _controlsModeKbmBtn.Content = LauncherI18n.Tr("Keyboard & Mouse");
+            if (_controlsModeGamepadBtn != null) _controlsModeGamepadBtn.Content = LauncherI18n.Tr("Gamepad");
+            if (_controlsSearchPlaceholder != null) _controlsSearchPlaceholder.Text = LauncherI18n.Tr("Filter bindings...");
+            if (_jumpMovement != null) _jumpMovement.Content = LauncherI18n.Tr("Movement");
+            if (_jumpCombat != null) _jumpCombat.Content = LauncherI18n.Tr("Combat");
+            if (_jumpQuickSlots != null) _jumpQuickSlots.Content = LauncherI18n.Tr("Quick Slots");
+            if (_jumpMenu != null) _jumpMenu.Content = LauncherI18n.Tr("Menu");
+            if (_jumpHotkeys != null) _jumpHotkeys.Content = LauncherI18n.Tr("Hotkeys");
+            if (_captureClearBtn != null) _captureClearBtn.Content = LauncherI18n.Tr("Clear");
+            if (_captureCancelBtn != null) _captureCancelBtn.Content = LauncherI18n.Tr("Cancel");
+
+            // Install & Import & Busy & Crash & Drop modals
             if (_installKicker != null) _installKicker.Text = LauncherI18n.Tr("GAME DATA REQUIRED");
             if (_installTitle != null) _installTitle.Text = LauncherI18n.Tr("Install Shining Force EXA");
             if (_installDesc != null) _installDesc.Text = LauncherI18n.Tr("Select a disc backup image or a folder with extracted disc files. Your original files are never modified.");
@@ -3186,11 +3832,26 @@ namespace GeoFortress
             if (_importKicker != null) _importKicker.Text = LauncherI18n.Tr("SAVE DATA IMPORT");
             if (_importTitle != null) _importTitle.Text = LauncherI18n.Tr("Import PS2 / PCSX2 Saves");
             if (_importDesc != null) _importDesc.Text = LauncherI18n.Tr("Import Shining Force EXA (SLUS-21567 / SLPM-66646) saves from a memory card image (.ps2, .mcd), a save archive (.psu), or a folder memory card. Existing saves are backed up automatically.");
+            if (_importTargetLabel != null) _importTargetLabel.Text = LauncherI18n.Tr("Target memory card");
+            if (_importTargetCombo != null && _importTargetCombo.Items.Count >= 2)
+            {
+                var mc0Item = _importTargetCombo.Items[0] as ComboBoxItem;
+                var mc1Item = _importTargetCombo.Items[1] as ComboBoxItem;
+                if (mc0Item != null) mc0Item.Content = LauncherI18n.Tr("Memory Card 1 (mc0)");
+                if (mc1Item != null) mc1Item.Content = LauncherI18n.Tr("Memory Card 2 (mc1)");
+            }
             if (_pickSaveFile != null) _pickSaveFile.Content = LauncherI18n.Tr("Select Memory Card / Save File (.ps2, .psu, .mcd)");
             if (_pickSaveFolder != null) _pickSaveFolder.Content = LauncherI18n.Tr("Select PCSX2 / PS2 Save Folder");
             if (_cancelImportSave != null) _cancelImportSave.Content = LauncherI18n.Tr("Cancel");
+            if (_cancelInstallBtn != null) _cancelInstallBtn.Content = LauncherI18n.Tr("Cancel");
             if (!_busy && _sessionText != null) _sessionText.Text = LauncherI18n.Tr("Starting game...");
             if (!_busy && _progressHint != null) _progressHint.Text = LauncherI18n.Tr("Close the game window to return to the launcher.");
+            if (_crashKicker != null) _crashKicker.Text = LauncherI18n.Tr("SESSION ENDED UNEXPECTEDLY");
+            if (_crashTitle != null) _crashTitle.Text = LauncherI18n.Tr("The game exited unexpectedly");
+            if (_crashOpenLogsBtn != null) _crashOpenLogsBtn.Content = LauncherI18n.Tr("Open Logs Folder");
+            if (_crashCloseBtn != null) _crashCloseBtn.Content = LauncherI18n.Tr("Close");
+            if (_dropOverlayTitle != null) _dropOverlayTitle.Text = LauncherI18n.Tr("Drop to Install or Import");
+            if (_dropOverlayText != null) _dropOverlayText.Text = LauncherI18n.Tr("Drop disc image / folder to install, or .ps2/.psu save to import");
 
             // System Check
             if (_compatKicker != null) _compatKicker.Text = LauncherI18n.Tr("PRE-LAUNCH DIAGNOSTICS");
@@ -3200,11 +3861,14 @@ namespace GeoFortress
             if (_cardRenTitle != null) _cardRenTitle.Text = LauncherI18n.Tr("RENDERERS");
             if (_cardRtTitle != null) _cardRtTitle.Text = LauncherI18n.Tr("GEO RT, UPSCALING & FG");
             if (_copyCompatReport != null) _copyCompatReport.Content = LauncherI18n.Tr("Copy Full Report");
+            if (_compatOpenLogsBtn != null) _compatOpenLogsBtn.Content = LauncherI18n.Tr("Open Logs Folder");
             if (_rerunCompatBtn != null) _rerunCompatBtn.Content = LauncherI18n.Tr("Re-run Check");
             if (_closeCompat != null) _closeCompat.Content = LauncherI18n.Tr("Close");
 
             foreach (var pair in _i18nBlocks)
                 pair.Item1.Text = LauncherI18n.Tr(pair.Item2);
+            foreach (var pair in _i18nToolTips)
+                pair.Item1.ToolTip = LauncherI18n.Tr(pair.Item2);
             foreach (var kv in _optionLabelBlocks)
                 kv.Value.Text = LauncherI18n.Tr(kv.Key);
 
@@ -3272,6 +3936,12 @@ namespace GeoFortress
                 }
             }
             if (_ctrlResetPresetBtn != null) _ctrlResetPresetBtn.Content = LauncherI18n.Tr("Reset to preset");
+            if (_ctrlGpResetBtn != null) _ctrlGpResetBtn.Content = LauncherI18n.Tr("Reset gamepad");
+            if (_ctrlGpTriggerCombo != null && _ctrlGpTriggerCombo.Items.Count > 3)
+            {
+                var defItem = _ctrlGpTriggerCombo.Items[3] as ComboBoxItem;
+                if (defItem != null) defItem.Content = LauncherI18n.Tr("25% (Default)");
+            }
             if (_captureHint != null) _captureHint.Text = LauncherI18n.Tr("Esc \u2014 cancel   \u00B7   Backspace \u2014 clear");
 
             UpdateHidePlayingStateLabel();
@@ -3309,24 +3979,41 @@ namespace GeoFortress
 
             bool hasUs = IsRegionInstalled(false);
             bool hasJp = IsRegionInstalled(true);
+            bool hasAnyDisc = hasUs || hasJp;
             bool isJp = ResolveActiveIsJp();
             bool canToggleRegion = hasUs && hasJp;
+            if (_playBtnText != null)
+                _playBtnText.Text = LauncherI18n.Tr((_portable && !hasAnyDisc) ? "Install Disc" : "Play");
             if (_regionTag != null)
             {
-                _regionTag.Text = canToggleRegion
-                    ? (isJp ? "NTSC-J  \u21C4" : "NTSC-U  \u21C4")
-                    : (isJp ? "NTSC-J" : "NTSC-U");
-                _regionTag.Foreground = BrushFromHex(_isDarkTheme
-                    ? (canToggleRegion ? "#CFA963" : "#9BA7B8")
-                    : (canToggleRegion ? "#8C6930" : "#5E5549"));
+                if (_portable && !hasAnyDisc)
+                {
+                    _regionTag.Text = LauncherI18n.Tr("NO DISC");
+                    _regionTag.Foreground = BrushFromHex(_isDarkTheme ? "#8491A3" : "#7B7265");
+                }
+                else
+                {
+                    _regionTag.Text = canToggleRegion
+                        ? (isJp ? "NTSC-J  \u21C4" : "NTSC-U  \u21C4")
+                        : (isJp ? "NTSC-J" : "NTSC-U");
+                    _regionTag.Foreground = BrushFromHex(_isDarkTheme
+                        ? (canToggleRegion ? "#CFA963" : "#9BA7B8")
+                        : (canToggleRegion ? "#8C6930" : "#5E5549"));
+                }
             }
             if (_regionSwitchBtn != null)
             {
                 _regionSwitchBtn.IsEnabled = canToggleRegion;
                 _regionSwitchBtn.Cursor = canToggleRegion ? Cursors.Hand : Cursors.Arrow;
-                _regionSwitchBtn.ToolTip = canToggleRegion
-                    ? LauncherI18n.Tr("Click to switch between NTSC-U (USA) and NTSC-J (Japan)")
-                    : null;
+                ToolTipService.SetShowOnDisabled(_regionSwitchBtn, true);
+                if (canToggleRegion)
+                    _regionSwitchBtn.ToolTip = LauncherI18n.Tr("Click to switch between NTSC-U (USA) and NTSC-J (Japan)");
+                else if (hasUs)
+                    _regionSwitchBtn.ToolTip = LauncherI18n.Tr("NTSC-U installed. Install a Japan disc in Data & Saves to switch regions.");
+                else if (hasJp)
+                    _regionSwitchBtn.ToolTip = LauncherI18n.Tr("NTSC-J installed. Install a USA disc in Data & Saves to switch regions.");
+                else
+                    _regionSwitchBtn.ToolTip = LauncherI18n.Tr("No game disc installed yet");
             }
             if (_settingsPanel == null || _settingsPanel.Visibility != Visibility.Visible)
                 SyncRegionCombo();
@@ -3406,11 +4093,88 @@ namespace GeoFortress
             }
         }
 
+        private bool ConfirmGeoRtPresetIfNeeded()
+        {
+            if (_gpuCapsKnown && !_gpuHasRayTracing)
+            {
+                MessageBox.Show(_window,
+                    LauncherI18n.Tr("Your detected GPU does not report Vulkan Ray Tracing support. Geo RT requires a Vulkan Ray Tracing GPU (NVIDIA RTX, AMD RX 6000+, or Intel Arc)."),
+                    "Project Geo-Fortress", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            else
+            {
+                bool hasFsr = HasUpscalerFile("amd_fidelityfx_loader_vk.dll") && HasUpscalerFile("amd_fidelityfx_upscaler_vk.dll");
+                bool hasDlss = HasUpscalerFile("sl.interposer.dll") && HasUpscalerFile("nvngx_dlss.dll");
+                bool canUseDlss = !_gpuCapsKnown || _gpuIsNvidiaRtx;
+                bool hasCompatUpscaler = hasFsr || (canUseDlss && hasDlss);
+                if (!hasCompatUpscaler)
+                {
+                    if (MessageBox.Show(_window,
+                        LauncherI18n.Tr("Geo RT works best with an upscaler (AMD FSR or NVIDIA DLSS), which is not downloaded yet. You can download it in Settings > RT & Upscaling.\r\n\r\nApply Geo RT preset anyway?"),
+                        "Project Geo-Fortress", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        private string GetPresetDisplayName(string preset)
+        {
+            if (preset == "ps2") return LauncherI18n.Tr("PS2 Authentic");
+            if (preset == "hd") return LauncherI18n.Tr("HD Classic");
+            if (preset == "handheld") return LauncherI18n.Tr("Handheld");
+            return "Geo RT";
+        }
+
+        private void ShowHomePresetToast(string presetName)
+        {
+            if (_homePresetToast == null || _homePresetToastText == null) return;
+            _homePresetToastText.Text = string.Format(LauncherI18n.Tr("Applied {0}"), presetName);
+            _homePresetToast.Visibility = Visibility.Visible;
+            if (_homePresetToastTimer == null)
+            {
+                _homePresetToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                _homePresetToastTimer.Tick += (s, e) =>
+                {
+                    _homePresetToastTimer.Stop();
+                    if (_homePresetToast != null) _homePresetToast.Visibility = Visibility.Collapsed;
+                };
+            }
+            _homePresetToastTimer.Stop();
+            _homePresetToastTimer.Start();
+        }
+
+        private void UndoHomePreset()
+        {
+            if (_homePresetUndoSnapshot == null) return;
+            try
+            {
+                _settings.Clear();
+                foreach (var kv in _homePresetUndoSnapshot) _settings[kv.Key] = kv.Value;
+                _geoBackup.Clear();
+                if (_homePresetUndoGeoBackup != null)
+                {
+                    foreach (var kv in _homePresetUndoGeoBackup) _geoBackup[kv.Key] = kv.Value;
+                }
+                _homePresetUndoSnapshot = null;
+                _homePresetUndoGeoBackup = null;
+                if (_homePresetToastTimer != null) _homePresetToastTimer.Stop();
+                if (_homePresetToast != null) _homePresetToast.Visibility = Visibility.Collapsed;
+                SavePreferences();
+                UpdateReadyStatus();
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }
+
         private void ApplyHomePreset(string preset)
         {
             try
             {
+                if (preset == "geort" && !ConfirmGeoRtPresetIfNeeded()) return;
                 SyncFromRunnerIni();
+                _homePresetUndoSnapshot = new Dictionary<string, string>(_settings, StringComparer.OrdinalIgnoreCase);
+                _homePresetUndoGeoBackup = new Dictionary<string, string>(_geoBackup, StringComparer.OrdinalIgnoreCase);
                 _updatingAvailability = true;
                 _syncingLangCombo = true;
                 _syncingThemeCombo = true;
@@ -3440,6 +4204,7 @@ namespace GeoFortress
                     _settings[spec.Key] = spec.Values[_optionControls[spec.Key].SelectedIndex];
                 SavePreferences();
                 UpdateReadyStatus();
+                ShowHomePresetToast(GetPresetDisplayName(preset));
             }
             catch (Exception ex) { ShowError(ex.Message); }
         }
@@ -3565,11 +4330,42 @@ namespace GeoFortress
                     _fgHardwareNote.Visibility = (_gpuCapsKnown && maxFgIdx == 0) ? Visibility.Visible : Visibility.Collapsed;
                 }
 
-                bool rtOn = native && _optionControls.ContainsKey("PS2X_PT_MODE") && _optionControls["PS2X_PT_MODE"].SelectedIndex != 0;
+                bool rtHwSupported = !_gpuCapsKnown || _gpuHasRayTracing;
+                if (native && !rtHwSupported && _optionControls.ContainsKey("PS2X_PT_MODE") && _optionControls["PS2X_PT_MODE"].SelectedIndex != 0)
+                    _optionControls["PS2X_PT_MODE"].SelectedIndex = 0;
+
+                bool upscalerHwSupported = !_gpuCapsKnown || _gpuHasExtStorage;
+                bool dlssHwSupported = !_gpuCapsKnown || (_gpuIsNvidiaRtx && _gpuHasExtStorage);
+                if (_optionControls.ContainsKey("PS2X_UPSCALER"))
+                {
+                    var upCombo = _optionControls["PS2X_UPSCALER"];
+                    if (!upscalerHwSupported && upCombo.SelectedIndex != 0)
+                        upCombo.SelectedIndex = 0;
+                    else if (!dlssHwSupported && upCombo.SelectedIndex == 2)
+                        upCombo.SelectedIndex = 0;
+                    if (upCombo.Items.Count > 2)
+                    {
+                        var dlssItem = upCombo.Items[2] as ComboBoxItem;
+                        if (dlssItem != null)
+                        {
+                            dlssItem.IsEnabled = dlssHwSupported;
+                            ToolTipService.SetShowOnDisabled(dlssItem, true);
+                            dlssItem.ToolTip = dlssHwSupported
+                                ? null
+                                : LauncherI18n.Tr(!upscalerHwSupported
+                                    ? "GPU lacks extended storage image formats (required for FSR / DLSS)."
+                                    : "NVIDIA DLSS requires an NVIDIA RTX GPU (AMD FSR works on all GPUs).");
+                        }
+                    }
+                }
+
+                bool rtOn = native && rtHwSupported && _optionControls.ContainsKey("PS2X_PT_MODE") && _optionControls["PS2X_PT_MODE"].SelectedIndex != 0;
                 int upIdx = _optionControls.ContainsKey("PS2X_UPSCALER") ? _optionControls["PS2X_UPSCALER"].SelectedIndex : 0;
                 bool fgOn = native && _optionControls.ContainsKey("PS2X_FRAME_GEN") && _optionControls["PS2X_FRAME_GEN"].SelectedIndex != 0;
-                bool dlssSrAllowed = native && upIdx == 2;
-                bool dlssRrAllowed = rtOn && upIdx == 2;
+                bool dlssSrAllowed = native && upIdx == 2 && dlssHwSupported;
+                bool hasDlssRrDlls = HasUpscalerFile("sl.interposer.dll") && HasUpscalerFile("nvngx_dlss.dll") &&
+                                     HasUpscalerFile("sl.dlss_d.dll") && HasUpscalerFile("nvngx_dlssd.dll");
+                bool dlssRrAllowed = rtOn && upIdx == 2 && dlssHwSupported && hasDlssRrDlls;
 
                 if (_optionControls.ContainsKey("PS2X_PT_DENOISER"))
                 {
@@ -3579,7 +4375,18 @@ namespace GeoFortress
                     if (dnCombo.Items.Count > 1)
                     {
                         var rrItem = dnCombo.Items[1] as ComboBoxItem;
-                        if (rrItem != null) rrItem.IsEnabled = dlssRrAllowed;
+                        if (rrItem != null)
+                        {
+                            rrItem.IsEnabled = dlssRrAllowed;
+                            ToolTipService.SetShowOnDisabled(rrItem, true);
+                            rrItem.ToolTip = dlssRrAllowed
+                                ? null
+                                : LauncherI18n.Tr(upIdx != 2
+                                    ? "DLSS Ray Reconstruction requires Upscaler set to NVIDIA DLSS."
+                                    : (!dlssHwSupported
+                                        ? "NVIDIA DLSS requires an NVIDIA RTX GPU (AMD FSR works on all GPUs)."
+                                        : "Download NVIDIA DLSS libraries below to enable Ray Reconstruction."));
+                        }
                     }
                 }
 
@@ -3605,29 +4412,102 @@ namespace GeoFortress
                     fgOn = false;
                 }
 
-                Action<string, bool> setEn = delegate(string k, bool en)
+                Action<string, bool, string> setEnTip = delegate(string k, bool en, string disabledReasonKey)
                 {
+                    string tip = (!en && !string.IsNullOrEmpty(disabledReasonKey)) ? LauncherI18n.Tr(disabledReasonKey) : null;
                     if (_optionControls.ContainsKey(k))
                     {
-                        _optionControls[k].IsEnabled = en;
-                        _optionControls[k].Opacity = en ? 1.0 : 0.45;
+                        var ctrl = _optionControls[k];
+                        ctrl.IsEnabled = en;
+                        ctrl.Opacity = en ? 1.0 : 0.45;
+                        ToolTipService.SetShowOnDisabled(ctrl, true);
+                        ctrl.ToolTip = tip;
+                    }
+                    if (_optionToggles.ContainsKey(k))
+                    {
+                        var tog = _optionToggles[k];
+                        ToolTipService.SetShowOnDisabled(tog, true);
+                        tog.ToolTip = tip;
+                    }
+                    if (_optionRowBorders.ContainsKey(k))
+                    {
+                        _optionRowBorders[k].ToolTip = tip;
                     }
                 };
-                setEn("PS2X_GS_BACKEND", true);
-                setEn("PS2X_GSN_MSAA", native && !rtOn && !anyUp && !fgOn && scaleIdx < 4);
-                setEn("PS2X_POST_AA", !anyUp && !fgOn);
-                setEn("PS2X_RT_QUALITY", rtOn);
-                setEn("PS2X_PT_DENOISER", rtOn);
-                setEn("PS2X_UPSCALER", native);
-                setEn("PS2X_UPSCALER_QUALITY", anyUp);
-                setEn("PS2X_DLSS_PRESET", dlssSrAllowed && !rrOn);
-                setEn("PS2X_DLSS_RR_PRESET", dlssRrAllowed && rrOn);
-                setEn("PS2X_FRAME_GEN", native && maxFgIdx > 0 && !is30Fps);
+
+                string msaaReason = !native ? "Requires Geo renderer." :
+                                    rtOn ? "Disabled while Geo RT is enabled." :
+                                    anyUp ? "Disabled while FSR / DLSS upscaling is active." :
+                                    fgOn ? "Disabled while DLSS Frame Generation is active." :
+                                    scaleIdx >= 4 ? "Disabled above 4x internal resolution." : null;
+                string postAaReason = anyUp ? "Disabled while FSR / DLSS upscaling is active." :
+                                      fgOn ? "Disabled while DLSS Frame Generation is active." : null;
+                string rtSubReason = !native ? "Requires Geo renderer." : (!rtOn ? "Enable Geo RT first." : null);
+                string dlssSrReason = !native ? "Requires Geo renderer." :
+                                      !dlssSrAllowed ? "Requires Upscaler set to NVIDIA DLSS." :
+                                      rrOn ? "Controlled by DLSS RR preset while Ray Reconstruction is active." : null;
+                string dlssRrReason = !native ? "Requires Geo renderer." :
+                                      !rtOn ? "Enable Geo RT first." :
+                                      (upIdx != 2 || (_gpuCapsKnown && !_gpuIsNvidiaRtx)) ? "Requires Upscaler set to NVIDIA DLSS." :
+                                      !hasDlssRrDlls ? "Download NVIDIA DLSS libraries below to enable Ray Reconstruction." :
+                                      !rrOn ? "Select NVIDIA DLSS RR as RT denoiser first." : null;
+                string fgReason = !native ? "Requires Geo renderer." :
+                                  is30Fps ? "Requires 60 FPS or higher frame rate." :
+                                  (_gpuCapsKnown && maxFgIdx == 0) ? "Requires NVIDIA RTX 40+ on Windows." : null;
+
+                string rtModeReason = !native ? "Requires Geo renderer." :
+                                      !rtHwSupported ? "Active GPU does not report Vulkan Ray Tracing support." : null;
+                string upscalerReason = !native ? "Requires Geo renderer." :
+                                        !upscalerHwSupported ? "GPU lacks extended storage image formats (required for FSR / DLSS)." : null;
+
+                setEnTip("PS2X_GS_BACKEND", true, null);
+                setEnTip("PS2X_GSN_MSAA", native && !rtOn && !anyUp && !fgOn && scaleIdx < 4, msaaReason);
+                setEnTip("PS2X_POST_AA", !anyUp && !fgOn, postAaReason);
+                setEnTip("PS2X_PT_MODE", native && rtHwSupported, rtModeReason);
+                setEnTip("PS2X_RT_QUALITY", rtOn, rtSubReason);
+                setEnTip("PS2X_PT_DENOISER", rtOn, rtSubReason);
+                setEnTip("PS2X_UPSCALER", native && upscalerHwSupported, upscalerReason);
+                setEnTip("PS2X_UPSCALER_QUALITY", anyUp && upscalerHwSupported, !native ? "Requires Geo renderer." : (!upscalerHwSupported ? "GPU lacks extended storage image formats (required for FSR / DLSS)." : "Select AMD FSR or NVIDIA DLSS first."));
+                setEnTip("PS2X_DLSS_PRESET", dlssSrAllowed && !rrOn, dlssSrReason);
+                setEnTip("PS2X_DLSS_RR_PRESET", dlssRrAllowed && rrOn, dlssRrReason);
+                setEnTip("PS2X_FRAME_GEN", native && maxFgIdx > 0 && !is30Fps, fgReason);
+
+                if (_rtHardwareNote != null)
+                {
+                    _rtHardwareNote.Text = LauncherI18n.Tr("Active GPU does not report Vulkan Ray Tracing support.");
+                    _rtHardwareNote.Visibility = (_gpuCapsKnown && !_gpuHasRayTracing) ? Visibility.Visible : Visibility.Collapsed;
+                }
+                if (_upscalerHardwareNote != null)
+                {
+                    if (_gpuCapsKnown && !_gpuHasExtStorage)
+                    {
+                        _upscalerHardwareNote.Text = LauncherI18n.Tr("GPU lacks extended storage image formats (required for FSR / DLSS).");
+                        _upscalerHardwareNote.Visibility = Visibility.Visible;
+                    }
+                    else if (_gpuCapsKnown && !_gpuIsNvidiaRtx)
+                    {
+                        _upscalerHardwareNote.Text = LauncherI18n.Tr("NVIDIA DLSS requires an NVIDIA RTX GPU (AMD FSR works on all GPUs).");
+                        _upscalerHardwareNote.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        _upscalerHardwareNote.Visibility = Visibility.Collapsed;
+                    }
+                }
+
+                bool fpsPosEnabled = _optionControls.ContainsKey("PS2X_SHOW_FPS") &&
+                    (_optionControls["PS2X_SHOW_FPS"].SelectedIndex == 1 || _optionControls["PS2X_SHOW_FPS"].SelectedIndex == 3);
+                setEnTip("PS2X_FPS_POS", fpsPosEnabled, "Available when Performance overlay is set to Compact or Detailed.");
+
                 if (is30Fps && _optionControls.ContainsKey("PS2X_DYNAMIC_FPS") && _optionControls["PS2X_DYNAMIC_FPS"].SelectedIndex != 0)
                     _optionControls["PS2X_DYNAMIC_FPS"].SelectedIndex = 0;
                 bool dynAutoFg = native && fgOn && !is30Fps;
                 bool dynAuto = native && (interpOn || dynAutoFg);
-                setEn("PS2X_DYNAMIC_FPS", native && !dynAuto && !is30Fps);
+                string dynReason = !native ? "Requires Geo renderer." :
+                                   is30Fps ? "Requires 60 FPS or higher frame rate." :
+                                   dynAutoFg ? "Managed automatically while DLSS Frame Generation is active." :
+                                   dynAuto ? "Managed automatically above 60 FPS." : null;
+                setEnTip("PS2X_DYNAMIC_FPS", native && !dynAuto && !is30Fps, dynReason);
                 if (_optionToggleLabels.ContainsKey("PS2X_DYNAMIC_FPS"))
                 {
                     if (dynAutoFg)
@@ -3652,6 +4532,7 @@ namespace GeoFortress
             {
                 _updatingAvailability = false;
             }
+            UpdateSaveButtonDirtyState();
         }
 
         private void ApplyPresetToControls(string preset)
@@ -3663,91 +4544,106 @@ namespace GeoFortress
                 int idx = Array.IndexOf(spec.Values, val);
                 if (idx >= 0) _optionControls[key].SelectedIndex = idx;
             };
-            pick("PS2X_GS_BACKEND", "engine");
-            if (preset == "ps2")
+            _updatingAvailability = true;
+            try
             {
-                pick("PS2X_ASPECT", "4:3");
-                pick("PS2X_GSN_SCALE", "1");
-                pick("PS2X_GSN_MSAA", "1");
-                pick("PS2X_POST_AA", "off");
-                pick("PS2X_GSN_ANISO", "1");
-                pick("PS2X_OUTLINES", "1");
-                pick("PS2X_GSN_SPRITE_FILTER", "0");
-                pick("PS2X_NATIVE_BLUR", "1");
-                pick("PS2X_ANTI_BLUR", "0");
-                pick("PS2X_DRAW_DISTANCE", "1");
-                pick("PS2X_DISTANCE_CULLING", "original");
-                pick("PS2X_PT_MODE", "0");
-                pick("PS2X_UPSCALER", "off");
-                pick("PS2X_FRAME_GEN", "off");
-                pick("PS2X_UNIFIED_FPS", "30");
-                pick("PS2X_DYNAMIC_FPS", "0");
+                if (preset != "ps2")
+                {
+                    _geoBackup.Clear();
+                    pick("PS2X_GS_BACKEND", "engine");
+                    _lastNativeRenderer = true;
+                }
+                if (preset == "ps2")
+                {
+                    pick("PS2X_PT_MODE", "0");
+                    pick("PS2X_UPSCALER", "off");
+                    pick("PS2X_FRAME_GEN", "off");
+                    pick("PS2X_ASPECT", "4:3");
+                    pick("PS2X_GSN_SCALE", "1");
+                    pick("PS2X_GSN_MSAA", "1");
+                    pick("PS2X_POST_AA", "off");
+                    pick("PS2X_GSN_ANISO", "1");
+                    pick("PS2X_OUTLINES", "1");
+                    pick("PS2X_GSN_SPRITE_FILTER", "0");
+                    pick("PS2X_NATIVE_BLUR", "1");
+                    pick("PS2X_ANTI_BLUR", "0");
+                    pick("PS2X_DRAW_DISTANCE", "1");
+                    pick("PS2X_DISTANCE_CULLING", "original");
+                    pick("PS2X_UNIFIED_FPS", "30");
+                    pick("PS2X_DYNAMIC_FPS", "0");
+                }
+                else if (preset == "hd")
+                {
+                    pick("PS2X_PT_MODE", "0");
+                    pick("PS2X_UPSCALER", "off");
+                    pick("PS2X_FRAME_GEN", "off");
+                    pick("PS2X_ASPECT", "16:9");
+                    pick("PS2X_GSN_SCALE", "4");
+                    pick("PS2X_GSN_MSAA", "1");
+                    pick("PS2X_POST_AA", "smaa");
+                    pick("PS2X_GSN_ANISO", "16");
+                    pick("PS2X_OUTLINES", "thin");
+                    pick("PS2X_GSN_SPRITE_FILTER", "0");
+                    pick("PS2X_NATIVE_BLUR", "1");
+                    pick("PS2X_ANTI_BLUR", "1");
+                    pick("PS2X_DRAW_DISTANCE", "3");
+                    pick("PS2X_DISTANCE_CULLING", "match");
+                    pick("PS2X_UNIFIED_FPS", "60");
+                }
+                else if (preset == "handheld")
+                {
+                    pick("PS2X_PT_MODE", "0");
+                    pick("PS2X_UPSCALER", "off");
+                    pick("PS2X_FRAME_GEN", "off");
+                    pick("PS2X_ASPECT", "16:10");
+                    pick("PS2X_GSN_SCALE", "2");
+                    pick("PS2X_GSN_MSAA", "1");
+                    pick("PS2X_POST_AA", "off");
+                    pick("PS2X_GSN_ANISO", "8");
+                    pick("PS2X_OUTLINES", "thin");
+                    pick("PS2X_GSN_SPRITE_FILTER", "0");
+                    pick("PS2X_NATIVE_BLUR", "1");
+                    pick("PS2X_ANTI_BLUR", "1");
+                    pick("PS2X_DRAW_DISTANCE", "1.5");
+                    pick("PS2X_DISTANCE_CULLING", "match");
+                    pick("PS2X_UNIFIED_FPS", "60");
+                    pick("PS2X_SHOW_FPS", "bar");
+                }
+                else if (preset == "geort")
+                {
+                    pick("PS2X_ASPECT", "16:9");
+                    pick("PS2X_GSN_SCALE", "4");
+                    pick("PS2X_GSN_MSAA", "1");
+                    pick("PS2X_POST_AA", "off");
+                    pick("PS2X_GSN_ANISO", "16");
+                    pick("PS2X_OUTLINES", "thin");
+                    pick("PS2X_GSN_SPRITE_FILTER", "0");
+                    pick("PS2X_NATIVE_BLUR", "1");
+                    pick("PS2X_ANTI_BLUR", "1");
+                    pick("PS2X_DRAW_DISTANCE", "3");
+                    pick("PS2X_DISTANCE_CULLING", "match");
+                    pick("PS2X_PT_MODE", "2");
+                    pick("PS2X_RT_QUALITY", "high");
+                    bool isNvidia = _gpuCapsKnown
+                        ? _gpuIsNvidiaRtx
+                        : (_detectedPrimaryGpu.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 && IsNvidiaRtxGpuName(_detectedPrimaryGpu));
+                    bool hasFsr = HasUpscalerFile("amd_fidelityfx_loader_vk.dll") &&
+                                  HasUpscalerFile("amd_fidelityfx_upscaler_vk.dll");
+                    bool hasDlss = HasUpscalerFile("sl.interposer.dll") &&
+                                   HasUpscalerFile("nvngx_dlss.dll");
+                    bool hasRr = HasUpscalerFile("sl.dlss_d.dll") &&
+                                 HasUpscalerFile("nvngx_dlssd.dll");
+                    string geoUp = (isNvidia && hasDlss) ? "dlss" : (hasFsr ? "fsr" : "off");
+                    pick("PS2X_UPSCALER", geoUp);
+                    pick("PS2X_UPSCALER_QUALITY", "quality");
+                    pick("PS2X_PT_DENOISER", (isNvidia && hasDlss && hasRr && geoUp == "dlss") ? "dlss_rr" : "reblur");
+                    pick("PS2X_FRAME_GEN", "off");
+                    pick("PS2X_UNIFIED_FPS", "60");
+                }
             }
-            else if (preset == "hd")
+            finally
             {
-                pick("PS2X_ASPECT", "16:9");
-                pick("PS2X_GSN_SCALE", "4");
-                pick("PS2X_GSN_MSAA", "1");
-                pick("PS2X_POST_AA", "smaa");
-                pick("PS2X_GSN_ANISO", "16");
-                pick("PS2X_OUTLINES", "thin");
-                pick("PS2X_GSN_SPRITE_FILTER", "0");
-                pick("PS2X_NATIVE_BLUR", "1");
-                pick("PS2X_ANTI_BLUR", "1");
-                pick("PS2X_DRAW_DISTANCE", "3");
-                pick("PS2X_DISTANCE_CULLING", "match");
-                pick("PS2X_PT_MODE", "0");
-                pick("PS2X_UPSCALER", "off");
-                pick("PS2X_FRAME_GEN", "off");
-                pick("PS2X_UNIFIED_FPS", "60");
-            }
-            else if (preset == "handheld")
-            {
-                pick("PS2X_ASPECT", "16:10");
-                pick("PS2X_GSN_SCALE", "2");
-                pick("PS2X_GSN_MSAA", "1");
-                pick("PS2X_POST_AA", "off");
-                pick("PS2X_GSN_ANISO", "8");
-                pick("PS2X_OUTLINES", "thin");
-                pick("PS2X_GSN_SPRITE_FILTER", "0");
-                pick("PS2X_NATIVE_BLUR", "1");
-                pick("PS2X_ANTI_BLUR", "1");
-                pick("PS2X_DRAW_DISTANCE", "1.5");
-                pick("PS2X_DISTANCE_CULLING", "match");
-                pick("PS2X_PT_MODE", "0");
-                pick("PS2X_UPSCALER", "off");
-                pick("PS2X_FRAME_GEN", "off");
-                pick("PS2X_UNIFIED_FPS", "60");
-                pick("PS2X_SHOW_FPS", "bar");
-            }
-            else if (preset == "geort")
-            {
-                pick("PS2X_ASPECT", "16:9");
-                pick("PS2X_GSN_SCALE", "4");
-                pick("PS2X_GSN_MSAA", "1");
-                pick("PS2X_POST_AA", "off");
-                pick("PS2X_GSN_ANISO", "16");
-                pick("PS2X_OUTLINES", "thin");
-                pick("PS2X_GSN_SPRITE_FILTER", "0");
-                pick("PS2X_NATIVE_BLUR", "1");
-                pick("PS2X_ANTI_BLUR", "1");
-                pick("PS2X_DRAW_DISTANCE", "3");
-                pick("PS2X_DISTANCE_CULLING", "match");
-                pick("PS2X_PT_MODE", "2");
-                pick("PS2X_RT_QUALITY", "high");
-                bool isNvidia = _detectedPrimaryGpu.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool hasFsr = HasUpscalerFile("amd_fidelityfx_loader_vk.dll") &&
-                              HasUpscalerFile("amd_fidelityfx_upscaler_vk.dll");
-                bool hasDlss = HasUpscalerFile("sl.interposer.dll") &&
-                               HasUpscalerFile("nvngx_dlss.dll");
-                bool hasRr = HasUpscalerFile("sl.dlss_d.dll") &&
-                             HasUpscalerFile("nvngx_dlssd.dll");
-                string geoUp = (isNvidia && hasDlss) ? "dlss" : (hasFsr ? "fsr" : (hasDlss ? "dlss" : "off"));
-                pick("PS2X_UPSCALER", geoUp);
-                pick("PS2X_UPSCALER_QUALITY", "quality");
-                pick("PS2X_PT_DENOISER", (isNvidia && hasDlss && hasRr && geoUp == "dlss") ? "dlss_rr" : "reblur");
-                pick("PS2X_FRAME_GEN", "off");
-                pick("PS2X_UNIFIED_FPS", "60");
+                _updatingAvailability = false;
             }
             UpdateOptionAvailability();
         }
@@ -3759,22 +4655,43 @@ namespace GeoFortress
             return System.IO.Path.Combine(_runnerDirectory, "upscalers");
         }
 
+        private string FindUpscalerFilePath(string fileName)
+        {
+            string primary = System.IO.Path.Combine(UpscalerDir(), fileName);
+            if (File.Exists(primary)) return primary;
+            string fallback = System.IO.Path.Combine(_runnerDirectory, "upscalers", fileName);
+            if (File.Exists(fallback)) return fallback;
+            return null;
+        }
+
         private bool HasUpscalerFile(string fileName)
         {
-            if (File.Exists(System.IO.Path.Combine(UpscalerDir(), fileName)))
-                return true;
-            string fallbackDir = System.IO.Path.Combine(_runnerDirectory, "upscalers");
-            return File.Exists(System.IO.Path.Combine(fallbackDir, fileName));
+            return FindUpscalerFilePath(fileName) != null;
+        }
+
+        private string GetUpscalerDllVersion(string fileName)
+        {
+            string path = FindUpscalerFilePath(fileName);
+            if (string.IsNullOrEmpty(path)) return "";
+            try
+            {
+                var fvi = FileVersionInfo.GetVersionInfo(path);
+                if (fvi.FileMajorPart > 0 || fvi.FileMinorPart > 0 || fvi.FileBuildPart > 0)
+                {
+                    return fvi.FileBuildPart > 0
+                        ? string.Format("{0}.{1}.{2}", fvi.FileMajorPart, fvi.FileMinorPart, fvi.FileBuildPart)
+                        : string.Format("{0}.{1}", fvi.FileMajorPart, fvi.FileMinorPart);
+                }
+                if (!string.IsNullOrWhiteSpace(fvi.FileVersion))
+                    return fvi.FileVersion.Trim().Replace(',', '.').Replace(" ", "");
+            }
+            catch { }
+            return "";
         }
 
         private void UpdateUpscalerStatus(string customStatus = null)
         {
             if (_upscalerStatusText == null) return;
-            if (!string.IsNullOrEmpty(customStatus))
-            {
-                _upscalerStatusText.Text = customStatus;
-                return;
-            }
             bool hasFsr = HasUpscalerFile("amd_fidelityfx_loader_vk.dll") &&
                           HasUpscalerFile("amd_fidelityfx_upscaler_vk.dll");
             bool hasDlss = HasUpscalerFile("sl.interposer.dll") &&
@@ -3783,14 +4700,189 @@ namespace GeoFortress
                          HasUpscalerFile("nvngx_dlssd.dll");
             bool hasFg = HasUpscalerFile("sl.dlss_g.dll") &&
                          HasUpscalerFile("nvngx_dlssg.dll");
+            if (_removeUpscalersBtn != null)
+                _removeUpscalersBtn.IsEnabled = !_upscalerDownloading && (hasFsr || hasDlss || hasRr || hasFg);
+            if (!string.IsNullOrEmpty(customStatus))
+            {
+                _upscalerStatusText.Text = customStatus;
+                return;
+            }
             string sYes = LauncherI18n.Tr("Installed");
             string sNo = LauncherI18n.Tr("Not installed");
+            string fsrVer = hasFsr ? GetUpscalerDllVersion("amd_fidelityfx_upscaler_vk.dll") : "";
+            string dlssVer = hasDlss ? GetUpscalerDllVersion("nvngx_dlss.dll") : "";
+            string slVer = hasDlss ? GetUpscalerDllVersion("sl.interposer.dll") : "";
+            string fsrTag = hasFsr ? (string.IsNullOrEmpty(fsrVer) ? sYes : (sYes + " (v" + fsrVer + ")")) : sNo;
+            string dlssTag = sNo;
+            if (hasDlss)
+            {
+                if (!string.IsNullOrEmpty(dlssVer) && !string.IsNullOrEmpty(slVer))
+                    dlssTag = sYes + " (v" + dlssVer + " / SL v" + slVer + ")";
+                else if (!string.IsNullOrEmpty(dlssVer))
+                    dlssTag = sYes + " (v" + dlssVer + ")";
+                else if (!string.IsNullOrEmpty(slVer))
+                    dlssTag = sYes + " (SL v" + slVer + ")";
+                else
+                    dlssTag = sYes;
+            }
             _upscalerStatusText.Text = string.Format(
                 "AMD FSR 3.1/4: {0}  |  DLSS 4/4.5: {1}  |  DLSS RR: {2}  |  DLSS FG: {3}",
-                hasFsr ? sYes : sNo,
-                hasDlss ? sYes : sNo,
+                fsrTag,
+                dlssTag,
                 hasRr ? sYes : sNo,
                 hasFg ? sYes : sNo);
+        }
+
+        private void OpenUpscalersFolder()
+        {
+            try
+            {
+                string dir = UpscalerDir();
+                Directory.CreateDirectory(dir);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + dir + "\"") { UseShellExecute = true });
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }
+
+        private void RemoveInstalledUpscalers()
+        {
+            if (_upscalerDownloading) return;
+            if (Process.GetProcessesByName("ps2EntryRunner").Length > 0 || Process.GetProcessesByName("ps2EntryRunner_jp").Length > 0)
+            {
+                ShowError(LauncherI18n.Tr("Close the game before downloading or updating upscaler libraries."));
+                return;
+            }
+            if (MessageBox.Show(_window,
+                LauncherI18n.Tr("Remove all downloaded AMD FSR and NVIDIA DLSS libraries from the upscalers folder?"),
+                "Project Geo-Fortress", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+            try
+            {
+                string[] patterns = new[] { "amd_fidelityfx_*.dll", "sl.*.dll", "nvngx_*.dll" };
+                var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { UpscalerDir() };
+                if (!string.IsNullOrEmpty(_runnerDirectory))
+                    dirs.Add(System.IO.Path.Combine(_runnerDirectory, "upscalers"));
+                foreach (string d in dirs)
+                {
+                    if (!Directory.Exists(d)) continue;
+                    foreach (string pat in patterns)
+                    {
+                        foreach (string file in Directory.GetFiles(d, pat))
+                        {
+                            try { File.Delete(file); } catch { }
+                        }
+                    }
+                }
+                UpdateUpscalerStatus();
+                if (_optionControls.ContainsKey("PS2X_GS_BACKEND"))
+                    UpdateOptionAvailability();
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }
+
+        private static string HttpGetStringAsync(string url, CancellationToken ct)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.UserAgent = "Project-GeoFortress-Launcher";
+            req.Timeout = 10000;
+            req.ReadWriteTimeout = 10000;
+            using (ct.Register(() => { try { req.Abort(); } catch { } }))
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                ct.ThrowIfCancellationRequested();
+                return sr.ReadToEnd();
+            }
+        }
+
+        private void SafeDispatch(Action action)
+        {
+            if (action == null || _window == null) return;
+            var disp = _window.Dispatcher;
+            if (disp == null || disp.HasShutdownStarted || disp.HasShutdownFinished) return;
+            try
+            {
+                disp.BeginInvoke(action);
+            }
+            catch (System.Threading.Tasks.TaskCanceledException) { }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private static bool IsValidPeBinary(string path)
+        {
+            try
+            {
+                using (var fs = File.OpenRead(path))
+                {
+                    if (fs.Length < 64) return false;
+                    byte[] magic = new byte[2];
+                    return fs.Read(magic, 0, 2) == 2 && magic[0] == (byte)'M' && magic[1] == (byte)'Z';
+                }
+            }
+            catch { return false; }
+        }
+
+        private void DownloadFileStreaming(string url, string destPath, CancellationToken ct)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.UserAgent = "Project-GeoFortress-Launcher";
+            req.Timeout = 15000;
+            req.ReadWriteTimeout = 20000;
+            using (ct.Register(() => { try { req.Abort(); } catch { } }))
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var src = resp.GetResponseStream())
+            using (var dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                long total = resp.ContentLength;
+                long received = 0;
+                var buf = new byte[65536];
+                var sw = Stopwatch.StartNew();
+                long lastUiMs = -200;
+                int n;
+                while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    dst.Write(buf, 0, n);
+                    received += n;
+                    long nowMs = sw.ElapsedMilliseconds;
+                    if (nowMs - lastUiMs >= 100 || (total > 0 && received >= total))
+                    {
+                        lastUiMs = nowMs;
+                        double recMb = received / (1024.0 * 1024.0);
+                        double totMb = total > 0 ? (total / (1024.0 * 1024.0)) : 0;
+                        double sec = Math.Max(0.1, sw.Elapsed.TotalSeconds);
+                        double mbps = recMb / sec;
+                        int pct = total > 0 ? (int)Math.Min(100, (received * 100L) / total) : 0;
+                        bool indet = total <= 0;
+                        string detail = total > 0
+                            ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.1} / {1:0.1} MB  \u00B7  {2:0.1} MB/s", recMb, totMb, mbps)
+                            : string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.1} MB  \u00B7  {1:0.1} MB/s", recMb, mbps);
+                        SafeDispatch(new Action(() =>
+                        {
+                            if (_upscalerProgressBar != null)
+                            {
+                                _upscalerProgressBar.IsIndeterminate = indet;
+                                if (!indet) _upscalerProgressBar.Value = pct;
+                            }
+                            if (_upscalerProgressDetail != null) _upscalerProgressDetail.Text = detail;
+                        }));
+                    }
+                }
+                if (total > 0 && received != total)
+                    throw new IOException(string.Format("Incomplete download ({0} of {1} bytes).", received, total));
+            }
+        }
+
+        private void CancelUpscalerDownload()
+        {
+            var cts = _upscalerDownloadCts;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+            }
         }
 
         private void StartUpscalerDownload(bool isDlss)
@@ -3801,9 +4893,22 @@ namespace GeoFortress
                 ShowError(LauncherI18n.Tr("Close the game before downloading or updating upscaler libraries."));
                 return;
             }
+            if (isDlss && _gpuCapsKnown && !_gpuIsNvidiaRtx)
+            {
+                if (MessageBox.Show(_window,
+                    LauncherI18n.Tr("Your detected GPU is not an NVIDIA RTX GPU. NVIDIA DLSS requires an NVIDIA RTX GPU (AMD FSR works on all GPUs).\r\n\r\nDownload NVIDIA DLSS libraries anyway?"),
+                    "Project Geo-Fortress", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
+            }
             _upscalerDownloading = true;
+            _upscalerDownloadCts = new CancellationTokenSource();
+            var ct = _upscalerDownloadCts.Token;
             if (_downloadFsrBtn != null) _downloadFsrBtn.IsEnabled = false;
             if (_downloadDlssBtn != null) _downloadDlssBtn.IsEnabled = false;
+            if (_removeUpscalersBtn != null) _removeUpscalersBtn.IsEnabled = false;
+            if (_upscalerProgressPanel != null) _upscalerProgressPanel.Visibility = Visibility.Visible;
+            if (_upscalerProgressBar != null) { _upscalerProgressBar.IsIndeterminate = true; _upscalerProgressBar.Value = 0; }
+            if (_upscalerProgressDetail != null) _upscalerProgressDetail.Text = "";
             UpdateUpscalerStatus(LauncherI18n.Tr(isDlss
                 ? "Checking latest official NVIDIA Streamline / DLSS release..."
                 : "Checking latest official AMD FidelityFX SDK release..."));
@@ -3811,120 +4916,150 @@ namespace GeoFortress
             var t = new Thread(delegate()
             {
                 string err = null;
+                bool wasCancelled = false;
                 try
                 {
                     ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
                     string dir = UpscalerDir();
                     Directory.CreateDirectory(dir);
-                    using (var wc = new WebClient())
+                    if (!isDlss)
                     {
-                        wc.Headers["User-Agent"] = "Project-GeoFortress-Launcher";
-                        if (!isDlss)
+                        string tag = "v2.4.0";
+                        try
                         {
-                            string tag = "v2.4.0";
-                            try
-                            {
-                                string json = wc.DownloadString("https://api.github.com/repos/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/latest");
-                                var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
-                                if (m.Success) tag = m.Groups[1].Value;
-                            }
-                            catch { }
+                            string json = HttpGetStringAsync("https://api.github.com/repos/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/latest", ct);
+                            var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                            if (m.Success) tag = m.Groups[1].Value;
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch { }
 
-                            string rawBase = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/" + tag + "/Kits/FidelityFX/signedbin/";
-                            string loaderTmp = System.IO.Path.Combine(dir, "amd_fidelityfx_loader_vk.dll.tmp");
-                            string upscalerTmp = System.IO.Path.Combine(dir, "amd_fidelityfx_upscaler_vk.dll.tmp");
-                            try
+                        ct.ThrowIfCancellationRequested();
+                        string rawBase = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/" + tag + "/Kits/FidelityFX/signedbin/";
+                        string loaderTmp = System.IO.Path.Combine(dir, "amd_fidelityfx_loader_vk.dll.tmp");
+                        string upscalerTmp = System.IO.Path.Combine(dir, "amd_fidelityfx_upscaler_vk.dll.tmp");
+                        try
+                        {
+                            SafeDispatch(new Action(delegate { UpdateUpscalerStatus(string.Format(LauncherI18n.Tr("Downloading AMD FidelityFX {0} ({1})..."), tag, "amd_fidelityfx_loader_vk.dll")); }));
+                            DownloadFileStreaming(rawBase + "amd_fidelityfx_loader_vk.dll", loaderTmp, ct);
+                            SafeDispatch(new Action(delegate { UpdateUpscalerStatus(string.Format(LauncherI18n.Tr("Downloading AMD FidelityFX {0} ({1})..."), tag, "amd_fidelityfx_upscaler_vk.dll, ~35 MB")); }));
+                            DownloadFileStreaming(rawBase + "amd_fidelityfx_upscaler_vk.dll", upscalerTmp, ct);
+                            if (new FileInfo(loaderTmp).Length < 4096 || new FileInfo(upscalerTmp).Length < 65536 ||
+                                !IsValidPeBinary(loaderTmp) || !IsValidPeBinary(upscalerTmp))
+                                throw new InvalidDataException("Downloaded AMD FidelityFX library is incomplete or invalid.");
+                            ReplaceFile(loaderTmp, System.IO.Path.Combine(dir, "amd_fidelityfx_loader_vk.dll"));
+                            ReplaceFile(upscalerTmp, System.IO.Path.Combine(dir, "amd_fidelityfx_upscaler_vk.dll"));
+                        }
+                        finally
+                        {
+                            try { if (File.Exists(loaderTmp)) File.Delete(loaderTmp); } catch { }
+                            try { if (File.Exists(upscalerTmp)) File.Delete(upscalerTmp); } catch { }
+                        }
+                    }
+                    else
+                    {
+                        string zipUrl = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip";
+                        string tag = "v2.14.16";
+                        try
+                        {
+                            string json = HttpGetStringAsync("https://api.github.com/repos/NVIDIA-RTX/Streamline/releases/latest", ct);
+                            var mt = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                            if (mt.Success) tag = mt.Groups[1].Value;
+                            foreach (Match mx in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+/streamline-sdk-[^\"]+\\.zip)\""))
                             {
-                                _window.Dispatcher.Invoke(new Action(delegate { UpdateUpscalerStatus(string.Format(LauncherI18n.Tr("Downloading AMD FidelityFX {0} ({1})..."), tag, "amd_fidelityfx_loader_vk.dll")); }));
-                                wc.DownloadFile(rawBase + "amd_fidelityfx_loader_vk.dll", loaderTmp);
-                                _window.Dispatcher.Invoke(new Action(delegate { UpdateUpscalerStatus(string.Format(LauncherI18n.Tr("Downloading AMD FidelityFX {0} ({1})..."), tag, "amd_fidelityfx_upscaler_vk.dll, ~35 MB")); }));
-                                wc.DownloadFile(rawBase + "amd_fidelityfx_upscaler_vk.dll", upscalerTmp);
-                                if (new FileInfo(loaderTmp).Length < 4096 || new FileInfo(upscalerTmp).Length < 65536)
-                                    throw new InvalidDataException("Downloaded AMD FidelityFX library is incomplete.");
-                                ReplaceFile(loaderTmp, System.IO.Path.Combine(dir, "amd_fidelityfx_loader_vk.dll"));
-                                ReplaceFile(upscalerTmp, System.IO.Path.Combine(dir, "amd_fidelityfx_upscaler_vk.dll"));
-                            }
-                            finally
-                            {
-                                try { if (File.Exists(loaderTmp)) File.Delete(loaderTmp); } catch { }
-                                try { if (File.Exists(upscalerTmp)) File.Delete(upscalerTmp); } catch { }
+                                string cand = mx.Groups[1].Value;
+                                if (cand.IndexOf("aarch64", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                    cand.IndexOf("arm64", StringComparison.OrdinalIgnoreCase) < 0)
+                                {
+                                    zipUrl = cand;
+                                    break;
+                                }
                             }
                         }
-                        else
-                        {
-                            string zipUrl = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip";
-                            string tag = "v2.14.16";
-                            try
-                            {
-                                string json = wc.DownloadString("https://api.github.com/repos/NVIDIA-RTX/Streamline/releases/latest");
-                                var mt = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
-                                if (mt.Success) tag = mt.Groups[1].Value;
-                                foreach (Match mx in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+/streamline-sdk-[^\"]+\\.zip)\""))
-                                {
-                                    string cand = mx.Groups[1].Value;
-                                    if (cand.IndexOf("aarch64", StringComparison.OrdinalIgnoreCase) < 0 &&
-                                        cand.IndexOf("arm64", StringComparison.OrdinalIgnoreCase) < 0)
-                                    {
-                                        zipUrl = cand;
-                                        break;
-                                    }
-                                }
-                            }
-                            catch { }
+                        catch (OperationCanceledException) { throw; }
+                        catch { }
 
-                            string tmpZip = System.IO.Path.Combine(dir, "streamline_tmp.zip");
-                            string stageDir = System.IO.Path.Combine(dir, "_dlss_stage_" + Process.GetCurrentProcess().Id);
-                            try
+                        ct.ThrowIfCancellationRequested();
+                        string tmpZip = System.IO.Path.Combine(dir, "streamline_tmp.zip");
+                        string stageDir = System.IO.Path.Combine(dir, "_dlss_stage_" + Process.GetCurrentProcess().Id);
+                        try
+                        {
+                            SafeDispatch(new Action(delegate { UpdateUpscalerStatus(string.Format(LauncherI18n.Tr("Downloading NVIDIA Streamline {0} (~260 MB, please wait)..."), tag)); }));
+                            DownloadFileStreaming(zipUrl, tmpZip, ct);
+                            ct.ThrowIfCancellationRequested();
+                            SafeDispatch(new Action(delegate
                             {
-                                _window.Dispatcher.Invoke(new Action(delegate { UpdateUpscalerStatus(string.Format(LauncherI18n.Tr("Downloading NVIDIA Streamline {0} (~260 MB, please wait)..."), tag)); }));
-                                wc.DownloadFile(zipUrl, tmpZip);
-                                _window.Dispatcher.Invoke(new Action(delegate { UpdateUpscalerStatus(LauncherI18n.Tr("Extracting NVIDIA DLSS 4/4.5 & FG libraries...")); }));
-                                var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-                                    "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_d.dll", "sl.dlss_g.dll",
-                                    "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlss.dll", "nvngx_dlssd.dll", "nvngx_dlssg.dll"
-                                };
-                                Directory.CreateDirectory(stageDir);
-                                var extracted = new List<string>();
-                                using (var za = ZipFile.OpenRead(tmpZip))
+                                if (_upscalerProgressBar != null) _upscalerProgressBar.IsIndeterminate = true;
+                                UpdateUpscalerStatus(LauncherI18n.Tr("Extracting NVIDIA DLSS 4/4.5 & FG libraries..."));
+                            }));
+                            var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+                                "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_d.dll", "sl.dlss_g.dll",
+                                "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlss.dll", "nvngx_dlssd.dll", "nvngx_dlssg.dll"
+                            };
+                            Directory.CreateDirectory(stageDir);
+                            var extracted = new List<string>();
+                            using (var za = ZipFile.OpenRead(tmpZip))
+                            {
+                                foreach (var e in za.Entries)
                                 {
-                                    foreach (var e in za.Entries)
+                                    ct.ThrowIfCancellationRequested();
+                                    if (!e.FullName.StartsWith("bin/x64/", StringComparison.OrdinalIgnoreCase)) continue;
+                                    string fn = System.IO.Path.GetFileName(e.FullName);
+                                    if (wanted.Contains(fn))
                                     {
-                                        if (!e.FullName.StartsWith("bin/x64/", StringComparison.OrdinalIgnoreCase)) continue;
-                                        string fn = System.IO.Path.GetFileName(e.FullName);
-                                        if (wanted.Contains(fn))
-                                        {
-                                            e.ExtractToFile(System.IO.Path.Combine(stageDir, fn), true);
-                                            extracted.Add(fn);
-                                        }
+                                        string outPath = System.IO.Path.Combine(stageDir, fn);
+                                        e.ExtractToFile(outPath, true);
+                                        if (!IsValidPeBinary(outPath))
+                                            throw new InvalidDataException("Extracted DLSS binary is invalid: " + fn);
+                                        extracted.Add(fn);
                                     }
                                 }
-                                if (!File.Exists(System.IO.Path.Combine(stageDir, "sl.interposer.dll")) ||
-                                    !File.Exists(System.IO.Path.Combine(stageDir, "nvngx_dlss.dll")))
-                                    throw new InvalidDataException("Streamline archive did not contain required DLSS x64 binaries.");
-                                foreach (string fn in extracted)
-                                    ReplaceFile(System.IO.Path.Combine(stageDir, fn), System.IO.Path.Combine(dir, fn));
                             }
-                            finally
-                            {
-                                try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { }
-                                try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
-                            }
+                            if (!File.Exists(System.IO.Path.Combine(stageDir, "sl.interposer.dll")) ||
+                                !File.Exists(System.IO.Path.Combine(stageDir, "nvngx_dlss.dll")))
+                                throw new InvalidDataException("Streamline archive did not contain required DLSS x64 binaries.");
+                            foreach (string fn in extracted)
+                                ReplaceFile(System.IO.Path.Combine(stageDir, fn), System.IO.Path.Combine(dir, fn));
+                        }
+                        finally
+                        {
+                            try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { }
+                            try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
                         }
                     }
                 }
+                catch (OperationCanceledException)
+                {
+                    wasCancelled = true;
+                }
+                catch (WebException wex)
+                {
+                    if (ct.IsCancellationRequested || wex.Status == WebExceptionStatus.RequestCanceled)
+                        wasCancelled = true;
+                    else
+                        err = wex.Message;
+                }
                 catch (Exception ex)
                 {
-                    err = ex.Message;
+                    if (ct.IsCancellationRequested) wasCancelled = true;
+                    else err = ex.Message;
                 }
-                _window.Dispatcher.Invoke(new Action(delegate
+                _upscalerDownloading = false;
+                var doneCts = Interlocked.Exchange(ref _upscalerDownloadCts, null);
+                if (doneCts != null) { try { doneCts.Dispose(); } catch { } }
+                SafeDispatch(new Action(delegate
                 {
-                    _upscalerDownloading = false;
                     if (_downloadFsrBtn != null) _downloadFsrBtn.IsEnabled = true;
                     if (_downloadDlssBtn != null) _downloadDlssBtn.IsEnabled = true;
-                    if (err != null)
+                    if (_upscalerProgressPanel != null) _upscalerProgressPanel.Visibility = Visibility.Collapsed;
+                    if (wasCancelled)
+                        UpdateUpscalerStatus(LauncherI18n.Tr("Download cancelled."));
+                    else if (err != null)
                         UpdateUpscalerStatus(string.Format(LauncherI18n.Tr("Download failed: {0}"), err));
                     else
                         UpdateUpscalerStatus();
+                    if (_optionControls.ContainsKey("PS2X_GS_BACKEND"))
+                        UpdateOptionAvailability();
                 }));
             });
             t.IsBackground = true;
@@ -3986,6 +5121,8 @@ namespace GeoFortress
             UpdateOptionAvailability();
             SyncGpuComboSelection();
             SyncRegionCombo();
+            var initRegItem = _regionCombo != null ? (_regionCombo.SelectedItem as ComboBoxItem) : null;
+            _regionAtSettingsOpen = (initRegItem != null && initRegItem.IsEnabled) ? (Convert.ToString(initRegItem.Tag) ?? "") : "";
             RefreshControlsUi();
             UpdateDynamicHotkeysUi();
             if (!_gpuProbeDone) ProbeAvailableGpusAsync();
@@ -3994,7 +5131,129 @@ namespace GeoFortress
             _debugEnvBox.Text = _debugEnvText ?? "";
             SelectSettingsTab(initialTab);
             _settingsSessionOpen = true;
+            UpdateSaveButtonDirtyState();
             _settingsPanel.Visibility = Visibility.Visible;
+        }
+
+        private bool HasUnsavedSettingsChanges()
+        {
+            if (!_settingsSessionOpen) return false;
+            if (_pendingResetDefaults) return true;
+            foreach (var spec in OptionSpecs)
+            {
+                ComboBox cb;
+                if (!_optionControls.TryGetValue(spec.Key, out cb)) continue;
+                int idx = cb.SelectedIndex;
+                if (idx < 0 || idx >= spec.Values.Length) continue;
+                string cur = spec.Values[idx];
+                string saved = _settings.ContainsKey(spec.Key) ? _settings[spec.Key] : spec.Default;
+                if (!string.Equals(cur, saved, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            if (_gpuCombo != null && _gpuCombo.SelectedIndex >= 0 && _gpuCombo.SelectedIndex < _gpuValues.Count)
+            {
+                string pickedGpu = _gpuValues[_gpuCombo.SelectedIndex];
+                if (!string.Equals(pickedGpu, string.IsNullOrWhiteSpace(_selectedGpu) ? "auto" : _selectedGpu.Trim(), StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            if (_regionCombo != null)
+            {
+                var rItem = _regionCombo.SelectedItem as ComboBoxItem;
+                string curReg = (rItem != null && rItem.IsEnabled) ? (Convert.ToString(rItem.Tag) ?? "") : "";
+                if (!string.Equals(curReg, _regionAtSettingsOpen ?? "", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            if (_hidePlaying != null && (_hidePlaying.IsChecked == true) != _hideWhilePlaying)
+                return true;
+            if (_debugEnvBox != null && !string.Equals(_debugEnvBox.Text ?? "", _debugEnvText ?? "", StringComparison.Ordinal))
+                return true;
+            if (_controlsDirty) return true;
+            if (_editingControls != null && _controlsConfig != null && !_editingControls.ContentEquals(_controlsConfig))
+                return true;
+            return false;
+        }
+
+        private void UpdateSaveButtonDirtyState()
+        {
+            if (_saveSettings == null) return;
+            string label = LauncherI18n.Tr("Save");
+            _saveSettings.Content = HasUnsavedSettingsChanges() ? (label + " *") : label;
+        }
+
+        private bool CommitAndCloseSettings()
+        {
+            try
+            {
+                EndBindingCapture();
+                bool cleanReset = _pendingResetDefaults;
+                if (_pendingResetDefaults)
+                {
+                    _geoBackup.Clear();
+                    _pendingResetDefaults = false;
+                }
+                foreach (var spec in OptionSpecs)
+                    _settings[spec.Key] = spec.Values[_optionControls[spec.Key].SelectedIndex];
+                if (_gpuCombo != null && _gpuCombo.SelectedIndex >= 0 && _gpuCombo.SelectedIndex < _gpuValues.Count)
+                    _selectedGpu = _gpuValues[_gpuCombo.SelectedIndex];
+                if (_regionCombo != null)
+                {
+                    var rItem = _regionCombo.SelectedItem as ComboBoxItem;
+                    string rTag = rItem != null && rItem.IsEnabled ? Convert.ToString(rItem.Tag) : null;
+                    if (rTag == "us" || rTag == "jp")
+                        _selectedRegion = rTag;
+                }
+                _hideWhilePlaying = _hidePlaying.IsChecked == true;
+                _debugEnvText = _debugEnvBox.Text ?? "";
+                LauncherI18n.SetLangSetting(_settings["PS2X_LANG"]);
+                bool saveControls = _controlsDirty;
+                if (cleanReset && !saveControls)
+                {
+                    _controlsConfig = ControlsConfig.MakePreset("classic");
+                    DeleteControlsFilesForReset();
+                }
+                else if (saveControls && _editingControls != null)
+                {
+                    _controlsConfig = _editingControls.Clone();
+                    WriteControlsFile(_controlsConfig);
+                    _controlsDirty = false;
+                }
+                SavePreferences(cleanReset, saveControls);
+                _settingsSessionOpen = false;
+                _settingsPanel.Visibility = Visibility.Collapsed;
+                ApplyLocalization();
+                ApplyTheme();
+                UpdateDynamicHotkeysUi();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ShowError(ex.Message);
+                return false;
+            }
+        }
+
+        private bool ConfirmLeaveSettings()
+        {
+            if (!_settingsSessionOpen) return true;
+            if (!HasUnsavedSettingsChanges())
+            {
+                RevertUnsavedSettingsChanges();
+                return true;
+            }
+            var res = MessageBox.Show(
+                _window,
+                LauncherI18n.Tr("You have unsaved settings changes.\r\n\r\nYes — Save changes\r\nNo — Discard changes\r\nCancel — Keep editing"),
+                LauncherI18n.Tr("Unsaved Changes — Project Geo-Fortress"),
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Warning);
+            if (res == MessageBoxResult.Yes)
+                return CommitAndCloseSettings();
+            if (res == MessageBoxResult.No)
+            {
+                RevertUnsavedSettingsChanges();
+                return true;
+            }
+            return false;
         }
 
         private void RevertUnsavedSettingsChanges()
@@ -4096,7 +5355,80 @@ namespace GeoFortress
             catch (Exception ex) { ShowError(ex.Message); }
         }
 
-        private void ImportPs2SavesFromPath(string sourcePath)
+        private string GetConfigDir()
+        {
+            if (!string.IsNullOrEmpty(_recompDataDir)) return _recompDataDir;
+            return System.IO.Path.GetDirectoryName(_settingsJsonPath) ?? _dataDir;
+        }
+
+        private void OpenConfigFolder()
+        {
+            try
+            {
+                string dir = GetConfigDir();
+                Directory.CreateDirectory(dir);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + dir + "\"") { UseShellExecute = true });
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }
+
+        private void BackupSavesZip()
+        {
+            try
+            {
+                string root = GetSaveCardRoot();
+                string[] subDirs = new[] { "mc0", "mc1", "states" };
+                var filesToPack = new List<Tuple<string, string>>();
+                foreach (string sub in subDirs)
+                {
+                    string fullSub = System.IO.Path.Combine(root, sub);
+                    if (!Directory.Exists(fullSub)) continue;
+                    foreach (string f in Directory.GetFiles(fullSub, "*", SearchOption.AllDirectories))
+                    {
+                        string rel = sub + "/" + f.Substring(fullSub.Length).TrimStart('\\', '/').Replace('\\', '/');
+                        filesToPack.Add(Tuple.Create(f, rel));
+                    }
+                }
+                if (filesToPack.Count == 0)
+                {
+                    MessageBox.Show(_window, LauncherI18n.Tr("No saves or savestates were found to back up."), "Project Geo-Fortress", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                var dlg = new Microsoft.Win32.SaveFileDialog
+                {
+                    Title = LauncherI18n.Tr("Backup Saves (.zip)"),
+                    Filter = "ZIP Archive (*.zip)|*.zip",
+                    FileName = "GeoFortress_Saves_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".zip"
+                };
+                if (dlg.ShowDialog(_window) != true) return;
+                if (File.Exists(dlg.FileName)) File.Delete(dlg.FileName);
+                using (var za = ZipFile.Open(dlg.FileName, ZipArchiveMode.Create))
+                {
+                    foreach (var pair in filesToPack)
+                        za.CreateEntryFromFile(pair.Item1, pair.Item2, CompressionLevel.Optimal);
+                }
+                MessageBox.Show(
+                    _window,
+                    string.Format(LauncherI18n.Tr("Backed up {0} file(s) to:\r\n{1}"), filesToPack.Count, dlg.FileName),
+                    "Project Geo-Fortress",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }
+
+        private string GetSelectedImportTargetSlot()
+        {
+            if (_importTargetCombo != null)
+            {
+                var item = _importTargetCombo.SelectedItem as ComboBoxItem;
+                string tag = item != null ? Convert.ToString(item.Tag) : null;
+                if (string.Equals(tag, "mc1", StringComparison.OrdinalIgnoreCase)) return "mc1";
+            }
+            return "mc0";
+        }
+
+        private void ImportPs2SavesFromPath(string sourcePath, string targetSlot = null)
         {
             _importSavePanel.Visibility = Visibility.Collapsed;
             RevertUnsavedSettingsChanges();
@@ -4113,11 +5445,12 @@ namespace GeoFortress
                     MessageBox.Show(_window, LauncherI18n.Tr("No Shining Force EXA (SLUS-21567 / SLPM-66646) saves were found in the selected source."), LauncherI18n.Tr("Import PS2 / PCSX2 Saves"), MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
-                string mc0Dir = System.IO.Path.Combine(GetSaveCardRoot(), "mc0");
+                string slot = string.Equals(targetSlot, "mc1", StringComparison.OrdinalIgnoreCase) ? "mc1" : "mc0";
+                string targetMcDir = System.IO.Path.Combine(GetSaveCardRoot(), slot);
                 var conflicts = new List<string>();
                 foreach (string name in found)
                 {
-                    if (Directory.Exists(System.IO.Path.Combine(mc0Dir, name))) conflicts.Add(name);
+                    if (Directory.Exists(System.IO.Path.Combine(targetMcDir, name))) conflicts.Add(name);
                 }
                 if (conflicts.Count > 0)
                 {
@@ -4128,7 +5461,7 @@ namespace GeoFortress
                     if (MessageBox.Show(_window, conflictMsg, LauncherI18n.Tr("Overwrite Existing Saves?"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                         return;
                 }
-                var res = Ps2SaveImporter.Import(sourcePath, mc0Dir, true);
+                var res = Ps2SaveImporter.Import(sourcePath, targetMcDir, true);
                 string msg = string.Format(
                     LauncherI18n.Tr("Imported {0} save(s) into:\r\n{1}\r\n\r\n{2}"),
                     res.ImportedSaves.Count, res.TargetDirectory, "  - " + string.Join("\r\n  - ", res.ImportedSaves.ToArray()));
@@ -4360,10 +5693,14 @@ namespace GeoFortress
             RevertUnsavedSettingsChanges();
             _settingsPanel.Visibility = Visibility.Collapsed;
             _installSourcePanel.Visibility = Visibility.Collapsed;
+            if (_crashPanel != null) _crashPanel.Visibility = Visibility.Collapsed;
             _busy = true;
+            _installCts = new CancellationTokenSource();
+            var installCt = _installCts.Token;
             _play.IsEnabled = false;
             _settingsBtn.IsEnabled = false;
             _busyPanel.Visibility = Visibility.Visible;
+            if (_cancelInstallBtn != null) { _cancelInstallBtn.IsEnabled = true; _cancelInstallBtn.Visibility = Visibility.Visible; }
             _sessionText.Text = LauncherI18n.Tr("Checking your game files...");
             _progressHint.Text = LauncherI18n.Tr("Installing data from your game backup. Source files will not be modified.");
             _installProgress.Visibility = Visibility.Visible;
@@ -4386,6 +5723,7 @@ namespace GeoFortress
                 string successMessage = "Game data installed successfully.";
                 try
                 {
+                    installCt.ThrowIfCancellationRequested();
                     string inputPath = System.IO.Path.GetFullPath(sourcePath);
                     ExaDiscInstaller.ProgressBase = 0;
 
@@ -4397,7 +5735,8 @@ namespace GeoFortress
                         bool replace;
                         targetDir = ResolveInstallTargetDir(installedRegion, out replace);
                         stageDir = targetDir + ".install-stage-" + Guid.NewGuid().ToString("N");
-                        ExaDiscInstaller.InstallFolder(inputPath, stageDir, statusFile);
+                        ExaDiscInstaller.InstallFolder(inputPath, stageDir, statusFile, installCt);
+                        installCt.ThrowIfCancellationRequested();
                         SwapStagingIntoTarget(stageDir, targetDir);
                         stageDir = null;
                     }
@@ -4425,7 +5764,8 @@ namespace GeoFortress
                             if (!File.Exists(decoder)) throw new FileNotFoundException("The bundled CHD decoder is missing. Extract the complete release folder.");
 
                             ExaLauncherStatus.WriteInstall(statusFile, "installing", "Checking CHD backup...", 0);
-                            long chdBytes = QueryChdSize(decoder, inputPath);
+                            long chdBytes = QueryChdSize(decoder, inputPath, installCt);
+                            installCt.ThrowIfCancellationRequested();
 
                             string scratchBase = System.IO.Path.GetTempPath();
                             if (string.IsNullOrWhiteSpace(scratchBase) || !Directory.Exists(scratchBase))
@@ -4437,7 +5777,8 @@ namespace GeoFortress
                             Directory.CreateDirectory(tempChdDir);
                             string decodedPath = System.IO.Path.Combine(tempChdDir, "decoded.disc");
 
-                            DecompressChd(decoder, inputPath, decodedPath, statusFile);
+                            DecompressChd(decoder, inputPath, decodedPath, statusFile, installCt);
+                            installCt.ThrowIfCancellationRequested();
                             inputPath = decodedPath;
                             ExaDiscInstaller.ProgressBase = 35;
                         }
@@ -4465,7 +5806,8 @@ namespace GeoFortress
                         }
 
                         stageDir = targetDir + ".install-stage-" + Guid.NewGuid().ToString("N");
-                        ExaDiscInstaller.Install(inputPath, stageDir, statusFile);
+                        ExaDiscInstaller.Install(inputPath, stageDir, statusFile, installCt);
+                        installCt.ThrowIfCancellationRequested();
                         SwapStagingIntoTarget(stageDir, targetDir);
                         stageDir = null;
                     }
@@ -4473,10 +5815,21 @@ namespace GeoFortress
                     if (installedRegion == "us" || installedRegion == "jp")
                         successMessage = string.Format(LauncherI18n.Tr("{0} installed successfully."), installedRegion == "jp" ? "NTSC-J (SLPM-66646)" : "NTSC-U (SLUS-21567)");
                 }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                }
                 catch (Exception ex)
                 {
-                    errorMessage = ex.GetBaseException().Message;
-                    try { ExaLauncherStatus.WriteInstall(statusFile, "error", errorMessage, 0); } catch { }
+                    if (installCt.IsCancellationRequested)
+                    {
+                        cancelled = true;
+                    }
+                    else
+                    {
+                        errorMessage = ex.GetBaseException().Message;
+                        try { ExaLauncherStatus.WriteInstall(statusFile, "error", errorMessage, 0); } catch { }
+                    }
                 }
                 finally
                 {
@@ -4493,8 +5846,12 @@ namespace GeoFortress
                 _window.Dispatcher.BeginInvoke(new Action(() =>
                 {
                     _activeInstallStatusFile = null;
+                    var oldCts = _installCts;
+                    _installCts = null;
+                    if (oldCts != null) { try { oldCts.Dispose(); } catch { } }
                     _busy = false;
                     _busyPanel.Visibility = Visibility.Collapsed;
+                    if (_cancelInstallBtn != null) _cancelInstallBtn.Visibility = Visibility.Collapsed;
                     _installProgress.Visibility = Visibility.Collapsed;
                     _play.IsEnabled = true;
                     _settingsBtn.IsEnabled = true;
@@ -4519,7 +5876,7 @@ namespace GeoFortress
             });
         }
 
-        private static long QueryChdSize(string decoder, string chdPath)
+        private static long QueryChdSize(string decoder, string chdPath, CancellationToken ct = default(CancellationToken))
         {
             var psi = new ProcessStartInfo
             {
@@ -4531,21 +5888,31 @@ namespace GeoFortress
                 RedirectStandardError = true
             };
             using (var proc = Process.Start(psi))
+            using (ct.Register(() => { try { if (!proc.HasExited) proc.Kill(); } catch { } }))
             {
-                var errBuf = new StringBuilder();
-                proc.ErrorDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
-                proc.BeginErrorReadLine();
-                string stdout = proc.StandardOutput.ReadToEnd();
-                proc.WaitForExit();
-                string stderr = errBuf.ToString();
-                if (proc.ExitCode != 0) throw new InvalidOperationException("CHD: " + (stdout + " " + stderr).Trim());
-                var m = Regex.Match(stdout, @"(?m)^BYTES=(\d+)\r?$");
-                if (!m.Success) throw new InvalidDataException("Cannot determine the CHD backup size.");
-                return long.Parse(m.Groups[1].Value);
+                try
+                {
+                    var errBuf = new StringBuilder();
+                    proc.ErrorDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
+                    proc.BeginErrorReadLine();
+                    string stdout = proc.StandardOutput.ReadToEnd();
+                    proc.WaitForExit();
+                    ct.ThrowIfCancellationRequested();
+                    string stderr = errBuf.ToString();
+                    if (proc.ExitCode != 0) throw new InvalidOperationException("CHD: " + (stdout + " " + stderr).Trim());
+                    var m = Regex.Match(stdout, @"(?m)^BYTES=(\d+)\r?$");
+                    if (!m.Success) throw new InvalidDataException("Cannot determine the CHD backup size.");
+                    return long.Parse(m.Groups[1].Value);
+                }
+                finally
+                {
+                    try { if (!proc.HasExited) proc.Kill(); } catch { }
+                    try { proc.WaitForExit(3000); } catch { }
+                }
             }
         }
 
-        private static void DecompressChd(string decoder, string chdPath, string decodedPath, string statusFile)
+        private static void DecompressChd(string decoder, string chdPath, string decodedPath, string statusFile, CancellationToken ct = default(CancellationToken))
         {
             var psi = new ProcessStartInfo
             {
@@ -4557,28 +5924,39 @@ namespace GeoFortress
                 RedirectStandardError = true
             };
             using (var proc = Process.Start(psi))
+            using (ct.Register(() => { try { if (!proc.HasExited) proc.Kill(); } catch { } }))
             {
-                var errBuf = new StringBuilder();
-                proc.ErrorDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
-                proc.BeginErrorReadLine();
-                int last = -1;
-                ExaLauncherStatus.WriteInstall(statusFile, "installing", "Decompressing CHD backup...", 0);
-                string line;
-                while ((line = proc.StandardOutput.ReadLine()) != null)
+                try
                 {
-                    var m = Regex.Match(line, @"^PROGRESS (\d+)$");
-                    if (m.Success)
+                    var errBuf = new StringBuilder();
+                    proc.ErrorDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
+                    proc.BeginErrorReadLine();
+                    int last = -1;
+                    ExaLauncherStatus.WriteInstall(statusFile, "installing", "Decompressing CHD backup...", 0);
+                    string line;
+                    while ((line = proc.StandardOutput.ReadLine()) != null)
                     {
-                        int pct = int.Parse(m.Groups[1].Value) * 35 / 100;
-                        if (pct != last)
+                        ct.ThrowIfCancellationRequested();
+                        var m = Regex.Match(line, @"^PROGRESS (\d+)$");
+                        if (m.Success)
                         {
-                            ExaLauncherStatus.WriteInstall(statusFile, "installing", "Decompressing CHD backup...", pct);
-                            last = pct;
+                            int pct = int.Parse(m.Groups[1].Value) * 35 / 100;
+                            if (pct != last)
+                            {
+                                ExaLauncherStatus.WriteInstall(statusFile, "installing", "Decompressing CHD backup...", pct);
+                                last = pct;
+                            }
                         }
                     }
+                    proc.WaitForExit();
+                    ct.ThrowIfCancellationRequested();
+                    if (proc.ExitCode != 0) throw new InvalidOperationException("CHD: " + errBuf.ToString().Trim());
                 }
-                proc.WaitForExit();
-                if (proc.ExitCode != 0) throw new InvalidOperationException("CHD: " + errBuf.ToString().Trim());
+                finally
+                {
+                    try { if (!proc.HasExited) proc.Kill(); } catch { }
+                    try { proc.WaitForExit(3000); } catch { }
+                }
             }
         }
 
@@ -4835,10 +6213,16 @@ namespace GeoFortress
 
             if (snap.ContainsKey("PS2X_STATE_LOAD") && !string.IsNullOrEmpty(snap["PS2X_STATE_LOAD"]))
                 psi.EnvironmentVariables["PS2X_STATE_LOAD"] = snap["PS2X_STATE_LOAD"];
+            else
+                psi.EnvironmentVariables.Remove("PS2X_STATE_LOAD");
             if (snap.ContainsKey("PS2X_DRAWSTATS") && snap["PS2X_DRAWSTATS"] == "1")
                 psi.EnvironmentVariables["PS2X_DRAWSTATS"] = "1";
+            else
+                psi.EnvironmentVariables.Remove("PS2X_DRAWSTATS");
             if (snap.ContainsKey("PS2X_DIALOG_TRACE") && snap["PS2X_DIALOG_TRACE"] == "1")
                 psi.EnvironmentVariables["PS2X_DIALOG_TRACE"] = "1";
+            else
+                psi.EnvironmentVariables.Remove("PS2X_DIALOG_TRACE");
 
             bool wide = snap["PS2X_ASPECT"] != "4:3";
             psi.EnvironmentVariables["PS2X_SIDE_EXPANSION"] = wide ? "1" : "0";
@@ -4937,6 +6321,7 @@ namespace GeoFortress
                     int exitCode = 0;
                     int restartCount = 0;
                     string launchError = null;
+                    string lastErrLogPath = null;
                     try
                     {
                         while (true)
@@ -4945,6 +6330,7 @@ namespace GeoFortress
                             string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
                             string logOut = System.IO.Path.Combine(_dataDir, "game_" + stamp + ".log");
                             string logErr = System.IO.Path.Combine(_dataDir, "game_" + stamp + ".err");
+                            lastErrLogPath = logErr;
 
                             var psi = BuildRunnerStartInfo(runnerExe, elfPath, restartCount > 0);
                             var outLog = new BoundedLogState();
@@ -5003,7 +6389,7 @@ namespace GeoFortress
                         _window.Activate();
                         UpdateReadyStatus();
                         if (launchError != null) ShowError(launchError);
-                        else if (exitCode != 0) ShowError(string.Format(LauncherI18n.Tr("The game exited with code {0}. Check logs for details."), exitCode));
+                        else if (exitCode != 0) ShowCrashDialog(exitCode, lastErrLogPath);
                     }));
                 });
             }
@@ -5015,6 +6401,44 @@ namespace GeoFortress
                 _settingsBtn.IsEnabled = true;
                 ShowError(ex.Message);
             }
+        }
+
+        private void ShowCrashDialog(int exitCode, string errLogPath)
+        {
+            string summary = string.Format(LauncherI18n.Tr("The game exited with code {0}. Check logs for details."), exitCode);
+            string tailText = "";
+            if (!string.IsNullOrEmpty(errLogPath) && File.Exists(errLogPath))
+            {
+                try
+                {
+                    var nonEmpty = new List<string>();
+                    foreach (string raw in File.ReadAllLines(errLogPath))
+                    {
+                        string trimmed = (raw ?? "").TrimEnd();
+                        if (!string.IsNullOrWhiteSpace(trimmed)) nonEmpty.Add(trimmed);
+                    }
+                    int start = Math.Max(0, nonEmpty.Count - 6);
+                    var slice = new List<string>();
+                    for (int i = start; i < nonEmpty.Count; i++) slice.Add(nonEmpty[i]);
+                    tailText = string.Join(Environment.NewLine, slice.ToArray());
+                }
+                catch { }
+            }
+            if (_crashPanel == null || _crashExitText == null || _crashErrTail == null)
+            {
+                ShowError(string.IsNullOrEmpty(tailText) ? summary : (summary + "\r\n\r\n" + tailText));
+                return;
+            }
+            _crashExitText.Text = summary;
+            if (string.IsNullOrEmpty(tailText))
+            {
+                _crashErrTail.Text = LauncherI18n.Tr("No stderr output recorded.");
+            }
+            else
+            {
+                _crashErrTail.Text = tailText;
+            }
+            _crashPanel.Visibility = Visibility.Visible;
         }
 
         private static bool TryParseVersionParts(string tag, out int[] nums, out int stage, out int preNum)
@@ -5248,7 +6672,7 @@ namespace GeoFortress
             host.Children.Add(tb);
         }
 
-        private StackPanel AddFlatOptionRow(StackPanel host, string labelKey, string desc, FrameworkElement control, bool topBorder)
+        private StackPanel AddFlatOptionRow(StackPanel host, string labelKey, string desc, FrameworkElement control, bool topBorder, string optionKey = null)
         {
             var border = new Border
             {
@@ -5256,6 +6680,8 @@ namespace GeoFortress
                 Padding = new Thickness(2, 9, 2, 9)
             };
             border.SetResourceReference(Border.BorderBrushProperty, "ThHairline");
+            if (!string.IsNullOrEmpty(optionKey))
+                _optionRowBorders[optionKey] = border;
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(258) });
@@ -5333,16 +6759,52 @@ namespace GeoFortress
             if (_controlsGeneralHost == null || _controlsBindingsHost == null) return;
             _controlsGeneralHost.Children.Clear();
             _controlsBindingsHost.Children.Clear();
+            if (_controlsGamepadHost != null) _controlsGamepadHost.Children.Clear();
+            if (_controlsGamepadBindingsHost != null) _controlsGamepadBindingsHost.Children.Clear();
             _ctrlSlotButtons.Clear();
+            _ctrlRowBorders.Clear();
+            _ctrlSectionHeaders.Clear();
+            _ctrlFilterRows.Clear();
+            _ctrlGpSlotCombos.Clear();
+            _ctrlGpRowBorders.Clear();
 
             Style toggleStyle = (Style)_window.FindResource("ToggleSwitch");
             Style slotBtnStyle = (Style)_window.FindResource("BindingSlotButton");
             Style actionBtnStyle = (Style)_window.FindResource("ModalActionButton");
 
-            // GENERAL card
+            // Compact 2-column GENERAL card (keeps MOVEMENT & AIM immediately visible without scrolling)
             AddSectionHeader(_controlsGeneralHost, "GENERAL", true);
+            var genGrid = new Grid();
+            genGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            genGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            genGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            genGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Preset + inline Reset
+            genGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Mouse aiming | Walk mode
+            genGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Menu mouse | Auto-hide cursor
 
-            _ctrlPresetCombo = new ComboBox();
+            // Row 0: Preset label + combo + inline Reset to preset button
+            var presetRowGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            presetRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            presetRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            presetRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var presetLbl = new TextBlock
+            {
+                Text = LauncherI18n.Tr("Control preset"),
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
+                ToolTip = LauncherI18n.Tr("Choose a keyboard & mouse preset (editing any binding switches to Custom).")
+            };
+            presetLbl.SetResourceReference(TextBlock.ForegroundProperty, "ThText");
+            _i18nBlocks.Add(Tuple.Create(presetLbl, "Control preset"));
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)presetLbl, "Choose a keyboard & mouse preset (editing any binding switches to Custom)."));
+            Grid.SetColumn(presetLbl, 0);
+            presetRowGrid.Children.Add(presetLbl);
+
+            _ctrlPresetCombo = new ComboBox { Height = 30, FontSize = 12.5, ToolTip = LauncherI18n.Tr("Choose a keyboard & mouse preset (editing any binding switches to Custom).") };
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)_ctrlPresetCombo, "Choose a keyboard & mouse preset (editing any binding switches to Custom)."));
             AutomationProperties.SetName(_ctrlPresetCombo, "Control preset");
             for (int pi = 0; pi < ControlsConfig.PresetLabels.Length; pi++)
             {
@@ -5368,92 +6830,19 @@ namespace GeoFortress
                 RefreshControlsUi();
                 UpdateDynamicHotkeysUi();
             };
-            AddFlatOptionRow(_controlsGeneralHost, "Control preset",
-                "Choose a keyboard & mouse preset (editing any binding switches to Custom).", _ctrlPresetCombo, true);
+            Grid.SetColumn(_ctrlPresetCombo, 1);
+            presetRowGrid.Children.Add(_ctrlPresetCombo);
 
-            _ctrlMouseAimCombo = new ComboBox();
-            AutomationProperties.SetName(_ctrlMouseAimCombo, "Mouse aiming");
-            foreach (string lbl in ControlsConfig.MouseAimLabels)
-                _ctrlMouseAimCombo.Items.Add(new ComboBoxItem { Content = LauncherI18n.Tr(lbl) });
-            _ctrlMouseAimCombo.SelectionChanged += (s, e) =>
-            {
-                if (_syncingControlsUi || _ctrlMouseAimCombo.SelectedIndex < 0 || _ctrlMouseAimCombo.SelectedIndex >= ControlsConfig.MouseAimIds.Length) return;
-                string nextAim = ControlsConfig.MouseAimIds[_ctrlMouseAimCombo.SelectedIndex];
-                if (!string.Equals(_editingControls.MouseAimMode, nextAim, StringComparison.OrdinalIgnoreCase))
-                {
-                    _editingControls.MouseAimMode = nextAim;
-                    _controlsDirty = true;
-                }
-                RefreshControlsUi();
-            };
-            AddFlatOptionRow(_controlsGeneralHost, "Mouse aiming",
-                "Aim attacks and magic toward the mouse cursor in 3D gameplay.", _ctrlMouseAimCombo, false);
-
-            _ctrlWalkModeCombo = new ComboBox();
-            AutomationProperties.SetName(_ctrlWalkModeCombo, "Walk modifier mode");
-            foreach (string lbl in ControlsConfig.WalkModeLabels)
-                _ctrlWalkModeCombo.Items.Add(new ComboBoxItem { Content = LauncherI18n.Tr(lbl) });
-            _ctrlWalkModeCombo.SelectionChanged += (s, e) =>
-            {
-                if (_syncingControlsUi || _ctrlWalkModeCombo.SelectedIndex < 0 || _ctrlWalkModeCombo.SelectedIndex >= ControlsConfig.WalkModeIds.Length) return;
-                string nextWalk = ControlsConfig.WalkModeIds[_ctrlWalkModeCombo.SelectedIndex];
-                if (!string.Equals(_editingControls.WalkMode, nextWalk, StringComparison.OrdinalIgnoreCase))
-                {
-                    _editingControls.WalkMode = nextWalk;
-                    _controlsDirty = true;
-                }
-            };
-            AddFlatOptionRow(_controlsGeneralHost, "Walk modifier mode",
-                "Hold the Walk key to walk instead of running, or press once to toggle.", _ctrlWalkModeCombo, false);
-
-            // Contextual menu mouse toggle
-            _ctrlMenuMouseState = new TextBlock
-            {
-                Text = LauncherI18n.Tr("On"),
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 0)
-            };
-            _ctrlMenuMouseToggle = new CheckBox { Style = toggleStyle };
-            AutomationProperties.SetName(_ctrlMenuMouseToggle, "Contextual menu mouse");
-            _ctrlMenuMouseToggle.Checked += (s, e) => { if (!_syncingControlsUi && !_editingControls.MenuMouse) { _editingControls.MenuMouse = true; _controlsDirty = true; RefreshControlsUi(); } };
-            _ctrlMenuMouseToggle.Unchecked += (s, e) => { if (!_syncingControlsUi && _editingControls.MenuMouse) { _editingControls.MenuMouse = false; _controlsDirty = true; RefreshControlsUi(); } };
-            var menuMouseRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            menuMouseRight.Children.Add(_ctrlMenuMouseState);
-            menuMouseRight.Children.Add(_ctrlMenuMouseToggle);
-            AddFlatOptionRow(_controlsGeneralHost, "Contextual menu mouse",
-                "Use left/right click to confirm or cancel inside in-game menus and dialogs.", menuMouseRight, false);
-
-            // Auto-hide cursor toggle
-            _ctrlAutoHideState = new TextBlock
-            {
-                Text = LauncherI18n.Tr("On"),
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 0)
-            };
-            _ctrlAutoHideToggle = new CheckBox { Style = toggleStyle };
-            AutomationProperties.SetName(_ctrlAutoHideToggle, "Auto-hide cursor");
-            _ctrlAutoHideToggle.Checked += (s, e) => { if (!_syncingControlsUi && !_editingControls.CursorAutoHide) { _editingControls.CursorAutoHide = true; _controlsDirty = true; RefreshControlsUi(); } };
-            _ctrlAutoHideToggle.Unchecked += (s, e) => { if (!_syncingControlsUi && _editingControls.CursorAutoHide) { _editingControls.CursorAutoHide = false; _controlsDirty = true; RefreshControlsUi(); } };
-            var autoHideRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            autoHideRight.Children.Add(_ctrlAutoHideState);
-            autoHideRight.Children.Add(_ctrlAutoHideToggle);
-            AddFlatOptionRow(_controlsGeneralHost, "Auto-hide cursor",
-                "Automatically hide the mouse cursor when idle during gameplay or menus.", autoHideRight, false);
-
-            // Reset to preset button row
             _ctrlResetPresetBtn = new Button
             {
                 Content = LauncherI18n.Tr("Reset to preset"),
                 Style = actionBtnStyle,
-                Height = 32,
-                FontSize = 12.5,
-                Margin = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Right
+                Height = 30,
+                FontSize = 12,
+                Margin = new Thickness(10, 0, 0, 0),
+                ToolTip = LauncherI18n.Tr("Restore all bindings to the active preset defaults (or Classic if Custom).")
             };
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)_ctrlResetPresetBtn, "Restore all bindings to the active preset defaults (or Classic if Custom)."));
             _ctrlResetPresetBtn.Click += (s, e) =>
             {
                 string target = (_editingControls != null && !string.Equals(_editingControls.Preset, "custom", StringComparison.OrdinalIgnoreCase))
@@ -5468,16 +6857,169 @@ namespace GeoFortress
                 RefreshControlsUi();
                 UpdateDynamicHotkeysUi();
             };
-            AddFlatOptionRow(_controlsGeneralHost, "Reset to preset",
-                "Restore all bindings to the active preset defaults (or Classic if Custom).", _ctrlResetPresetBtn, false);
+            Grid.SetColumn(_ctrlResetPresetBtn, 2);
+            presetRowGrid.Children.Add(_ctrlResetPresetBtn);
+            Grid.SetRow(presetRowGrid, 0);
+            Grid.SetColumnSpan(presetRowGrid, 3);
+            genGrid.Children.Add(presetRowGrid);
+
+            // Row 1 Col 0: Mouse aiming
+            var aimCol = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var aimLbl = new TextBlock
+            {
+                Text = LauncherI18n.Tr("Mouse aiming"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = LauncherI18n.Tr("Aim attacks and magic toward the mouse cursor in 3D gameplay.")
+            };
+            aimLbl.SetResourceReference(TextBlock.ForegroundProperty, "ThText");
+            _i18nBlocks.Add(Tuple.Create(aimLbl, "Mouse aiming"));
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)aimLbl, "Aim attacks and magic toward the mouse cursor in 3D gameplay."));
+            DockPanel.SetDock(aimLbl, Dock.Left);
+            aimCol.Children.Add(aimLbl);
+
+            _ctrlMouseAimCombo = new ComboBox { Height = 28, FontSize = 12, ToolTip = LauncherI18n.Tr("Aim attacks and magic toward the mouse cursor in 3D gameplay.") };
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)_ctrlMouseAimCombo, "Aim attacks and magic toward the mouse cursor in 3D gameplay."));
+            AutomationProperties.SetName(_ctrlMouseAimCombo, "Mouse aiming");
+            foreach (string lbl in ControlsConfig.MouseAimLabels)
+                _ctrlMouseAimCombo.Items.Add(new ComboBoxItem { Content = LauncherI18n.Tr(lbl) });
+            _ctrlMouseAimCombo.SelectionChanged += (s, e) =>
+            {
+                if (_syncingControlsUi || _ctrlMouseAimCombo.SelectedIndex < 0 || _ctrlMouseAimCombo.SelectedIndex >= ControlsConfig.MouseAimIds.Length) return;
+                string nextAim = ControlsConfig.MouseAimIds[_ctrlMouseAimCombo.SelectedIndex];
+                if (!string.Equals(_editingControls.MouseAimMode, nextAim, StringComparison.OrdinalIgnoreCase))
+                {
+                    _editingControls.MouseAimMode = nextAim;
+                    _controlsDirty = true;
+                }
+                RefreshControlsUi();
+            };
+            aimCol.Children.Add(_ctrlMouseAimCombo);
+            Grid.SetRow(aimCol, 1);
+            Grid.SetColumn(aimCol, 0);
+            genGrid.Children.Add(aimCol);
+
+            // Row 1 Col 2: Walk modifier mode
+            var walkCol = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var walkLbl = new TextBlock
+            {
+                Text = LauncherI18n.Tr("Walk modifier mode"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = LauncherI18n.Tr("Hold the Walk key to walk instead of running, or press once to toggle.")
+            };
+            walkLbl.SetResourceReference(TextBlock.ForegroundProperty, "ThText");
+            _i18nBlocks.Add(Tuple.Create(walkLbl, "Walk modifier mode"));
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)walkLbl, "Hold the Walk key to walk instead of running, or press once to toggle."));
+            DockPanel.SetDock(walkLbl, Dock.Left);
+            walkCol.Children.Add(walkLbl);
+
+            _ctrlWalkModeCombo = new ComboBox { Height = 28, FontSize = 12, ToolTip = LauncherI18n.Tr("Hold the Walk key to walk instead of running, or press once to toggle.") };
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)_ctrlWalkModeCombo, "Hold the Walk key to walk instead of running, or press once to toggle."));
+            AutomationProperties.SetName(_ctrlWalkModeCombo, "Walk modifier mode");
+            foreach (string lbl in ControlsConfig.WalkModeLabels)
+                _ctrlWalkModeCombo.Items.Add(new ComboBoxItem { Content = LauncherI18n.Tr(lbl) });
+            _ctrlWalkModeCombo.SelectionChanged += (s, e) =>
+            {
+                if (_syncingControlsUi || _ctrlWalkModeCombo.SelectedIndex < 0 || _ctrlWalkModeCombo.SelectedIndex >= ControlsConfig.WalkModeIds.Length) return;
+                string nextWalk = ControlsConfig.WalkModeIds[_ctrlWalkModeCombo.SelectedIndex];
+                if (!string.Equals(_editingControls.WalkMode, nextWalk, StringComparison.OrdinalIgnoreCase))
+                {
+                    _editingControls.WalkMode = nextWalk;
+                    _controlsDirty = true;
+                }
+                UpdateSaveButtonDirtyState();
+            };
+            walkCol.Children.Add(_ctrlWalkModeCombo);
+            Grid.SetRow(walkCol, 1);
+            Grid.SetColumn(walkCol, 2);
+            genGrid.Children.Add(walkCol);
+
+            // Row 2 Col 0: Contextual menu mouse toggle
+            var menuMouseCol = new DockPanel { ToolTip = LauncherI18n.Tr("Use left/right click to confirm or cancel inside in-game menus and dialogs.") };
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)menuMouseCol, "Use left/right click to confirm or cancel inside in-game menus and dialogs."));
+            _ctrlMenuMouseState = new TextBlock
+            {
+                Text = LauncherI18n.Tr("On"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            _ctrlMenuMouseToggle = new CheckBox { Style = toggleStyle };
+            AutomationProperties.SetName(_ctrlMenuMouseToggle, "Contextual menu mouse");
+            _ctrlMenuMouseToggle.Checked += (s, e) => { if (!_syncingControlsUi && !_editingControls.MenuMouse) { _editingControls.MenuMouse = true; _controlsDirty = true; RefreshControlsUi(); } };
+            _ctrlMenuMouseToggle.Unchecked += (s, e) => { if (!_syncingControlsUi && _editingControls.MenuMouse) { _editingControls.MenuMouse = false; _controlsDirty = true; RefreshControlsUi(); } };
+            var menuMouseRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            menuMouseRight.Children.Add(_ctrlMenuMouseState);
+            menuMouseRight.Children.Add(_ctrlMenuMouseToggle);
+            DockPanel.SetDock(menuMouseRight, Dock.Right);
+            menuMouseCol.Children.Add(menuMouseRight);
+            var menuMouseLbl = new TextBlock
+            {
+                Text = LauncherI18n.Tr("Contextual menu mouse"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            menuMouseLbl.SetResourceReference(TextBlock.ForegroundProperty, "ThText");
+            _i18nBlocks.Add(Tuple.Create(menuMouseLbl, "Contextual menu mouse"));
+            menuMouseCol.Children.Add(menuMouseLbl);
+            Grid.SetRow(menuMouseCol, 2);
+            Grid.SetColumn(menuMouseCol, 0);
+            genGrid.Children.Add(menuMouseCol);
+
+            // Row 2 Col 2: Auto-hide cursor toggle
+            var autoHideCol = new DockPanel { ToolTip = LauncherI18n.Tr("Automatically hide the mouse cursor when idle during gameplay or menus.") };
+            _i18nToolTips.Add(Tuple.Create((FrameworkElement)autoHideCol, "Automatically hide the mouse cursor when idle during gameplay or menus."));
+            _ctrlAutoHideState = new TextBlock
+            {
+                Text = LauncherI18n.Tr("On"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            _ctrlAutoHideToggle = new CheckBox { Style = toggleStyle };
+            AutomationProperties.SetName(_ctrlAutoHideToggle, "Auto-hide cursor");
+            _ctrlAutoHideToggle.Checked += (s, e) => { if (!_syncingControlsUi && !_editingControls.CursorAutoHide) { _editingControls.CursorAutoHide = true; _controlsDirty = true; RefreshControlsUi(); } };
+            _ctrlAutoHideToggle.Unchecked += (s, e) => { if (!_syncingControlsUi && _editingControls.CursorAutoHide) { _editingControls.CursorAutoHide = false; _controlsDirty = true; RefreshControlsUi(); } };
+            var autoHideRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            autoHideRight.Children.Add(_ctrlAutoHideState);
+            autoHideRight.Children.Add(_ctrlAutoHideToggle);
+            DockPanel.SetDock(autoHideRight, Dock.Right);
+            autoHideCol.Children.Add(autoHideRight);
+            var autoHideLbl = new TextBlock
+            {
+                Text = LauncherI18n.Tr("Auto-hide cursor"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            autoHideLbl.SetResourceReference(TextBlock.ForegroundProperty, "ThText");
+            _i18nBlocks.Add(Tuple.Create(autoHideLbl, "Auto-hide cursor"));
+            autoHideCol.Children.Add(autoHideLbl);
+            Grid.SetRow(autoHideCol, 2);
+            Grid.SetColumn(autoHideCol, 2);
+            genGrid.Children.Add(autoHideCol);
+
+            _controlsGeneralHost.Children.Add(genGrid);
 
             // Grouped binding tables
             bool firstGroup = true;
+            string currentSection = "";
             foreach (var row in ControlsConfig.UiRows)
             {
                 bool startsSection = !string.IsNullOrEmpty(row.Section);
                 if (startsSection)
                 {
+                    currentSection = row.Section;
                     var hdrGrid = new Grid { Margin = new Thickness(0, firstGroup ? 2 : 14, 0, 6) };
                     hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(116) });
@@ -5522,6 +7064,7 @@ namespace GeoFortress
                     Grid.SetColumn(s2Lbl, 3);
                     hdrGrid.Children.Add(s2Lbl);
 
+                    _ctrlSectionHeaders[currentSection] = hdrGrid;
                     _controlsBindingsHost.Children.Add(hdrGrid);
                     firstGroup = false;
                 }
@@ -5529,7 +7072,7 @@ namespace GeoFortress
                 var border = new Border
                 {
                     BorderThickness = new Thickness(0, startsSection ? 1 : 0, 0, 1),
-                    Padding = new Thickness(2, 7, 2, 7)
+                    Padding = new Thickness(2, 6, 2, 6)
                 };
                 border.SetResourceReference(Border.BorderBrushProperty, "ThHairline");
 
@@ -5571,6 +7114,8 @@ namespace GeoFortress
                 var capturedRow = row;
                 btn0.Click += (s, e) => StartBindingCapture(capturedRow.IsHotkey, capturedRow.Key, capturedRow.Label, 0);
                 btn1.Click += (s, e) => StartBindingCapture(capturedRow.IsHotkey, capturedRow.Key, capturedRow.Label, 1);
+                btn0.MouseRightButtonUp += (s, e) => { ClearBindingSlot(capturedRow.IsHotkey, capturedRow.Key, 0); e.Handled = true; };
+                btn1.MouseRightButtonUp += (s, e) => { ClearBindingSlot(capturedRow.IsHotkey, capturedRow.Key, 1); e.Handled = true; };
 
                 Grid.SetColumn(btn0, 1);
                 Grid.SetColumn(btn1, 3);
@@ -5579,10 +7124,388 @@ namespace GeoFortress
 
                 string mapKey = (row.IsHotkey ? "H:" : "A:") + row.Key;
                 _ctrlSlotButtons[mapKey] = new[] { btn0, btn1 };
+                _ctrlRowBorders[mapKey] = border;
+                _ctrlFilterRows.Add(Tuple.Create(row, border, currentSection));
 
                 border.Child = grid;
                 _controlsBindingsHost.Children.Add(border);
             }
+
+            // Gamepad Settings card & 16-button table
+            if (_controlsGamepadHost != null && _controlsGamepadBindingsHost != null)
+            {
+                AddSectionHeader(_controlsGamepadHost, "GAMEPAD SETTINGS", true);
+                var gpRowGrid = new Grid();
+                gpRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                gpRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                gpRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var trigLbl = new TextBlock
+                {
+                    Text = LauncherI18n.Tr("Trigger threshold"),
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 10, 0),
+                    ToolTip = LauncherI18n.Tr("Minimum analog trigger pull required to register L2 / R2.")
+                };
+                trigLbl.SetResourceReference(TextBlock.ForegroundProperty, "ThText");
+                _i18nBlocks.Add(Tuple.Create(trigLbl, "Trigger threshold"));
+                _i18nToolTips.Add(Tuple.Create((FrameworkElement)trigLbl, "Minimum analog trigger pull required to register L2 / R2."));
+                Grid.SetColumn(trigLbl, 0);
+                gpRowGrid.Children.Add(trigLbl);
+
+                _ctrlGpTriggerCombo = new ComboBox
+                {
+                    Height = 30,
+                    FontSize = 12.5,
+                    ToolTip = LauncherI18n.Tr("Minimum analog trigger pull required to register L2 / R2.")
+                };
+                _i18nToolTips.Add(Tuple.Create((FrameworkElement)_ctrlGpTriggerCombo, "Minimum analog trigger pull required to register L2 / R2."));
+                AutomationProperties.SetName(_ctrlGpTriggerCombo, "Trigger threshold");
+                for (int ti = 0; ti < ControlsConfig.TriggerThresholdLabels.Length; ti++)
+                {
+                    string tLbl = (ti == 3)
+                        ? LauncherI18n.Tr("25% (Default)")
+                        : ControlsConfig.TriggerThresholdLabels[ti];
+                    _ctrlGpTriggerCombo.Items.Add(new ComboBoxItem { Content = tLbl });
+                }
+                _ctrlGpTriggerCombo.SelectionChanged += (s, e) =>
+                {
+                    if (_syncingControlsUi || _editingControls == null) return;
+                    int idx = _ctrlGpTriggerCombo.SelectedIndex;
+                    if (idx < 0 || idx >= ControlsConfig.TriggerThresholdValues.Length) return;
+                    int nextVal = ControlsConfig.TriggerThresholdValues[idx];
+                    if (_editingControls.GamepadTriggerThreshold != nextVal)
+                    {
+                        _editingControls.GamepadTriggerThreshold = nextVal;
+                        _controlsDirty = true;
+                        UpdateSaveButtonDirtyState();
+                    }
+                };
+                Grid.SetColumn(_ctrlGpTriggerCombo, 1);
+                gpRowGrid.Children.Add(_ctrlGpTriggerCombo);
+
+                _ctrlGpResetBtn = new Button
+                {
+                    Content = LauncherI18n.Tr("Reset gamepad"),
+                    Style = actionBtnStyle,
+                    Height = 30,
+                    FontSize = 12,
+                    Margin = new Thickness(10, 0, 0, 0),
+                    ToolTip = LauncherI18n.Tr("Restore all gamepad button bindings and trigger threshold to defaults.")
+                };
+                _i18nToolTips.Add(Tuple.Create((FrameworkElement)_ctrlGpResetBtn, "Restore all gamepad button bindings and trigger threshold to defaults."));
+                _ctrlGpResetBtn.Click += (s, e) =>
+                {
+                    if (_editingControls == null) return;
+                    var before = _editingControls.Clone();
+                    _editingControls.ResetGamepadDefaults();
+                    if (!_editingControls.ContentEquals(before))
+                        _controlsDirty = true;
+                    RefreshControlsUi();
+                };
+                Grid.SetColumn(_ctrlGpResetBtn, 2);
+                gpRowGrid.Children.Add(_ctrlGpResetBtn);
+                _controlsGamepadHost.Children.Add(gpRowGrid);
+
+                // GAMEPAD BUTTONS section header
+                var gpHdr = new Grid { Margin = new Thickness(0, 2, 0, 6) };
+                gpHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                gpHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
+                gpHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+                gpHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
+
+                var gpSecLbl = new TextBlock
+                {
+                    Text = LauncherI18n.Tr("GAMEPAD BUTTONS"),
+                    FontSize = 11,
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                gpSecLbl.SetResourceReference(TextBlock.ForegroundProperty, "ThAccentGold");
+                _i18nBlocks.Add(Tuple.Create(gpSecLbl, "GAMEPAD BUTTONS"));
+                Grid.SetColumn(gpSecLbl, 0);
+                gpHdr.Children.Add(gpSecLbl);
+
+                var gpS1Lbl = new TextBlock
+                {
+                    Text = LauncherI18n.Tr("Slot 1"),
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                gpS1Lbl.SetResourceReference(TextBlock.ForegroundProperty, "ThMuted");
+                _i18nBlocks.Add(Tuple.Create(gpS1Lbl, "Slot 1"));
+                Grid.SetColumn(gpS1Lbl, 1);
+                gpHdr.Children.Add(gpS1Lbl);
+
+                var gpS2Lbl = new TextBlock
+                {
+                    Text = LauncherI18n.Tr("Slot 2"),
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                gpS2Lbl.SetResourceReference(TextBlock.ForegroundProperty, "ThMuted");
+                _i18nBlocks.Add(Tuple.Create(gpS2Lbl, "Slot 2"));
+                Grid.SetColumn(gpS2Lbl, 3);
+                gpHdr.Children.Add(gpS2Lbl);
+
+                _controlsGamepadBindingsHost.Children.Add(gpHdr);
+
+                bool gpFirstRow = true;
+                foreach (var gpRow in ControlsConfig.GamepadUiRows)
+                {
+                    var border = new Border
+                    {
+                        BorderThickness = new Thickness(0, gpFirstRow ? 1 : 0, 0, 1),
+                        Padding = new Thickness(2, 6, 2, 6)
+                    };
+                    border.SetResourceReference(Border.BorderBrushProperty, "ThHairline");
+                    gpFirstRow = false;
+
+                    var grid = new Grid();
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
+
+                    var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+                    var titleTb = new TextBlock
+                    {
+                        Text = LauncherI18n.Tr(gpRow.Label),
+                        FontSize = 13.5,
+                        FontWeight = FontWeights.SemiBold
+                    };
+                    titleTb.SetResourceReference(TextBlock.ForegroundProperty, "ThText");
+                    _i18nBlocks.Add(Tuple.Create(titleTb, gpRow.Label));
+                    textStack.Children.Add(titleTb);
+
+                    var descTb = new TextBlock
+                    {
+                        Text = LauncherI18n.Tr(gpRow.Description),
+                        FontSize = 11,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 1.5, 0, 0)
+                    };
+                    descTb.SetResourceReference(TextBlock.ForegroundProperty, "ThMuted");
+                    _i18nBlocks.Add(Tuple.Create(descTb, gpRow.Description));
+                    textStack.Children.Add(descTb);
+                    Grid.SetColumn(textStack, 0);
+                    grid.Children.Add(textStack);
+
+                    var combos = new ComboBox[2];
+                    for (int s = 0; s < 2; s++)
+                    {
+                        var cb = new ComboBox
+                        {
+                            Height = 28,
+                            FontSize = 12,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        AutomationProperties.SetName(cb, gpRow.Label + " Gamepad Slot " + (s + 1));
+                        for (int ti = 0; ti < ControlsConfig.GamepadTokens.Length; ti++)
+                            cb.Items.Add(new ComboBoxItem { Content = ControlsConfig.GamepadTokens[ti].Label });
+
+                        string capturedKey = gpRow.Key;
+                        int capturedSlot = s;
+                        cb.SelectionChanged += (sender, args) =>
+                        {
+                            if (_syncingControlsUi || _editingControls == null) return;
+                            int selIdx = cb.SelectedIndex;
+                            if (selIdx < 0 || selIdx >= ControlsConfig.GamepadTokens.Length) return;
+                            string tok = ControlsConfig.GamepadTokens[selIdx].Token;
+                            if (_editingControls.SetGamepadBinding(capturedKey, capturedSlot, tok))
+                            {
+                                _controlsDirty = true;
+                                RefreshControlsUi();
+                            }
+                        };
+                        cb.PreviewMouseRightButtonUp += (sender, args) =>
+                        {
+                            if (_editingControls == null) return;
+                            if (_editingControls.SetGamepadBinding(capturedKey, capturedSlot, ""))
+                            {
+                                _controlsDirty = true;
+                                RefreshControlsUi();
+                            }
+                            args.Handled = true;
+                        };
+
+                        combos[s] = cb;
+                        Grid.SetColumn(cb, s == 0 ? 1 : 3);
+                        grid.Children.Add(cb);
+                    }
+
+                    _ctrlGpSlotCombos[gpRow.Key] = combos;
+                    _ctrlGpRowBorders[gpRow.Key] = border;
+                    border.Child = grid;
+                    _controlsGamepadBindingsHost.Children.Add(border);
+                }
+            }
+            SetControlsMode(_controlsMode);
+        }
+
+        private void ApplyControlsModeVisuals()
+        {
+            if (_controlsModeKbmBtn == null || _controlsModeGamepadBtn == null) return;
+            bool kbmActive = (_controlsMode == 0);
+            if (_isDarkTheme)
+            {
+                _controlsModeKbmBtn.Background = kbmActive ? BrushFromHex("#FAF6EE") : Brushes.Transparent;
+                _controlsModeKbmBtn.Foreground = BrushFromHex(kbmActive ? "#121822" : "#A6B2C3");
+                _controlsModeGamepadBtn.Background = !kbmActive ? BrushFromHex("#FAF6EE") : Brushes.Transparent;
+                _controlsModeGamepadBtn.Foreground = BrushFromHex(!kbmActive ? "#121822" : "#A6B2C3");
+            }
+            else
+            {
+                _controlsModeKbmBtn.Background = kbmActive ? BrushFromHex("#1D2F45") : Brushes.Transparent;
+                _controlsModeKbmBtn.Foreground = BrushFromHex(kbmActive ? "#FAF7F0" : "#3D4959");
+                _controlsModeGamepadBtn.Background = !kbmActive ? BrushFromHex("#1D2F45") : Brushes.Transparent;
+                _controlsModeGamepadBtn.Foreground = BrushFromHex(!kbmActive ? "#FAF7F0" : "#3D4959");
+            }
+        }
+
+        private void SetControlsMode(int mode)
+        {
+            _controlsMode = (mode == 1) ? 1 : 0;
+            bool isGp = (_controlsMode == 1);
+            if (_controlsGeneralCard != null) _controlsGeneralCard.Visibility = isGp ? Visibility.Collapsed : Visibility.Visible;
+            if (_controlsGamepadCard != null) _controlsGamepadCard.Visibility = isGp ? Visibility.Visible : Visibility.Collapsed;
+            if (_controlsFilterRow != null) _controlsFilterRow.Visibility = isGp ? Visibility.Collapsed : Visibility.Visible;
+            if (_controlsBindingsHost != null) _controlsBindingsHost.Visibility = isGp ? Visibility.Collapsed : Visibility.Visible;
+            if (_controlsGamepadBindingsHost != null) _controlsGamepadBindingsHost.Visibility = isGp ? Visibility.Visible : Visibility.Collapsed;
+            if (_controlsBindingsScroll != null) _controlsBindingsScroll.ScrollToTop();
+            ApplyControlsModeVisuals();
+            RefreshControlsUi();
+        }
+
+        private void ClearBindingSlot(bool isHotkey, string key, int slot)
+        {
+            if (_editingControls == null) return;
+            if (_editingControls.SetBinding(isHotkey, key, slot, ControlsBinding.None()))
+            {
+                _controlsDirty = true;
+                RefreshControlsUi();
+                UpdateDynamicHotkeysUi();
+            }
+        }
+
+        private void ApplyControlsSearchFilter()
+        {
+            string q = (_controlsSearchBox != null ? (_controlsSearchBox.Text ?? "") : "").Trim();
+            if (_controlsSearchPlaceholder != null)
+                _controlsSearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
+            if (_controlsSearchClearBtn != null)
+                _controlsSearchClearBtn.Visibility = string.IsNullOrEmpty(q) ? Visibility.Collapsed : Visibility.Visible;
+
+            var sectionHasVisible = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in _ctrlFilterRows)
+            {
+                var row = entry.Item1;
+                var border = entry.Item2;
+                string sec = entry.Item3;
+                bool match = string.IsNullOrEmpty(q);
+                if (!match)
+                {
+                    string lbl = LauncherI18n.Tr(row.Label);
+                    string desc = LauncherI18n.Tr(row.Description);
+                    match = row.Label.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            lbl.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            desc.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!match && _editingControls != null)
+                    {
+                        var pair = row.IsHotkey ? _editingControls.Hotkeys[row.Key] : _editingControls.Actions[row.Key];
+                        for (int s = 0; s < 2 && !match; s++)
+                        {
+                            if (pair != null && s < pair.Length && pair[s] != null && !pair[s].IsNone)
+                            {
+                                string disp = pair[s].FormatDisplay();
+                                if (disp.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) match = true;
+                            }
+                        }
+                    }
+                }
+                border.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
+                if (match) sectionHasVisible.Add(sec);
+            }
+            foreach (var kv in _ctrlSectionHeaders)
+                kv.Value.Visibility = sectionHasVisible.Contains(kv.Key) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void ScrollControlsElementToTop(FrameworkElement target)
+        {
+            if (target == null || _controlsBindingsScroll == null) return;
+            _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (target == null || _controlsBindingsScroll == null || target.Visibility != Visibility.Visible) return;
+                try
+                {
+                    _controlsBindingsScroll.UpdateLayout();
+                    var content = _controlsBindingsScroll.Content as Visual;
+                    if (content != null && target.IsDescendantOf(content))
+                    {
+                        Point pt = target.TransformToAncestor(content).Transform(new Point(0, 0));
+                        _controlsBindingsScroll.ScrollToVerticalOffset(Math.Max(0, pt.Y - 8));
+                        return;
+                    }
+                }
+                catch { }
+                target.BringIntoView();
+            }));
+        }
+
+        private void JumpToControlsSection(string sectionKey)
+        {
+            if (_controlsSearchBox != null && !string.IsNullOrEmpty(_controlsSearchBox.Text))
+                _controlsSearchBox.Text = "";
+            FrameworkElement hdr;
+            if (_ctrlSectionHeaders.TryGetValue(sectionKey, out hdr) && hdr != null)
+                ScrollControlsElementToTop(hdr);
+        }
+
+        private void ScrollToFirstConflict()
+        {
+            if (string.IsNullOrEmpty(_firstConflictMapKey)) return;
+            Border target = null;
+            if (_firstConflictIsGamepad)
+            {
+                if (_controlsMode != 1)
+                    SetControlsMode(1);
+                _ctrlGpRowBorders.TryGetValue(_firstConflictMapKey, out target);
+            }
+            else
+            {
+                if (_controlsMode != 0)
+                    SetControlsMode(0);
+                if (_controlsSearchBox != null && !string.IsNullOrEmpty(_controlsSearchBox.Text))
+                    _controlsSearchBox.Text = "";
+                _ctrlRowBorders.TryGetValue(_firstConflictMapKey, out target);
+            }
+            if (target == null) return;
+            ScrollControlsElementToTop(target);
+            if (_highlightedConflictBorder != null)
+                _highlightedConflictBorder.ClearValue(Border.BackgroundProperty);
+            _highlightedConflictBorder = target;
+            target.Background = BrushFromHex(_isDarkTheme ? "#352814" : "#FFF1D6");
+            if (_conflictHighlightTimer == null)
+            {
+                _conflictHighlightTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(950) };
+                _conflictHighlightTimer.Tick += (s, e) =>
+                {
+                    _conflictHighlightTimer.Stop();
+                    if (_highlightedConflictBorder != null)
+                    {
+                        _highlightedConflictBorder.ClearValue(Border.BackgroundProperty);
+                        _highlightedConflictBorder = null;
+                    }
+                };
+            }
+            _conflictHighlightTimer.Stop();
+            _conflictHighlightTimer.Start();
         }
 
         private void RefreshControlsUi()
@@ -5624,14 +7547,36 @@ namespace GeoFortress
                 _ctrlAutoHideState.Foreground = BrushFromHex(_isDarkTheme
                     ? (_editingControls.CursorAutoHide ? "#F5DFB0" : "#8491A3")
                     : (_editingControls.CursorAutoHide ? "#182230" : "#7B7265"));
+
+                if (_ctrlGpTriggerCombo != null)
+                {
+                    int tIdx = ControlsConfig.NearestTriggerThresholdIndex(_editingControls.GamepadTriggerThreshold);
+                    _ctrlGpTriggerCombo.SelectedIndex = tIdx;
+                }
+                foreach (var gpRow in ControlsConfig.GamepadUiRows)
+                {
+                    ComboBox[] cbs;
+                    if (!_ctrlGpSlotCombos.TryGetValue(gpRow.Key, out cbs)) continue;
+                    string[] pair;
+                    _editingControls.GamepadButtons.TryGetValue(gpRow.Key, out pair);
+                    for (int s = 0; s < 2; s++)
+                    {
+                        string tok = (pair != null && s < pair.Length) ? (pair[s] ?? "") : "";
+                        cbs[s].SelectedIndex = ControlsConfig.GamepadTokenIndex(tok);
+                    }
+                }
             }
             finally
             {
                 _syncingControlsUi = false;
             }
 
+            ApplyControlsModeVisuals();
+
             var conflicts = _editingControls.FindConflicts();
+            var gpConflicts = _editingControls.FindGamepadConflicts();
             bool r1SelectWarn = _editingControls.HasR1SelectMenuComboConflict();
+            bool gpR1SelectWarn = _editingControls.HasGamepadR1SelectConflict();
 
             Brush amberBg = BrushFromHex(_isDarkTheme ? "#352814" : "#FFF1D6");
             Brush amberBorder = BrushFromHex(_isDarkTheme ? "#E0A43B" : "#C8841D");
@@ -5685,22 +7630,88 @@ namespace GeoFortress
                             btns[s].SetResourceReference(Button.ForegroundProperty, "ThMuted");
                         else
                             btns[s].ClearValue(Button.ForegroundProperty);
-                        btns[s].ToolTip = null;
+                        btns[s].ToolTip = empty ? null : LauncherI18n.Tr("Right-click to clear");
                     }
                 }
             }
 
+            // Update gamepad slot ComboBox conflict styling & right-click tooltips
+            foreach (var gpRow in ControlsConfig.GamepadUiRows)
+            {
+                ComboBox[] cbs;
+                if (!_ctrlGpSlotCombos.TryGetValue(gpRow.Key, out cbs)) continue;
+                string[] pair;
+                _editingControls.GamepadButtons.TryGetValue(gpRow.Key, out pair);
+                for (int s = 0; s < 2; s++)
+                {
+                    string tok = (pair != null && s < pair.Length) ? (pair[s] ?? "") : "";
+                    bool empty = string.IsNullOrEmpty(tok);
+                    GamepadConflict gpHit = null;
+                    foreach (var c in gpConflicts)
+                    {
+                        if ((string.Equals(c.FirstKey, gpRow.Key, StringComparison.OrdinalIgnoreCase) && c.FirstSlot == s) ||
+                            (string.Equals(c.SecondKey, gpRow.Key, StringComparison.OrdinalIgnoreCase) && c.SecondSlot == s))
+                        {
+                            gpHit = c;
+                            break;
+                        }
+                    }
+                    if (gpHit != null)
+                    {
+                        string otherKey = (string.Equals(gpHit.FirstKey, gpRow.Key, StringComparison.OrdinalIgnoreCase) && gpHit.FirstSlot == s)
+                            ? gpHit.SecondKey : gpHit.FirstKey;
+                        string otherLabel = LauncherI18n.Tr(ControlsConfig.GetRowLabel(false, otherKey));
+                        string tokLabel = ControlsConfig.FormatGamepadTokenLabel(tok);
+                        cbs[s].Background = amberBg;
+                        cbs[s].BorderBrush = amberBorder;
+                        cbs[s].BorderThickness = new Thickness(1.5);
+                        cbs[s].Foreground = amberFg;
+                        cbs[s].ToolTip = string.Format(LauncherI18n.Tr("Conflict: {0} is also bound to {1}"), tokLabel, otherLabel);
+                    }
+                    else
+                    {
+                        cbs[s].ClearValue(ComboBox.BackgroundProperty);
+                        cbs[s].ClearValue(ComboBox.BorderBrushProperty);
+                        cbs[s].BorderThickness = new Thickness(1);
+                        if (empty)
+                            cbs[s].SetResourceReference(ComboBox.ForegroundProperty, "ThMuted");
+                        else
+                            cbs[s].ClearValue(ComboBox.ForegroundProperty);
+                        cbs[s].ToolTip = empty ? null : LauncherI18n.Tr("Right-click to clear");
+                    }
+                }
+            }
+
+            _firstConflictMapKey = null;
+            _firstConflictIsGamepad = false;
             if (_controlsConflictBanner != null && _controlsConflictText != null)
             {
-                if (conflicts.Count > 0 || r1SelectWarn)
+                bool showGpFirst = (_controlsMode == 1 && (gpConflicts.Count > 0 || gpR1SelectWarn)) ||
+                                   (conflicts.Count == 0 && gpConflicts.Count > 0);
+                if (conflicts.Count > 0 || gpConflicts.Count > 0 || r1SelectWarn)
                 {
                     _controlsConflictBanner.Background = amberBg;
                     _controlsConflictBanner.BorderBrush = amberBorder;
                     _controlsConflictText.Foreground = amberFg;
                     var msgs = new List<string>();
-                    if (conflicts.Count > 0)
+                    if (showGpFirst && gpConflicts.Count > 0)
+                    {
+                        var first = gpConflicts[0];
+                        _firstConflictMapKey = first.FirstKey;
+                        _firstConflictIsGamepad = true;
+                        string firstDisp = ControlsConfig.FormatGamepadTokenLabel(first.Token);
+                        string l1 = LauncherI18n.Tr(ControlsConfig.GetRowLabel(false, first.FirstKey));
+                        string l2 = LauncherI18n.Tr(ControlsConfig.GetRowLabel(false, first.SecondKey));
+                        string line = string.Format(LauncherI18n.Tr("Conflict: {0} is also bound to {1}"), firstDisp, l2) + " (" + l1 + ")";
+                        if (gpConflicts.Count > 1)
+                            line += "  [+" + (gpConflicts.Count - 1) + "]";
+                        msgs.Add(line);
+                    }
+                    else if (conflicts.Count > 0)
                     {
                         var first = conflicts[0];
+                        _firstConflictMapKey = (first.FirstIsHotkey ? "H:" : "A:") + first.FirstKey;
+                        _firstConflictIsGamepad = false;
                         string firstDisp = first.Input != null ? first.Input.FormatDisplay() : "";
                         string l1 = LauncherI18n.Tr(ControlsConfig.GetRowLabel(first.FirstIsHotkey, first.FirstKey));
                         string l2 = LauncherI18n.Tr(ControlsConfig.GetRowLabel(first.SecondIsHotkey, first.SecondKey));
@@ -5709,9 +7720,26 @@ namespace GeoFortress
                             line += "  [+" + (conflicts.Count - 1) + "]";
                         msgs.Add(line);
                     }
+                    else if (r1SelectWarn)
+                    {
+                        if (gpR1SelectWarn)
+                        {
+                            string[] gpR1;
+                            _editingControls.GamepadButtons.TryGetValue("r1", out gpR1);
+                            bool hasR1 = gpR1 != null && (!string.IsNullOrEmpty(gpR1[0]) || (gpR1.Length > 1 && !string.IsNullOrEmpty(gpR1[1])));
+                            _firstConflictMapKey = hasR1 ? "select" : "r1";
+                            _firstConflictIsGamepad = true;
+                        }
+                        else
+                        {
+                            _firstConflictMapKey = "H:host_menu";
+                            _firstConflictIsGamepad = false;
+                        }
+                    }
                     if (r1SelectWarn)
                         msgs.Add(LauncherI18n.Tr("Warning: conflicts with the R1+Select menu shortcut."));
                     _controlsConflictText.Text = string.Join("\n", msgs.ToArray());
+                    _controlsConflictBanner.ToolTip = LauncherI18n.Tr("Click to jump to the conflicting binding");
                     _controlsConflictBanner.Visibility = Visibility.Visible;
                 }
                 else
@@ -5719,6 +7747,7 @@ namespace GeoFortress
                     _controlsConflictBanner.Visibility = Visibility.Collapsed;
                 }
             }
+            UpdateSaveButtonDirtyState();
         }
 
         private void StartBindingCapture(bool isHotkey, string key, string labelKey, int slot)
@@ -5858,9 +7887,24 @@ namespace GeoFortress
             CommitCapturedBinding(ControlsBinding.Key(sdlName, mods));
         }
 
+        private static bool IsClickInsideElement(DependencyObject src, DependencyObject target)
+        {
+            if (src == null || target == null) return false;
+            DependencyObject cur = src;
+            while (cur != null)
+            {
+                if (ReferenceEquals(cur, target)) return true;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+            return false;
+        }
+
         private void HandleCapturePreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
             if (!_captureActive) return;
+            var src = e.OriginalSource as DependencyObject;
+            if (IsClickInsideElement(src, _captureClearBtn) || IsClickInsideElement(src, _captureCancelBtn))
+                return;
             e.Handled = true;
             if (DateTime.UtcNow < _captureArmedAtUtc) return;
             if (_captureIsHotkey) return;
@@ -5929,6 +7973,9 @@ namespace GeoFortress
             _homePresetHd = (Button)_window.FindName("HomePresetHd");
             _homePresetHandheld = (Button)_window.FindName("HomePresetHandheld");
             _homePresetGeoRt = (Button)_window.FindName("HomePresetGeoRt");
+            _homePresetToast = (Border)_window.FindName("HomePresetToast");
+            _homePresetToastText = (TextBlock)_window.FindName("HomePresetToastText");
+            _homePresetUndoBtn = (Button)_window.FindName("HomePresetUndoBtn");
             _settingsBtn = (Button)_window.FindName("Settings");
             _dataSavesBtn = (Button)_window.FindName("DataSavesBtn");
             _minimize = (Button)_window.FindName("Minimize");
@@ -5964,7 +8011,8 @@ namespace GeoFortress
             _graphicsTabView = (ScrollViewer)_window.FindName("GraphicsTabView");
             _rtUpscalingTabView = (ScrollViewer)_window.FindName("RtUpscalingTabView");
             _audioQolTabView = (ScrollViewer)_window.FindName("AudioQolTabView");
-            _controlsTabView = (ScrollViewer)_window.FindName("ControlsTabView");
+            _controlsTabView = (Grid)_window.FindName("ControlsTabView");
+            _controlsBindingsScroll = (ScrollViewer)_window.FindName("ControlsBindingsScroll");
             _dataTabView = (ScrollViewer)_window.FindName("DataTabView");
 
             _displayOptionsHost = (StackPanel)_window.FindName("DisplayOptionsHost");
@@ -5973,21 +8021,42 @@ namespace GeoFortress
             _audioQolOptionsHost = (StackPanel)_window.FindName("AudioQolOptionsHost");
             _controlsGeneralHost = (StackPanel)_window.FindName("ControlsGeneralHost");
             _controlsBindingsHost = (StackPanel)_window.FindName("ControlsBindingsHost");
+            _controlsModeKbmBtn = (Button)_window.FindName("ControlsModeKbmBtn");
+            _controlsModeGamepadBtn = (Button)_window.FindName("ControlsModeGamepadBtn");
+            _controlsGeneralCard = (Border)_window.FindName("ControlsGeneralCard");
+            _controlsGamepadCard = (Border)_window.FindName("ControlsGamepadCard");
+            _controlsGamepadHost = (StackPanel)_window.FindName("ControlsGamepadHost");
+            _controlsFilterRow = (Grid)_window.FindName("ControlsFilterRow");
+            _controlsGamepadBindingsHost = (StackPanel)_window.FindName("ControlsGamepadBindingsHost");
+            _controlsSearchBox = (TextBox)_window.FindName("ControlsSearchBox");
+            _controlsSearchPlaceholder = (TextBlock)_window.FindName("ControlsSearchPlaceholder");
+            _controlsSearchClearBtn = (Button)_window.FindName("ControlsSearchClearBtn");
+            _jumpMovement = (Button)_window.FindName("JumpMovement");
+            _jumpCombat = (Button)_window.FindName("JumpCombat");
+            _jumpQuickSlots = (Button)_window.FindName("JumpQuickSlots");
+            _jumpMenu = (Button)_window.FindName("JumpMenu");
+            _jumpHotkeys = (Button)_window.FindName("JumpHotkeys");
             _controlsConflictBanner = (Border)_window.FindName("ControlsConflictBanner");
             _controlsConflictText = (TextBlock)_window.FindName("ControlsConflictText");
             _debugOptionsHost = (StackPanel)_window.FindName("DebugOptionsHost");
             _debugEnvBox = (TextBox)_window.FindName("DebugEnvBox");
             _optionsHint = (TextBlock)_window.FindName("OptionsHint");
             _upscalerStatusText = (TextBlock)_window.FindName("UpscalerStatusText");
+            _upscalerProgressPanel = (StackPanel)_window.FindName("UpscalerProgressPanel");
+            _upscalerProgressBar = (ProgressBar)_window.FindName("UpscalerProgressBar");
+            _upscalerProgressDetail = (TextBlock)_window.FindName("UpscalerProgressDetail");
+            _cancelUpscalerDownloadBtn = (Button)_window.FindName("CancelUpscalerDownloadBtn");
             _downloadFsrBtn = (Button)_window.FindName("DownloadFsrBtn");
             _downloadDlssBtn = (Button)_window.FindName("DownloadDlssBtn");
+            _openUpscalersFolderBtn = (Button)_window.FindName("OpenUpscalersFolderBtn");
+            _removeUpscalersBtn = (Button)_window.FindName("RemoveUpscalersBtn");
             _hidePlaying = (CheckBox)_window.FindName("HidePlaying");
             _hidePlayingLabel = (TextBlock)_window.FindName("HidePlayingLabel");
             _hidePlayingState = (TextBlock)_window.FindName("HidePlayingState");
             if (_hidePlaying != null)
             {
-                _hidePlaying.Checked += (s, e) => UpdateHidePlayingStateLabel();
-                _hidePlaying.Unchecked += (s, e) => UpdateHidePlayingStateLabel();
+                _hidePlaying.Checked += (s, e) => { UpdateHidePlayingStateLabel(); UpdateSaveButtonDirtyState(); };
+                _hidePlaying.Unchecked += (s, e) => { UpdateHidePlayingStateLabel(); UpdateSaveButtonDirtyState(); };
             }
 
             _dataInstallHeader = (TextBlock)_window.FindName("DataInstallHeader");
@@ -6006,10 +8075,14 @@ namespace GeoFortress
             _importKicker = (TextBlock)_window.FindName("ImportKicker");
             _importTitle = (TextBlock)_window.FindName("ImportTitle");
             _importDesc = (TextBlock)_window.FindName("ImportDesc");
+            _importTargetLabel = (TextBlock)_window.FindName("ImportTargetLabel");
+            _importTargetCombo = (ComboBox)_window.FindName("ImportTargetCombo");
             _installGame = (Button)_window.FindName("InstallGame");
             _installFolder = (Button)_window.FindName("InstallFolder");
             _importSaves = (Button)_window.FindName("ImportSaves");
+            _backupSavesBtn = (Button)_window.FindName("BackupSavesBtn");
             _savesBtn = (Button)_window.FindName("Saves");
+            _openConfigBtn = (Button)_window.FindName("OpenConfigBtn");
             _screenshotsBtn = (Button)_window.FindName("ScreenshotsBtn");
             _clearCacheBtn = (Button)_window.FindName("ClearCacheBtn");
             _logsBtn = (Button)_window.FindName("Logs");
@@ -6036,6 +8109,7 @@ namespace GeoFortress
             _cardRtBody = (TextBlock)_window.FindName("CardRtBody");
             _compatReport = (TextBox)_window.FindName("CompatReport");
             _copyCompatReport = (Button)_window.FindName("CopyCompatReport");
+            _compatOpenLogsBtn = (Button)_window.FindName("CompatOpenLogsBtn");
             _rerunCompatBtn = (Button)_window.FindName("RerunCompatBtn");
             _closeCompat = (Button)_window.FindName("CloseCompat");
 
@@ -6052,10 +8126,24 @@ namespace GeoFortress
             _captureTitle = (TextBlock)_window.FindName("CaptureTitle");
             _capturePrompt = (TextBlock)_window.FindName("CapturePrompt");
             _captureHint = (TextBlock)_window.FindName("CaptureHint");
+            _captureClearBtn = (Button)_window.FindName("CaptureClearBtn");
+            _captureCancelBtn = (Button)_window.FindName("CaptureCancelBtn");
             _busyPanel = (Grid)_window.FindName("BusyPanel");
             _sessionText = (TextBlock)_window.FindName("SessionText");
             _progressHint = (TextBlock)_window.FindName("ProgressHint");
             _installProgress = (ProgressBar)_window.FindName("InstallProgress");
+            _cancelInstallBtn = (Button)_window.FindName("CancelInstallBtn");
+            _crashPanel = (Grid)_window.FindName("CrashPanel");
+            _crashKicker = (TextBlock)_window.FindName("CrashKicker");
+            _crashTitle = (TextBlock)_window.FindName("CrashTitle");
+            _crashExitText = (TextBlock)_window.FindName("CrashExitText");
+            _crashLogBox = (Border)_window.FindName("CrashLogBox");
+            _crashErrTail = (TextBox)_window.FindName("CrashErrTail");
+            _crashOpenLogsBtn = (Button)_window.FindName("CrashOpenLogsBtn");
+            _crashCloseBtn = (Button)_window.FindName("CrashCloseBtn");
+            _dropOverlay = (Grid)_window.FindName("DropOverlay");
+            _dropOverlayTitle = (TextBlock)_window.FindName("DropOverlayTitle");
+            _dropOverlayText = (TextBlock)_window.FindName("DropOverlayText");
             _statusDot = (Ellipse)_window.FindName("StatusDot");
             _statusText = (TextBlock)_window.FindName("StatusText");
             _configSummary = (TextBlock)_window.FindName("ConfigSummary");
@@ -6184,12 +8272,40 @@ namespace GeoFortress
                     rowRight.Children.Add(toggle);
                     _optionToggles[spec.Key] = toggle;
                     _optionToggleLabels[spec.Key] = stateLbl;
-                    AddFlatOptionRow(host, spec.Label, spec.Description, rowRight, !string.IsNullOrEmpty(spec.Section) || isFirst);
+                    var toggleLabelStack = AddFlatOptionRow(host, spec.Label, spec.Description, rowRight, !string.IsNullOrEmpty(spec.Section) || isFirst, spec.Key);
+                    if (spec.Key == "PS2X_PT_MODE")
+                    {
+                        _rtHardwareNote = new TextBlock
+                        {
+                            Text = LauncherI18n.Tr("Active GPU does not report Vulkan Ray Tracing support."),
+                            FontSize = 11,
+                            FontStyle = FontStyles.Italic,
+                            TextWrapping = TextWrapping.Wrap,
+                            Margin = new Thickness(0, 3, 0, 0),
+                            Visibility = Visibility.Collapsed
+                        };
+                        _rtHardwareNote.SetResourceReference(TextBlock.ForegroundProperty, "ThAccentGold");
+                        toggleLabelStack.Children.Add(_rtHardwareNote);
+                    }
                 }
                 else
                 {
-                    var labelStack = AddFlatOptionRow(host, spec.Label, spec.Description, combo, !string.IsNullOrEmpty(spec.Section) || isFirst);
-                    if (spec.Key == "PS2X_FRAME_GEN")
+                    var labelStack = AddFlatOptionRow(host, spec.Label, spec.Description, combo, !string.IsNullOrEmpty(spec.Section) || isFirst, spec.Key);
+                    if (spec.Key == "PS2X_UPSCALER")
+                    {
+                        _upscalerHardwareNote = new TextBlock
+                        {
+                            Text = LauncherI18n.Tr("NVIDIA DLSS requires an NVIDIA RTX GPU (AMD FSR works on all GPUs)."),
+                            FontSize = 11,
+                            FontStyle = FontStyles.Italic,
+                            TextWrapping = TextWrapping.Wrap,
+                            Margin = new Thickness(0, 3, 0, 0),
+                            Visibility = Visibility.Collapsed
+                        };
+                        _upscalerHardwareNote.SetResourceReference(TextBlock.ForegroundProperty, "ThAccentGold");
+                        labelStack.Children.Add(_upscalerHardwareNote);
+                    }
+                    else if (spec.Key == "PS2X_FRAME_GEN")
                     {
                         _fgHardwareNote = new TextBlock
                         {
@@ -6204,6 +8320,7 @@ namespace GeoFortress
                         labelStack.Children.Add(_fgHardwareNote);
                     }
                 }
+                combo.SelectionChanged += (s, e) => { if (!_updatingAvailability) UpdateSaveButtonDirtyState(); };
 
                 if (spec.Key == "PS2X_GS_BACKEND")
                 {
@@ -6220,6 +8337,7 @@ namespace GeoFortress
                             if (!string.Equals(pickedGpu, _lastProbedGpu, StringComparison.OrdinalIgnoreCase))
                                 ProbeAvailableGpusAsync(pickedGpu);
                         }
+                        UpdateSaveButtonDirtyState();
                     };
                     AddFlatOptionRow(host, "Graphics adapter (GPU)", "Choose which Vulkan GPU runs Geo renderer and paraLLEl-GS.", _gpuCombo, false);
                 }
@@ -6271,9 +8389,27 @@ namespace GeoFortress
 
             if (_downloadFsrBtn != null) _downloadFsrBtn.Click += delegate { StartUpscalerDownload(false); };
             if (_downloadDlssBtn != null) _downloadDlssBtn.Click += delegate { StartUpscalerDownload(true); };
+            if (_openUpscalersFolderBtn != null) _openUpscalersFolderBtn.Click += delegate { OpenUpscalersFolder(); };
+            if (_removeUpscalersBtn != null) _removeUpscalersBtn.Click += delegate { RemoveInstalledUpscalers(); };
+            if (_cancelUpscalerDownloadBtn != null) _cancelUpscalerDownloadBtn.Click += delegate { CancelUpscalerDownload(); };
             UpdateUpscalerStatus();
 
             BuildControlsTab();
+
+            if (_controlsModeKbmBtn != null) _controlsModeKbmBtn.Click += (s, e) => SetControlsMode(0);
+            if (_controlsModeGamepadBtn != null) _controlsModeGamepadBtn.Click += (s, e) => SetControlsMode(1);
+            if (_controlsSearchBox != null) _controlsSearchBox.TextChanged += (s, e) => ApplyControlsSearchFilter();
+            if (_controlsSearchClearBtn != null) _controlsSearchClearBtn.Click += (s, e) => { if (_controlsSearchBox != null) _controlsSearchBox.Text = ""; };
+            if (_jumpMovement != null) _jumpMovement.Click += (s, e) => JumpToControlsSection("MOVEMENT & AIM");
+            if (_jumpCombat != null) _jumpCombat.Click += (s, e) => JumpToControlsSection("COMBAT");
+            if (_jumpQuickSlots != null) _jumpQuickSlots.Click += (s, e) => JumpToControlsSection("QUICK SLOTS");
+            if (_jumpMenu != null) _jumpMenu.Click += (s, e) => JumpToControlsSection("MENU & MAP");
+            if (_jumpHotkeys != null) _jumpHotkeys.Click += (s, e) => JumpToControlsSection("HOTKEYS");
+            if (_controlsConflictBanner != null) _controlsConflictBanner.MouseLeftButtonUp += (s, e) => ScrollToFirstConflict();
+            if (_captureClearBtn != null) _captureClearBtn.Click += (s, e) => CommitCapturedBinding(ControlsBinding.None());
+            if (_captureCancelBtn != null) _captureCancelBtn.Click += (s, e) => EndBindingCapture();
+            if (_regionCombo != null) _regionCombo.SelectionChanged += (s, e) => UpdateSaveButtonDirtyState();
+            if (_debugEnvBox != null) _debugEnvBox.TextChanged += (s, e) => UpdateSaveButtonDirtyState();
 
             _tabDisplay.Click += (s, e) => SelectSettingsTab(0);
             _tabGraphics.Click += (s, e) => SelectSettingsTab(1);
@@ -6285,12 +8421,13 @@ namespace GeoFortress
             _presetPs2.Click += (s, e) => ApplyPresetToControls("ps2");
             _presetHd.Click += (s, e) => ApplyPresetToControls("hd");
             _presetHandheld.Click += (s, e) => ApplyPresetToControls("handheld");
-            _presetGeoRt.Click += (s, e) => ApplyPresetToControls("geort");
+            _presetGeoRt.Click += (s, e) => { if (ConfirmGeoRtPresetIfNeeded()) ApplyPresetToControls("geort"); };
 
             if (_homePresetPs2 != null) _homePresetPs2.Click += (s, e) => ApplyHomePreset("ps2");
             if (_homePresetHd != null) _homePresetHd.Click += (s, e) => ApplyHomePreset("hd");
             if (_homePresetHandheld != null) _homePresetHandheld.Click += (s, e) => ApplyHomePreset("handheld");
             if (_homePresetGeoRt != null) _homePresetGeoRt.Click += (s, e) => ApplyHomePreset("geort");
+            if (_homePresetUndoBtn != null) _homePresetUndoBtn.Click += (s, e) => UndoHomePreset();
 
             _resetDefaults.Click += (s, e) =>
             {
@@ -6343,6 +8480,8 @@ namespace GeoFortress
             _optionControls["PS2X_PT_DENOISER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_UPSCALER"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_FRAME_GEN"].SelectionChanged += (s, e) => UpdateOptionAvailability();
+            if (_optionControls.ContainsKey("PS2X_SHOW_FPS"))
+                _optionControls["PS2X_SHOW_FPS"].SelectionChanged += (s, e) => UpdateOptionAvailability();
             _optionControls["PS2X_UNIFIED_FPS"].SelectionChanged += (s, e) =>
             {
                 if (!_updatingAvailability && _optionControls["PS2X_UNIFIED_FPS"].SelectedIndex == 0 &&
@@ -6369,14 +8508,31 @@ namespace GeoFortress
             _play.Click += (s, e) => StartGame();
             _settingsBtn.Click += (s, e) => OpenSettingsModal(0);
             _dataSavesBtn.Click += (s, e) => OpenSettingsModal(5);
-            _installGame.Click += (s, e) => PickAndInstallImage();
-            _installFolder.Click += (s, e) => PickAndInstallFolder();
+            _installGame.Click += (s, e) => { if (ConfirmLeaveSettings()) PickAndInstallImage(); };
+            _installFolder.Click += (s, e) => { if (ConfirmLeaveSettings()) PickAndInstallFolder(); };
             _pickDiscImage.Click += (s, e) => PickAndInstallImage();
             _pickDiscFolder.Click += (s, e) => PickAndInstallFolder();
             _cancelInstallSource.Click += (s, e) => _installSourcePanel.Visibility = Visibility.Collapsed;
+            if (_cancelInstallBtn != null)
+            {
+                _cancelInstallBtn.Click += (s, e) =>
+                {
+                    var cts = _installCts;
+                    if (cts != null)
+                    {
+                        _cancelInstallBtn.IsEnabled = false;
+                        try { cts.Cancel(); } catch { }
+                    }
+                };
+            }
 
-            _importSaves.Click += (s, e) => { if (!_busy) { _settingsPanel.Visibility = Visibility.Collapsed; _importSavePanel.Visibility = Visibility.Visible; } };
-            _cancelImportSave.Click += (s, e) => { _importSavePanel.Visibility = Visibility.Collapsed; _settingsPanel.Visibility = Visibility.Visible; };
+            _importSaves.Click += (s, e) =>
+            {
+                if (_busy) return;
+                if (!ConfirmLeaveSettings()) return;
+                _importSavePanel.Visibility = Visibility.Visible;
+            };
+            _cancelImportSave.Click += (s, e) => { _importSavePanel.Visibility = Visibility.Collapsed; if (_settingsSessionOpen) _settingsPanel.Visibility = Visibility.Visible; };
             _pickSaveFile.Click += (s, e) =>
             {
                 var dlg = new Microsoft.Win32.OpenFileDialog
@@ -6384,73 +8540,25 @@ namespace GeoFortress
                     Title = LauncherI18n.Tr("Select a PS2 / PCSX2 Memory Card or Save File (SLUS-21567 / SLPM-66646)"),
                     Filter = "All supported PS2 saves (*.ps2;*.psu;*.mcd;*.bin)|*.ps2;*.psu;*.mcd;*.bin|All files (*.*)|*.*"
                 };
-                if (dlg.ShowDialog(_window) == true) ImportPs2SavesFromPath(dlg.FileName);
+                if (dlg.ShowDialog(_window) == true) ImportPs2SavesFromPath(dlg.FileName, GetSelectedImportTargetSlot());
             };
             _pickSaveFolder.Click += (s, e) =>
             {
-                using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
-                {
-                    dlg.Description = LauncherI18n.Tr("Select a PCSX2 Folder Memory Card or a BASLUS-21567 / BISLPM-66646 save folder");
-                    dlg.ShowNewFolderButton = false;
-                    if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                        ImportPs2SavesFromPath(dlg.SelectedPath);
-                }
+                string picked = PickFolderModern(LauncherI18n.Tr("Select a PCSX2 Folder Memory Card or a BASLUS-21567 / BISLPM-66646 save folder"));
+                if (!string.IsNullOrEmpty(picked)) ImportPs2SavesFromPath(picked, GetSelectedImportTargetSlot());
             };
 
-            _saveSettings.Click += (s, e) =>
-            {
-                try
-                {
-                    EndBindingCapture();
-                    bool cleanReset = _pendingResetDefaults;
-                    if (_pendingResetDefaults)
-                    {
-                        _geoBackup.Clear();
-                        _pendingResetDefaults = false;
-                    }
-                    foreach (var spec in OptionSpecs)
-                        _settings[spec.Key] = spec.Values[_optionControls[spec.Key].SelectedIndex];
-                    if (_gpuCombo != null && _gpuCombo.SelectedIndex >= 0 && _gpuCombo.SelectedIndex < _gpuValues.Count)
-                        _selectedGpu = _gpuValues[_gpuCombo.SelectedIndex];
-                    if (_regionCombo != null)
-                    {
-                        var rItem = _regionCombo.SelectedItem as ComboBoxItem;
-                        string rTag = rItem != null && rItem.IsEnabled ? Convert.ToString(rItem.Tag) : null;
-                        if (rTag == "us" || rTag == "jp")
-                            _selectedRegion = rTag;
-                    }
-                    _hideWhilePlaying = _hidePlaying.IsChecked == true;
-                    _debugEnvText = _debugEnvBox.Text ?? "";
-                    LauncherI18n.SetLangSetting(_settings["PS2X_LANG"]);
-                    bool saveControls = _controlsDirty;
-                    if (cleanReset && !saveControls)
-                    {
-                        _controlsConfig = ControlsConfig.MakePreset("classic");
-                        DeleteControlsFilesForReset();
-                    }
-                    else if (saveControls && _editingControls != null)
-                    {
-                        _controlsConfig = _editingControls.Clone();
-                        WriteControlsFile(_controlsConfig);
-                        _controlsDirty = false;
-                    }
-                    SavePreferences(cleanReset, saveControls);
-                    _settingsSessionOpen = false;
-                    _settingsPanel.Visibility = Visibility.Collapsed;
-                    ApplyLocalization();
-                    ApplyTheme();
-                    UpdateDynamicHotkeysUi();
-                }
-                catch (Exception ex) { ShowError(ex.Message); }
-            };
-            _cancelSettings.Click += (s, e) => RevertUnsavedSettingsChanges();
+            _saveSettings.Click += (s, e) => CommitAndCloseSettings();
+            _cancelSettings.Click += (s, e) => ConfirmLeaveSettings();
 
-            _logsBtn.Click += (s, e) => Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _dataDir + "\"") { UseShellExecute = true });
+            _logsBtn.Click += (s, e) => { Directory.CreateDirectory(_dataDir); Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _dataDir + "\"") { UseShellExecute = true }); };
+            if (_backupSavesBtn != null) _backupSavesBtn.Click += (s, e) => BackupSavesZip();
+            if (_openConfigBtn != null) _openConfigBtn.Click += (s, e) => OpenConfigFolder();
             _savesBtn.Click += (s, e) =>
             {
                 string cards = GetSaveCardRoot();
-                if (Directory.Exists(cards)) Process.Start(new ProcessStartInfo("explorer.exe", "\"" + cards + "\"") { UseShellExecute = true });
-                else ShowError(LauncherI18n.Tr("The save folder has not been created yet."));
+                Directory.CreateDirectory(cards);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + cards + "\"") { UseShellExecute = true });
             };
             _screenshotsBtn.Click += (s, e) =>
             {
@@ -6459,7 +8567,7 @@ namespace GeoFortress
                 Process.Start(new ProcessStartInfo("explorer.exe", "\"" + dir + "\"") { UseShellExecute = true });
             };
             _clearCacheBtn.Click += (s, e) => ClearShaderCache();
-            _runCompatFromDataBtn.Click += (s, e) => { RevertUnsavedSettingsChanges(); RunSystemCompatibilityCheck(); };
+            _runCompatFromDataBtn.Click += (s, e) => { if (ConfirmLeaveSettings()) RunSystemCompatibilityCheck(); };
 
             _repoLink.RequestNavigate += (s, e) => { Process.Start(new ProcessStartInfo(_repoUrl) { UseShellExecute = true }); e.Handled = true; };
             if (_underRecompLauncher)
@@ -6478,6 +8586,39 @@ namespace GeoFortress
             _minimize.Click += (s, e) => _window.WindowState = WindowState.Minimized;
             _maximize.Click += (s, e) => ToggleMaximize();
             _close.Click += (s, e) => _window.Close();
+            _window.Closing += (s, e) =>
+            {
+                if (_upscalerDownloading)
+                {
+                    if (MessageBox.Show(_window,
+                        LauncherI18n.Tr("An upscaler download is in progress. Cancel the download and close the launcher?"),
+                        "Project Geo-Fortress", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
+                }
+                if (_busy)
+                {
+                    bool isInstalling = _installCts != null;
+                    string msg = LauncherI18n.Tr(isInstalling
+                        ? "A disc installation is in progress. Cancel the installation and close the launcher?"
+                        : "The game is currently running. Close the launcher anyway?");
+                    if (MessageBox.Show(_window, msg, "Project Geo-Fortress", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
+                }
+                if (_settingsSessionOpen && !ConfirmLeaveSettings())
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                CancelUpscalerDownload();
+                var icts = _installCts;
+                if (icts != null) { try { icts.Cancel(); } catch { } }
+            };
             _window.StateChanged += (s, e) =>
             {
                 bool isMax = _window.WindowState == WindowState.Maximized;
@@ -6489,13 +8630,62 @@ namespace GeoFortress
             _systemCheckLink.Click += (s, e) => RunSystemCompatibilityCheck();
             _rerunCompatBtn.Click += (s, e) => RunSystemCompatibilityCheck();
             _closeCompat.Click += (s, e) => _compatPanel.Visibility = Visibility.Collapsed;
+            if (_compatOpenLogsBtn != null) _compatOpenLogsBtn.Click += (s, e) => { Directory.CreateDirectory(_dataDir); Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _dataDir + "\"") { UseShellExecute = true }); };
+            if (_crashOpenLogsBtn != null) _crashOpenLogsBtn.Click += (s, e) => { Directory.CreateDirectory(_dataDir); Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _dataDir + "\"") { UseShellExecute = true }); };
+            if (_crashCloseBtn != null) _crashCloseBtn.Click += (s, e) => { if (_crashPanel != null) _crashPanel.Visibility = Visibility.Collapsed; };
             _copyCompatReport.Click += (s, e) =>
             {
-                try { Clipboard.SetText(_compatReport.Text ?? ""); _copyCompatReport.Content = LauncherI18n.Tr("Copied!"); }
+                try
+                {
+                    Clipboard.SetText(_compatReport.Text ?? "");
+                    _copyCompatReport.Content = LauncherI18n.Tr("Copied!");
+                    if (_copiedResetTimer == null)
+                    {
+                        _copiedResetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                        _copiedResetTimer.Tick += (ts, te) =>
+                        {
+                            _copiedResetTimer.Stop();
+                            if (_copyCompatReport != null) _copyCompatReport.Content = LauncherI18n.Tr("Copy Full Report");
+                        };
+                    }
+                    _copiedResetTimer.Stop();
+                    _copiedResetTimer.Start();
+                }
                 catch { }
             };
 
-            _window.PreviewKeyDown += HandleCapturePreviewKeyDown;
+            // Drag-and-Drop disc install or PS2 save import
+            _window.PreviewDragEnter += (s, e) => HandleWindowDragOver(e);
+            _window.PreviewDragOver += (s, e) => HandleWindowDragOver(e);
+            _window.PreviewDragLeave += (s, e) => { if (_dropOverlay != null) _dropOverlay.Visibility = Visibility.Collapsed; };
+            _window.PreviewDrop += (s, e) => HandleWindowDrop(e);
+
+            _window.PreviewKeyDown += (s, e) =>
+            {
+                if (_captureActive)
+                {
+                    HandleCapturePreviewKeyDown(s, e);
+                    return;
+                }
+                if (_settingsPanel != null && _settingsPanel.Visibility == Visibility.Visible)
+                {
+                    bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                    if (ctrl && e.Key == Key.S)
+                    {
+                        CommitAndCloseSettings();
+                        e.Handled = true;
+                        return;
+                    }
+                    if (ctrl && e.Key == Key.Tab)
+                    {
+                        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                        int nextTab = (_currentSettingsTab + (shift ? 5 : 1)) % 6;
+                        SelectSettingsTab(nextTab);
+                        e.Handled = true;
+                        return;
+                    }
+                }
+            };
             _window.PreviewMouseDown += HandleCapturePreviewMouseDown;
             _window.PreviewMouseWheel += HandleCapturePreviewMouseWheel;
 
@@ -6504,14 +8694,18 @@ namespace GeoFortress
                 if (_captureActive) return;
                 if (e.Key == Key.Escape)
                 {
-                    if (_importSavePanel.Visibility == Visibility.Visible)
+                    if (_crashPanel != null && _crashPanel.Visibility == Visibility.Visible)
+                    {
+                        _crashPanel.Visibility = Visibility.Collapsed;
+                    }
+                    else if (_importSavePanel.Visibility == Visibility.Visible)
                     {
                         _importSavePanel.Visibility = Visibility.Collapsed;
                         if (_settingsSessionOpen) _settingsPanel.Visibility = Visibility.Visible;
                     }
                     else if (_settingsPanel.Visibility == Visibility.Visible)
                     {
-                        _cancelSettings.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        ConfirmLeaveSettings();
                     }
                     if (_installSourcePanel.Visibility == Visibility.Visible) _installSourcePanel.Visibility = Visibility.Collapsed;
                     if (_compatPanel.Visibility == Visibility.Visible) _compatPanel.Visibility = Visibility.Collapsed;
@@ -6523,6 +8717,9 @@ namespace GeoFortress
 
             _window.Closed += (s, e) =>
             {
+                CancelUpscalerDownload();
+                var icts = _installCts;
+                if (icts != null) { try { icts.Cancel(); } catch { } }
                 _timer.Stop();
                 if (_hwndSource != null) { _hwndSource.RemoveHook(CaptureWndProcHook); _hwndSource = null; }
                 if (_shellSmallIcon != IntPtr.Zero) { NativeMethods.DestroyIcon(_shellSmallIcon); _shellSmallIcon = IntPtr.Zero; }
@@ -6548,6 +8745,16 @@ namespace GeoFortress
             _compatPanel.Visibility = Visibility.Visible;
 
             string probeExe = ResolveGpuProbeExe();
+            string verSnap = string.IsNullOrEmpty(_localCommit) ? _localVersion : (_localVersion + " (" + _localCommit + ")");
+            string regionSnap = ResolveActiveIsJp() ? "NTSC-J (SLPM-66646)" : "NTSC-U (SLUS-21567)";
+            string backendSnap = _settings.ContainsKey("PS2X_GS_BACKEND") ? _settings["PS2X_GS_BACKEND"] : "engine";
+            string scaleSnap = _settings.ContainsKey("PS2X_GSN_SCALE") ? _settings["PS2X_GSN_SCALE"] : "1";
+            string fpsSnap = _settings.ContainsKey("PS2X_UNIFIED_FPS") ? _settings["PS2X_UNIFIED_FPS"] : "60";
+            string ptSnap = _settings.ContainsKey("PS2X_PT_MODE") ? _settings["PS2X_PT_MODE"] : "0";
+            string rtQualSnap = _settings.ContainsKey("PS2X_RT_QUALITY") ? _settings["PS2X_RT_QUALITY"] : "high";
+            string upSnap = _settings.ContainsKey("PS2X_UPSCALER") ? _settings["PS2X_UPSCALER"] : "off";
+            string upQualSnap = _settings.ContainsKey("PS2X_UPSCALER_QUALITY") ? _settings["PS2X_UPSCALER_QUALITY"] : "quality";
+            string fgSnap = _settings.ContainsKey("PS2X_FRAME_GEN") ? _settings["PS2X_FRAME_GEN"] : "off";
 
             System.Threading.Tasks.Task.Run(() =>
             {
@@ -6558,6 +8765,15 @@ namespace GeoFortress
                 var gpuCard = new List<string>();
                 var renCard = new List<string>();
                 var rtCard = new List<string>();
+
+                lines.Add("=== Geo-Fortress ===");
+                lines.Add("Version: " + (string.IsNullOrEmpty(verSnap) ? "Dev" : verSnap));
+                lines.Add("Active Region: " + regionSnap);
+                lines.Add("Config: renderer=" + backendSnap + ", scale=" + scaleSnap + "x, fps=" + fpsSnap +
+                          ", rt=" + (ptSnap != "0" ? ("on/" + rtQualSnap) : "off") +
+                          ", upscaler=" + upSnap + (upSnap != "off" ? ("/" + upQualSnap) : "") +
+                          ", fg=" + fgSnap);
+                lines.Add("");
 
                 lines.Add("=== System ===");
                 bool is64 = Environment.Is64BitOperatingSystem;
@@ -6599,6 +8815,10 @@ namespace GeoFortress
 
                 bool probedCapsValid = false;
                 int probedMaxFgMult = 1;
+                bool probedHasRt = false;
+                bool probedIsNvidia = false;
+                bool probedIsNvidiaRtx = false;
+                bool probedHasExtStorage = true;
                 string probedGpuTarget = string.IsNullOrWhiteSpace(_selectedGpu) ? "auto" : _selectedGpu.Trim();
 
                 if (hasAvx2 && hasVkDll && !string.IsNullOrEmpty(probeExe))
@@ -6608,6 +8828,15 @@ namespace GeoFortress
                         var kv = RunGpuCheckProcess(probeExe, _selectedGpu, 8000);
                         probedCapsValid = kv.ContainsKey("VK_OK");
                         probedMaxFgMult = ParseMaxFgMult(kv);
+                        bool pVkOk = kv.ContainsKey("VK_OK") && kv["VK_OK"] == "1";
+                        string pGpu = kv.ContainsKey("GPU_NAME") ? kv["GPU_NAME"] : "";
+                        string pVid = kv.ContainsKey("VENDOR_ID") ? kv["VENDOR_ID"] : "";
+                        probedIsNvidia = pVkOk && (string.Equals(pVid, "0x10DE", StringComparison.OrdinalIgnoreCase) || pGpu.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0);
+                        probedIsNvidiaRtx = probedIsNvidia && IsNvidiaRtxGpuName(pGpu);
+                        probedHasExtStorage = !kv.ContainsKey("STORAGE_EXT_FORMATS") || kv["STORAGE_EXT_FORMATS"] == "1";
+                        probedHasRt = pVkOk && probedHasExtStorage &&
+                                      kv.ContainsKey("RAY_TRACING") && kv["RAY_TRACING"] == "1" &&
+                                      kv.ContainsKey("BINDLESS") && kv["BINDLESS"] == "1";
 
                         var detectedGpus = new List<string>();
                         int gpuCount = 0;
@@ -6649,7 +8878,7 @@ namespace GeoFortress
 
                             bool isNvidia = string.Equals(vendorId, "0x10DE", StringComparison.OrdinalIgnoreCase) || gpu.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0;
                             bool isAmd = string.Equals(vendorId, "0x1002", StringComparison.OrdinalIgnoreCase) || gpu.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 || gpu.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0;
-                            bool isRtx = isNvidia && (gpu.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0 || Regex.IsMatch(gpu, @"\b(A[2456]\d{3}|L40|L4)\b", RegexOptions.IgnoreCase));
+                            bool isRtx = isNvidia && IsNvidiaRtxGpuName(gpu);
                             bool isRtx50 = isNvidia && (Regex.IsMatch(gpu, @"RTX\s*50\d{2}", RegexOptions.IgnoreCase) || gpu.IndexOf("Blackwell", StringComparison.OrdinalIgnoreCase) >= 0);
                             bool isRtx40 = isNvidia && (Regex.IsMatch(gpu, @"RTX\s*40\d{2}", RegexOptions.IgnoreCase) || Regex.IsMatch(gpu, @"RTX\s*\d{4}\s*Ada", RegexOptions.IgnoreCase));
                             bool isAmdRdna4 = isAmd && Regex.IsMatch(gpu, @"RX\s*9\d{3}", RegexOptions.IgnoreCase);
@@ -6814,6 +9043,10 @@ namespace GeoFortress
                     if (probedCapsValid)
                     {
                         _detectedMaxFgMult = probedMaxFgMult;
+                        _gpuHasRayTracing = probedHasRt;
+                        _gpuIsNvidia = probedIsNvidia;
+                        _gpuIsNvidiaRtx = probedIsNvidiaRtx;
+                        _gpuHasExtStorage = probedHasExtStorage;
                         _gpuCapsKnown = true;
                         _lastProbedGpu = probedGpuTarget;
                         if (_optionControls.ContainsKey("PS2X_GS_BACKEND"))
@@ -6852,6 +9085,97 @@ namespace GeoFortress
             });
         }
 
+        private string PickFolderModern(string title)
+        {
+            IntPtr hwnd = _window != null ? new WindowInteropHelper(_window).Handle : IntPtr.Zero;
+            string selected;
+            if (NativeMethods.TryPickFolderVista(hwnd, title, out selected))
+                return string.IsNullOrEmpty(selected) ? null : selected;
+
+            using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
+            {
+                dlg.Description = title;
+                dlg.ShowNewFolderButton = false;
+                return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;
+            }
+        }
+
+        private void HandleWindowDragOver(DragEventArgs e)
+        {
+            if (!_busy && !_captureActive && e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Copy;
+                if (_dropOverlay != null) _dropOverlay.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+            e.Handled = true;
+        }
+
+        private static bool IsPs2MemoryCardFile(string path)
+        {
+            try
+            {
+                using (var fs = File.OpenRead(path))
+                {
+                    byte[] buf = new byte[28];
+                    if (fs.Read(buf, 0, buf.Length) == buf.Length)
+                        return Encoding.ASCII.GetString(buf) == "Sony PS2 Memory Card Format ";
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private void HandleWindowDrop(DragEventArgs e)
+        {
+            if (_dropOverlay != null) _dropOverlay.Visibility = Visibility.Collapsed;
+            if (_busy || _captureActive || e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            e.Handled = true;
+            var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (paths == null || paths.Length == 0) return;
+            string path = paths[0];
+            if (string.IsNullOrWhiteSpace(path)) return;
+
+            if (File.Exists(path))
+            {
+                string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+                if (ext == ".ps2" || ext == ".psu" || ext == ".mcd" || (ext == ".bin" && IsPs2MemoryCardFile(path)))
+                {
+                    if (ConfirmLeaveSettings()) ImportPs2SavesFromPath(path, GetSelectedImportTargetSlot());
+                    return;
+                }
+                if (ext == ".iso" || ext == ".chd" || ext == ".bin" || ext == ".cue" || ext == ".img")
+                {
+                    if (ConfirmLeaveSettings()) StartInstallFromPath(path);
+                    return;
+                }
+                ShowError(LauncherI18n.Tr("Unsupported file dropped. Drop a disc image (.iso, .chd, .bin, .cue), extracted game folder, or PS2 save (.ps2, .psu, .mcd)."));
+                return;
+            }
+            if (Directory.Exists(path))
+            {
+                if (ExaDiscInstaller.DetectFolderRegion(path) != null)
+                {
+                    if (ConfirmLeaveSettings()) StartInstallFromPath(path);
+                    return;
+                }
+                try
+                {
+                    var found = Ps2SaveImporter.InspectSource(path);
+                    if (found != null && found.Count > 0)
+                    {
+                        if (ConfirmLeaveSettings()) ImportPs2SavesFromPath(path, GetSelectedImportTargetSlot());
+                        return;
+                    }
+                }
+                catch { }
+                ShowError(LauncherI18n.Tr("Dropped folder is neither an extracted Shining Force EXA disc folder nor a PS2 save folder."));
+            }
+        }
+
         private void PickAndInstallImage()
         {
             if (_busy) return;
@@ -6866,13 +9190,8 @@ namespace GeoFortress
         private void PickAndInstallFolder()
         {
             if (_busy) return;
-            using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
-            {
-                dlg.Description = LauncherI18n.Tr("Select the folder containing extracted Shining Force EXA disc files");
-                dlg.ShowNewFolderButton = false;
-                if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                    StartInstallFromPath(dlg.SelectedPath);
-            }
+            string picked = PickFolderModern(LauncherI18n.Tr("Select the folder containing extracted Shining Force EXA disc files"));
+            if (!string.IsNullOrEmpty(picked)) StartInstallFromPath(picked);
         }
 
         public int RunPrepareCli(string sourcePath)
@@ -7030,7 +9349,7 @@ namespace GeoFortress
             catch (Exception ex) { Console.Error.WriteLine(ex.GetBaseException().Message); return 1; }
         }
 
-        public int Run(bool renderOnly, bool renderSettings, bool renderCompat, string renderThemeOverride = null, int renderSettingsTab = 1, string renderLangOverride = null)
+        public int Run(bool renderOnly, bool renderSettings, bool renderCompat, string renderThemeOverride = null, int renderSettingsTab = 1, string renderLangOverride = null, int renderControlsMode = 0)
         {
             if (!string.IsNullOrEmpty(renderThemeOverride))
                 _settings["PS2X_THEME"] = renderThemeOverride;
@@ -7046,6 +9365,8 @@ namespace GeoFortress
                 if (renderSettings)
                 {
                     OpenSettingsModal(Math.Max(0, Math.Min(5, renderSettingsTab)));
+                    if (renderSettingsTab == 4 && renderControlsMode == 1)
+                        SetControlsMode(1);
                     if (!string.IsNullOrEmpty(renderLangOverride))
                     {
                         _settings["PS2X_LANG"] = renderLangOverride;
@@ -7085,6 +9406,7 @@ namespace GeoFortress
                 string outName = (renderCompat ? "compat-panel" : renderSettings ? "settings-panel" : "prototype") + tabSuffix + langSuffix + suffix + ".png";
                 using (var fs = File.Create(System.IO.Path.Combine(_dataDir, outName)))
                     enc.Save(fs);
+                _settingsSessionOpen = false;
                 _window.Close();
                 return 0;
             }
@@ -7108,6 +9430,7 @@ namespace GeoFortress
             bool renderCompat = false;
             string renderThemeOverride = null;
             int renderSettingsTab = 1;
+            int renderControlsMode = 0;
             string renderLangOverride = null;
             bool prepareMode = false;
             bool playMode = false;
@@ -7129,6 +9452,8 @@ namespace GeoFortress
                 }
                 else if (arg.StartsWith("--render-lang=", StringComparison.OrdinalIgnoreCase))
                     renderLangOverride = arg.Substring("--render-lang=".Length).Trim().ToLowerInvariant();
+                else if (string.Equals(arg, "--render-controls-mode=gamepad", StringComparison.OrdinalIgnoreCase))
+                    renderControlsMode = 1;
                 else if (arg == "--prepare") prepareMode = true;
                 else if (arg == "--play") playMode = true;
                 else if (arg.StartsWith("--game=", StringComparison.OrdinalIgnoreCase)) gameArg = arg.Substring("--game=".Length);
@@ -7174,6 +9499,13 @@ namespace GeoFortress
                         catch (AbandonedMutexException) { locked = true; }
                         if (!locked)
                         {
+                            IntPtr existingHwnd = NativeMethods.FindExistingLauncherWindow();
+                            if (existingHwnd != IntPtr.Zero)
+                            {
+                                NativeMethods.ShowWindow(existingHwnd, NativeMethods.IsIconic(existingHwnd) ? 9 : 5);
+                                NativeMethods.SetForegroundWindow(existingHwnd);
+                                return 0;
+                            }
                             LauncherI18n.SetLangSetting("auto");
                             MessageBox.Show(LauncherI18n.Tr("The launcher is already open."), "Project Geo-Fortress", MessageBoxButton.OK, MessageBoxImage.Information);
                             return 0;
@@ -7182,7 +9514,7 @@ namespace GeoFortress
                     try
                     {
                         var app = new LauncherApp(rootDir, launcherDir, renderOnly);
-                        return app.Run(renderOnly, renderSettings, renderCompat, renderThemeOverride, renderSettingsTab, renderLangOverride);
+                        return app.Run(renderOnly, renderSettings, renderCompat, renderThemeOverride, renderSettingsTab, renderLangOverride, renderControlsMode);
                     }
                     finally
                     {

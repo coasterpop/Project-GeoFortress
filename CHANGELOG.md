@@ -4,6 +4,21 @@ Notable changes to Project Geo-Fortress.
 
 ---
 
+## [0.9.1.1 Beta] — 2026-12-14 (Hotfix for 0.9.1 Beta)
+
+### Fixed
+- **Keyboard & mouse menu input and F1 capture hotfixes** — Kept `MMB` / `Mouse4` / `Mouse5` active in game menus and character dialogs when mapped to PS2 buttons, prevented `L1` / `R1` / `Circle` binding capture in the `F1` menu from switching tabs or closing the overlay, fixed Save States `Sure?` delete confirmation resetting on cursor movement within the same row, added controller-only capture cancel (`Back+Start` chord + 8-second timeout) and `Square` quick-clear, and decoupled `F1` keyboard navigation from gameplay presets.
+- **Portable settings & controls preservation across updates** — Moved standalone launcher settings and bindings into a dedicated `config/` folder (preserving both Windows and Linux settings, newer `v0.9.1` F1-menu edits, JP-only configs, and `controls.ini` across archive updates and RecompLauncher refreshes, and stopped shipping writable `runtime/*.settings.ini` defaults in Windows releases).
+- **Save state safety, F3 overlay & windowing fixes** — Validated savestate headers before overwriting `undo.state` and guarded startup auto-load (`PS2X_STATE_LOAD`), suppressed multi-second frametime spikes in `F3` after pausing in `F1`, added a 24 px mouse jitter threshold for `Auto` prompt switching, fixed direct-runner second-launch borderless-to-windowed fallback and `Reset to defaults` clearing persisted `PS2X_WINDOW_*` bounds, and added Alt-Tab background muting (`PS2X_MUTE_BG=1`) plus focus-gain click swallowing (`L`/`M`/`R`/`X1`/`X2`).
+- **Launcher presets, downloads & UI reliability** — Prevented `HD Classic` from clearing `PS2X_POST_AA`, prevented `Geo RT` from selecting DLSS on non-RTX GPUs or applying silently on non-RT GPUs, preserved `paraLLEl-GS` in `PS2 Authentic`, aligned hardware gating for Geo RT, extended storage formats, and DLSS Ray Reconstruction with the in-game menu, verified HTTP `Content-Length` and PE headers on upscaler downloads, guarded window closing during active downloads/installs/gameplay, waited for `GeoChdTool` exit on CHD cancel, fixed Light-theme active preset hover contrast, improved Controls jump/conflict scrolling, routed drag-and-drop via `PreviewDrop` respecting `mc0`/`mc1`, and filtered single-instance activation by process name.
+- **Linux script & license compliance** — Isolated standalone `GeoFortress.sh --prepare` into `data/game_us` / `data/game_jp` (never deleting sibling files in `data/` or self-copying `--game=./data`), respected `--us`/`--jp`/`--region=` in `find_elf_in_dir()`, avoided double extraction of `.bin` + `.cue` pairs, added `zenity --no-markup` and `SIGPIPE` guards, rejected unrecognized CLI flags, used FreeDesktop two-layer escaping for `.desktop` `Exec=`, verified ELF headers on Linux DLSS downloads, aligned `recomplauncher.json` `folders.config` priority (`{data}` first) and conditional defaults, and bundled complete verbatim third-party license texts (`OFL-1.1`, `FFmpeg LGPL-2.1`, `Granite`, `LZMA`, `zlib`, `brotli`, `libjxl`, `libwebp`).
+
+### Added
+- **HD button prompt overrides & extended widescreen `LargeMap`** — Added live HD button prompt icon replacement in the Geo renderer (`Auto`, `PlayStation`, `Xbox / Deck`, and `Keyboard & Mouse`, `PS2X_PAD_PROMPTS=kbm`) and extended `LargeMap` rendering across full 16:9, 21:9, and 32:9 viewports without 4:3 edge clipping.
+- **Gamepad Remapping UI & QoL polish** — Added full 16-button dual-slot PS2 gamepad remapping and analog trigger threshold (`L2` / `R2`) across the Windows launcher (`Controls → Gamepad`) and `F1` `Controls` tab; moved `System` to the default first `F1` tab with `Pause in menu` (`PS2X_PAUSE_MENU=auto|on|off`), selectable `F3` overlay corner (`PS2X_FPS_POS`), Save States `Overwrite?` confirmation + one-step Undo (`Ctrl+Z`, `undo.state`), Home quick-preset pills with Undo, save backup `.zip`, drag-and-drop disc install and save import, crash summary dialog, upscaler download progress/cancel/remove controls, and Linux `GeoFortress.sh` CLI flags (`--help`, `--us`, `--jp`, `--region=`, `--install-desktop`) plus desktop disc/region pickers.
+
+---
+
 ## [0.9.1 Beta] — 2026-12-13
 
 ### Added

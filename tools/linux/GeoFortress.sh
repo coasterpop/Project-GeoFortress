@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Project Geo-Fortress — Experimental Linux / Steam Deck Launcher
 # Usage:
-#   ./GeoFortress.sh [path/to/SLUS_215.67 | path/to/SLPM_666.46 | path/to/disc_dir | path/to/game.iso | path/to/game.chd]
+#   ./GeoFortress.sh [options] [path/to/SLUS_215.67 | path/to/SLPM_666.46 | path/to/disc_dir | path/to/game.iso | path/to/game.chd]
+#   ./GeoFortress.sh --help                    (Show usage and options)
+#   ./GeoFortress.sh --us | --jp | --region=us|jp
+#   ./GeoFortress.sh --install-desktop         (Create ~/.local/share/applications/project-geofortress.desktop)
 #   ./GeoFortress.sh --prepare --game=<path>   (RecompLauncher setup hook)
 #   ./GeoFortress.sh --play                    (RecompLauncher launch hook)
 #   ./GeoFortress.sh --download-upscalers      (Download official Linux NVIDIA DLSS 3/4/4.5 library into upscalers/; AMD FSR 3.1 is built-in)
@@ -20,9 +23,78 @@ JP_ELF_SHA256="bc5ee157fa4e61e34895652ec623754ec2bf5787b28b30ac8e060f2257882548"
 MODE="standalone"
 GAME_ARG=""
 POSITIONAL_ARG=""
+CLI_REGION=""
+FORCE_DOWNLOAD=0
+
+show_help() {
+    cat <<'EOF'
+Project Geo-Fortress — Linux x64 / Steam Deck Launcher
+
+Usage:
+  ./GeoFortress.sh [options] [disc-image-or-folder]
+
+Options:
+  -h, --help                Show this help text and exit
+  --us                      Launch USA (NTSC-U / SLUS-21567) edition
+  --jp                      Launch Japan (NTSC-J / SLPM-66646) edition
+  --region=us|jp            Select region explicitly (overrides SFEXA_REGION)
+  --install-desktop         Install desktop shortcut in ~/.local/share/applications/
+  --download-upscalers      Download official Linux NVIDIA DLSS 3/4/4.5 libraries (--force to re-download)
+  --check-gpu               Print Vulkan GPU / driver compatibility report
+  --prepare --game=<path>   RecompLauncher disc preparation hook
+  --play                    RecompLauncher launch hook
+
+Paths (standalone):
+  Game data:   ./data/game_us/ and ./data/game_jp/
+  Settings:    ./config/ps2EntryRunner.settings.ini (+ .controls.ini)
+  Saves:       ./mc0/, ./mc1/, ./states/
+  Logs:        ./logs/
+EOF
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        --us)
+            CLI_REGION="US"
+            shift
+            ;;
+        --jp)
+            CLI_REGION="JP"
+            shift
+            ;;
+        --region=*)
+            CLI_REGION="${1#--region=}"
+            CLI_REGION="${CLI_REGION^^}"
+            if [[ "$CLI_REGION" != "US" && "$CLI_REGION" != "JP" ]]; then
+                echo "Error: invalid --region value '${1#--region=}' (expected 'us' or 'jp'). Run './GeoFortress.sh --help' for usage." >&2
+                exit 2
+            fi
+            shift
+            ;;
+        --region)
+            if [[ $# -lt 2 || "$2" == -* ]]; then
+                echo "Error: --region requires an argument ('us' or 'jp'). Run './GeoFortress.sh --help' for usage." >&2
+                exit 2
+            fi
+            CLI_REGION="${2^^}"
+            if [[ "$CLI_REGION" != "US" && "$CLI_REGION" != "JP" ]]; then
+                echo "Error: invalid --region value '$2' (expected 'us' or 'jp'). Run './GeoFortress.sh --help' for usage." >&2
+                exit 2
+            fi
+            shift 2
+            ;;
+        --install-desktop)
+            MODE="install_desktop"
+            shift
+            ;;
+        --force)
+            FORCE_DOWNLOAD=1
+            shift
+            ;;
         --prepare)
             MODE="prepare"
             shift
@@ -41,15 +113,30 @@ while [[ $# -gt 0 ]]; do
             ;;
         --game=*)
             GAME_ARG="${1#--game=}"
+            if [[ -z "$GAME_ARG" ]]; then
+                echo "Error: --game= requires a path argument. Run './GeoFortress.sh --help' for usage." >&2
+                exit 2
+            fi
             shift
             ;;
         --game)
-            if [[ $# -ge 2 ]]; then
-                GAME_ARG="$2"
-                shift 2
-            else
-                shift
+            if [[ $# -lt 2 || "$2" == -* ]]; then
+                echo "Error: --game requires a path argument. Run './GeoFortress.sh --help' for usage." >&2
+                exit 2
             fi
+            GAME_ARG="$2"
+            shift 2
+            ;;
+        --)
+            shift
+            if [[ $# -gt 0 && -z "$POSITIONAL_ARG" ]]; then
+                POSITIONAL_ARG="$1"
+            fi
+            break
+            ;;
+        -*)
+            echo "Error: unknown option '$1'. Run './GeoFortress.sh --help' for usage." >&2
+            exit 2
             ;;
         *)
             if [[ -z "$POSITIONAL_ARG" ]]; then
@@ -62,6 +149,34 @@ done
 
 RECOMP_DATA="${RECOMPLAUNCHER_DATA:-}"
 UNDER_RECOMP="${RECOMPLAUNCHER:-0}"
+
+if [[ "$MODE" == "install_desktop" ]]; then
+    APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$APPS_DIR"
+    DESKTOP_FILE="$APPS_DIR/project-geofortress.desktop"
+    # FreeDesktop Desktop Entry Spec applies general string unescaping before Exec double-quote unescaping:
+    # \ -> \\\\, " -> \\", $ -> \\$, ` -> \\`, % -> %%.
+    EXEC_ESC="${SCRIPT_DIR}/GeoFortress.sh"
+    EXEC_ESC="${EXEC_ESC//\\/\\\\\\\\}"
+    EXEC_ESC="${EXEC_ESC//\"/\\\\\"}"
+    EXEC_ESC="${EXEC_ESC//\$/\\\\\$}"
+    EXEC_ESC="${EXEC_ESC//\`/\\\\\`}"
+    EXEC_ESC="${EXEC_ESC//%/%%}"
+    PATH_ESC="${SCRIPT_DIR//\\/\\\\}"
+    cat > "$DESKTOP_FILE" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Project Geo-Fortress
+Comment=Shining Force EXA Native PC Port
+Exec="${EXEC_ESC}"
+Path=${PATH_ESC}
+Terminal=false
+Categories=Game;RolePlaying;
+EOF
+    chmod 0644 "$DESKTOP_FILE"
+    echo "Installed desktop entry: $DESKTOP_FILE"
+    exit 0
+fi
 
 if [[ "$MODE" == "check_gpu" ]]; then
     PROBE_BIN=""
@@ -85,32 +200,66 @@ if [[ "$MODE" == "download_upscalers" ]]; then
         echo "Error: curl is required to download upscaler libraries." >&2
         exit 1
     fi
+    has_nvidia=0
+    if [[ -r /proc/driver/nvidia/version ]]; then
+        has_nvidia=1
+    elif command -v lspci >/dev/null 2>&1 && lspci 2>/dev/null | grep -qi 'nvidia'; then
+        has_nvidia=1
+    fi
+    if [[ "$has_nvidia" -eq 0 ]]; then
+        echo "Warning: No NVIDIA GPU / driver detected. NVIDIA DLSS requires an NVIDIA RTX GPU (AMD FSR 3.1 is already built into Linux binaries)." >&2
+    fi
     TAG="$(curl -fsSL -H 'User-Agent: Project-GeoFortress' 'https://api.github.com/repos/NVIDIA/DLSS/releases/latest' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
     [[ -n "$TAG" ]] || TAG="v310.9.16"
     VER="${TAG#v}"
+    is_valid_elf() {
+        [[ -s "$1" && "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]]
+    }
     LIB_NAME="libnvidia-ngx-dlss.so.${VER}"
-    URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${LIB_NAME}"
-    echo "Downloading official NVIDIA DLSS ${TAG} (${LIB_NAME}) into ${UPS_DIR}..."
-    LIB_TMP="$UPS_DIR/${LIB_NAME}.tmp"
-    rm -f "$LIB_TMP"
-    if ! curl -fL --progress-bar "$URL" -o "$LIB_TMP" || [[ ! -s "$LIB_TMP" ]]; then
-        rm -f "$LIB_TMP"
-        echo "Error: Failed to download ${LIB_NAME}." >&2
-        exit 1
-    fi
-    mv -f "$LIB_TMP" "$UPS_DIR/$LIB_NAME"
-    ln -sf "$LIB_NAME" "$UPS_DIR/libnvidia-ngx-dlss.so"
     RR_NAME="libnvidia-ngx-dlssd.so.${VER}"
-    RR_URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${RR_NAME}"
-    RR_TMP="$UPS_DIR/${RR_NAME}.tmp"
-    rm -f "$RR_TMP"
-    if curl -fL --progress-bar "$RR_URL" -o "$RR_TMP" 2>/dev/null && [[ -s "$RR_TMP" ]]; then
-        mv -f "$RR_TMP" "$UPS_DIR/$RR_NAME"
+    NEED_SR=1
+    NEED_RR=1
+    if [[ "$FORCE_DOWNLOAD" -eq 0 ]] && is_valid_elf "$UPS_DIR/$LIB_NAME"; then
+        NEED_SR=0
+        ln -sf "$LIB_NAME" "$UPS_DIR/libnvidia-ngx-dlss.so"
+    fi
+    if [[ "$FORCE_DOWNLOAD" -eq 0 ]] && is_valid_elf "$UPS_DIR/$RR_NAME"; then
+        NEED_RR=0
         ln -sf "$RR_NAME" "$UPS_DIR/libnvidia-ngx-dlssd.so"
-        echo "Done: $UPS_DIR/$LIB_NAME + $UPS_DIR/$RR_NAME"
-    else
+    fi
+    if [[ "$NEED_SR" -eq 0 && "$NEED_RR" -eq 0 ]]; then
+        echo "NVIDIA DLSS ${TAG} (SR + RR) is already installed in ${UPS_DIR} (pass --force to re-download)."
+        exit 0
+    fi
+    if [[ "$NEED_SR" -eq 1 ]]; then
+        URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${LIB_NAME}"
+        echo "Downloading official NVIDIA DLSS ${TAG} (${LIB_NAME}) into ${UPS_DIR}..."
+        LIB_TMP="$UPS_DIR/${LIB_NAME}.tmp"
+        rm -f "$LIB_TMP"
+        if ! curl -fL --progress-bar "$URL" -o "$LIB_TMP" || ! is_valid_elf "$LIB_TMP"; then
+            rm -f "$LIB_TMP"
+            echo "Error: Failed to download valid ELF library ${LIB_NAME}." >&2
+            exit 1
+        fi
+        mv -f "$LIB_TMP" "$UPS_DIR/$LIB_NAME"
+        ln -sf "$LIB_NAME" "$UPS_DIR/libnvidia-ngx-dlss.so"
+    fi
+    if [[ "$NEED_RR" -eq 1 ]]; then
+        RR_URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${RR_NAME}"
+        RR_TMP="$UPS_DIR/${RR_NAME}.tmp"
         rm -f "$RR_TMP"
-        echo "Done: $UPS_DIR/$LIB_NAME"
+        echo "Downloading official NVIDIA DLSS Ray Reconstruction ${TAG} (${RR_NAME})..."
+        if curl -fL --progress-bar "$RR_URL" -o "$RR_TMP" && is_valid_elf "$RR_TMP"; then
+            mv -f "$RR_TMP" "$UPS_DIR/$RR_NAME"
+            ln -sf "$RR_NAME" "$UPS_DIR/libnvidia-ngx-dlssd.so"
+            echo "Done: $UPS_DIR/$LIB_NAME + $UPS_DIR/$RR_NAME"
+        else
+            rm -f "$RR_TMP"
+            echo "Warning: Failed to download valid DLSS Ray Reconstruction library (${RR_NAME}); DLSS Super Resolution is installed." >&2
+            echo "Done: $UPS_DIR/$LIB_NAME"
+        fi
+    else
+        echo "Done: $UPS_DIR/$LIB_NAME + $UPS_DIR/$RR_NAME"
     fi
     exit 0
 fi
@@ -120,7 +269,7 @@ show_error() {
     echo "Error: $msg" >&2
     if [[ "$UNDER_RECOMP" != "1" && "$MODE" == "standalone" && -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && "${SteamDeck:-0}" != "1" ]]; then
         if command -v zenity >/dev/null 2>&1; then
-            zenity --error --title="Project Geo-Fortress" --text="$msg" 2>/dev/null || true
+            zenity --error --no-markup --title="Project Geo-Fortress" --text="$msg" 2>/dev/null || true
         elif command -v kdialog >/dev/null 2>&1; then
             kdialog --error "$msg" --title "Project Geo-Fortress" 2>/dev/null || true
         fi
@@ -129,7 +278,7 @@ show_error() {
 
 find_elf_in_dir() {
     local dir="$1"
-    local pref="${SFEXA_REGION:-}"
+    local pref="${PREF_REGION:-${CLI_REGION:-${SFEXA_REGION:-}}}"
     local cands=(SLUS_215.67 SLPM_666.46 slus_215.67 slpm_666.46)
     if [[ "${pref^^}" == "JP" ]]; then
         cands=(SLPM_666.46 slpm_666.46 SLUS_215.67 slus_215.67)
@@ -225,9 +374,21 @@ extract_disc_image() {
     if [[ "$MODE" != "prepare" ]]; then
         echo "[GeoFortress] Extracting disc image: $img -> $dest"
     fi
-    if ! "$tool" "$mode" "$img" "$dest"; then
-        show_error "Failed to extract disc image: $img"
-        return 1
+    if [[ "$UNDER_RECOMP" != "1" && "$MODE" == "standalone" && -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && "${SteamDeck:-0}" != "1" ]] && command -v zenity >/dev/null 2>&1; then
+        local ext_rc=0
+        set +e
+        ( trap '' PIPE; exec "$tool" "$mode" "$img" "$dest" ) | ( zenity --progress --no-markup --pulsate --auto-close --no-cancel --title="Project Geo-Fortress" --text="Extracting $(basename -- "$img")..." 2>/dev/null || true; cat >/dev/null )
+        ext_rc=${PIPESTATUS[0]}
+        set -e
+        if [[ $ext_rc -ne 0 ]]; then
+            show_error "Failed to extract disc image: $img"
+            return 1
+        fi
+    else
+        if ! "$tool" "$mode" "$img" "$dest"; then
+            show_error "Failed to extract disc image: $img"
+            return 1
+        fi
     fi
     if [[ "$MODE" != "prepare" ]]; then
         echo "[GeoFortress] Extraction complete."
@@ -305,24 +466,28 @@ extract_into_data_dir() {
 
 # ── RecompLauncher --prepare mode ────────────────────────────────────────────
 if [[ "$MODE" == "prepare" ]]; then
-    TARGET_GAME_DIR="${RECOMP_DATA:+$RECOMP_DATA/game}"
-    TARGET_GAME_DIR="${TARGET_GAME_DIR:-$SCRIPT_DIR/data}"
-
     SRC="${GAME_ARG:-$POSITIONAL_ARG}"
-    if [[ -f "$TARGET_GAME_DIR/install.json" ]] && existing_elf="$(find_elf_in_dir "$TARGET_GAME_DIR" 2>/dev/null)"; then
-        if [[ -z "$SRC" ]]; then
-            echo "progress 1 Already built"
-            exit 0
-        fi
-        if [[ -d "$SRC" ]] && src_elf="$(find_elf_in_dir "$SRC" 2>/dev/null)"; then
-            ex_base="$(basename -- "$existing_elf")"
-            src_base="$(basename -- "$src_elf")"
-            if [[ "${ex_base^^}" == "${src_base^^}" ]]; then
+    if [[ -n "$RECOMP_DATA" ]]; then
+        PREP_CHECK_DIRS=("$RECOMP_DATA/game")
+    else
+        PREP_CHECK_DIRS=("$SCRIPT_DIR/data/game_us" "$SCRIPT_DIR/data/game_jp" "$SCRIPT_DIR/data/game")
+    fi
+    for check_dir in "${PREP_CHECK_DIRS[@]}"; do
+        if [[ -f "$check_dir/install.json" ]] && existing_elf="$(find_elf_in_dir "$check_dir" 2>/dev/null)"; then
+            if [[ -z "$SRC" ]]; then
                 echo "progress 1 Already built"
                 exit 0
             fi
+            if [[ -d "$SRC" ]] && src_elf="$(find_elf_in_dir "$SRC" 2>/dev/null)"; then
+                ex_base="$(basename -- "$existing_elf")"
+                src_base="$(basename -- "$src_elf")"
+                if [[ "${ex_base^^}" == "${src_base^^}" ]]; then
+                    echo "progress 1 Already built"
+                    exit 0
+                fi
+            fi
         fi
-    fi
+    done
 
     if [[ -z "$SRC" ]]; then
         echo "Game files are missing. Please select your Shining Force EXA (SLUS-21567 / SLPM-66646) copy again." >&2
@@ -330,14 +495,32 @@ if [[ "$MODE" == "prepare" ]]; then
     fi
 
     echo "progress 0.05 Checking Shining Force EXA disc copy..."
-    STAGING_DIR="${TARGET_GAME_DIR}.staging.$$"
+    if [[ -n "$RECOMP_DATA" ]]; then
+        STAGING_DIR="$RECOMP_DATA/game.staging.$$"
+    else
+        mkdir -p "$SCRIPT_DIR/data"
+        STAGING_DIR="$SCRIPT_DIR/.prepare-staging.$$"
+    fi
     rm -rf "$STAGING_DIR"
     mkdir -p "$STAGING_DIR"
 
     prep_rc=0
     if [[ -d "$SRC" ]]; then
         echo "progress 0.15 Copying extracted Shining Force EXA disc files..."
-        cp -a "$SRC/." "$STAGING_DIR/" || prep_rc=$?
+        SRC_REAL="$(cd -- "$SRC" && pwd -P)"
+        DATA_REAL="$(cd -- "$SCRIPT_DIR/data" && pwd -P)"
+        if [[ -z "$RECOMP_DATA" && "$SRC_REAL" == "$DATA_REAL" ]]; then
+            # Avoid copying sibling installed region folders or disc images when --game=./data is passed directly.
+            while IFS= read -r -d '' item; do
+                base="$(basename -- "$item")"
+                case "$base" in
+                    game|game_us|game_jp|.prepare-staging.*|*.iso|*.ISO|*.chd|*.CHD|*.bin|*.BIN|*.cue|*.CUE|*.img|*.IMG) continue ;;
+                esac
+                cp -a "$item" "$STAGING_DIR/" || { prep_rc=$?; break; }
+            done < <(find "$SRC" -mindepth 1 -maxdepth 1 -print0)
+        else
+            cp -a "$SRC/." "$STAGING_DIR/" || prep_rc=$?
+        fi
         chmod -R u+w "$STAGING_DIR" 2>/dev/null || true
     elif [[ -f "$SRC" ]]; then
         echo "progress 0.15 Extracting Shining Force EXA disc image..."
@@ -358,6 +541,18 @@ if [[ "$MODE" == "prepare" ]]; then
         exit 2
     fi
 
+    if [[ -n "$RECOMP_DATA" ]]; then
+        TARGET_GAME_DIR="$RECOMP_DATA/game"
+    else
+        staged_elf="$(find_elf_in_dir "$STAGING_DIR" || true)"
+        staged_name="$(basename -- "${staged_elf:-SLUS_215.67}")"
+        if [[ "${staged_name^^}" == "SLPM_666.46" ]]; then
+            TARGET_GAME_DIR="$SCRIPT_DIR/data/game_jp"
+        else
+            TARGET_GAME_DIR="$SCRIPT_DIR/data/game_us"
+        fi
+    fi
+
     chmod -R u+w "$TARGET_GAME_DIR" 2>/dev/null || true
     rm -rf "$TARGET_GAME_DIR"
     mkdir -p "$(dirname -- "$TARGET_GAME_DIR")"
@@ -368,7 +563,7 @@ fi
 
 # ── Locate ELF (RecompLauncher --play or standalone) ─────────────────────────
 ELF_PATH=""
-PREF_REGION="${SFEXA_REGION:-}"
+PREF_REGION="${CLI_REGION:-${SFEXA_REGION:-}}"
 PREF_REGION="${PREF_REGION^^}"
 if [[ -n "$RECOMP_DATA" ]]; then
     if [[ "$PREF_REGION" == "JP" && -d "$RECOMP_DATA/game_jp" ]]; then
@@ -408,7 +603,88 @@ else
         fi
     fi
 
+    # Auto-extract any unextracted disc images (.chd, .iso, .cue, .bin, .img) placed inside ./data/ or next to GeoFortress.sh
     if [[ -z "$ELF_PATH" ]]; then
+        HAS_EXISTING_US=""
+        HAS_EXISTING_JP=""
+        [[ -d "$SCRIPT_DIR/data/game_us" ]] && HAS_EXISTING_US="$(find_elf_in_dir "$SCRIPT_DIR/data/game_us" || true)"
+        [[ -d "$SCRIPT_DIR/data/game_jp" ]] && HAS_EXISTING_JP="$(find_elf_in_dir "$SCRIPT_DIR/data/game_jp" || true)"
+        HAS_EXISTING_ANY="$HAS_EXISTING_US$HAS_EXISTING_JP"
+        if [[ -z "$HAS_EXISTING_ANY" ]]; then
+            for cand_dir in "$SCRIPT_DIR/data" "$SCRIPT_DIR/data/game" "$SCRIPT_DIR"; do
+                [[ -d "$cand_dir" ]] || continue
+                tmp_elf="$(find_elf_in_dir "$cand_dir" || true)"
+                if [[ -n "$tmp_elf" ]]; then HAS_EXISTING_ANY="$tmp_elf"; break; fi
+            done
+        fi
+
+        if [[ -z "$HAS_EXISTING_ANY" ]]; then
+            shopt -s nullglob nocaseglob
+            RAW_IMAGES=(
+                "$SCRIPT_DIR/data/"*.chd "$SCRIPT_DIR/data/"*.iso "$SCRIPT_DIR/data/"*.cue "$SCRIPT_DIR/data/"*.bin "$SCRIPT_DIR/data/"*.img
+                "$SCRIPT_DIR/"*.chd "$SCRIPT_DIR/"*.iso "$SCRIPT_DIR/"*.cue "$SCRIPT_DIR/"*.bin "$SCRIPT_DIR/"*.img
+            )
+            shopt -u nullglob nocaseglob
+            IMAGES=()
+            for cand in "${RAW_IMAGES[@]}"; do
+                [[ -f "$cand" ]] || continue
+                cand_base="$(basename -- "$cand")"
+                cand_lower="${cand_base,,}"
+                # Skip known extracted PS2 game data files so partial/corrupt data folders are never misidentified as disc images
+                if [[ "$cand_lower" == "dirinfo.bin" || "$cand_lower" == "modules.bin" || "$cand_lower" == ioprp*.img ]]; then
+                    continue
+                fi
+                # Avoid extracting a .bin + .cue pair twice when a sibling .cue shares the same basename
+                if [[ "$cand_lower" == *.bin ]]; then
+                    cand_dir="$(dirname -- "$cand")"
+                    cand_stem="${cand_lower%.bin}"
+                    has_sibling_cue=0
+                    for cue_cand in "${RAW_IMAGES[@]}"; do
+                        [[ -f "$cue_cand" ]] || continue
+                        cue_base="$(basename -- "$cue_cand")"
+                        cue_lower="${cue_base,,}"
+                        if [[ "$cue_lower" == "${cand_stem}.cue" && "$(dirname -- "$cue_cand")" == "$cand_dir" ]]; then
+                            has_sibling_cue=1
+                            break
+                        fi
+                    done
+                    if [[ "$has_sibling_cue" -eq 1 ]]; then
+                        continue
+                    fi
+                fi
+                if [[ "$cand_lower" != *.cue ]]; then
+                    cand_size="$(stat -c%s "$cand" 2>/dev/null || echo 0)"
+                    if (( cand_size < 104857600 )); then
+                        continue
+                    fi
+                fi
+                IMAGES+=("$cand")
+            done
+            if [[ ${#IMAGES[@]} -ge 1 ]]; then
+                for img_cand in "${IMAGES[@]}"; do
+                    extract_into_data_dir "$img_cand" "$SCRIPT_DIR/data" || true
+                done
+            fi
+        fi
+
+        # Desktop region picker when both game_us and game_jp exist and no flag/env was passed
+        US_ELF=""
+        JP_ELF=""
+        [[ -d "$SCRIPT_DIR/data/game_us" ]] && US_ELF="$(find_elf_in_dir "$SCRIPT_DIR/data/game_us" || true)"
+        [[ -d "$SCRIPT_DIR/data/game_jp" ]] && JP_ELF="$(find_elf_in_dir "$SCRIPT_DIR/data/game_jp" || true)"
+        if [[ -z "$PREF_REGION" && -n "$US_ELF" && -n "$JP_ELF" && "$UNDER_RECOMP" != "1" && -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && "${SteamDeck:-0}" != "1" ]]; then
+            PICKED_REG=""
+            if command -v zenity >/dev/null 2>&1; then
+                PICKED_REG="$(zenity --list --radiolist --no-markup --title="Project Geo-Fortress" --text="Both regions are installed. Choose which edition to launch:" --column="" --column="Region" --column="Edition" TRUE "US" "NTSC-U (USA / SLUS-21567)" FALSE "JP" "NTSC-J (Japan / SLPM-66646)" --print-column=2 2>/dev/null || true)"
+                [[ -z "$PICKED_REG" ]] && exit 0
+                PREF_REGION="${PICKED_REG^^}"
+            elif command -v kdialog >/dev/null 2>&1; then
+                PICKED_REG="$(kdialog --menu "Both regions are installed. Choose which edition to launch:" US "NTSC-U (USA / SLUS-21567)" JP "NTSC-J (Japan / SLPM-66646)" --title "Project Geo-Fortress" 2>/dev/null || true)"
+                [[ -z "$PICKED_REG" ]] && exit 0
+                PREF_REGION="${PICKED_REG^^}"
+            fi
+        fi
+
         SEARCH_DIRS=("$SCRIPT_DIR/data" "$SCRIPT_DIR/data/game" "$SCRIPT_DIR/data/game_us" "$SCRIPT_DIR/data/game_jp" "$SCRIPT_DIR")
         if [[ "$PREF_REGION" == "JP" ]]; then
             SEARCH_DIRS=("$SCRIPT_DIR/data/game_jp" "$SCRIPT_DIR/data/game" "$SCRIPT_DIR/data" "$SCRIPT_DIR/data/game_us" "$SCRIPT_DIR")
@@ -422,43 +698,21 @@ else
         done
     fi
 
-    # Auto-extract a disc image (.chd, .iso, .cue, .bin, .img) placed inside ./data/ or next to GeoFortress.sh
-    if [[ -z "$ELF_PATH" ]]; then
-        shopt -s nullglob nocaseglob
-        RAW_IMAGES=(
-            "$SCRIPT_DIR/data/"*.chd "$SCRIPT_DIR/data/"*.iso "$SCRIPT_DIR/data/"*.cue "$SCRIPT_DIR/data/"*.bin "$SCRIPT_DIR/data/"*.img
-            "$SCRIPT_DIR/"*.chd "$SCRIPT_DIR/"*.iso "$SCRIPT_DIR/"*.cue "$SCRIPT_DIR/"*.bin "$SCRIPT_DIR/"*.img
-        )
-        shopt -u nullglob nocaseglob
-        IMAGES=()
-        for cand in "${RAW_IMAGES[@]}"; do
-            [[ -f "$cand" ]] || continue
-            cand_base="$(basename -- "$cand")"
-            cand_lower="${cand_base,,}"
-            # Skip known extracted PS2 game data files so partial/corrupt data folders are never misidentified as disc images
-            if [[ "$cand_lower" == "dirinfo.bin" || "$cand_lower" == "modules.bin" || "$cand_lower" == ioprp*.img ]]; then
-                continue
-            fi
-            if [[ "$cand_lower" != *.cue ]]; then
-                cand_size="$(stat -c%s "$cand" 2>/dev/null || echo 0)"
-                if (( cand_size < 104857600 )); then
-                    continue
-                fi
-            fi
-            IMAGES+=("$cand")
-        done
-        if [[ ${#IMAGES[@]} -ge 1 ]]; then
-            extract_into_data_dir "${IMAGES[0]}" "$SCRIPT_DIR/data"
+    # Offer desktop disc picker on first run if no disc data was found
+    if [[ -z "$ELF_PATH" && "$UNDER_RECOMP" != "1" && "$MODE" == "standalone" && -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && "${SteamDeck:-0}" != "1" ]]; then
+        PICKED_DISC=""
+        if command -v zenity >/dev/null 2>&1; then
+            PICKED_DISC="$(zenity --file-selection --title="Select Shining Force EXA disc image (.iso, .chd, .bin, .cue)" --file-filter="Disc images (*.iso *.chd *.bin *.cue *.img) | *.iso *.ISO *.chd *.CHD *.bin *.BIN *.cue *.CUE *.img *.IMG" 2>/dev/null || true)"
+        elif command -v kdialog >/dev/null 2>&1; then
+            PICKED_DISC="$(kdialog --getopenfilename "$HOME" "*.iso *.chd *.bin *.cue *.img|PS2 Disc Images" --title "Select Shining Force EXA disc image" 2>/dev/null || true)"
+        fi
+        if [[ -n "$PICKED_DISC" && -f "$PICKED_DISC" ]]; then
+            extract_into_data_dir "$PICKED_DISC" "$SCRIPT_DIR/data"
             if [[ -n "$LAST_EXTRACTED_DIR" && -d "$LAST_EXTRACTED_DIR" ]]; then
                 ELF_PATH="$(find_elf_in_dir "$LAST_EXTRACTED_DIR" || true)"
             fi
-            if [[ -z "$ELF_PATH" ]]; then
-                for cand_dir in "$SCRIPT_DIR/data/game_us" "$SCRIPT_DIR/data/game_jp" "$SCRIPT_DIR/data"; do
-                    [[ -d "$cand_dir" ]] || continue
-                    ELF_PATH="$(find_elf_in_dir "$cand_dir" || true)"
-                    [[ -n "$ELF_PATH" ]] && break
-                done
-            fi
+        elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && (command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1); then
+            exit 0
         fi
     fi
 
@@ -484,7 +738,7 @@ if [[ ! -x "$RUNNER" ]]; then
     exit 1
 fi
 
-# ── Paths, saves, cache & settings sync for RecompLauncher ───────────────────
+# ── Paths, saves, cache & settings sync (RecompLauncher + standalone config/) ─
 RUNNER_INI="${RUNNER}.settings.ini"
 EXT_INI=""
 LOG_DIR="$SCRIPT_DIR/logs"
@@ -521,6 +775,39 @@ if [[ -n "$RECOMP_DATA" ]]; then
             export PS2X_WINDOW_MODE="${PS2X_WINDOW_MODE:-borderless}"
         fi
     fi
+else
+    # Standalone Linux / Steam Deck: keep user settings inside ./config/ so extracting
+    # a newer release archive over an existing folder never wipes settings or controls.
+    CONFIG_DIR="$SCRIPT_DIR/config"
+    mkdir -p "$CONFIG_DIR"
+    EXT_INI="$CONFIG_DIR/ps2EntryRunner.settings.ini"
+    EXT_CONTROLS="$CONFIG_DIR/ps2EntryRunner.controls.ini"
+
+    if [[ ! -f "$EXT_INI" ]]; then
+        for legacy_ini in "$RUNNER_INI" "$SCRIPT_DIR/ps2EntryRunner.settings.ini" "$SCRIPT_DIR/ps2EntryRunner_jp.settings.ini"; do
+            if [[ -f "$legacy_ini" ]]; then
+                cp -f "$legacy_ini" "$EXT_INI" || true
+                break
+            fi
+        done
+    fi
+    if [[ ! -f "$EXT_CONTROLS" ]]; then
+        for legacy_ctrl in "${RUNNER}.controls.ini" "$SCRIPT_DIR/ps2EntryRunner.controls.ini" "$SCRIPT_DIR/ps2EntryRunner_jp.controls.ini"; do
+            if [[ -f "$legacy_ctrl" ]]; then
+                cp -f "$legacy_ctrl" "$EXT_CONTROLS" || true
+                break
+            fi
+        done
+    fi
+    if [[ ! -f "$CONFIG_DIR/.config_schema_v090" ]]; then
+        for legacy_mark in "$SCRIPT_DIR/.config_schema_v090" "$SCRIPT_DIR/.config_schema_v090_jp"; do
+            if [[ -f "$legacy_mark" ]]; then
+                cp -f "$legacy_mark" "$CONFIG_DIR/.config_schema_v090" || true
+                break
+            fi
+        done
+    fi
+    export PS2X_SETTINGS_FILE="$EXT_INI"
 fi
 
 migrate_ini_v090() {
@@ -556,6 +843,7 @@ PS2X_DLSS_PRESET=auto
 PS2X_DLSS_RR_PRESET=auto
 PS2X_DRAW_DISTANCE=1
 PS2X_DYNAMIC_FPS=0
+PS2X_FPS_POS=top_right
 PS2X_FRAME_GEN=off
 PS2X_GSN_ANISO=1
 PS2X_GSN_MSAA=1
@@ -565,9 +853,11 @@ PS2X_HIDE_HUD=0
 PS2X_INPUT_PRESET=classic
 PS2X_LANG=${saved_lang}
 PS2X_MOUSE_AIM=off
+PS2X_MUTE_BG=1
 PS2X_NATIVE_BLUR=1
 PS2X_OUTLINES=1
 PS2X_PAD_PROMPTS=auto
+PS2X_PAUSE_MENU=auto
 PS2X_POST_AA=off
 PS2X_PRESENT_FILTER=1
 PS2X_PRESENT_PACING=mailbox
@@ -608,8 +898,7 @@ if [[ "${PS2X_SKIP_CONFIG_MIGRATION:-0}" != "1" ]]; then
     if [[ -n "$RECOMP_DATA" ]]; then
         migrate_ini_v090 "$EXT_INI" "$(dirname -- "$EXT_INI")/.config_schema_v090"
     else
-        migrate_ini_v090 "$SCRIPT_DIR/ps2EntryRunner.settings.ini" "$SCRIPT_DIR/.config_schema_v090"
-        migrate_ini_v090 "$SCRIPT_DIR/ps2EntryRunner_jp.settings.ini" "$SCRIPT_DIR/.config_schema_v090_jp"
+        migrate_ini_v090 "$EXT_INI" "$CONFIG_DIR/.config_schema_v090"
     fi
 fi
 
@@ -635,6 +924,9 @@ export PS2X_LANG="${PS2X_LANG:-auto}"
 export PS2X_THEME="${PS2X_THEME:-light}"
 export PS2X_PAD_PROMPTS="${PS2X_PAD_PROMPTS:-auto}"
 export PS2X_HIDE_HUD="${PS2X_HIDE_HUD:-0}"
+export PS2X_MUTE_BG="${PS2X_MUTE_BG:-1}"
+export PS2X_PAUSE_MENU="${PS2X_PAUSE_MENU:-auto}"
+export PS2X_FPS_POS="${PS2X_FPS_POS:-top_right}"
 
 # Steam Deck (1280x800, 16:10) vs desktop Linux aspect, scale & perf bar defaults when not overridden
 if [[ "${SteamDeck:-0}" == "1" ]]; then
@@ -721,4 +1013,10 @@ while true; do
     fi
     break
 done
+if [[ $rc -ne 0 ]]; then
+    show_error "The game exited unexpectedly (code $rc).
+
+Log file:
+  $LOG_FILE"
+fi
 exit "$rc"

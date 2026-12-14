@@ -146,13 +146,14 @@ public static class ExaDiscInstaller
         return data;
     }
 
-    private static void CopyLogicalToFile(FileStream stream, SectorLayout layout, long offset, long size, string output, string progressFile, string entryPath, ref long copied, long total) {
+    private static void CopyLogicalToFile(FileStream stream, SectorLayout layout, long offset, long size, string output, string progressFile, string entryPath, ref long copied, long total, CancellationToken cancel) {
         using (var target = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
             if (layout.Stride == 2048 && layout.DataOffset == 0) {
                 var buffer = new byte[1024 * 1024];
                 stream.Position = offset;
                 long left = size;
                 while (left > 0) {
+                    cancel.ThrowIfCancellationRequested();
                     int length = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
                     if (length == 0) throw new EndOfStreamException();
                     target.Write(buffer, 0, length);
@@ -168,6 +169,7 @@ public static class ExaDiscInstaller
                 long cur = offset;
                 long left = size;
                 while (left > 0) {
+                    cancel.ThrowIfCancellationRequested();
                     long startSector = cur / 2048;
                     int inSector = (int)(cur % 2048);
                     int sectorsNeeded = (int)Math.Min(burstSectors, (inSector + left + 2047) / 2048);
@@ -175,6 +177,7 @@ public static class ExaDiscInstaller
                     int rawBytes = sectorsNeeded * layout.Stride;
                     int got = 0;
                     while (got < rawBytes) {
+                        cancel.ThrowIfCancellationRequested();
                         int n = stream.Read(rawBuf, got, rawBytes - got);
                         if (n == 0) throw new EndOfStreamException();
                         got += n;
@@ -283,7 +286,7 @@ public static class ExaDiscInstaller
         return null;
     }
 
-    public static void Install(string discFile, string destination, string progressFile) {
+    public static void Install(string discFile, string destination, string progressFile, CancellationToken cancel = default(CancellationToken)) {
         destination = Path.GetFullPath(destination);
         if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Game data already exists. The installer never overwrites an installation.");
         string parent = Path.GetDirectoryName(destination);
@@ -291,6 +294,7 @@ public static class ExaDiscInstaller
         if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0) throw new IOException("The install directory must not be a link.");
         string staging = Path.Combine(parent, ".install-" + Guid.NewGuid().ToString("N"));
         try {
+            cancel.ThrowIfCancellationRequested();
             Progress(progressFile, "installing", "Checking disc image...", 0);
             using (var stream = new FileStream(discFile, FileMode.Open, FileAccess.Read, FileShare.Read)) {
                 SectorLayout layout = DetectLayout(stream);
@@ -323,17 +327,20 @@ public static class ExaDiscInstaller
                 Directory.CreateDirectory(staging);
                 long copied = 0;
                 foreach (var entry in files) {
+                    cancel.ThrowIfCancellationRequested();
                     string output = Path.GetFullPath(Path.Combine(staging, entry.Path.Replace('/', Path.DirectorySeparatorChar)));
                     if (!output.StartsWith(staging + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsafe extraction path.");
                     Directory.CreateDirectory(Path.GetDirectoryName(output));
-                    CopyLogicalToFile(stream, layout, entry.Offset, entry.Size, output, progressFile, entry.Path, ref copied, total);
+                    CopyLogicalToFile(stream, layout, entry.Offset, entry.Size, output, progressFile, entry.Path, ref copied, total, cancel);
                 }
+                cancel.ThrowIfCancellationRequested();
                 File.WriteAllText(Path.Combine(staging, "install.json"), Json.Serialize(new { schema = 1, game = matchedRegion.Serial, region = matchedRegion.Region, elf = matchedRegion.ElfName, elfSha256 = elfHash, files = files.Select(f => new { path = f.Path, size = f.Size }).ToArray() }));
             }
+            cancel.ThrowIfCancellationRequested();
             Directory.Move(staging, destination);
             Progress(progressFile, "finished", "Game installed. Select Play to start.", 100);
         } catch (Exception error) {
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            if (Directory.Exists(staging)) { try { Directory.Delete(staging, true); } catch { } }
             Progress(progressFile, "error", error.Message, 0);
             throw;
         }
@@ -358,7 +365,7 @@ public static class ExaDiscInstaller
         }
     }
 
-    public static void InstallFolder(string sourceFolder, string destination, string progressFile) {
+    public static void InstallFolder(string sourceFolder, string destination, string progressFile, CancellationToken cancel = default(CancellationToken)) {
         sourceFolder = Path.GetFullPath(sourceFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         destination = Path.GetFullPath(destination);
         if (!Directory.Exists(sourceFolder)) throw new DirectoryNotFoundException("Selected game folder does not exist.");
@@ -371,6 +378,7 @@ public static class ExaDiscInstaller
         if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0) throw new IOException("The install directory must not be a link.");
         string staging = Path.Combine(parent, ".install-" + Guid.NewGuid().ToString("N"));
         try {
+            cancel.ThrowIfCancellationRequested();
             Progress(progressFile, "installing", "Checking extracted game folder...", 0);
             var files = new List<FolderEntry>();
             EnumerateFolder(sourceFolder, sourceFolder, "", files, new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0);
@@ -395,6 +403,7 @@ public static class ExaDiscInstaller
             long copied = 0;
             var buffer = new byte[1024 * 1024];
             foreach (var entry in files) {
+                cancel.ThrowIfCancellationRequested();
                 string output = Path.GetFullPath(Path.Combine(staging, entry.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
                 if (!output.StartsWith(staging + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsafe destination path.");
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
@@ -402,17 +411,19 @@ public static class ExaDiscInstaller
                 using (var dst = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
                     int n;
                     while ((n = src.Read(buffer, 0, buffer.Length)) > 0) {
+                        cancel.ThrowIfCancellationRequested();
                         dst.Write(buffer, 0, n);
                         copied += n;
                         Progress(progressFile, "installing", "Copying " + entry.RelativePath, (int)(copied * 99 / Math.Max(1, total)));
                     }
                 }
             }
+            cancel.ThrowIfCancellationRequested();
             File.WriteAllText(Path.Combine(staging, "install.json"), Json.Serialize(new { schema = 1, game = matchedRegion.Serial, region = matchedRegion.Region, elf = matchedRegion.ElfName, elfSha256 = elfHash, files = files.Select(f => new { path = f.RelativePath, size = f.Size }).ToArray() }));
             Directory.Move(staging, destination);
             Progress(progressFile, "finished", "Game installed. Select Play to start.", 100);
         } catch (Exception error) {
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            if (Directory.Exists(staging)) { try { Directory.Delete(staging, true); } catch { } }
             Progress(progressFile, "error", error.Message, 0);
             throw;
         }

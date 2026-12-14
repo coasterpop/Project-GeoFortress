@@ -1984,7 +1984,11 @@ private:
             // still sample the same region of the atlas. They stretch only over a 16:9 frame: art on black keeps
             // its scale. A draw cut by a narrower scissor (a sweep inside a menu panel) is not a screen layer.
             const bool wholeWidth = st.scissor[0] == 0 && ti < nt && uint32_t(st.scissor[2]) + 1u >= narrow[ti];
-            if (ti < nt && per == 3u && !overlay && wholeWidth && d.count >= 3 &&
+            // Full-width untextured depth-clear passes (e.g. LargeMap 0x1E0820 Z-clear strips before 2D map icons)
+            // must span the full widened target even inside a worldOverlay() hook, otherwise uncleared 3D terrain
+            // depth outside the 4:3 middle clips world-projected icons and effects along the 4:3 edges.
+            const bool depthClearLayer = !tex && st.depthWrite && st.depthTest == DepthTest::Off;
+            if (ti < nt && per == 3u && (!overlay || depthClearLayer) && wholeWidth && d.count >= 3 &&
                 (!tex || tex->kind != Texture::Kind::Pixels || (filled && !centeredFullArt)))
             {
                 float x0 = 1e9f, x1 = -1e9f;

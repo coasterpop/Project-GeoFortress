@@ -5,7 +5,7 @@
 Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland / SEGA, 2007)
 
 <p>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.1%20Beta-C88A2E?style=flat&labelColor=1C2128" alt="Version 0.9.1 Beta" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.1.1%20Beta-C88A2E?style=flat&labelColor=1C2128" alt="Version 0.9.1.1 Beta" /></a>
   <a href="https://github.com/coasterpop/Project-GeoFortress/releases"><img src="https://img.shields.io/badge/platform-Windows%20%26%20Linux%20x64-2F6F9F?style=flat&labelColor=1C2128" alt="Windows and Linux x64" /></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/renderer-Vulkan%201.2%2B-A63A3A?style=flat&labelColor=1C2128&logo=vulkan&logoColor=white" alt="Vulkan 1.2+" /></a>
   <a href="#features"><img src="https://img.shields.io/badge/disc-USA%20%26%20Japan-2E7D5B?style=flat&labelColor=1C2128" alt="USA and Japan" /></a>
@@ -43,7 +43,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 **Project Geo-Fortress** rebuilds _Shining Force EXA_ into a native x64 executable for Windows and Linux / Steam Deck on top of [PS2Recomp](https://github.com/ran-j/PS2Recomp). Emotion Engine game code and IOP sound drivers are statically recompiled to C++ and paired with a custom Vulkan 1.2+ Geo renderer drawing directly from engine-level geometry, textures, and UI.
 
 > [!IMPORTANT]
-> **Status** — `0.9.1 Beta`, playable on Windows x64 (plus an experimental Linux x64 / Steam Deck build) for both USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases at native 60 FPS, with optional 120/144/240 Hz 3D interpolation and Dynamic FPS. Includes the upgraded optional Geo RT renderer (`Normal` and `High` quality tiers), native keyboard & mouse controls with full remapping, AMD FSR 3.1/4 (with FSR 3.1.4 built in on Linux), NVIDIA DLSS 3/4/4.5, DLSS Ray Reconstruction, and hardware-gated DLSS Frame Generation (all optional features disabled by default). See [CHANGELOG.md](CHANGELOG.md) for recent changes. A full start-to-finish playthrough has not been verified yet.
+> **Status** — `0.9.1.1 Beta`, playable on Windows x64 (plus an experimental Linux x64 / Steam Deck build) for both USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases at native 60 FPS, with optional 120/144/240 Hz 3D interpolation and Dynamic FPS. Includes the upgraded optional Geo RT renderer (`Normal` and `High` quality tiers), native keyboard & mouse controls with full remapping, AMD FSR 3.1/4 (with FSR 3.1.4 built in on Linux), NVIDIA DLSS 3/4/4.5, DLSS Ray Reconstruction, and hardware-gated DLSS Frame Generation (all optional features disabled by default). See [CHANGELOG.md](CHANGELOG.md) for recent changes. A full start-to-finish playthrough has not been verified yet.
 
 > [!WARNING]
 > **Bring your own disc** — This repository and its releases contain no copyrighted game assets. You must supply your own USA (`SLUS-21567`) or Japan (`SLPM-66646`) copy of _Shining Force EXA_.
@@ -150,12 +150,12 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 - **Vulkan 1.2+ Geo Renderer** — Draws directly from game meshes, skinning, textures, and 2D producers using cross-vendor SPIR-V 1.5 shaders. Supports live `1×–10×` scaling, MSAA, anisotropic filtering, FXAA/SMAA, output scaling filters with RCAS sharpening, model outlines, draw distance and culling controls, plus live switching to `paraLLEl-GS` (up to `16:9`).
 - **Geo RT v2 & Upscaling** — Optional hardware ray tracing (`Normal` and `High` tiers) with soft shadows, reflections, GI, refraction, RTAO, and volumetric lighting, denoised by ReBLUR, DLSS Ray Reconstruction, or SVGF. AMD FSR 3.1/4, NVIDIA DLSS 3/4/4.5, and live DLSS Frame Generation (`2x`–`4x` on Windows) work on both Classic Geo and Geo RT — all off by default.
-- **Widescreen & Ultrawide** — Live `4:3`, `16:10`, `16:9`, `21:9`, and `32:9` aspect ratios with unstretched HUD, portraits, and FMVs.
+- **Widescreen & Ultrawide** — Live `4:3`, `16:10`, `16:9`, `21:9`, and `32:9` aspect ratios with unstretched HUD, portraits, FMVs, and extended full-width `LargeMap` view.
 - **60 FPS & High-FPS Interpolation** — Native 60 FPS gameplay (30 FPS optional), `120 / 144 / 240 Hz` and `Match Hz` 3D interpolation, `Dynamic FPS`, and live `Mailbox` / `FIFO` / `Off` VSync modes.
 - **Dual-Region & Unicode Support** — Full parity for USA (`SLUS-21567`) and Japan (`SLPM-66646`) releases side by side, with automatic region detection, separate savestates, and full Unicode path support.
-- **In-Game Overlay & QoL** — 7-language UI with `Light` / `Dark` / `Auto` themes, save states manager with thumbnails (slots 1–9), `F2` HUD toggle, performance telemetry (`F3`), intro skip, gamepad prompts, and `F12` cropped PNG screenshots.
-- **Audio, Video & Input** — Recompiled IOP sound drivers on a 48 kHz host mixer with reverb and live volume control, FFmpeg FMV playback, SDL3 gamepad support with rumble, native keyboard and mouse controls (4 presets plus custom remapping, 3D mouse aiming, contextual menu mouse, and custom auto-hiding cursor), and file-backed memory cards.
-- **Launcher & Disc Installer** — `GeoFortress.exe` verifies and extracts `.iso`, `.chd`, `.bin/.cue`, or disc folders, runs a pre-launch system check, imports PS2/PCSX2 saves, and checks GitHub for updates.
+- **In-Game Overlay & QoL** — 7-language UI with `Light` / `Dark` / `Auto` themes, System-first `F1` menu with configurable Pause in menu (`Auto` / `On` / `Off`), Mute in background, save states manager with thumbnails, `Overwrite?` confirmation, and one-step Undo (slots 1–9), `F2` HUD toggle, performance telemetry (`F3`) with selectable screen corner, intro skip, HD button prompt overrides (`PlayStation`, `Xbox / Deck`, `Keyboard & Mouse`, or `Auto`), and `F12` cropped PNG screenshots.
+- **Audio, Video & Input** — Recompiled IOP sound drivers on a 48 kHz host mixer with reverb and live volume control, FFmpeg FMV playback, SDL3 gamepad support with rumble and full 16-button dual-slot gamepad remapping + trigger threshold, native keyboard and mouse controls (4 presets plus custom remapping, 3D mouse aiming, contextual menu mouse, and custom auto-hiding cursor), and file-backed memory cards.
+- **Launcher & Disc Installer** — `GeoFortress.exe` verifies and extracts `.iso`, `.chd`, `.bin/.cue`, or disc folders (including drag-and-drop), runs a pre-launch system check, imports and backs up PS2/PCSX2 saves, provides one-click quick presets with Undo, and checks GitHub for updates. On Linux, `GeoFortress.sh` supports `--us`, `--jp`, `--region=`, `--install-desktop`, `--download-upscalers`, `--check-gpu`, `--help`, and desktop disc/region pickers.
 
 ---
 
@@ -190,20 +190,21 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 </table>
 
 > [!TIP]
-> **Undub & upgrading** — Community Undub patches applied to a clean USA (`SLUS-21567`) Redump ISO (with the original executable intact) work out of the box. Releases are self-contained; keep `data/`, `saves/`, `states/`, `runtime/upscalers/`, `runtime/ps2EntryRunner.settings.ini`, and `runtime/ps2EntryRunner.controls.ini` (plus `_jp` equivalents for Japan) when updating.
+> **Undub & upgrading** — Community Undub patches applied to a clean USA (`SLUS-21567`) Redump ISO (with the original executable intact) work out of the box. Releases are self-contained; keep `data/`, `saves/`, `config/` (`config/ps2EntryRunner.settings.ini`, `config/ps2EntryRunner.controls.ini`, `config/settings.json`), and `runtime/upscalers/` (or `mc0/`, `mc1/`, `states/`, `upscalers/` on Linux) when updating. Legacy `generated/launcher/settings.json` and `runtime/ps2EntryRunner*.{settings,controls}.ini` files are migrated into `config/` automatically.
 
 ---
 
 ## Controls
 
-Native keyboard, mouse, and gamepad controls are configurable in both the in-game `F1` `Controls` tab and the Windows launcher (`Settings → Controls`), saved to `ps2EntryRunner.controls.ini` alongside `ps2EntryRunner.settings.ini`:
+Native keyboard, mouse, and gamepad controls are configurable in both the in-game `F1` `Controls` tab and the Windows launcher (`Settings → Controls`), saved to `config/ps2EntryRunner.controls.ini` alongside `config/ps2EntryRunner.settings.ini`:
 
-- **Presets** — `Classic` (default), `PC Mouse + WASD`, `Keyboard Arrows`, `Left-Hand Mouse`, and `Custom` (dual-slot remapping for all gameplay actions and hotkeys, including mouse buttons and scroll wheel, with live conflict highlighting).
+- **Keyboard & Mouse presets** — `Classic` (default), `PC Mouse + WASD`, `Keyboard Arrows`, `Left-Hand Mouse`, and `Custom` (dual-slot remapping for all gameplay actions and hotkeys, including mouse buttons and scroll wheel, with live conflict highlighting).
+- **Gamepad remapping** — Full 16-button dual-slot PS2 gamepad remapping and analog trigger threshold (`L2` / `R2`), configurable in both the Windows launcher (`Controls → Gamepad`) and the in-game `F1` `Controls` tab.
 - **Mouse aiming & cursor** — Optional 3D cursor aiming (`Off`, `Aim & Cast`, `Aim Only`), contextual left/right-click confirm and cancel in menus and dialogs, custom DPI-aware cursor with idle auto-hide, and `Hold` / `Toggle` walk modifier.
 
 | Shortcut | Action |
 | --- | --- |
-| `R1 + Select`, `Esc`, `F1` | Toggle in-game settings overlay (`Display`, `Graphics`, `RT & Upscaling`, `Audio & QoL`, `Controls`, `States`, `System`) |
+| `R1 + Select`, `Esc`, `F1` | Toggle in-game settings overlay (`System`, `Display`, `Graphics`, `RT & Upscaling`, `Audio & QoL`, `Controls`, `States`) |
 | `Alt + Enter` | Switch between windowed and borderless fullscreen display modes |
 | `F2` | Hide or show gameplay HUD while keeping dialogs and menus visible |
 | `F3` | Cycle the live performance overlay (`Compact`, `Top Bar`, `Detailed`, or `Off`) |
@@ -212,7 +213,7 @@ Native keyboard, mouse, and gamepad controls are configurable in both the in-gam
 | `F5` / `F9` | Quick-save or quick-load the active savestate slot across Geo and `paraLLEl-GS` |
 | `F6` / `F7` | Select the previous or next savestate slot (slots 1–9) |
 
-Launcher and in-game settings stay synchronized in `ps2EntryRunner.settings.ini` and `ps2EntryRunner.controls.ini`.
+Launcher and in-game settings stay synchronized in `config/ps2EntryRunner.settings.ini` and `config/ps2EntryRunner.controls.ini`.
 
 ---
 
@@ -244,7 +245,7 @@ Prerequisites: Git, CMake, Python 3, and Visual Studio 2022 or 2026 (CMake 4.2+ 
 <details>
 <summary>Environment variables</summary>
 
-Set before launch (values saved in `ps2EntryRunner.settings.ini` take precedence):
+Set before launch (values saved in `config/ps2EntryRunner.settings.ini` take precedence):
 
 | Variable | Effect |
 | --- | --- |
@@ -269,7 +270,9 @@ Set before launch (values saved in `ps2EntryRunner.settings.ini` take precedence
 | `PS2X_LANG=auto` | Interface language (`auto` default, `zh`, `en`, `fr`, `ja`, `pt`, `ru`, `es`) |
 | `PS2X_THEME=light` | Interface theme (`light` default, `dark`, `auto`) |
 | `PS2X_SHOW_FPS=1` | Performance overlay (`0` Off, `1` Compact default, `bar` Top Bar, `2` Detailed) |
-| `PS2X_PAD_PROMPTS=auto` | Gamepad button prompts (`auto` default, `ps`, `xbox`) |
+| `PS2X_FPS_POS=top_right` | Screen corner for Compact and Detailed `F3` overlay (`top_right` default, `top_left`, `bottom_left`, `bottom_right`) |
+| `PS2X_PAD_PROMPTS=auto` | Button prompts (`auto` default, `ps`, `xbox`, `kbm`) |
+| `PS2X_PAUSE_MENU=auto` | Pause gameplay and audio in the `F1` menu (`auto` default keeps Display/Graphics/RT live, `on`, `off`) |
 | `PS2X_INPUT_PRESET=classic` | Keyboard & mouse preset (`classic` default, `pc_mouse`, `keyboard_arrows`, `left_hand`, `custom`) |
 | `PS2X_MOUSE_AIM=off` | 3D mouse aiming mode (`off` default, `aim_cast`, `aim_only`) |
 | `PS2X_CURSOR_AUTOHIDE=1` | Auto-hide mouse cursor when idle (`1` on default, `0` off) |
@@ -288,6 +291,7 @@ Set before launch (values saved in `ps2EntryRunner.settings.ini` take precedence
 | `PS2X_AUDIO_VOLUME=100` | Master audio volume (`0`–`100`, `100` default) |
 | `PS2X_AUDIO_INTERP=sinc` | SPU2 voice interpolation (`sinc` default, `cubic`, `gaussian`) |
 | `PS2X_AUDIO_MUTE=1` | Start muted (`M` toggles in-game; `F10` in mouse presets) |
+| `PS2X_MUTE_BG=1` | Mute audio automatically when the game window loses focus (`1` on default, `0` off) |
 | `PS2X_IOP_NATIVE=0` | Run interpreted sound IRX instead of recompiled modules |
 | `PS2X_SOUND_NATIVE=0` | Use disc `libsd` + SPU2 model instead of host mixer |
 | `PS2X_PAD_HLE=0` | Route pad input through disc IRX / SIO2 |
@@ -353,4 +357,4 @@ Project Geo-Fortress is an independent, non-commercial fan project and is not af
 This repository and its releases do not contain or distribute copyrighted game binaries, disc data, or BIOS files. You must provide your own legally obtained USA (`SLUS-21567`) or Japan (`SLPM-66646`) copy of _Shining Force EXA_.
 
 - **Project license** — Source code is licensed under GNU GPL v3.0 ([LICENSE](LICENSE)), matching [PS2Recomp](https://github.com/ran-j/PS2Recomp).
-- **Third-party components** — [PS2Recomp](https://github.com/ran-j/PS2Recomp) (GPL-3.0), [libchdr](https://github.com/rtissera/libchdr) (BSD-3-Clause), AMD FidelityFX SDK (MIT, built in on Linux), SDL3 (zlib), FFmpeg (LGPL/GPL), Dear ImGui (MIT), paraLLEl-GS (MIT), SMAA (MIT), and embedded SIL OFL 1.1 fonts (Cinzel, Plus Jakarta Sans, JetBrains Mono). Full license texts are included in `licenses/` in each release package.
+- **Third-party components** — [PS2Recomp](https://github.com/ran-j/PS2Recomp) (GPL-3.0), [libchdr](https://github.com/rtissera/libchdr) (BSD-3-Clause, with LZMA SDK), AMD FidelityFX SDK (MIT, built in on Linux), SDL3 (zlib), FFmpeg (LGPL-2.1, plus Windows runtime dependencies zlib, brotli, libjxl, and libwebp), Dear ImGui (MIT), paraLLEl-GS (LGPL-3.0) with Granite (MIT), VMA (MIT), Volk (MIT), raylib (zlib), zstd (BSD-3-Clause), SMAA (MIT), and embedded SIL OFL 1.1 fonts (Cinzel, Plus Jakarta Sans, JetBrains Mono). Full license texts are included in `licenses/` in each release package.

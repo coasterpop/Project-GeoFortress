@@ -7,6 +7,7 @@
 #include "sfexa_side_camera_policy.h"
 #include "sfexa_pt_scene.h"
 #include "runtime/ps2_host_menu.h"
+#include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -222,6 +223,137 @@ void mapTile(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
         SfexaSideCamera::writeFloat(rdram,desc,origX);
     }
 }
+PS2Runtime::RecompiledFunction mapRectVisibleOriginal{};
+// 0x276460(x, y, w, h) (leaf, US==JP): 2D visibility test called exclusively by LargeMap icon/portrait/marker
+// draws (0x2BEFF0, 0x2BF270, 0x2BF5D0, 0x2C04F0, 0x2C0790). Original checks [-w..512] x [-h..416]; widen X to
+// [-w - side .. 512 + side] when side expansion is active so icons/portraits never pop at the 4:3 edge.
+void mapRectVisible(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const float side=ps2_host_menu::sideColumns();
+    if(!ps2_host_menu::sideExpansion() || side<=0.f)
+        return mapRectVisibleOriginal(rdram,ctx,runtime);
+    const float x=ctx->f[12], y=ctx->f[13], w=ctx->f[14], h=ctx->f[15];
+    const bool in=(x>=-w-side) && (y>=-h) && (x<=512.f+side) && (y<=416.f);
+    SET_GPR_U64(ctx,2,in?1u:0u);
+    ctx->pc=GPR_U32(ctx,31);
+}
+PS2Runtime::RecompiledFunction mapPulseRingOriginal{};
+// 0x2BFF90(r, g, b, a, cx, cy, radius, thickness) (US==JP): draws the LargeMap player pulsing ring as 32x3
+// triangle-strip quads. Original culls each quad against [0..512] x [0..416]; widen X to [-side .. 512 + side]
+// when side expansion is active, preserving exact geometry, colors, and the 0x2C0480 screen-producer RA tag.
+void mapPulseRing(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    const float side=ps2_host_menu::sideColumns();
+    if(!ps2_host_menu::sideExpansion() || side<=0.f)
+        return mapPulseRingOriginal(rdram,ctx,runtime);
+    const auto fnSetState=runtime->lookupFunction(0x1A7A90u);
+    const auto fnBegin=runtime->lookupFunction(0x12EB50u);
+    const auto fnAdvance=runtime->lookupFunction(0x12EC00u);
+    const auto fnCommit=runtime->lookupFunction(0x12EB60u);
+    if(!fnSetState || !fnBegin || !fnAdvance || !fnCommit)
+        return mapPulseRingOriginal(rdram,ctx,runtime);
+
+    const uint32_t r=GPR_U32(ctx,4)&0xFFu;
+    const uint32_t g=GPR_U32(ctx,5)&0xFFu;
+    const uint32_t b=GPR_U32(ctx,6)&0xFFu;
+    const uint32_t a=GPR_U32(ctx,7)&0xFFu;
+    const float cx=ctx->f[12], cy=ctx->f[13], radius=ctx->f[14], thickness=ctx->f[15];
+
+    R5900Context tmp=*ctx;
+    R5900Context *tp=&tmp;
+    SET_GPR_U64(tp,4,0x48u);
+    SET_GPR_U64(tp,5,0u);
+    SET_GPR_U32(tp,31,0x2C0044u);
+    tp->pc=0x1A7A90u;
+    fnSetState(rdram,tp,runtime);
+
+    // 4 concentric ring radii and vertex colors, matching 0x2BFF90 disassembly (0x2C0044..0x2C0150).
+    const float radii[4]={
+        -radius-0.50f*thickness,
+        -radius-0.35f*thickness,
+        -radius-0.30f*thickness,
+        -radius+0.50f*thickness
+    };
+    const uint32_t alphas[4]={0u,a,a,0u};
+    constexpr float kTwoPiOver32=6.28318530717958647692f/32.0f;
+    float px[32][4], py[32][4];
+    for(int i=0;i<32;++i) {
+        const float theta=float(i)*kTwoPiOver32;
+        const float s=std::sin(theta);
+        const float c=std::cos(theta);
+        for(int k=0;k<4;++k) {
+            px[i][k]=cx-radii[k]*s;
+            py[i][k]=cy-radii[k]*c;
+        }
+    }
+
+    const float minX=-side;
+    const float maxX=512.f+side;
+    constexpr float minY=0.f;
+    constexpr float maxY=416.f;
+    auto writeU32=[rdram](uint32_t addr,uint32_t v) {
+        const uint32_t phys=addr&0x1FFFFFFFu;
+        if(phys+4u<=0x02000000u) std::memcpy(rdram+phys,&v,sizeof(v));
+    };
+    auto writeU64=[rdram](uint32_t addr,uint64_t v) {
+        const uint32_t phys=addr&0x1FFFFFFFu;
+        if(phys+8u<=0x02000000u) std::memcpy(rdram+phys,&v,sizeof(v));
+    };
+    auto toFixedX=[](float x) -> uint32_t {
+        return static_cast<uint32_t>(static_cast<int32_t>(((2048.f+x)-256.f)*16.f));
+    };
+    auto toFixedY=[](float y) -> uint32_t {
+        return static_cast<uint32_t>(static_cast<int32_t>(((2048.f+y)-208.f)*16.f));
+    };
+
+    for(int i=0;i<32;++i) {
+        const int j=(i+1)&31;
+        for(int band=0;band<3;++band) {
+            const float x0=px[i][band],   y0=py[i][band];
+            const float x1=px[j][band],   y1=py[j][band];
+            const float x2=px[i][band+1], y2=py[i][band+1];
+            const float x3=px[j][band+1], y3=py[j][band+1];
+            if((x0<minX && x1<minX && x2<minX && x3<minX) ||
+               (x0>=maxX && x1>=maxX && x2>=maxX && x3>=maxX) ||
+               (y0<minY && y1<minY && y2<minY && y3<minY) ||
+               (y0>=maxY && y1>=maxY && y2>=maxY && y3>=maxY)) {
+                continue;
+            }
+            SET_GPR_U64(tp,4,0u);
+            SET_GPR_U32(tp,31,0x2C02B8u);
+            tp->pc=0x12EB50u;
+            fnBegin(rdram,tp,runtime);
+            const uint32_t buf=GPR_U32(tp,2);
+            if(!buf || ((buf&0x1FFFFFFFu)+0x90u>0x02000000u)) continue;
+
+            writeU64(buf+0x00u,0x2002400000008004ull);
+            writeU64(buf+0x08u,0x41ull);
+            const uint32_t a0=alphas[band], a1=alphas[band+1];
+            const float vx[4]={x0,x1,x2,x3};
+            const float vy[4]={y0,y1,y2,y3};
+            const uint32_t va[4]={a0,a0,a1,a1};
+            for(uint32_t k=0;k<4;++k) {
+                const uint32_t base=buf+0x10u+k*0x20u;
+                writeU32(base+0x00u,r);
+                writeU32(base+0x04u,g);
+                writeU32(base+0x08u,b);
+                writeU32(base+0x0Cu,va[k]);
+                writeU32(base+0x10u,toFixedX(vx[k]));
+                writeU32(base+0x14u,toFixedY(vy[k]));
+                writeU32(base+0x18u,0x00FFFFFFu);
+                writeU32(base+0x1Cu,0u);
+            }
+            SET_GPR_U32(tp,4,buf+0x90u);
+            SET_GPR_U32(tp,31,0x2C0478u);
+            tp->pc=0x12EC00u;
+            fnAdvance(rdram,tp,runtime);
+            const uint32_t commitArg=GPR_U32(tp,2);
+            SET_GPR_U32(tp,4,commitArg);
+            SET_GPR_U32(tp,31,0x2C0480u);
+            tp->pc=0x12EB60u;
+            fnCommit(rdram,tp,runtime);
+        }
+    }
+    ctx->pc=GPR_U32(ctx,31);
+}
 PS2Runtime::RecompiledFunction visibleOriginal{};
 // 0x28FB20 (leaf): a0 = projected point (x, y, z), f12 = radius. 0 visible; 1 behind, 2 above 74, 3 below 416,
 // 4 left of the screen, 5 right of it.
@@ -350,6 +482,10 @@ void apply(PS2Runtime &runtime) {
     if(digitSizeOriginal)runtime.registerFunction(0x1DD9E0u,digitSize);
     mapTileOriginal=runtime.lookupFunction(0x275930u);
     if(mapTileOriginal)runtime.registerFunction(0x275930u,mapTile);
+    mapRectVisibleOriginal=runtime.lookupFunction(0x276460u);
+    if(mapRectVisibleOriginal)runtime.registerFunction(0x276460u,mapRectVisible);
+    mapPulseRingOriginal=runtime.lookupFunction(0x2BFF90u);
+    if(mapPulseRingOriginal)runtime.registerFunction(0x2BFF90u,mapPulseRing);
     visibleOriginal=runtime.lookupFunction(0x28FB20u);
     if(visibleOriginal)runtime.registerFunction(0x28FB20u,visible);
     onScreenOriginal=runtime.lookupFunction(0x286D60u);

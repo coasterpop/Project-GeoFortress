@@ -40,11 +40,11 @@ public static class Ps2SaveImporter
         return InspectMemoryCard(sourcePath);
     }
 
-    public static Ps2SaveImportResult Import(string sourcePath, string mc0Directory, bool allowOverwrite)
+    public static Ps2SaveImportResult Import(string sourcePath, string targetMcDirectory, bool allowOverwrite)
     {
         if (string.IsNullOrWhiteSpace(sourcePath))
             throw new ArgumentException("No save source was selected.");
-        if (string.IsNullOrWhiteSpace(mc0Directory))
+        if (string.IsNullOrWhiteSpace(targetMcDirectory))
             throw new ArgumentException("Target memory card folder is not configured.");
 
         Dictionary<string, Dictionary<string, byte[]>> saves;
@@ -61,25 +61,27 @@ public static class Ps2SaveImporter
         if (saves.Count == 0)
             throw new InvalidDataException("No Shining Force EXA (SLUS-21567 / SLPM-66646) saves were found in the selected source.");
 
-        Directory.CreateDirectory(mc0Directory);
+        Directory.CreateDirectory(targetMcDirectory);
 
-        var result = new Ps2SaveImportResult { TargetDirectory = mc0Directory };
+        var result = new Ps2SaveImportResult { TargetDirectory = targetMcDirectory };
         string backupRoot = null;
+        string slotPrefix = Path.GetFileName(targetMcDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(slotPrefix)) slotPrefix = "mc0";
 
         foreach (var kv in saves)
         {
             string saveName = kv.Key;
             ValidateSafeName(saveName);
-            string destDir = Path.Combine(mc0Directory, saveName);
+            string destDir = Path.Combine(targetMcDirectory, saveName);
             if (Directory.Exists(destDir))
             {
                 if (!allowOverwrite)
                     throw new IOException("Save already exists: " + saveName);
                 if (backupRoot == null)
                 {
-                    string parent = Path.GetDirectoryName(mc0Directory);
-                    if (string.IsNullOrEmpty(parent)) parent = mc0Directory;
-                    backupRoot = Path.Combine(parent, "mc0_backup_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                    string parent = Path.GetDirectoryName(targetMcDirectory);
+                    if (string.IsNullOrEmpty(parent)) parent = targetMcDirectory;
+                    backupRoot = Path.Combine(parent, slotPrefix + "_backup_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
                     Directory.CreateDirectory(backupRoot);
                     result.BackupDirectory = backupRoot;
                 }
@@ -160,7 +162,7 @@ public static class Ps2SaveImporter
             return matches;
         }
 
-        string[] searchRoots = new[] { rootDir, Path.Combine(rootDir, "mc0") };
+        string[] searchRoots = new[] { rootDir, Path.Combine(rootDir, "mc0"), Path.Combine(rootDir, "mc1") };
         foreach (string candidateRoot in searchRoots)
         {
             if (!Directory.Exists(candidateRoot)) continue;

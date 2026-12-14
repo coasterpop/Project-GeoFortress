@@ -2,6 +2,7 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
  Title="Project Geo-Fortress" Width="1040" Height="680" MinWidth="880" MinHeight="580"
+ AllowDrop="True"
  WindowStyle="None" ResizeMode="CanResize" BorderThickness="1" BorderBrush="{DynamicResource ThWinBorder}"
  WindowStartupLocation="CenterScreen" Background="{DynamicResource ThWinBg}"
  FontFamily="pack://application:,,,/fonts/#Plus Jakarta Sans, Segoe UI, Meiryo UI, Microsoft YaHei UI" FontWeight="Normal" Foreground="{DynamicResource ThText}"
@@ -210,13 +211,68 @@
     <Setter.Value>
      <ControlTemplate TargetType="Button">
       <Border x:Name="Bd" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="5,0">
-       <TextBlock Text="{TemplateBinding Content}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       <TextBlock x:Name="Txt" Foreground="{TemplateBinding Foreground}" Text="{TemplateBinding Content}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThPresetBgHov}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThPresetBorderHov}"/>
+        <Setter TargetName="Txt" Property="Foreground" Value="{DynamicResource ThPresetFgHov}"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Compact Controls Section Jump / Undo Pill -->
+  <Style x:Key="JumpPillButton" TargetType="Button">
+   <Setter Property="Height" Value="24"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
+   <Setter Property="FontSize" Value="11"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThPresetFg}"/>
+   <Setter Property="Background" Value="{DynamicResource ThPresetBg}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource ThPresetBorder}"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Margin" Value="4,0,0,0"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="4" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="8,0">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <ControlTemplate.Triggers>
        <Trigger Property="IsMouseOver" Value="True">
         <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThPresetBgHov}"/>
         <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThPresetBorderHov}"/>
         <Setter Property="Foreground" Value="{DynamicResource ThPresetFgHov}"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <!-- Segmented Sub-Mode Toggle Button (Controls: Keyboard & Mouse | Gamepad) -->
+  <Style x:Key="SegmentedModeButton" TargetType="Button">
+   <Setter Property="Height" Value="28"/>
+   <Setter Property="FontFamily" Value="{StaticResource FontUi}"/>
+   <Setter Property="FontSize" Value="12.5"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Foreground" Value="{DynamicResource ThMutedStrong}"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Bd" CornerRadius="4.5" Background="{TemplateBinding Background}" Padding="10,0">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Opacity" Value="0.92"/>
        </Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -697,7 +753,7 @@
    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
     <TextBlock Text="GEO-FORTRESS" FontFamily="{StaticResource FontMono}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}" VerticalAlignment="Center" IsHitTestVisible="False"/>
     <TextBlock Text="  //  " FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center" IsHitTestVisible="False"/>
-    <TextBlock FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" VerticalAlignment="Center" IsHitTestVisible="False"><Run x:Name="VersionLabel" Text="v0.9.1 Beta"/></TextBlock>
+    <TextBlock FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThMuted}" VerticalAlignment="Center" IsHitTestVisible="False"><Run x:Name="VersionLabel" Text="v0.9.1.1 Beta"/></TextBlock>
     <TextBlock Text="  //  " FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThSep}" VerticalAlignment="Center" IsHitTestVisible="False"/>
     <Button x:Name="RegionSwitchBtn" Cursor="Hand" VerticalAlignment="Center" Padding="0" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Game Region">
      <Button.Template>
@@ -785,6 +841,14 @@
       <Button x:Name="HomePresetHandheld" Grid.Column="5" Content="Handheld" Style="{StaticResource HomePresetButton}"/>
       <Button x:Name="HomePresetGeoRt" Grid.Column="7" Content="Geo RT" Style="{StaticResource HomePresetButton}"/>
      </Grid>
+    </Border>
+
+    <!-- Transient Preset Applied Toast with Undo -->
+    <Border x:Name="HomePresetToast" Width="500" Visibility="Collapsed" Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThAccentGold}" BorderThickness="1" CornerRadius="6" Padding="12,6" Margin="0,10,0,0">
+     <DockPanel LastChildFill="True">
+      <Button x:Name="HomePresetUndoBtn" DockPanel.Dock="Right" Content="Undo" Style="{StaticResource JumpPillButton}" Margin="10,0,0,0"/>
+      <TextBlock x:Name="HomePresetToastText" Text="Applied preset" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource ThText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
     </Border>
 
     <!-- Conditional GitHub Update Banner -->
@@ -946,9 +1010,22 @@
           <StackPanel>
            <TextBlock x:Name="UpscalerLibsTitle" Text="Upscaler &amp; Ray Reconstruction Libraries (Official AMD / NVIDIA Releases)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThTitle}"/>
            <TextBlock x:Name="UpscalerStatusText" FontFamily="{StaticResource FontMono}" FontSize="12" Margin="0,4,0,10" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}"/>
+           <StackPanel x:Name="UpscalerProgressPanel" Visibility="Collapsed" Margin="0,0,0,10">
+            <Grid>
+             <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+             </Grid.ColumnDefinitions>
+             <ProgressBar x:Name="UpscalerProgressBar" Grid.Column="0" Minimum="0" Maximum="100" Height="8" VerticalAlignment="Center" Foreground="{DynamicResource ThModalPrimBg}" Background="{DynamicResource ThHairline}" BorderThickness="0"/>
+             <Button x:Name="CancelUpscalerDownloadBtn" Grid.Column="1" Content="Cancel" Style="{StaticResource ModalActionButton}" Height="28" FontSize="12" Margin="10,0,0,0"/>
+            </Grid>
+            <TextBlock x:Name="UpscalerProgressDetail" FontFamily="{StaticResource FontMono}" FontSize="11" Foreground="{DynamicResource ThMuted}" Margin="0,4,0,0"/>
+           </StackPanel>
            <WrapPanel>
             <Button x:Name="DownloadFsrBtn" Content="Download AMD FSR 3.1/4" Style="{StaticResource ModalPrimaryButton}" Height="34" FontSize="12.5" Margin="0,0,8,4"/>
-            <Button x:Name="DownloadDlssBtn" Content="Download NVIDIA DLSS 4/4.5 + RR + FG" Style="{StaticResource ModalPrimaryButton}" Height="34" FontSize="12.5" Margin="0,0,0,4"/>
+            <Button x:Name="DownloadDlssBtn" Content="Download NVIDIA DLSS 4/4.5 + RR + FG" Style="{StaticResource ModalPrimaryButton}" Height="34" FontSize="12.5" Margin="0,0,8,4"/>
+            <Button x:Name="OpenUpscalersFolderBtn" Content="Open Folder" Style="{StaticResource ModalActionButton}" Height="34" FontSize="12.5" Margin="0,0,8,4"/>
+            <Button x:Name="RemoveUpscalersBtn" Content="Remove" Style="{StaticResource ModalActionButton}" Height="34" FontSize="12.5" Margin="0,0,0,4"/>
            </WrapPanel>
           </StackPanel>
          </Border>
@@ -974,17 +1051,56 @@
         </StackPanel>
        </ScrollViewer>
 
-       <ScrollViewer x:Name="ControlsTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
-        <StackPanel>
-         <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="14,10,14,10" Margin="0,0,0,10">
+       <Grid x:Name="ControlsTabView" Visibility="Collapsed">
+        <Grid.RowDefinitions>
+         <RowDefinition Height="Auto"/>
+         <RowDefinition Height="Auto"/>
+         <RowDefinition Height="Auto"/>
+         <RowDefinition Height="Auto"/>
+         <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Border Grid.Row="0" Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="3" Margin="0,0,0,8">
+         <UniformGrid Columns="2">
+          <Button x:Name="ControlsModeKbmBtn" Content="Keyboard &amp; Mouse" Style="{StaticResource SegmentedModeButton}" Margin="0,0,2,0" AutomationProperties.Name="Keyboard and Mouse controls"/>
+          <Button x:Name="ControlsModeGamepadBtn" Content="Gamepad" Style="{StaticResource SegmentedModeButton}" Margin="2,0,0,0" AutomationProperties.Name="Gamepad controls"/>
+         </UniformGrid>
+        </Border>
+        <Grid Grid.Row="1">
+         <Border x:Name="ControlsGeneralCard" Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="12,8,12,8" Margin="0,0,0,8">
           <StackPanel x:Name="ControlsGeneralHost"/>
          </Border>
-         <Border x:Name="ControlsConflictBanner" Visibility="Collapsed" CornerRadius="6" BorderThickness="1" Padding="12,8" Margin="0,0,0,10">
-          <TextBlock x:Name="ControlsConflictText" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+         <Border x:Name="ControlsGamepadCard" Visibility="Collapsed" Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="12,8,12,8" Margin="0,0,0,8">
+          <StackPanel x:Name="ControlsGamepadHost"/>
          </Border>
-         <StackPanel x:Name="ControlsBindingsHost"/>
-        </StackPanel>
-       </ScrollViewer>
+        </Grid>
+        <Grid x:Name="ControlsFilterRow" Grid.Row="2" Margin="0,0,0,8">
+         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="195"/>
+          <ColumnDefinition Width="*"/>
+         </Grid.ColumnDefinitions>
+         <Grid Grid.Column="0">
+          <TextBox x:Name="ControlsSearchBox" Height="28" FontSize="12" Padding="8,4,24,4" VerticalContentAlignment="Center" Background="{DynamicResource ThInputBg}" BorderBrush="{DynamicResource ThInputBorder}" Foreground="{DynamicResource ThText}" CaretBrush="{DynamicResource ThText}" AutomationProperties.Name="Filter bindings"/>
+          <TextBlock x:Name="ControlsSearchPlaceholder" Text="Filter bindings..." FontSize="12" Foreground="{DynamicResource ThMuted}" VerticalAlignment="Center" Margin="10,0,26,0" IsHitTestVisible="False"/>
+          <Button x:Name="ControlsSearchClearBtn" Content="&#x2715;" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Width="22" Height="22" Margin="0,0,3,0" FontSize="10" Style="{StaticResource WindowChromeBtn}" AutomationProperties.Name="Clear filter"/>
+         </Grid>
+         <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <Button x:Name="JumpMovement" Content="Movement" Style="{StaticResource JumpPillButton}"/>
+          <Button x:Name="JumpCombat" Content="Combat" Style="{StaticResource JumpPillButton}"/>
+          <Button x:Name="JumpQuickSlots" Content="Quick Slots" Style="{StaticResource JumpPillButton}"/>
+          <Button x:Name="JumpMenu" Content="Menu" Style="{StaticResource JumpPillButton}"/>
+          <Button x:Name="JumpHotkeys" Content="Hotkeys" Style="{StaticResource JumpPillButton}"/>
+         </StackPanel>
+        </Grid>
+        <Border x:Name="ControlsConflictBanner" Grid.Row="3" Visibility="Collapsed" Cursor="Hand" CornerRadius="6" BorderThickness="1" Padding="12,7" Margin="0,0,0,8">
+         <TextBlock x:Name="ControlsConflictText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        </Border>
+        <ScrollViewer x:Name="ControlsBindingsScroll" Grid.Row="4" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+         <Grid>
+          <StackPanel x:Name="ControlsBindingsHost"/>
+          <StackPanel x:Name="ControlsGamepadBindingsHost" Visibility="Collapsed"/>
+         </Grid>
+        </ScrollViewer>
+       </Grid>
 
        <ScrollViewer x:Name="DataTabView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
         <StackPanel>
@@ -1016,7 +1132,9 @@
            <TextBlock x:Name="DataSavesDesc" Text="Import existing PS2 / PCSX2 saves (with automatic backup), access local folders, clear Vulkan shader cache, or run diagnostics." FontSize="13" Foreground="{DynamicResource ThMutedStrong}" TextWrapping="Wrap" Margin="0,0,0,10"/>
            <WrapPanel>
             <Button x:Name="ImportSaves" Content="Import PS2 / PCSX2 Saves" Style="{StaticResource ModalActionButton}"/>
+            <Button x:Name="BackupSavesBtn" Content="Backup Saves (.zip)" Style="{StaticResource ModalActionButton}"/>
             <Button x:Name="Saves" Content="Open Save Folder" Style="{StaticResource ModalActionButton}"/>
+            <Button x:Name="OpenConfigBtn" Content="Open Config Folder" Style="{StaticResource ModalActionButton}"/>
             <Button x:Name="ScreenshotsBtn" Content="Open Screenshots Folder" Style="{StaticResource ModalActionButton}"/>
             <Button x:Name="ClearCacheBtn" Content="Clear Shader Cache" Style="{StaticResource ModalActionButton}"/>
             <Button x:Name="Logs" Content="Open Logs Folder" Style="{StaticResource ModalActionButton}"/>
@@ -1116,6 +1234,7 @@
      <DockPanel Grid.Row="3" LastChildFill="False" Margin="0,12,0,0">
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
        <Button x:Name="CopyCompatReport" Content="Copy Full Report" Style="{StaticResource ModalActionButton}" Margin="0,0,8,0"/>
+       <Button x:Name="CompatOpenLogsBtn" Content="Open Logs Folder" Style="{StaticResource ModalActionButton}" Margin="0,0,8,0"/>
        <Button x:Name="RerunCompatBtn" Content="Re-run Check" Style="{StaticResource ModalActionButton}" Margin="0"/>
       </StackPanel>
       <Button x:Name="CloseCompat" Content="Close" Style="{StaticResource ModalPrimaryButton}" DockPanel.Dock="Right"/>
@@ -1160,7 +1279,18 @@
     <StackPanel>
      <TextBlock x:Name="ImportKicker" Text="SAVE DATA IMPORT" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentGold}"/>
      <TextBlock x:Name="ImportTitle" Text="Import PS2 / PCSX2 Saves" FontFamily="{StaticResource FontDisplay}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" Margin="0,2,0,8"/>
-     <TextBlock x:Name="ImportDesc" Text="Import Shining Force EXA (SLUS-21567 / SLPM-66646) saves from a memory card image (.ps2, .mcd), a save archive (.psu), or a folder memory card. Existing saves are backed up automatically." FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}" LineHeight="20" Margin="0,0,0,18"/>
+     <TextBlock x:Name="ImportDesc" Text="Import Shining Force EXA (SLUS-21567 / SLPM-66646) saves from a memory card image (.ps2, .mcd), a save archive (.psu), or a folder memory card. Existing saves are backed up automatically." FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}" LineHeight="20" Margin="0,0,0,14"/>
+     <Grid Margin="0,0,0,16">
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition Width="220"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock x:Name="ImportTargetLabel" Grid.Column="0" Text="Target memory card" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ThText}" VerticalAlignment="Center"/>
+      <ComboBox x:Name="ImportTargetCombo" Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="Target memory card">
+       <ComboBoxItem Content="Memory Card 1 (mc0)" Tag="mc0" IsSelected="True"/>
+       <ComboBoxItem Content="Memory Card 2 (mc1)" Tag="mc1"/>
+      </ComboBox>
+     </Grid>
      <Button x:Name="PickSaveFile" Content="Select Memory Card / Save File (.ps2, .psu, .mcd)" Style="{StaticResource PrimaryButton}" Height="44" FontSize="15" Margin="0,0,0,10"/>
      <Button x:Name="PickSaveFolder" Content="Select PCSX2 / PS2 Save Folder" Style="{StaticResource SecondaryButton}" Height="40" FontSize="14.5" Margin="0,0,0,16"/>
      <Button x:Name="CancelImportSave" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="96" Margin="0"/>
@@ -1181,6 +1311,10 @@
      <Border Background="{DynamicResource ThCardBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="5" Padding="12,8">
       <TextBlock x:Name="CaptureHint" Text="Esc &#x2014; cancel   &#x00B7;   Backspace &#x2014; clear" FontFamily="{StaticResource FontMono}" FontSize="12" HorizontalAlignment="Center" Foreground="{DynamicResource ThMutedStrong}"/>
      </Border>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+      <Button x:Name="CaptureClearBtn" Content="Clear" Style="{StaticResource ModalActionButton}" Height="34" MinWidth="84" Margin="0,0,8,0"/>
+      <Button x:Name="CaptureCancelBtn" Content="Cancel" Style="{StaticResource ModalActionButton}" Height="34" MinWidth="84" Margin="0"/>
+     </StackPanel>
     </StackPanel>
    </Border>
   </Grid>
@@ -1195,6 +1329,43 @@
      <TextBlock x:Name="SessionText" Text="Starting game..." FontFamily="{StaticResource FontDisplay}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" TextWrapping="Wrap" Margin="0,0,0,14"/>
      <ProgressBar x:Name="InstallProgress" Minimum="0" Maximum="100" Height="10" Margin="0,0,0,12" Visibility="Collapsed" Foreground="{DynamicResource ThModalPrimBg}" Background="{DynamicResource ThCardBg}" BorderThickness="0"/>
      <TextBlock x:Name="ProgressHint" Text="Close the game window to return to the launcher." FontSize="14" TextWrapping="Wrap" Foreground="{DynamicResource ThMutedStrong}"/>
+     <Button x:Name="CancelInstallBtn" Content="Cancel" Style="{StaticResource ModalActionButton}" HorizontalAlignment="Right" MinWidth="96" Margin="0,14,0,0" Visibility="Collapsed"/>
+    </StackPanel>
+   </Border>
+  </Grid>
+
+  <!-- ==================== GAME CRASH / NON-ZERO EXIT MODAL ==================== -->
+  <Grid x:Name="CrashPanel" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource ThBackdrop}">
+   <Border Width="580" Background="{DynamicResource ThModalBg}" BorderBrush="{DynamicResource ThAccentCrimson}" BorderThickness="1.5" CornerRadius="8" Padding="28,24" VerticalAlignment="Center">
+    <Border.Effect>
+     <DropShadowEffect Color="#080C12" ShadowDepth="8" BlurRadius="28" Opacity="0.42"/>
+    </Border.Effect>
+    <StackPanel>
+     <TextBlock x:Name="CrashKicker" Text="SESSION ENDED UNEXPECTEDLY" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ThAccentCrimson}"/>
+     <TextBlock x:Name="CrashTitle" Text="The game exited unexpectedly" FontFamily="{StaticResource FontDisplay}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" Margin="0,3,0,8"/>
+     <TextBlock x:Name="CrashExitText" Text="Exit code: 1" FontSize="13.5" TextWrapping="Wrap" Foreground="{DynamicResource ThSub}" Margin="0,0,0,12"/>
+     <Border x:Name="CrashLogBox" Background="{DynamicResource ThLogBg}" BorderBrush="{DynamicResource ThCardBorder}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,16">
+      <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+       <TextBox x:Name="CrashErrTail" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="{StaticResource FontMono}" FontSize="11.5" Foreground="{DynamicResource ThText}" TextWrapping="Wrap" AcceptsReturn="True"/>
+      </ScrollViewer>
+     </Border>
+     <DockPanel LastChildFill="False">
+      <Button x:Name="CrashOpenLogsBtn" DockPanel.Dock="Left" Content="Open Logs Folder" Style="{StaticResource ModalActionButton}" Margin="0"/>
+      <Button x:Name="CrashCloseBtn" DockPanel.Dock="Right" Content="Close" Style="{StaticResource ModalPrimaryButton}"/>
+     </DockPanel>
+    </StackPanel>
+   </Border>
+  </Grid>
+
+  <!-- ==================== DRAG-AND-DROP OVERLAY ==================== -->
+  <Grid x:Name="DropOverlay" Grid.RowSpan="3" Visibility="Collapsed" Background="{DynamicResource ThBackdrop}" IsHitTestVisible="False">
+   <Border Width="540" Background="{DynamicResource ThModalBg}" BorderBrush="{DynamicResource ThAccentGold}" BorderThickness="2" CornerRadius="10" Padding="32,28" VerticalAlignment="Center">
+    <Border.Effect>
+     <DropShadowEffect Color="#080C12" ShadowDepth="8" BlurRadius="28" Opacity="0.42"/>
+    </Border.Effect>
+    <StackPanel HorizontalAlignment="Center">
+     <TextBlock x:Name="DropOverlayTitle" Text="Drop to Install or Import" FontFamily="{StaticResource FontDisplay}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource ThTitle}" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+     <TextBlock x:Name="DropOverlayText" Text="Drop disc image / folder to install, or .ps2/.psu save to import" FontSize="13.5" Foreground="{DynamicResource ThMutedStrong}" TextWrapping="Wrap" TextAlignment="Center"/>
     </StackPanel>
    </Border>
   </Grid>

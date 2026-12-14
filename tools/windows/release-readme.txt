@@ -1,4 +1,4 @@
-Project Geo-Fortress (0.9.1 Beta)
+Project Geo-Fortress (0.9.1.1 Beta)
 Static Recompilation & Native Windows PC Port of Shining Force EXA (PS2, 2007)
 Repository: https://github.com/coasterpop/Project-GeoFortress
 
@@ -38,19 +38,23 @@ Supported disc formats:
 - Extracted disc folders containing SLUS_215.67 or SLPM_666.46 and game data
 
 CONTROLS & HOTKEYS
-Native keyboard and mouse controls include 4 presets (Classic, PC Mouse + WASD,
-Keyboard Arrows, Left-Hand Mouse) plus Custom dual-slot remapping, 3D mouse
-aiming (Off / Aim & Cast / Aim Only), contextual menu clicks, a custom
-auto-hiding cursor, and Hold/Toggle walking — configurable in both
-GeoFortress.exe (Settings > Controls) and the in-game F1 Controls tab.
+Native keyboard, mouse, and gamepad controls include 4 keyboard/mouse presets
+(Classic, PC Mouse + WASD, Keyboard Arrows, Left-Hand Mouse), Custom dual-slot
+remapping, full 16-button dual-slot gamepad remapping with analog trigger
+threshold, 3D mouse aiming (Off / Aim & Cast / Aim Only), contextual menu
+clicks, a custom auto-hiding cursor, and Hold/Toggle walking — configurable in
+both GeoFortress.exe (Settings > Controls) and the in-game F1 Controls tab.
 
 - R1 + Select, Esc, or F1 : Open / close in-game settings menu
-                            (Display with Sharp / Smooth / Lanczos AR / FSR 1.0 EASU
-                             & RCAS sharpening, Graphics, RT & Upscaling with
-                             Normal/High RT quality, Audio & QoL, Controls with
-                             presets & full remapping, States manager with
-                             9 preview slots, and System — 7 languages,
-                             embedded OFL fonts, and Light default / Dark / Auto themes)
+                            (System, Display with Sharp / Smooth / Lanczos AR /
+                             FSR 1.0 EASU & RCAS sharpening, Graphics,
+                             RT & Upscaling with Normal/High RT quality,
+                             Audio & QoL with Pause in menu, Mute in background,
+                             F3 corner position & HD button prompts including
+                             Keyboard & Mouse, Controls for KB/M & Gamepad, and
+                             States manager with 9 preview slots, Overwrite?
+                             confirmation & Undo — 7 languages, embedded OFL
+                             fonts, and Light default / Dark / Auto themes)
 - Alt + Enter             : Toggle windowed / borderless fullscreen
 - F2                      : Hide / show gameplay HUD (keeps dialogs & menus)
 - F3                      : Cycle performance overlay
@@ -59,6 +63,13 @@ GeoFortress.exe (Settings > Controls) and the in-game F1 Controls tab.
 - F6 / F7                 : Previous / next savestate slot (1-9)
 - F12                     : Save clean PNG screenshot to screenshots/
 - M (F10 in mouse presets): Toggle audio mute
+
+LAUNCHER FEATURES
+- Home quick-preset pills (PS2 Authentic, HD Classic, Handheld, Geo RT) with
+  one-click Undo.
+- Drag-and-drop disc images/folders to install or .ps2/.psu/.mcd saves to
+  import, plus one-click Save Backup (.zip) in Data & Saves.
+- Extended full-width LargeMap rendering across 16:9, 21:9, and 32:9.
 
 OPTIONAL RT & UPSCALER LIBRARIES
 - Open Settings > RT & Upscaling in GeoFortress.exe to download official
@@ -71,22 +82,23 @@ FILES & UPGRADING TO A NEWER VERSION
 This release package is portable:
 - Installed game data : data/game/ (and data/game_jp/ or data/game_us/)
 - Memory card saves   : saves/mc0 and saves/mc1
-- Save states & thumbs: states/slot1.state .. slot9.state (+ slotN.png; states/jp/ for NTSC-J)
+- Save states & thumbs: saves/states/slot1.state .. slot9.state (+ slotN.png; saves/states/jp/ for NTSC-J)
 - Screenshots         : screenshots/
-- Settings            : runtime/ps2EntryRunner.settings.ini (and _jp)
-                        runtime/ps2EntryRunner.controls.ini (and _jp, created on edit)
-                        and generated/launcher/settings.json
+- Settings            : config/ps2EntryRunner.settings.ini,
+                        config/ps2EntryRunner.controls.ini (created on edit),
+                        and config/settings.json
 - Logs                : generated/launcher/
 - File hashes         : SHA256SUMS.txt
 - Licenses & source   : LICENSE.txt, licenses/, source/
 
-When upgrading from v0.9.0 to v0.9.1, keep your data/, saves/, states/,
-runtime/upscalers/, runtime/ps2EntryRunner.settings.ini, and
-runtime/ps2EntryRunner.controls.ini (plus _jp equivalents) — your existing
-settings and controls are preserved. When upgrading from v0.8.x, first launch
-performs a one-time settings and shader cache refresh (backing up your previous
-.settings.ini to .v08.bak while preserving your selected language, saves, save
-states, and upscaler DLLs).
+When upgrading from v0.9.0 or v0.9.1, keep your data/, saves/, config/, and
+runtime/upscalers/ folders — your existing settings and controls are preserved
+(legacy generated/launcher/settings.json and both US and JP
+runtime/ps2EntryRunner*.settings.ini / runtime/ps2EntryRunner*.controls.ini
+files are migrated into config/ automatically). When upgrading from v0.8.x,
+first launch performs a one-time settings and shader cache refresh (backing up
+your previous .settings.ini to .v08.bak while preserving your selected language,
+saves, save states, and upscaler DLLs).
 The launcher also checks GitHub for new releases automatically.
 
 LEGAL & LICENSE
@@ -101,6 +113,7 @@ You must supply your own legally obtained copy of Shining Force EXA. Requests
 for copyrighted game files or disc images are not supported.
 
 Project Geo-Fortress source code is licensed under GNU GPL-3.0 (LICENSE.txt),
-matching PS2Recomp (https://github.com/ran-j/PS2Recomp). Third-party licenses
-(libchdr BSD-3-Clause, OFL-1.1 fonts, SDL3, FFmpeg, Dear ImGui, paraLLEl-GS,
-SMAA, VMA, Volk) are included in the licenses/ folder.
+matching PS2Recomp (https://github.com/ran-j/PS2Recomp). Full third-party
+license texts (libchdr BSD-3-Clause + LZMA, OFL-1.1 fonts, SDL3, FFmpeg
+LGPL-2.1, zlib, brotli, libjxl, libwebp, Dear ImGui, paraLLEl-GS LGPL-3.0,
+Granite, raylib, zstd, SMAA, VMA, Volk) are included in the licenses/ folder.

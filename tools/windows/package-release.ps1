@@ -34,15 +34,15 @@ foreach($dll in $requiredDlls) {
  if(!(Test-Path -LiteralPath $dllPath)){throw "Required runtime DLL is missing: $dllPath"}
  Copy-Item -LiteralPath $dllPath -Destination (Join-Path $destination 'runtime')
 }
-# Fresh defaults, never copy the owner's settings, memory cards, logs or caches.
-$defaults=@('PS2X_60FPS=1','PS2X_ANTI_BLUR=1','PS2X_ASPECT=16:9','PS2X_AUDIO_INTERP=sinc','PS2X_AUDIO_MUTE=0','PS2X_AUDIO_VOLUME=100','PS2X_CONFIG_VERSION=2','PS2X_CURSOR_AUTOHIDE=1','PS2X_DISTANCE_CULLING=original','PS2X_DLSS_PRESET=auto','PS2X_DLSS_RR_PRESET=auto','PS2X_DRAW_DISTANCE=1','PS2X_DYNAMIC_FPS=0','PS2X_FRAME_GEN=off','PS2X_GSN_ANISO=1','PS2X_GSN_MSAA=1','PS2X_GSN_SCALE=1','PS2X_GSN_SPRITE_FILTER=0','PS2X_GS_BACKEND=engine','PS2X_HIDE_HUD=0','PS2X_INPUT_PRESET=classic','PS2X_LANG=auto','PS2X_MOUSE_AIM=off','PS2X_NATIVE_BLUR=1','PS2X_OUTLINES=1','PS2X_PAD_PROMPTS=auto','PS2X_POST_AA=off','PS2X_PRESENT_FILTER=1','PS2X_PRESENT_PACING=mailbox','PS2X_PT_DENOISER=reblur','PS2X_PT_MODE=0','PS2X_RT_QUALITY=high','PS2X_SHARPEN=0','PS2X_SHOW_FPS=1','PS2X_SKIP_INTRO=off','PS2X_TARGET_FPS=60','PS2X_THEME=light','PS2X_UPSCALER=off','PS2X_UPSCALER_HUD=0','PS2X_UPSCALER_QUALITY=quality','PS2X_WINDOW_MODE=borderless')
-[IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner.settings.ini'),$defaults)
-[IO.File]::WriteAllLines((Join-Path $destination 'runtime\ps2EntryRunner_jp.settings.ini'),$defaults)
+# Do not ship writable runtime\ps2EntryRunner{,_jp}.settings.ini files: GeoFortress.exe stores
+# standalone portable settings under config\ so extracting a newer archive never overwrites user settings.
 $repoTag = ''
 $repoCommit = ''
-try { $repoTag = (& git -C $root describe --tags --exact-match 2>$null | Select-Object -First 1).Trim() } catch {}
+$repoDirty = $false
+try { $repoDirty = [bool](& git -C $root status --porcelain 2>$null | Select-Object -First 1) } catch {}
+if (!$repoDirty) { try { $repoTag = (& git -C $root describe --tags --exact-match 2>$null | Select-Object -First 1).Trim() } catch {} }
 try { $repoCommit = (& git -C $root rev-parse --short HEAD 2>$null | Select-Object -First 1).Trim() } catch {}
-if (!$repoTag) { $repoTag = '0.9.1 Beta' }
+if (!$repoTag) { $repoTag = '0.9.1.1 Beta' }
 @{schema=1;version=$repoTag;commit=$repoCommit;repository='https://github.com/coasterpop/Project-GeoFortress';game='Shining Force EXA';region='NTSC-U / NTSC-J';serial='SLUS-21567 / SLPM-66646';elfSha256='82e4a390a0865699db094be1518bdb5b70994ba3e8c9d001c5cd626bff3afee3';jpElfSha256='bc5ee157fa4e61e34895652ec623754ec2bf5787b28b30ac8e060f2257882548';containsDiscData=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'release.json') -Encoding UTF8
 Copy-Item -LiteralPath 'C:\sfexa\PS2Recomp\LICENSE' -Destination (Join-Path $destination 'licenses\PS2Recomp-GPL-3.0.txt')
 Get-ChildItem -LiteralPath 'C:\sfexa\PS2Recomp\out\build-clang\_deps' -Directory -Filter '*-src' | ForEach-Object {
@@ -61,8 +61,20 @@ Copy-Item -LiteralPath (Join-Path $root 'third_party\libchdr\LICENSE.txt') -Dest
 $smaaLic = 'C:\sfexa\PS2Recomp\ps2xRuntime\src\lib\third_party\smaa\LICENSE.txt'
 if (!(Test-Path -LiteralPath $smaaLic)) { throw "Required third-party license is missing: $smaaLic" }
 Copy-Item -LiteralPath $smaaLic -Destination (Join-Path $destination 'licenses\SMAA-MIT.txt')
-$fontsLic = Join-Path $root 'launcher\assets\fonts\OFL-fonts.txt'
-if (Test-Path -LiteralPath $fontsLic) { Copy-Item -LiteralPath $fontsLic -Destination (Join-Path $destination 'licenses\fonts-OFL-1.1.txt') }
+$requiredLicenses = @(
+ @{ Src = (Join-Path $root 'launcher\assets\fonts\OFL-fonts.txt'); Dst = 'fonts-OFL-1.1.txt' },
+ @{ Src = 'C:\sfexa\PS2Recomp\out\build-clang\_deps\parallel_gs-src\Granite\LICENSE'; Dst = 'Granite-MIT.txt' },
+ @{ Src = (Join-Path $root 'third_party\libchdr\deps\lzma-26.02\LICENSE'); Dst = 'libchdr-lzma-LICENSE.txt' },
+ @{ Src = (Join-Path $root 'third_party\licenses\FFmpeg-LGPL-2.1.txt'); Dst = 'FFmpeg-LGPL-2.1.txt' },
+ @{ Src = (Join-Path $root 'third_party\licenses\zlib-LICENSE.txt'); Dst = 'zlib-LICENSE.txt' },
+ @{ Src = (Join-Path $root 'third_party\licenses\brotli-MIT.txt'); Dst = 'brotli-MIT.txt' },
+ @{ Src = (Join-Path $root 'third_party\licenses\libjxl-BSD-3-Clause.txt'); Dst = 'libjxl-BSD-3-Clause.txt' },
+ @{ Src = (Join-Path $root 'third_party\licenses\libwebp-BSD-3-Clause.txt'); Dst = 'libwebp-BSD-3-Clause.txt' }
+)
+foreach ($lic in $requiredLicenses) {
+ if (!(Test-Path -LiteralPath $lic.Src)) { throw ('Required third-party license is missing: ' + $lic.Src) }
+ Copy-Item -LiteralPath $lic.Src -Destination (Join-Path $destination ('licenses\' + $lic.Dst))
+}
 [void](New-Item -ItemType Directory -Force -Path (Join-Path $destination 'source\launcher\assets'))
 foreach($name in @('launcher.ico','project-sword.ico')) {
  Copy-Item -LiteralPath (Join-Path $root ('launcher\assets\'+$name)) -Destination (Join-Path $destination 'source\launcher\assets')
@@ -86,7 +98,9 @@ $inventory=@(Get-ChildItem -LiteralPath $destination -Recurse -File | Sort-Objec
 $bad=@(Get-ChildItem -LiteralPath $destination -Recurse -File | Where-Object {
  $_.Name -match '^(SLUS_|SLPM_|SYSTEM\.CNF|0FLIST\.DIR|dirinfo\.bin|modules\.bin|ioprp)' -or
  $_.Name -match '^(sl\..*\.dll|nvngx_.*\.dll|amd_fidelityfx_.*\.dll)$' -or
+ $_.Name -match '\.settings\.ini$' -or
  $_.Name -match '\.controls\.ini$' -or
+ $_.Name -match '^settings\.json$' -or
  $_.Extension -in '.iso','.chd','.irx','.img','.pdb','.log','.state','.mcd','.ps2'
 })
 if($bad.Count){throw ('Unexpected disc data, upscaler DLLs, or development files in release folder: ' + (($bad | ForEach-Object Name) -join ', '))}

@@ -99,8 +99,11 @@
         "PS2X_AUDIO_VOLUME": "100",
         "PS2X_AUDIO_INTERP": "sinc",
         "PS2X_AUDIO_MUTE": "0",
+        "PS2X_MUTE_BG": "1",
+        "PS2X_PAUSE_MENU": "auto",
         "PS2X_LANG": "auto",
         "PS2X_THEME": "light",
+        "PS2X_FPS_POS": "top_right",
         "PS2X_PAD_PROMPTS": "auto",
         "PS2X_HIDE_HUD": "0",
         "PS2X_SKIP_INTRO": "off",
@@ -111,7 +114,8 @@
     }
   ],
   "saves": [
-    "{data}/saves"
+    "{data}/saves",
+    "{install}/config"
   ],
   "folders": {
     "game": [
@@ -119,6 +123,10 @@
     ],
     "saves": [
       { "path": "{data}/saves" }
+    ],
+    "config": [
+      { "path": "{data}" },
+      { "path": "{install}/config" }
     ],
     "logs": [
       { "path": "{data}/logs" }
@@ -412,7 +420,7 @@
         { "label": "Normal", "set": { "PS2X_RT_QUALITY": "normal" } },
         { "label": "High", "set": { "PS2X_RT_QUALITY": "high" } }
       ],
-      "defaults": { "PS2X_RT_QUALITY": "high", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" },
+      "defaults": { "PS2X_RT_QUALITY": "high", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0" },
       "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" }
     },
     {
@@ -425,14 +433,14 @@
         { "label": "NVIDIA DLSS RR (4/4.5)", "set": { "PS2X_PT_DENOISER": "dlss_rr" } },
         { "label": "SVGF (Fast)", "set": { "PS2X_PT_DENOISER": "svgf" } }
       ],
-      "defaults": { "PS2X_PT_DENOISER": "reblur", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" },
+      "defaults": { "PS2X_PT_DENOISER": "reblur", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0" },
       "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" }
     },
     {
       "id": "upscaler",
       "label": "Upscaler",
       "group": "RT & Upscaling",
-      "help": "Temporal upscaling for Geo renderer and Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5.",
+      "help": "Temporal upscaling for Geo renderer and Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5. On Windows, download official FSR/DLSS DLLs via GeoFortress launcher (Settings > RT & Upscaling). On Linux, AMD FSR 3.1 is built-in; run ./GeoFortress.sh --download-upscalers for NVIDIA DLSS.",
       "choices": [
         { "label": "Off", "set": { "PS2X_UPSCALER": "off" } },
         { "label": "AMD FSR 3.1/4", "set": { "PS2X_UPSCALER": "fsr" } },
@@ -470,7 +478,7 @@
         { "label": "Preset E (DLSS 3 CNN)", "set": { "PS2X_DLSS_PRESET": "e" } },
         { "label": "Preset F (DLSS 3 CNN DLAA/UP)", "set": { "PS2X_DLSS_PRESET": "f" } }
       ],
-      "defaults": { "PS2X_DLSS_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "dlss" },
+      "defaults": { "PS2X_DLSS_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "off" },
       "when": { "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "dlss" }
     },
     {
@@ -484,7 +492,7 @@
         { "label": "Preset E (DLSS 4 RR)", "set": { "PS2X_DLSS_RR_PRESET": "e" } },
         { "label": "Preset F (DLSS 4.5 RR)", "set": { "PS2X_DLSS_RR_PRESET": "f" } }
       ],
-      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" },
+      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0", "PS2X_UPSCALER": "off", "PS2X_PT_DENOISER": "reblur" },
       "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" }
     },
     {
@@ -505,18 +513,28 @@
       "id": "audio_volume",
       "label": "Master volume",
       "group": "Audio & QoL",
-      "help": "Overall game audio output volume (0% to 100%).",
+      "help": "Overall game audio output volume (0% to 100%, 5% steps).",
       "choices": [
         { "label": "100%", "set": { "PS2X_AUDIO_VOLUME": "100" } },
+        { "label": "95%", "set": { "PS2X_AUDIO_VOLUME": "95" } },
         { "label": "90%", "set": { "PS2X_AUDIO_VOLUME": "90" } },
+        { "label": "85%", "set": { "PS2X_AUDIO_VOLUME": "85" } },
         { "label": "80%", "set": { "PS2X_AUDIO_VOLUME": "80" } },
+        { "label": "75%", "set": { "PS2X_AUDIO_VOLUME": "75" } },
         { "label": "70%", "set": { "PS2X_AUDIO_VOLUME": "70" } },
+        { "label": "65%", "set": { "PS2X_AUDIO_VOLUME": "65" } },
         { "label": "60%", "set": { "PS2X_AUDIO_VOLUME": "60" } },
+        { "label": "55%", "set": { "PS2X_AUDIO_VOLUME": "55" } },
         { "label": "50%", "set": { "PS2X_AUDIO_VOLUME": "50" } },
+        { "label": "45%", "set": { "PS2X_AUDIO_VOLUME": "45" } },
         { "label": "40%", "set": { "PS2X_AUDIO_VOLUME": "40" } },
+        { "label": "35%", "set": { "PS2X_AUDIO_VOLUME": "35" } },
         { "label": "30%", "set": { "PS2X_AUDIO_VOLUME": "30" } },
+        { "label": "25%", "set": { "PS2X_AUDIO_VOLUME": "25" } },
         { "label": "20%", "set": { "PS2X_AUDIO_VOLUME": "20" } },
+        { "label": "15%", "set": { "PS2X_AUDIO_VOLUME": "15" } },
         { "label": "10%", "set": { "PS2X_AUDIO_VOLUME": "10" } },
+        { "label": "5%", "set": { "PS2X_AUDIO_VOLUME": "5" } },
         { "label": "0%", "set": { "PS2X_AUDIO_VOLUME": "0" } }
       ],
       "defaults": { "PS2X_AUDIO_VOLUME": "100" }
@@ -531,6 +549,29 @@
         { "label": "On", "set": { "PS2X_AUDIO_MUTE": "1" } }
       ],
       "defaults": { "PS2X_AUDIO_MUTE": "0" }
+    },
+    {
+      "id": "mute_bg",
+      "label": "Mute in background",
+      "group": "Audio & QoL",
+      "help": "Automatically mute game audio when the window loses focus.",
+      "choices": [
+        { "label": "On", "set": { "PS2X_MUTE_BG": "1" } },
+        { "label": "Off", "set": { "PS2X_MUTE_BG": "0" } }
+      ],
+      "defaults": { "PS2X_MUTE_BG": "1" }
+    },
+    {
+      "id": "pause_menu",
+      "label": "Pause in menu",
+      "group": "Audio & QoL",
+      "help": "Pause gameplay and audio while the menu is open (Auto keeps Display, Graphics & RT tabs live).",
+      "choices": [
+        { "label": "Auto", "set": { "PS2X_PAUSE_MENU": "auto" } },
+        { "label": "On", "set": { "PS2X_PAUSE_MENU": "on" } },
+        { "label": "Off", "set": { "PS2X_PAUSE_MENU": "off" } }
+      ],
+      "defaults": { "PS2X_PAUSE_MENU": "auto" }
     },
     {
       "id": "audio_interp",
@@ -587,14 +628,28 @@
       "defaults": { "PS2X_SHOW_FPS": "1" }
     },
     {
+      "id": "fps_pos",
+      "label": "Overlay position",
+      "group": "Audio & QoL",
+      "help": "Screen corner for the Compact and Detailed performance overlay.",
+      "choices": [
+        { "label": "Top right", "set": { "PS2X_FPS_POS": "top_right" } },
+        { "label": "Top left", "set": { "PS2X_FPS_POS": "top_left" } },
+        { "label": "Bottom left", "set": { "PS2X_FPS_POS": "bottom_left" } },
+        { "label": "Bottom right", "set": { "PS2X_FPS_POS": "bottom_right" } }
+      ],
+      "defaults": { "PS2X_FPS_POS": "top_right" }
+    },
+    {
       "id": "pad_prompts",
       "label": "Button prompts",
       "group": "Audio & QoL",
-      "help": "Gamepad icon style shown in menu hints (Auto detects PlayStation vs Xbox/Steam Deck).",
+      "help": "Button icon style for in-game prompts (Geo renderer) and the F1 menu (Auto switches live between gamepad and KB/M).",
       "choices": [
-        { "label": "Auto (Detect)", "set": { "PS2X_PAD_PROMPTS": "auto" } },
-        { "label": "PlayStation (X/O)", "set": { "PS2X_PAD_PROMPTS": "ps" } },
-        { "label": "Xbox / Steam Deck (A/B)", "set": { "PS2X_PAD_PROMPTS": "xbox" } }
+        { "label": "Auto", "set": { "PS2X_PAD_PROMPTS": "auto" } },
+        { "label": "PlayStation (×/○)", "set": { "PS2X_PAD_PROMPTS": "ps" } },
+        { "label": "Xbox / Deck (A/B)", "set": { "PS2X_PAD_PROMPTS": "xbox" } },
+        { "label": "Keyboard & Mouse", "set": { "PS2X_PAD_PROMPTS": "kbm" } }
       ],
       "defaults": { "PS2X_PAD_PROMPTS": "auto" }
     },
@@ -631,8 +686,7 @@
         { "label": "Classic", "set": { "PS2X_INPUT_PRESET": "classic" } },
         { "label": "PC Mouse + WASD", "set": { "PS2X_INPUT_PRESET": "pc_mouse" } },
         { "label": "Keyboard Arrows", "set": { "PS2X_INPUT_PRESET": "keyboard_arrows" } },
-        { "label": "Left-Hand Mouse", "set": { "PS2X_INPUT_PRESET": "left_hand" } },
-        { "label": "Custom", "set": { "PS2X_INPUT_PRESET": "custom" } }
+        { "label": "Left-Hand Mouse", "set": { "PS2X_INPUT_PRESET": "left_hand" } }
       ],
       "defaults": { "PS2X_INPUT_PRESET": "classic" }
     },
@@ -666,6 +720,12 @@
       "label": "Saves",
       "help": "Your PS2 memory cards and savestates.",
       "open": "saves"
+    },
+    {
+      "id": "config",
+      "label": "Config",
+      "help": "Launcher and in-game settings files.",
+      "open": "config"
     },
     {
       "id": "logs",
