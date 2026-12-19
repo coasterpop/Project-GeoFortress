@@ -58,7 +58,7 @@ cmake -S "%RECOMP%" -B "%BDIR%" -G Ninja ^
   %DXC_ARG% >>"%LOG%" 2>&1 || goto :fail
 
 echo [3/3] Building ps2EntryRunner_jp.exe...
-cmake --build "%BDIR%" --target ps2EntryRunner -- -j 16 >>"%LOG%" 2>&1 || goto :fail
+cmake --build "%BDIR%" --target ps2EntryRunner -- -j %NUMBER_OF_PROCESSORS% >>"%LOG%" 2>&1 || goto :fail
 echo [OK] Built: %BDIR%\ps2xRuntime\ps2EntryRunner_jp.exe
 exit /b 0
 

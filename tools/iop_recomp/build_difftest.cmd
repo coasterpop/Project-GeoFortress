@@ -8,7 +8,7 @@ if errorlevel 1 exit /b 1
 set "OUT=C:\sfexa\PS2Recomp\out\iop-native"
 if not exist %OUT%\build.ninja cmake -S C:\sfexa\PS2Recomp\ps2xIOP -B %OUT% -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link -DPS2X_IOP_BUILD_TESTS=ON
 if errorlevel 1 exit /b 1
-cmake --build %OUT% -j 16 --target ps2_iop
+cmake --build %OUT% -j %NUMBER_OF_PROCESSORS% --target ps2_iop
 if errorlevel 1 exit /b 1
 clang-cl /nologo /O2 /EHsc /MD -std:c++20 -IC:\sfexa\PS2Recomp\ps2xIOP\include -IC:\sfexa\PS2Recomp\ps2xIOP\src "%~dp0native_difftest.cpp" /Fo%OUT%\native_difftest.obj /Fe%OUT%\native_difftest.exe /link /LIBPATH:%OUT% ps2_iop.lib
 exit /b %errorlevel%
