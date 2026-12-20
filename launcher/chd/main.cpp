@@ -126,8 +126,11 @@ struct IsoSectorReader final : SectorReader {
             throw std::runtime_error("Cannot open disc image for reading: " + pathToUtf8(path));
         std::error_code ec;
         const uint64_t sz = fs::file_size(path, ec);
-        if (ec || sz < 2048ULL * 17ULL)
+        if (ec || sz < 2048ULL * 17ULL) {
+            std::fclose(file);
+            file = nullptr;
             throw std::runtime_error("Disc image is too small or unreadable.");
+        }
 
         struct Scheme { uint64_t stride; uint64_t offset; };
         constexpr Scheme kSchemes[] = {
@@ -194,9 +197,17 @@ struct ChdSectorReader final : SectorReader {
             file = nullptr;
             throw std::runtime_error(chd_error_string(err));
         }
-        hdr = chd_get_header(chd);
-        disc = layout(chd, hdr);
-        hunkBuf.resize(hdr->hunkbytes);
+        try {
+            hdr = chd_get_header(chd);
+            disc = layout(chd, hdr);
+            hunkBuf.resize(hdr->hunkbytes);
+        } catch (...) {
+            chd_close(chd);
+            chd = nullptr;
+            std::fclose(file);
+            file = nullptr;
+            throw;
+        }
     }
     ~ChdSectorReader() override {
         if (chd) chd_close(chd);
@@ -205,6 +216,8 @@ struct ChdSectorReader final : SectorReader {
     uint64_t totalSectors() const override { return disc.sectors; }
     void loadHunk(uint64_t hunkIdx) {
         if (cachedHunk == hunkIdx) return;
+        if (!hdr || hunkIdx >= hdr->totalhunks)
+            throw std::runtime_error("CHD hunk index out of range.");
         chd_error err = chd_read(chd, static_cast<uint32_t>(hunkIdx), hunkBuf.data());
         if (err != CHDERR_NONE)
             throw std::runtime_error(chd_error_string(err));
@@ -257,18 +270,42 @@ struct IsoEntry {
 
 static std::string cleanIsoName(const uint8_t* raw, size_t len) {
     std::string s(reinterpret_cast<const char*>(raw), len);
+    if (s.find('\0') != std::string::npos)
+        throw std::runtime_error("Unsafe ISO9660 filename containing NUL byte.");
     const size_t semi = s.find(';');
     if (semi != std::string::npos) s.resize(semi);
-    while (!s.empty() && s.back() == '.') s.pop_back();
-    if (s.empty() || s == "." || s == ".." || s.find('/') != std::string::npos || s.find('\\') != std::string::npos)
+    while (!s.empty() && (s.back() == '.' || s.back() == ' ')) s.pop_back();
+    if (s.empty() || s == "." || s == "..")
         throw std::runtime_error("Unsafe ISO9660 filename: " + s);
+    for (unsigned char ch : s) {
+        if (ch < 0x20u || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+            ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
+            throw std::runtime_error("Unsafe ISO9660 filename: " + s);
+    }
+    std::string stem = s;
+    const size_t dot = stem.find('.');
+    if (dot != std::string::npos) stem.resize(dot);
+    for (char& ch : stem)
+        if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
+    static const std::unordered_set<std::string> kReservedWinNames = {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+    if (kReservedWinNames.count(stem) != 0u)
+        throw std::runtime_error("Reserved Windows device name in ISO9660 filesystem: " + s);
     return s;
 }
 
 static void walkIsoDir(SectorReader& reader, uint32_t dirLba, uint32_t dirSize, const fs::path& relDir,
-                       std::vector<IsoEntry>& out, std::unordered_set<uint32_t>& visitedDirs, int depth = 0) {
+                       std::vector<IsoEntry>& out, std::unordered_set<uint32_t>& visitedDirs,
+                       std::unordered_set<std::string>& seenPaths, int depth = 0) {
+    constexpr uint32_t kMaxDirBytes = 4u * 1024u * 1024u;
+    constexpr size_t kMaxIsoEntries = 65536u;
     if (depth > 16)
         throw std::runtime_error("ISO9660 directory nesting too deep.");
+    if (dirSize > kMaxDirBytes)
+        throw std::runtime_error("ISO9660 directory exceeds maximum size limit.");
     if (!visitedDirs.insert(dirLba).second)
         throw std::runtime_error("ISO9660 directory loop detected.");
     const uint64_t secCount = (uint64_t(dirSize) + 2047ULL) / 2048ULL;
@@ -296,9 +333,16 @@ static void walkIsoDir(SectorReader& reader, uint32_t dirLba, uint32_t dirSize, 
                     throw std::runtime_error("Multi-extent ISO9660 files are unsupported.");
                 const std::string name = cleanIsoName(namePtr, nameLen);
                 const fs::path rel = relDir.empty() ? fs::path(name) : (relDir / name);
+                std::string relKey = rel.generic_string();
+                for (char& ch : relKey)
+                    if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+                if (!seenPaths.insert(relKey).second)
+                    throw std::runtime_error("Duplicate ISO9660 path: " + rel.generic_string());
                 if (flags & 0x02) {
-                    walkIsoDir(reader, entryLba, entrySize, rel, out, visitedDirs, depth + 1);
+                    walkIsoDir(reader, entryLba, entrySize, rel, out, visitedDirs, seenPaths, depth + 1);
                 } else {
+                    if (out.size() >= kMaxIsoEntries)
+                        throw std::runtime_error("ISO9660 filesystem exceeds maximum file count.");
                     const uint64_t fileSecs = (uint64_t(entrySize) + 2047ULL) / 2048ULL;
                     if (uint64_t(entryLba) + fileSecs > reader.totalSectors())
                         throw std::runtime_error("ISO9660 file extends past end of disc image: " + name);
@@ -331,12 +375,18 @@ static void extractFilesystem(SectorReader& reader, const fs::path& outDir) {
 
     std::vector<IsoEntry> entries;
     std::unordered_set<uint32_t> visitedDirs;
-    walkIsoDir(reader, rootLba, rootSize, {}, entries, visitedDirs);
+    std::unordered_set<std::string> seenPaths;
+    walkIsoDir(reader, rootLba, rootSize, {}, entries, visitedDirs, seenPaths);
     if (entries.empty())
         throw std::runtime_error("ISO9660 filesystem contains no files.");
 
     uint64_t totalBytes = 0;
-    for (const auto& e : entries) totalBytes += e.size;
+    const uint64_t discBytes = reader.totalSectors() * 2048ULL;
+    for (const auto& e : entries) {
+        if (totalBytes > discBytes - e.size)
+            throw std::runtime_error("ISO9660 extracted size exceeds disc image capacity (overlapping extents).");
+        totalBytes += e.size;
+    }
     if (totalBytes == 0) totalBytes = 1;
 
     fs::create_directories(outDir);
