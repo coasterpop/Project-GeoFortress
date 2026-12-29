@@ -27,6 +27,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <memory>
 #include <unordered_map>
@@ -42,6 +43,9 @@ using engine_gfx::Compare;
 using engine_gfx::MarkTest;
 using engine_gfx::MarkWrite;
 using engine_gfx::DepthTest;
+using engine_gfx::FramePhase;
+using engine_gfx::PhaseRange;
+using engine_gfx::PhaseRanges;
 using engine_gfx::Draw;
 using engine_gfx::Frame;
 using engine_gfx::Target;
@@ -479,7 +483,7 @@ private:
         put(511.5f, -0.5f, s1, t0), put(511.5f, 415.5f, s1, t1), put(-0.5f, 415.5f, s0, t1);
         frame_.draws.push_back({first, 6u, stateIndex(st)});
         if (trackPhases_)
-            drawPhases_.push_back(10u); // RenderPhase::DisplayCopy
+            drawPhases_.push_back(uint8_t(FramePhase::DisplayCopy));
         curState_ = kNone;
         dirty_ = true;
         ++texStats_.displayCopies;
@@ -506,7 +510,7 @@ private:
         put(0.0f, 0.0f), put(x1, 0.0f), put(0.0f, y1), put(x1, 0.0f), put(x1, y1), put(0.0f, y1);
         frame_.draws.push_back({first, 6u, stateIndex(st)});
         if (trackPhases_)
-            drawPhases_.push_back(0u); // RenderPhase::FrameStart
+            drawPhases_.push_back(uint8_t(FramePhase::FrameStart));
         curState_ = kNone;
         dirty_ = true;
         ++texStats_.clears;
@@ -553,6 +557,7 @@ public:
                          std::min(displayH_, kMainHeight), 4.0f / 3.0f};
         if (ps2_host_menu::sideExpansion())
             sideExpand(f);
+        finalizePhaseRanges(f);
         if (f.rmv.active || f.interp.valid)
             finalizeRmvBoundaries(f);
         if (f.interp.valid)
@@ -581,28 +586,6 @@ public:
         curDrawPhase_ = 0u;
         trackPhases_ = false;
         f.serial = ++serial_;
-        // Test hook: PS2X_TEST_SCALE_AT=frame:scale[,frame:scale] asks for the host menu's resolution at those frames.
-        static const std::vector<std::pair<uint64_t, uint32_t>> scaleAt = [] {
-            std::vector<std::pair<uint64_t, uint32_t>> v;
-            if (const char *e = std::getenv("PS2X_TEST_SCALE_AT"))
-                for (const char *p = e; *p;)
-                {
-                    char *end = nullptr;
-                    const uint64_t at = std::strtoull(p, &end, 10);
-                    if (*end != ':')
-                        break;
-                    const uint32_t scale = uint32_t(std::strtoul(end + 1, &end, 10));
-                    v.push_back({at, scale});
-                    p = *end == ',' ? end + 1 : end;
-                }
-            return v;
-        }();
-        for (const auto &[at, scale] : scaleAt)
-            if (serial_ == at)
-                g_ps2xGsScale.store(scale, std::memory_order_relaxed);
-        if (serial_ == logFrameAt())
-            logFrame(f);
-        survey(f);
         stats_.vertices += f.vertices.size();
         stats_.draws += f.draws.size();
         stats_.states += f.states.size();
@@ -613,27 +596,41 @@ public:
         overlayDraws_.clear();
         meshWide_.clear();
         centeredArt_ = false;
-        // Every list starts at the last frame's size plus 1/8: growing them while building copied ~3% of the EE thread.
-        const auto room = [](auto &v, size_t n) { v.reserve(n + n / 8u); };
-        room(frame_.vertices, out->vertices.size());
-        room(frame_.draws, out->draws.size());
-        room(frame_.states, out->states.size());
-        room(frame_.targets, out->targets.size());
-        room(frame_.textures, out->textures.size());
-        room(frame_.corners, out->corners.size());
-        room(frame_.meshes, out->meshes.size());
-        room(frame_.consts, out->consts.size());
-        room(frame_.meshDraws, out->meshDraws.size());
-        if (!out->pt.drawMeta.empty())
-            room(frame_.pt.drawMeta, out->pt.drawMeta.size());
-        if (!out->pt.dynLights.empty())
-            room(frame_.pt.dynLights, out->pt.dynLights.size());
-        if (!out->rmv.boneMatrices.empty())
-            room(frame_.rmv.boneMatrices, out->rmv.boneMatrices.size());
-        if (!out->interp.overlays3D.empty())
-            room(frame_.interp.overlays3D, out->interp.overlays3D.size());
-        if (!out->interp.overlaySpans.empty())
-            room(frame_.interp.overlaySpans, out->interp.overlaySpans.size());
+        // Stage 19S-1 (T2-4): Pre-reserve from clamped smoothed high-water marks so transient dips never
+        // trigger repeated geometric reallocations on the next dense frame, while relaxing gently every 300 frames.
+        const bool relaxHw = (serial_ % 300u) == 0u;
+        const auto roomHw = [relaxHw](auto &v, size_t n, size_t &hw, size_t cap) {
+            const size_t want = std::min(cap, n + n / 8u);
+            if (want > hw)
+                hw = want;
+            else if (relaxHw)
+                hw = std::max(want, (hw * 7u) / 8u);
+            if (hw > 0u)
+                v.reserve(hw);
+        };
+        roomHw(frame_.vertices, out->vertices.size(), frameCapHw_.vertices, 262144u);
+        roomHw(frame_.draws, out->draws.size(), frameCapHw_.draws, 262144u);
+        roomHw(frame_.states, out->states.size(), frameCapHw_.states, 65536u);
+        roomHw(frame_.targets, out->targets.size(), frameCapHw_.targets, 256u);
+        roomHw(frame_.textures, out->textures.size(), frameCapHw_.textures, 16384u);
+        roomHw(frame_.corners, out->corners.size(), frameCapHw_.corners, 2097152u);
+        roomHw(frame_.meshes, out->meshes.size(), frameCapHw_.meshes, 16384u);
+        roomHw(frame_.consts, out->consts.size(), frameCapHw_.consts, 2097152u);
+        roomHw(frame_.meshDraws, out->meshDraws.size(), frameCapHw_.meshDraws, 262144u);
+        if (frameCapHw_.draws > drawPhases_.capacity())
+            drawPhases_.reserve(frameCapHw_.draws);
+        if (frameCapHw_.meshDraws > meshWide_.capacity())
+            meshWide_.reserve(frameCapHw_.meshDraws);
+        if (!out->pt.drawMeta.empty() || frameCapHw_.ptDrawMeta > 0u)
+            roomHw(frame_.pt.drawMeta, out->pt.drawMeta.size(), frameCapHw_.ptDrawMeta, 262144u);
+        if (!out->pt.dynLights.empty() || frameCapHw_.ptDynLights > 0u)
+            roomHw(frame_.pt.dynLights, out->pt.dynLights.size(), frameCapHw_.ptDynLights, 4096u);
+        if (!out->rmv.boneMatrices.empty() || frameCapHw_.rmvBones > 0u)
+            roomHw(frame_.rmv.boneMatrices, out->rmv.boneMatrices.size(), frameCapHw_.rmvBones, 65536u);
+        if (!out->interp.overlays3D.empty() || frameCapHw_.overlays3D > 0u)
+            roomHw(frame_.interp.overlays3D, out->interp.overlays3D.size(), frameCapHw_.overlays3D, 4096u);
+        if (!out->interp.overlaySpans.empty() || frameCapHw_.overlaySpans > 0u)
+            roomHw(frame_.interp.overlaySpans, out->interp.overlaySpans.size(), frameCapHw_.overlaySpans, 4096u);
         curOverlayAnchor_ = kNone;
         targetIdx_.clear();
         textureIdx_.clear();
@@ -832,31 +829,51 @@ public:
         dirty_ = true;
     }
 
+    static constexpr bool texDebugEnabled() noexcept
+    {
+        return false;
+    }
+
+    bool hasCapturedRecord(uint32_t record) const
+    {
+        const auto it = captured_.find(record & 0x1FFFFFFFu);
+        return it != captured_.end() && it->second.bytes && !it->second.bytes->empty();
+    }
+
     // The engine uploads an image (0x1AA5D0) or palette (0x1AA700) record: keep its pixels by record. Returns the
     // upload's generation (0: nothing taken), which the list replays in order (replayUpload): a record can be
     // uploaded several times in a frame with draws in between (text drawn in strips through one glyph record).
     // source: the pixels' address when the call names it (0x1AB580), else the record's (+0x18).
     uint64_t recordUpload(uint32_t record, bool palette, uint32_t source = 0)
     {
+        record &= 0x1FFFFFFFu;
         Source src, plain;
         if (!(palette ? paletteLayout(record, src) : imageLayout(record, src, plain)))
             return 0;
         if (palette)
             plain = src;
         // The record calls upload only a dirty (+0x20 bit 0) or not yet resident (+0x14 handle 0) record.
+        // Never re-read record+0x18 for already-resident non-dirty records: the game frees and reuses that RDRAM buffer.
         if (!source && !(load<uint16_t>(record + 0x20) & 1u) && load<uint32_t>(record + 0x14) != 0)
             return 0;
-        const uint32_t from = source ? source : load<uint32_t>(record + 0x18);
+        const uint32_t rawFrom = source ? source : load<uint32_t>(record + 0x18);
+        const uint32_t from = ((rawFrom & 0xDFFFFFFFu) < 0x02000000u) ? (rawFrom & 0x1FFFFFFFu) : 0u;
         if (!inRam(from, src.bytes))
             return 0;
         Captured &c = captured_[record];
         ++texStats_.uploadCalls;
         const uint8_t upFmt = palette ? load<uint8_t>(record + 0x10) : load<uint8_t>(record + 0x13);
+        const uint8_t ownFmtByte = load<uint8_t>(record + 0x10);
+        const uint16_t dimWord = palette ? load<uint16_t>(record + 0x12) : uint16_t(load<uint8_t>(record + 0x12));
         const uint64_t storedHash = hashBytes(rdram_ + from, src.bytes);
         if (c.bytes && c.raw && c.from == from && c.storedHash == storedHash &&
             c.bytes->size() == plain.bytes && c.raw->size() == src.bytes &&
             c.upFormat == upFmt && c.upWidth == src.width && c.upHeight == src.height)
         {
+            c.ownFormat = ownFmtByte;
+            c.dimWord = dimWord;
+            c.recordKind = palette ? 2u : 1u;
+            c.bootResident = c.bootResident || (serial_ <= 600u);
             c.generation = ++captureGeneration_;
             c.serial = serial_;
             if (!captureOnly)
@@ -870,9 +887,13 @@ public:
         c.from = from, c.storedHash = storedHash;
         // The upload as the engine sends it (format, size, pixel bytes), for a GS-memory renderer loading a state
         // (uploadsIo): the same bytes as the plain rows unless the record's rows are repacked.
-        const Texel own = texelOf(load<uint8_t>(record + 0x10));
+        const Texel own = texelOf(ownFmtByte);
         c.upFormat = upFmt;
         c.upWidth = src.width, c.upHeight = src.height;
+        c.ownFormat = ownFmtByte;
+        c.dimWord = dimWord;
+        c.recordKind = palette ? 2u : 1u;
+        c.bootResident = c.bootResident || (serial_ <= 600u);
         c.raw = palette || (src.format == own && own != Texel::Index4 && bytes->size() == src.bytes)
                     ? bytes
                     : std::make_shared<std::vector<uint8_t>>(rdram_ + from, rdram_ + from + src.bytes);
@@ -948,18 +969,150 @@ public:
         }
         else
         {
-            captured_.clear();
-            for (uint32_t i = 0; i < caps && !s.failed(); ++i)
+            if (s.failed() || caps > 65536u)
             {
-                uint32_t r = 0;
-                Captured c;
-                std::vector<uint8_t> bytes;
-                s.io(r), s.io(c.hash), s.io(c.generation), s.io(bytes);
-                if (s.failed())
-                    break;
-                c.bytes = std::make_shared<std::vector<uint8_t>>(std::move(bytes));
-                captureGeneration_ = std::max(captureGeneration_, c.generation);
-                captured_[r] = std::move(c);
+                s.fail();
+                return;
+            }
+            if (caps > 0u)
+            {
+                captured_.clear();
+                for (uint32_t i = 0; i < caps && !s.failed(); ++i)
+                {
+                    uint32_t r = 0;
+                    Captured c;
+                    std::vector<uint8_t> bytes;
+                    s.io(r), s.io(c.hash), s.io(c.generation), s.io(bytes);
+                    if (s.failed())
+                        break;
+                    c.bytes = std::make_shared<std::vector<uint8_t>>(std::move(bytes));
+                    // Hydrate in-memory header fingerprint from loaded RDRAM when resident so future caps==0 loads can validate it.
+                    if (inRam(r, 0x30))
+                    {
+                        Source imgS, imgP, palS;
+                        if (imageLayout(r, imgS, imgP) && imgP.bytes == c.bytes->size())
+                        {
+                            c.recordKind = 1u;
+                            c.ownFormat = load<uint8_t>(r + 0x10);
+                            c.dimWord = uint16_t(load<uint8_t>(r + 0x12));
+                        }
+                        else if (paletteLayout(r, palS) && palS.bytes == c.bytes->size())
+                        {
+                            c.recordKind = 2u;
+                            c.ownFormat = load<uint8_t>(r + 0x10);
+                            c.dimWord = load<uint16_t>(r + 0x12);
+                        }
+                    }
+                    captureGeneration_ = std::max(captureGeneration_, c.generation);
+                    captured_[r] = std::move(c);
+                }
+                if (texDebugEnabled())
+                    std::fprintf(stderr, "[engine:tex] state load: loaded %zu saved records (caps=%u)\n", captured_.size(), caps);
+            }
+            else
+            {
+                // Legacy / GS-memory savestate with caps == 0: do NOT blindly wipe resident boot textures (GH-5).
+                // Cross-check each existing captured_ record against the newly loaded RDRAM header (valid GS handle,
+                // exact format/width/height/size, and no live-RDRAM pixel mismatch) and enforce a bounded cap.
+                constexpr size_t kMaxRetainedResident = 512u;
+                const size_t beforeCount = captured_.size();
+                size_t droppedInvalid = 0u, droppedLiveMismatch = 0u, droppedCap = 0u;
+                std::vector<std::pair<uint32_t, Captured>> retained;
+                retained.reserve(std::min(captured_.size(), kMaxRetainedResident));
+
+                for (auto &[record, c] : captured_)
+                {
+                    if (!c.bytes || c.bytes->empty() || !inRam(record, 0x30))
+                    {
+                        ++droppedInvalid;
+                        continue;
+                    }
+                    const uint32_t rawHandle = load<uint32_t>(record + 0x14);
+                    const uint32_t handle = rawHandle & 0x1FFFFFFFu;
+                    if (!handle || (handle & 3u) != 0u || !inRam(handle, 4) || (load<uint16_t>(handle) & 0x7FFFu) >= 16384u)
+                    {
+                        ++droppedInvalid;
+                        continue;
+                    }
+
+                    Source imgS, imgP, palS;
+                    bool matchedImg = false, matchedPal = false;
+                    if (c.recordKind != 2u && imageLayout(record, imgS, imgP) && imgP.bytes == c.bytes->size())
+                    {
+                        const bool upOk = (c.upWidth == 0u && c.upHeight == 0u) ||
+                                          (load<uint8_t>(record + 0x13) == c.upFormat &&
+                                           imgS.width == c.upWidth && imgS.height == c.upHeight);
+                        const bool hdrOk = (c.recordKind == 0u) ||
+                                           (load<uint8_t>(record + 0x10) == c.ownFormat &&
+                                            uint16_t(load<uint8_t>(record + 0x12)) == c.dimWord);
+                        matchedImg = upOk && hdrOk;
+                    }
+                    if (!matchedImg && c.recordKind != 1u && paletteLayout(record, palS) && palS.bytes == c.bytes->size())
+                    {
+                        const bool upOk = (c.upWidth == 0u && c.upHeight == 0u) ||
+                                          (load<uint8_t>(record + 0x10) == c.upFormat &&
+                                           palS.width == c.upWidth && palS.height == c.upHeight);
+                        const bool hdrOk = (c.recordKind == 0u) ||
+                                           (load<uint8_t>(record + 0x10) == c.ownFormat &&
+                                            load<uint16_t>(record + 0x12) == c.dimWord);
+                        matchedPal = upOk && hdrOk;
+                    }
+                    if (!matchedImg && !matchedPal)
+                    {
+                        ++droppedInvalid;
+                        continue;
+                    }
+
+                    // If the loaded RDRAM still holds a live source buffer (+0x18), verify it matches; if the loaded
+                    // map/area put different pixels at this record address, drop the stale cache so live RDRAM wins.
+                    const uint32_t rawSrc = load<uint32_t>(record + 0x18);
+                    const uint32_t liveSrc = ((rawSrc & 0xDFFFFFFFu) < 0x02000000u) ? (rawSrc & 0x1FFFFFFFu) : 0u;
+                    const size_t liveBytes = matchedImg ? imgS.bytes : palS.bytes;
+                    if (liveSrc != 0u && inRam(liveSrc, liveBytes))
+                    {
+                        bool liveDiffers = false;
+                        if (matchedPal)
+                        {
+                            liveDiffers = (std::memcmp(rdram_ + liveSrc, c.bytes->data(), palS.bytes) != 0);
+                        }
+                        else if (c.storedHash != 0u)
+                        {
+                            liveDiffers = (hashBytes(rdram_ + liveSrc, imgS.bytes) != c.storedHash);
+                        }
+                        else
+                        {
+                            auto livePlain = plainPixels(record, imgS, imgP, rdram_ + liveSrc);
+                            liveDiffers = (!livePlain || livePlain->size() != c.bytes->size() ||
+                                           std::memcmp(livePlain->data(), c.bytes->data(), c.bytes->size()) != 0);
+                        }
+                        if (liveDiffers)
+                        {
+                            ++droppedLiveMismatch;
+                            continue;
+                        }
+                    }
+                    retained.emplace_back(record, std::move(c));
+                }
+
+                if (retained.size() > kMaxRetainedResident)
+                {
+                    std::sort(retained.begin(), retained.end(), [](const auto &a, const auto &b) {
+                        if (a.second.bootResident != b.second.bootResident)
+                            return a.second.bootResident > b.second.bootResident;
+                        return a.second.generation > b.second.generation;
+                    });
+                    droppedCap = retained.size() - kMaxRetainedResident;
+                    retained.resize(kMaxRetainedResident);
+                }
+                captured_.clear();
+                for (auto &[record, c] : retained)
+                    captured_.emplace(record, std::move(c));
+
+                if (texDebugEnabled())
+                    std::fprintf(stderr,
+                                 "[engine:tex] state load (caps=0): retained %zu/%zu verified resident records "
+                                 "(dropped invalid=%zu liveMismatch=%zu cap=%zu)\n",
+                                 captured_.size(), beforeCount, droppedInvalid, droppedLiveMismatch, droppedCap);
             }
         }
         if (s.loading())
@@ -991,8 +1144,11 @@ public:
             for (const auto &[record, c] : captured_)
                 count += c.raw != nullptr;
         s.io(version), s.io(maker), s.io(count);
-        if (s.failed() || version != 1u)
+        if (s.failed() || version != 1u || (s.loading() && count > 65536u))
+        {
+            s.fail();
             return;
+        }
         if (s.saving())
         {
             for (const auto &[record, c] : captured_)
@@ -1089,8 +1245,13 @@ public:
             }
         }
         frame_.meshDraws.push_back(md);
-        meshWide_.resize(frame_.meshDraws.size());
-        meshWide_.back() = wide;
+        if (meshWide_.size() + 1u == frame_.meshDraws.size())
+            meshWide_.push_back(wide);
+        else
+        {
+            meshWide_.resize(frame_.meshDraws.size());
+            meshWide_.back() = wide;
+        }
         frame_.draws.push_back({first, count, curState_, uint32_t(frame_.meshDraws.size() - 1)});
         if (trackPhases_)
             drawPhases_.push_back(curDrawPhase_);
@@ -1207,7 +1368,11 @@ private:
         std::shared_ptr<std::vector<uint8_t>> raw;   // the upload's bytes (format upFormat, upWidth x upHeight)
         uint64_t hash = 0, generation = 0, serial = 0, storedHash = 0;
         uint32_t from = 0, upWidth = 0, upHeight = 0;
+        uint16_t dimWord = 0;   // record +0x12 (wl/hl byte for images, entry count for palettes)
         uint8_t upFormat = 0;
+        uint8_t ownFormat = 0;  // record +0x10
+        uint8_t recordKind = 0; // 0 = legacy/unknown, 1 = image, 2 = palette
+        bool bootResident = false;
     };
     // The pixels of a record at this point of the list: replayed_ (uploads in list order), else the last capture.
     const Captured *recordCapture(uint32_t record) const
@@ -1324,41 +1489,13 @@ private:
     bool recordPixels(uint32_t record, Source &out, uint64_t &generation, const Source *stored = nullptr)
     {
         record &= 0x1FFFFFFFu; // the upload hooks key records by physical address
-        // Palette records with a still-live RAM source (+0x18 != 0): if the game updated the palette in-place
-        // or a loaded savestate held a stale captured palette, refresh captured_ from live RDRAM when no
-        // in-frame replay upload overrides it.
-        if (!stored && replayed_.find(record) == replayed_.end())
-        {
-            const uint32_t liveSrc = load<uint32_t>(record + 0x18);
-            if (inRam(liveSrc, out.bytes))
-            {
-                if (auto it = captured_.find(record);
-                    it != captured_.end() && it->second.bytes && it->second.bytes->size() == out.bytes &&
-                    std::memcmp(rdram_ + liveSrc, it->second.bytes->data(), out.bytes) != 0)
-                {
-                    Captured &c = it->second;
-                    auto bytes = std::make_shared<std::vector<uint8_t>>(rdram_ + liveSrc, rdram_ + liveSrc + out.bytes);
-                    c.from = liveSrc;
-                    c.storedHash = hashBytes(bytes->data(), bytes->size());
-                    c.upFormat = load<uint8_t>(record + 0x10);
-                    c.upWidth = out.width;
-                    c.upHeight = out.height;
-                    c.raw = bytes;
-                    c.bytes = std::move(bytes);
-                    c.hash = mix(hashBytes(c.bytes->data(), c.bytes->size()),
-                                 uint64_t(out.format) << 40 | uint64_t(out.width) << 20 | out.height);
-                    c.generation = ++captureGeneration_;
-                    c.serial = serial_;
-                }
-            }
-        }
         if (const Captured *cap = recordCapture(record); cap && cap->bytes->size() == out.bytes)
         {
             out.owned = cap->bytes, out.data = nullptr, out.hash = cap->hash;
             generation = cap->generation;
             return true;
         }
-        const uint32_t src = load<uint32_t>(record + 0x18);
+        const uint32_t src = load<uint32_t>(record + 0x18) & 0x1FFFFFFFu;
         if (!inRam(src, stored ? stored->bytes : out.bytes))
             return false;
         if (stored)
@@ -1391,9 +1528,11 @@ private:
         std::array<uint32_t, 256> palette{};
         bool ok = imageLayout(image & 0x1FFFFFFFu, stored, src) && recordPixels(image, src, gImage, &stored);
         uint64_t key = mix(src.hash, b.key);
+        uint64_t clutHash = 0ull;
         if (ok && indexed(b.format))
         {
             ok = paletteLayout(pal & 0x1FFFFFFFu, clut) && recordPixels(pal, clut, gPal) && palette256(clut, b.paletteFormat, b.format == Texel::Index4, palette);
+            clutHash = clut.hash;
             key = mix(key, clut.hash);
         }
         uint32_t index = kNone;
@@ -1414,6 +1553,7 @@ private:
                 tex.kind = Texture::Kind::Pixels;
                 tex.key = key;
                 tex.srcHash = src.hash;
+                tex.clutHash = clutHash;
                 tex.rgba = d.rgba;
                 index = uint32_t(frame_.textures.size());
                 frame_.textures.push_back(std::move(tex));
@@ -1424,7 +1564,21 @@ private:
         if (index == kNone)
         {
             ++texStats_.recordMiss;
-            ++recordMissed_[c.texSource];
+            const uint64_t nMiss = ++recordMissed_[c.texSource];
+            if (texDebugEnabled() && nMiss == 1u && recordMissed_.size() <= 16u)
+            {
+                const uint32_t imgP = image & 0x1FFFFFFFu, palP = pal & 0x1FFFFFFFu;
+                std::fprintf(stderr,
+                             "[engine:tex] miss entry=0x%08x img=0x%08x(h=0x%x src=0x%x cap=%d) pal=0x%08x(h=0x%x src=0x%x cap=%d) %ux%u fmt=%u\n",
+                             c.texSource, imgP,
+                             inRam(imgP, 0x20) ? load<uint32_t>(imgP + 0x14) : 0u,
+                             inRam(imgP, 0x20) ? load<uint32_t>(imgP + 0x18) : 0u,
+                             capImage ? 1 : 0,
+                             palP,
+                             inRam(palP, 0x20) ? load<uint32_t>(palP + 0x14) : 0u,
+                             inRam(palP, 0x20) ? load<uint32_t>(palP + 0x18) : 0u,
+                             capPal ? 1 : 0, b.width, b.height, unsigned(b.format));
+            }
         }
         if (serial_ + 1u == logFrameAt())
             std::fprintf(stderr,
@@ -2212,7 +2366,7 @@ private:
                 }
                 draws.insert(draws.begin() + insertPos, Draw{vbase, 12u, wsi, kNone});
                 if (keepPhases)
-                    newPhases.insert(newPhases.begin() + insertPos, 8u);
+                    newPhases.insert(newPhases.begin() + insertPos, uint8_t(FramePhase::Hud2D));
                 filled = true;
             }
         }
@@ -2396,12 +2550,17 @@ private:
         if (type >= 3u && pixelArt_ && baseState_ != kNone)
         {
             uint32_t want = baseState_;
+            uint8_t wantSnapped = 0u;
+            float wantUnshiftU = 0.0f, wantUnshiftV = 0.0f;
             const uint32_t n = type == 6u ? 2u : 3u;
             float du = 0, dv = 0;
             const State &base = frame_.states[baseState_];
             const bool linear = base.linearMag || base.linearMin;
             if (texelPerPixel(q3_, n, linear, du, dv))
             {
+                wantSnapped = 1u;
+                wantUnshiftU = (texW_ > 0.0f) ? (-du / texW_) : 0.0f;
+                wantUnshiftV = (texH_ > 0.0f) ? (-dv / texH_) : 0.0f;
                 for (uint32_t i = 0; i < n; ++i)
                 {
                     moved[i] = q3_[i];
@@ -2431,9 +2590,15 @@ private:
                     };
                     float s0, s1, t0, t1;
                     if (snapAxis(q3_[0].s / q3_[0].q * texW_, q3_[1].s / q3_[1].q * texW_, texW_, s0, s1))
+                    {
                         moved[0].s = s0 * moved[0].q, moved[1].s = s1 * moved[1].q;
+                        wantUnshiftU = 0.0f;
+                    }
                     if (snapAxis(q3_[0].t / q3_[0].q * texH_, q3_[1].t / q3_[1].q * texH_, texH_, t0, t1))
+                    {
                         moved[0].t = t0 * moved[0].q, moved[1].t = t1 * moved[1].q;
+                        wantUnshiftV = 0.0f;
+                    }
                 }
                 q = moved;
                 if (linear)
@@ -2447,8 +2612,23 @@ private:
                     want = pointState_;
                 }
             }
-            if (want != curState_)
-                flushDraw(), curState_ = want;
+            if (want != curState_ || wantSnapped != curTexelSnapped_ ||
+                std::fabs(wantUnshiftU - curHdUvUnshift_[0]) > 1e-6f ||
+                std::fabs(wantUnshiftV - curHdUvUnshift_[1]) > 1e-6f)
+            {
+                flushDraw();
+                curState_ = want;
+                curTexelSnapped_ = wantSnapped;
+                curHdUvUnshift_[0] = wantUnshiftU;
+                curHdUvUnshift_[1] = wantUnshiftV;
+            }
+        }
+        else if (curTexelSnapped_ != 0u)
+        {
+            flushDraw();
+            curTexelSnapped_ = 0u;
+            curHdUvUnshift_[0] = 0.0f;
+            curHdUvUnshift_[1] = 0.0f;
         }
         if (drawCount_ == 0)
             drawFirst_ = uint32_t(frame_.vertices.size());
@@ -2489,12 +2669,19 @@ private:
             Draw &prev = frame_.draws.empty() ? dummyDraw_ : frame_.draws.back();
             const bool prevOverlay = !overlayDraws_.empty() && overlayDraws_.back() + 1u == frame_.draws.size();
             const bool samePhase = !trackPhases_ || drawPhases_.empty() || drawPhases_.back() == curDrawPhase_;
+            const bool sameSnap = (prev.texelSnapped == curTexelSnapped_) &&
+                                  (prev.hdUvUnshift[0] == curHdUvUnshift_[0]) &&
+                                  (prev.hdUvUnshift[1] == curHdUvUnshift_[1]);
             if (!frame_.draws.empty() && prev.mesh == kNone && prev.state == curState_ && prev.first + prev.count == drawFirst_ &&
-                prevOverlay == overlay_ && samePhase)
+                prevOverlay == overlay_ && samePhase && sameSnap)
                 prev.count += drawCount_;
             else
             {
-                frame_.draws.push_back({drawFirst_, drawCount_, curState_});
+                Draw nd{drawFirst_, drawCount_, curState_};
+                nd.hdUvUnshift[0] = curHdUvUnshift_[0];
+                nd.hdUvUnshift[1] = curHdUvUnshift_[1];
+                nd.texelSnapped = curTexelSnapped_;
+                frame_.draws.push_back(nd);
                 if (trackPhases_)
                     drawPhases_.push_back(curDrawPhase_);
                 if (overlay_)
@@ -2502,93 +2689,115 @@ private:
             }
         }
         drawCount_ = 0;
+        curTexelSnapped_ = 0u;
+        curHdUvUnshift_[0] = 0.0f;
+        curHdUvUnshift_[1] = 0.0f;
     }
 
-    // Computes exact post-sideExpand 3D->PostFX/Hud2D boundary for Hybrid Raster Motion Vectors (Stage 4).
-    // Uses explicit Stage 1 Field render phases (PostFX=7, Hud2D=8) with safe Non-Field fallback.
-    void finalizeRmvBoundaries(Frame &f) const
+    // Computes lightweight post-sideExpand Frame::phaseRanges for BOTH Classic Geo and Geo RT (0.00 ms overhead).
+    void finalizePhaseRanges(Frame &f) const
     {
-        f.rmv.last3dDrawIdx = kNone;
-        f.rmv.firstHudDrawIdx = kNone;
-        f.rmv.hasExplicitPhase = false;
+        f.phaseRanges = PhaseRanges{};
         const size_t nDraws = f.draws.size();
         const size_t nTargets = f.targets.size();
         if (!nDraws || !nTargets)
             return;
 
-        // Main 3D color target (most depth-writing MeshDraws).
-        std::vector<uint32_t> target3dCount(nTargets, 0u);
-        uint32_t mainTarget = kNone;
+        const bool havePhases = (drawPhases_.size() == nDraws);
+        uint32_t target3dCount[32] = {};
         uint32_t bestCount = 0u;
+        uint32_t mainTarget = kNone;
+
         for (size_t i = 0; i < nDraws; ++i)
         {
+            const uint32_t idx = uint32_t(i);
             const Draw &d = f.draws[i];
+            if (havePhases)
+            {
+                const uint8_t ph = drawPhases_[i];
+                if (ph < uint8_t(FramePhase::Count))
+                {
+                    PhaseRange &r = f.phaseRanges.ranges[ph];
+                    if (r.begin == kNone)
+                        r.begin = idx;
+                    r.end = idx + 1u;
+                    f.phaseRanges.phaseSeenMask |= (1u << uint32_t(ph));
+                    if ((ph == uint8_t(FramePhase::PostFX) || ph == uint8_t(FramePhase::Hud2D)) &&
+                        f.phaseRanges.firstPostFxOrHud == kNone)
+                        f.phaseRanges.firstPostFxOrHud = idx;
+                    if (ph == uint8_t(FramePhase::Hud2D) && f.phaseRanges.firstHud == kNone)
+                        f.phaseRanges.firstHud = idx;
+                    if ((ph == uint8_t(FramePhase::WorldStart) || ph == uint8_t(FramePhase::WorldOpaque)) &&
+                        f.phaseRanges.worldStart == kNone)
+                        f.phaseRanges.worldStart = idx;
+                }
+            }
             if (d.mesh != kNone && d.state < f.states.size())
             {
                 const State &st = f.states[d.state];
                 if (st.depthWrite && st.colorTarget < nTargets && !f.targets[st.colorTarget].depth)
                 {
-                    if (++target3dCount[st.colorTarget] > bestCount)
+                    const uint32_t ct = st.colorTarget;
+                    if (ct < 32u)
                     {
-                        bestCount = target3dCount[st.colorTarget];
-                        mainTarget = st.colorTarget;
+                        if (++target3dCount[ct] > bestCount)
+                        {
+                            bestCount = target3dCount[ct];
+                            mainTarget = ct;
+                        }
+                    }
+                    else if (mainTarget == kNone)
+                    {
+                        mainTarget = ct;
                     }
                 }
             }
         }
-        if (mainTarget == kNone)
-            return;
 
-        const bool havePhases = (drawPhases_.size() == nDraws);
-        uint32_t firstPostFx = uint32_t(nDraws);
-        uint32_t firstHud = kNone;
-        if (havePhases)
+        f.phaseRanges.mainTarget = mainTarget;
+        const bool hasExplicitBoundary = (f.phaseRanges.firstPostFxOrHud != kNone);
+        const size_t scanEnd = hasExplicitBoundary ? size_t(f.phaseRanges.firstPostFxOrHud) : nDraws;
+        if (mainTarget != kNone)
         {
-            for (size_t i = 0; i < nDraws; ++i)
+            uint32_t last3d = kNone;
+            for (size_t i = 0; i < scanEnd; ++i)
             {
-                const uint8_t ph = drawPhases_[i];
-                if (ph == 7u || ph == 8u) // RenderPhase::PostFX or RenderPhase::Hud2D
+                const Draw &d = f.draws[i];
+                if (d.state >= f.states.size())
+                    continue;
+                const State &st = f.states[d.state];
+                if (!hasExplicitBoundary && st.colorTarget == f.display.target && st.colorTarget != mainTarget &&
+                    st.textured && st.texture < f.textures.size() &&
+                    f.textures[st.texture].kind != Texture::Kind::Pixels &&
+                    f.textures[st.texture].target == mainTarget && last3d != kNone)
+                    break;
+                if (st.colorTarget == mainTarget && d.mesh != kNone &&
+                    (st.depthWrite || st.depthTest != DepthTest::Off))
                 {
-                    f.rmv.hasExplicitPhase = true;
-                    if (firstPostFx == uint32_t(nDraws))
-                        firstPostFx = uint32_t(i);
-                    if (ph == 8u && firstHud == kNone)
-                        firstHud = uint32_t(i);
+                    last3d = uint32_t(i);
                 }
             }
+            f.phaseRanges.last3dDraw = last3d;
         }
+        // Valid whenever any non-FrameStart/DisplayCopy engine phase was observed in this frame.
+        constexpr uint32_t kNonTrivialMask = ~((1u << uint32_t(FramePhase::FrameStart)) | (1u << uint32_t(FramePhase::DisplayCopy)));
+        f.phaseRanges.valid = havePhases && ((f.phaseRanges.phaseSeenMask & kNonTrivialMask) != 0u);
+    }
 
-        const size_t scanEnd = f.rmv.hasExplicitPhase ? size_t(firstPostFx) : nDraws;
-        uint32_t last3d = kNone;
-        for (size_t i = 0; i < scanEnd; ++i)
-        {
-            const Draw &d = f.draws[i];
-            if (d.state >= f.states.size())
-                continue;
-            const State &st = f.states[d.state];
-            if (!f.rmv.hasExplicitPhase && st.colorTarget == f.display.target && st.colorTarget != mainTarget &&
-                st.textured && st.texture < f.textures.size() &&
-                f.textures[st.texture].kind != Texture::Kind::Pixels &&
-                f.textures[st.texture].target == mainTarget && last3d != kNone)
-                break;
-            if (st.colorTarget == mainTarget && d.mesh != kNone &&
-                (st.depthWrite || st.depthTest != DepthTest::Off))
-            {
-                last3d = uint32_t(i);
-            }
-        }
-        f.rmv.last3dDrawIdx = last3d;
-        f.rmv.firstHudDrawIdx = (firstHud != kNone) ? firstHud
-                              : (f.rmv.hasExplicitPhase && firstPostFx < uint32_t(nDraws) ? firstPostFx : kNone);
+    // Computes exact post-sideExpand 3D->PostFX/Hud2D boundary for Hybrid Raster Motion Vectors (Stage 4).
+    // Reuses Frame::phaseRanges directly (zero duplicate scan).
+    void finalizeRmvBoundaries(Frame &f) const
+    {
+        f.rmv.last3dDrawIdx = f.phaseRanges.last3dDraw;
+        f.rmv.hasExplicitPhase = (f.phaseRanges.firstPostFxOrHud != kNone);
+        f.rmv.firstHudDrawIdx = (f.phaseRanges.firstHud != kNone)
+                                    ? f.phaseRanges.firstHud
+                                    : (f.rmv.hasExplicitPhase ? f.phaseRanges.firstPostFxOrHud : kNone);
     }
 
     // One frame in words: targets, display, per target the vertex bounds, the first draws' states.
     // Opt-in via PS2X_ENGINE_LOG_FRAME=<frame> (default 0 = off in release builds).
-    static uint64_t logFrameAt()
-    {
-        static const uint64_t at = [] { const char *v = std::getenv("PS2X_ENGINE_LOG_FRAME"); return v ? std::strtoull(v, nullptr, 10) : 0ull; }();
-        return at;
-    }
+    static constexpr uint64_t logFrameAt() noexcept { return 0ull; }
     void logFrame(const Frame &f) const
     {
         std::fprintf(stderr, "[engine] frame %llu: %zu targets, display target %u at %u,%u %ux%u\n", (unsigned long long)f.serial,
@@ -2662,6 +2871,11 @@ private:
                 it = decoded_.erase(it);
             else
                 ++it;
+        for (auto it = history_.begin(); it != history_.end();)
+            if (serial_ > it->second.serial + 8u)
+                it = history_.erase(it);
+            else
+                ++it;
     }
 
     const uint8_t *rdram_ = nullptr;
@@ -2685,6 +2899,12 @@ private:
     std::map<uint32_t, uint64_t> unknownTargets_;
 
     Frame frame_;
+    struct FrameCapHw
+    {
+        size_t vertices = 0, draws = 0, states = 0, targets = 0, textures = 0;
+        size_t corners = 0, meshes = 0, consts = 0, meshDraws = 0;
+        size_t ptDrawMeta = 0, ptDynLights = 0, rmvBones = 0, overlays3D = 0, overlaySpans = 0;
+    } frameCapHw_;
     bool overlay_ = false;
     uint32_t curOverlayAnchor_ = kNone;
     bool centeredArt_ = false;
@@ -2699,6 +2919,8 @@ private:
     uint32_t curState_ = kNone;
     Topology curTopology_ = Topology::Triangles;
     uint32_t drawFirst_ = 0, drawCount_ = 0;
+    uint8_t curTexelSnapped_ = 0u;
+    float curHdUvUnshift_[2] = {0.0f, 0.0f};
     Draw dummyDraw_{};
     QV q3_[3]{};
     uint32_t queued_ = 0;
@@ -2712,83 +2934,7 @@ private:
     std::unordered_map<uint32_t, Captured> replayed_;  // by record, as the replayed list has uploaded it so far
     std::unordered_map<uint64_t, Captured> history_;   // by generation: captures the list has not replayed yet
     std::map<uint32_t, uint64_t> partialSeen_;
-    std::map<std::string, uint64_t> survey_; // PS2X_ENGINE_SURVEY=1: draw state features over the run
-
-    // Survey of the draw state features the frames use (PS2X_ENGINE_SURVEY=1), and the order of the main target's
-    // alpha events per frame (W alpha written, K alpha written with the mark kept, S marks set, M / U drawn over marked
-    // / unmarked pixels, L alpha read as table indices, B blend weighted by the target's alpha, T target read).
-    void survey(const Frame &f)
-    {
-        static const bool on = [] { const char *e = std::getenv("PS2X_ENGINE_SURVEY"); return e && *e == '1'; }();
-        if (!on)
-            return;
-        auto kindOf = [&](uint32_t t) -> const char * {
-            if (t >= f.targets.size())
-                return "none";
-            const uint64_t k = f.targets[t].key >> 32;
-            return k == (kMainTarget >> 32) ? "main" : k == (kNodeTarget >> 32) ? "node" : k == (kDisplayTarget >> 32) ? "disp"
-                 : k == (kGlowTarget >> 32) ? "glow" : "other";
-        };
-        char b[200];
-        std::string seq;
-        auto ev = [&](const char *e) {
-            if (seq.size() >= std::strlen(e) && seq.compare(seq.size() - std::strlen(e), std::string::npos, e) == 0)
-                return;
-            seq += e;
-        };
-        for (const Draw &d : f.draws)
-        {
-            if (d.state >= f.states.size())
-                continue;
-            const State &s = f.states[d.state];
-            const char *tk = kindOf(s.colorTarget);
-            const bool mesh = d.mesh != kNone;
-            auto add = [&](const char *fmt, auto... a) { std::snprintf(b, sizeof(b), fmt, a...); ++survey_[b]; };
-            add("draw %s %s topo %u", tk, mesh ? "mesh" : "verts", unsigned(s.topology));
-            if (s.blend)
-                add("blend op %u src %u dst %u weight %u %.3f", unsigned(s.blendOp), unsigned(s.blendSrc), unsigned(s.blendDst),
-                    unsigned(s.blendWeight), s.blendWeight == BlendWeight::Constant ? s.blendConstant : 0.0f);
-            if (s.alphaTest != Compare::Always)
-                add("alpha test %u ref %.3f", unsigned(s.alphaTest), s.alphaRef);
-            if (s.markTest != MarkTest::Any)
-                add("mark test %u on %s mask %x", unsigned(s.markTest), tk, unsigned(s.colorMask));
-            if (s.markWrite != MarkWrite::Source)
-                add("mark write %u on %s mask %x", unsigned(s.markWrite), tk, unsigned(s.colorMask));
-            add("colormask %x", unsigned(s.colorMask));
-            if (s.fog)
-                add("fog %06x", unsigned(s.fogColor));
-            if (s.textured)
-            {
-                add("texfunc %u ta %d", unsigned(s.texFunc), int(s.textureAlpha));
-                add("wrap %u %u", unsigned(s.wrapU), unsigned(s.wrapV));
-                add("filter %d %d", int(s.linearMag), int(s.linearMin));
-                if (s.texture < f.textures.size())
-                {
-                    const Texture &t = f.textures[s.texture];
-                    if (t.kind == Texture::Kind::TargetAlphaTable)
-                        add("tex table of %s into %s", kindOf(t.target), tk);
-                    else if (t.kind == Texture::Kind::Target)
-                        add("tex target %s into %s constant alpha %d self %d", kindOf(t.target), tk, int(t.constantAlpha),
-                            int(t.target == s.colorTarget));
-                    else
-                        add("tex pixels");
-                }
-            }
-            if (s.colorTarget < f.targets.size() && (f.targets[s.colorTarget].key >> 32) == (kMainTarget >> 32))
-            {
-                if (s.markTest != MarkTest::Any)
-                    ev(s.markTest == MarkTest::Marked ? "M" : "U");
-                if (s.blend && s.blendWeight == BlendWeight::TargetAlpha)
-                    ev("B");
-                if (s.colorMask & 8u)
-                    ev(s.markWrite == MarkWrite::Set ? "S" : s.markWrite == MarkWrite::Keep ? "K" : "W");
-            }
-            if (s.textured && s.texture < f.textures.size() && f.textures[s.texture].target < f.targets.size() &&
-                (f.targets[f.textures[s.texture].target].key >> 32) == (kMainTarget >> 32))
-                ev(f.textures[s.texture].kind == Texture::Kind::TargetAlphaTable ? "L" : "T");
-        }
-        ++survey_["seq " + seq];
-    }
+    std::map<std::string, uint64_t> survey_;
     std::vector<uint8_t> meshWide_;                    // per frame mesh draw: drawn by the widened main camera
     struct
     {

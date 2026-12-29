@@ -45,7 +45,8 @@ namespace sfexa_pt_scene
     }
     inline bool captureNeeded()
     {
-        return enabled() || rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive() || interpActive();
+        return enabled() || rmvRequested().load(std::memory_order_relaxed) || rasterUpscalerOrFgActive() ||
+               interpActive() || (ps2_host_menu::tessellationMode().load(std::memory_order_relaxed) > 0);
     }
 
     inline engine_gfx::PtScene &liveScene()
@@ -240,14 +241,27 @@ namespace sfexa_pt_scene
         }
     }
 
+    inline void resetOnStateLoad()
+    {
+        liveScene() = engine_gfx::PtScene{};
+        frameL2() = LatchedL2{};
+        frameBaseLatched() = false;
+    }
+
     inline void fillFrame(engine_gfx::PtScene &out)
     {
         if (!enabled())
         {
             out.valid = false;
             out.mode = 0;
-            out.drawMeta.clear();
+            if (!captureNeeded())
+            {
+                out.stageIdValid = false;
+                out.drawMeta.clear();
+            }
             out.dynLights.clear();
+            frameL2() = LatchedL2{};
+            frameBaseLatched() = false;
             return;
         }
         auto savedDrawMeta = std::move(out.drawMeta);

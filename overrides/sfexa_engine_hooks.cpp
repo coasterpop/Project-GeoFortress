@@ -21,6 +21,7 @@
 #include "game_overrides.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "runtime/gs/engine_frame.h"
 #include "runtime/ps2_host_menu.h"
 
 #include <algorithm>
@@ -45,9 +46,22 @@ namespace sfexa_engine_hooks
         constexpr uint32_t kLightDirColorsAddr = sfexa_region::addr(0x00461370u);
         constexpr uint32_t kLightAmbientAddr = sfexa_region::addr(0x004613A0u);
         constexpr uint32_t kLightDirVecsAddr = sfexa_region::addr(0x004613B0u);
-        constexpr uint32_t kLightMgrAddr = sfexa_region::addr(0x00481980u);
-        constexpr uint32_t kSceneBucketsAddr = sfexa_region::addr(0x004C7690u); // 17 * 28 bytes
-        constexpr uint32_t kDynLightTableAddr = sfexa_region::addr(0x004C79B0u); // 128 * 40 bytes
+        constexpr uint32_t kSceneBucketsAddr = sfexa_region::addr(0x004C7690u); // 17 * 28 bytes (diag-only)
+        constexpr uint32_t kStageEnvAddr = sfexa_region::addr(0x004C7890u);     // StageEnv (fog/sky/color)
+        constexpr uint32_t kStageAabbAddr = sfexa_region::addr(0x004C7940u);    // 3 * 32-byte whole-stage AABBs
+        constexpr uint32_t kDynLightTableAddr = sfexa_region::addr(0x004C79B0u);// 128 * 40 bytes
+        constexpr uint32_t kFogEnableAddr = sfexa_region::addr(0x00493628u);    // bit 0: fog enable
+        constexpr uint32_t kActorPoolPtrAddr = sfexa_region::addr(0x00451240u); // Actor[328] (stride 0xAC0, ally filter)
+        constexpr uint32_t kGameSysPtrAddr = sfexa_region::addr(0x004957F4u);   // *(u32*)(*gs + 0x2A40) = active player Actor* (FUN_001b9030)
+        // Stage 18R-1: Verified PS2 weather globals (FUN_002779b0/c0/d0, FUN_00291490/1510, FUN_00292d00/2e40; JP -0x100)
+        constexpr uint32_t kWeatherOverrideAddr = sfexa_region::addr(engine_gfx::ps2_weather::kStageEnvWeatherOverrideUs);
+        constexpr uint32_t kWeatherStageAddr = sfexa_region::addr(engine_gfx::ps2_weather::kStageEnvWeatherStageUs);
+        constexpr uint32_t kWeatherRainMgrPtrAddr = sfexa_region::addr(engine_gfx::ps2_weather::kRainMgrPtrUs);
+        constexpr uint32_t kWeatherLightningMgrPtrAddr = sfexa_region::addr(engine_gfx::ps2_weather::kLightningMgrPtrUs);
+        static_assert(kWeatherOverrideAddr == engine_gfx::ps2_weather::mapAddr(engine_gfx::ps2_weather::kStageEnvWeatherOverrideUs, sfexa_region::kIsJP));
+        static_assert(kWeatherStageAddr == engine_gfx::ps2_weather::mapAddr(engine_gfx::ps2_weather::kStageEnvWeatherStageUs, sfexa_region::kIsJP));
+        static_assert(kWeatherRainMgrPtrAddr == engine_gfx::ps2_weather::mapAddr(engine_gfx::ps2_weather::kRainMgrPtrUs, sfexa_region::kIsJP));
+        static_assert(kWeatherLightningMgrPtrAddr == engine_gfx::ps2_weather::mapAddr(engine_gfx::ps2_weather::kLightningMgrPtrUs, sfexa_region::kIsJP));
 
         // Verified 4 callers of 0x199AF0 (return addresses = jal_pc + 8; all < 0x2C1520 so US == JP)
         constexpr uint32_t kCullCallerNodeSingle = 0x0019123Cu;   // in 0x191150
@@ -63,7 +77,9 @@ namespace sfexa_engine_hooks
         constexpr uint32_t kAddrFieldWorldPass = sfexa_region::addr(0x001BDA50u);
         constexpr uint32_t kAddrCharaDrawShadows = sfexa_region::addr(0x001C5220u);
         constexpr uint32_t kAddrCharaDrawAll = sfexa_region::addr(0x001C5280u);
+        constexpr uint32_t kAddrWorldExtraOpaque = sfexa_region::addr(0x002B3B60u);
         constexpr uint32_t kAddrOutlineDrawPass = sfexa_region::addr(0x0028A690u);
+        constexpr uint32_t kAddrVfxQueue = sfexa_region::addr(0x001A8AF0u);
         constexpr uint32_t kAddrPostFxApply = sfexa_region::addr(0x001E0B40u);
         constexpr uint32_t kAddrHud2DStart = sfexa_region::addr(0x001E0D90u);
         // Gameplay-only HUD draw functions (US & JP delta 0; dialogs 0x220EC0, menus, R2 map 0x2BFA40, and fades stay visible).
@@ -167,6 +183,34 @@ namespace sfexa_engine_hooks
             dst[i] = '\0';
         }
 
+        // Exact 64-bit FNV-1a over raw cp932 bytes (up to 24 B, trimmed of leading/trailing ASCII whitespace,
+        // NEVER UTF-8 transcoded or '?' sanitized) — matches world_baker::readRawCstrTrimmed + hashCp932Name 1:1.
+        inline uint64_t readAndHashRawCp932Name(const uint8_t *rdram, uint32_t vaddr) noexcept
+        {
+            const uint32_t phys = vaddr & 0x1FFFFFFFu;
+            if (!phys || phys >= kRamSize)
+                return 0ull;
+            const size_t avail = std::min<size_t>(24u, size_t(kRamSize - phys));
+            const uint8_t *p = rdram + phys;
+            size_t end = 0u;
+            while (end < avail && p[end] != 0u)
+                ++end;
+            size_t start = 0u;
+            while (start < end && (p[start] == ' ' || p[start] == '\t' || p[start] == '\r' || p[start] == '\n'))
+                ++start;
+            while (end > start && (p[end - 1u] == ' ' || p[end - 1u] == '\t' || p[end - 1u] == '\r' || p[end - 1u] == '\n'))
+                --end;
+            if (start >= end)
+                return 0ull;
+            uint64_t h = 0xCBF29CE484222325ull;
+            for (size_t i = start; i < end; ++i)
+            {
+                h ^= uint64_t(p[i]);
+                h *= 0x100000001B3ull;
+            }
+            return h;
+        }
+
         inline bool envFlag(const char *name)
         {
             const char *v = std::getenv(name);
@@ -220,6 +264,9 @@ namespace sfexa_engine_hooks
             uint64_t frameCounter = 0u;
             bool inFieldFrame = false;
             bool rdramSnapshotDone = false;
+            // Lightweight unconditional phase tracker (updated in ~10 integer stores/frame -> 0.00 ms Classic overhead).
+            RenderPhase lightPhase = RenderPhase::FrameStart;
+            bool lightInFieldFrame = false;
 
             // Active traversal context (set during scene/model/room-fade callbacks)
             SceneObjectClass activeObjClass = SceneObjectClass::Unknown;
@@ -228,7 +275,6 @@ namespace sfexa_engine_hooks
             uint32_t activeModelInst = 0u;
             uint32_t activeNodePtr = 0u;
             uint16_t activeNodeFlags = 0u;
-            uint8_t activeNodeLayer = 0u;
             uint8_t activeBillboardMode = 0u;
             bool activeIsWorldLayered = false;
             bool activeIsRoomFade = false;
@@ -237,8 +283,7 @@ namespace sfexa_engine_hooks
             bool activeWorldMatValid = false;
             uint32_t activeBoneOffset = 0u;
             uint16_t activeBoneCount = 0u;
-            float activeVu1Add[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-            float activeVu1Mul[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            float activeVu1MulAlpha = 1.0f;
             uint32_t lastTexBankId = 0xFFFFFFFFu;
             uint32_t lastTexIdx = 0xFFFFFFFFu;
             uint32_t lastTexEntry = 0u;
@@ -269,9 +314,15 @@ namespace sfexa_engine_hooks
             return s;
         }
 
+        inline void setLightPhase(RenderPhase p)
+        {
+            state().lightPhase = p;
+        }
+
         void setPhase(RenderPhase p)
         {
             RuntimeState &s = state();
+            s.lightPhase = p;
             if (s.live.currentPhase != p)
             {
                 s.live.currentPhase = p;
@@ -280,15 +331,23 @@ namespace sfexa_engine_hooks
             s.live.phaseSeenMask |= (1u << uint32_t(p));
         }
 
+        // Exact ELF 0x4376C0 17-bucket table (verified US & JP):
+        //   B0=LAYER, B5=OBJECT/DOOR/TBOX/SWITCH/SAVE/G-BALL, B6=STATUE, B7=SYMBOL, B9=SHRINE,
+        //   B10=GUIDEPOST, B11=PARTICLE, B12=MYTHRIL, B13=ITEM, B14=GATE, B15=LIGHT, B16=SPHERE_CAMERA.
         SceneObjectClass classifyBucket(uint32_t bucketId)
         {
             switch (bucketId)
             {
             case 0u: return SceneObjectClass::WorldTerrain;
+            case 5u:
+            case 6u:
+            case 7u:
+            case 9u:
             case 10u: return SceneObjectClass::SceneProp;
+            case 11u: return SceneObjectClass::Vfx;
             case 12u: return SceneObjectClass::DynMapProp;
             case 13u: return SceneObjectClass::OutlinedInteractable;
-            case 14u: return SceneObjectClass::SkyWaterEnv;
+            case 14u: return SceneObjectClass::Gate;
             case 15u: return SceneObjectClass::DynLightEval;
             default: return SceneObjectClass::OtherBucket;
             }
@@ -321,6 +380,7 @@ namespace sfexa_engine_hooks
 
             c.mapId = readS32(rdram, kCurrentMapIdAddr);
             c.areaId = readS32(rdram, kCurrentAreaIdAddr);
+            sfexa_region::resolveFallbackGeoHallMapArea(rdram, c.mapId, c.areaId);
             const uint32_t gsm = readU32(rdram, kGameStateMgrPtrAddr) & 0x1FFFFFFFu;
             c.gameMode = (gsm && gsm + 0x30u <= kRamSize) ? readS32(rdram, gsm + 0x14u) : -1;
             c.valid = true;
@@ -346,12 +406,16 @@ namespace sfexa_engine_hooks
             s.prevCamCaller = c.caller;
         }
 
-        // Direct once-per-frame RDRAM read of global tables (zero extra function hooks):
-        // - VU1 dir/ambient lights (0x461370..0x4613B0) & LightManager (0x481980)
-        // - 128-slot dynamic light table (0x4C79B0, stride 0x28)
-        // - 17 scene buckets (0x4C7690, stride 28) & Bucket-0 RoomFade tables (+0xF4/+0xF8, stride 0x60)
+        // Direct once-per-frame RDRAM read of global tables (strictly gated on Geo RT or diag logging;
+        // 0.00 us overhead in Classic Geo, RMV/Upscaler, and Native Interp):
+        // - VU1 dir/ambient lights (0x461370..0x4613B0) & 128-slot dynamic light table (0x4C79B0, stride 0x28)
+        // - StageEnv (0x4C7890: fog, skybox bank, sky clear RGBA, 3 stage AABBs)
+        // - ActorPool (0x451240, 328 * 0xAC0): ally-only (faction 0..1) modelInst filter for kActorAlly
+        // - 17 scene buckets (0x4C7690) & RoomFade telemetry: diagLogEnabled() only
         void snapshotRdramGlobals(const uint8_t *rdram)
         {
+            if (!sfexa_pt_scene::enabled() && !diagLogEnabled())
+                return;
             RuntimeState &s = state();
             if (s.rdramSnapshotDone)
                 return;
@@ -362,9 +426,6 @@ namespace sfexa_engine_hooks
             readBytes(rdram, kLightDirColorsAddr, L.dirColor, sizeof(L.dirColor));
             readBytes(rdram, kLightAmbientAddr, L.ambient, sizeof(L.ambient));
             readBytes(rdram, kLightDirVecsAddr, L.dirVecNeg, sizeof(L.dirVecNeg));
-            readBytes(rdram, kLightMgrAddr + 0x00u, L.lmSlot2Dir, sizeof(L.lmSlot2Dir));
-            readBytes(rdram, kLightMgrAddr + 0x10u, L.lmSlot2Color, sizeof(L.lmSlot2Color));
-            L.lmSlot2Mode = readS32(rdram, kLightMgrAddr + 0x20u);
 
             L.dynLights.clear();
             const uint32_t dlBase = kDynLightTableAddr & 0x1FFFFFFFu;
@@ -390,41 +451,173 @@ namespace sfexa_engine_hooks
             }
             L.valid = true;
 
-            // 2. Scene buckets (0x4C7690, 17 * 28 bytes) & Bucket 0 RoomFade entries
-            const uint32_t bBase = kSceneBucketsAddr & 0x1FFFFFFFu;
-            if (bBase + 17u * 28u <= kRamSize)
+            // 2. Scene buckets (0x4C7690, 17 * 28 bytes) & Bucket 0 RoomFade telemetry (diag-only)
+            if (diagLogEnabled())
             {
-                for (uint32_t b = 0u; b < 17u; ++b)
+                const uint32_t bBase = kSceneBucketsAddr & 0x1FFFFFFFu;
+                if (bBase + 17u * 28u <= kRamSize)
                 {
-                    uint32_t p = readU32(rdram, bBase + b * 28u + 8u) & 0x1FFFFFFFu;
-                    uint32_t activeCnt = 0u;
-                    for (uint32_t guard = 0u; p && p + 0x28u <= kRamSize && guard < 512u; ++guard)
+                    for (uint32_t b = 0u; b < 17u; ++b)
                     {
-                        const uint16_t f18 = readU16(rdram, p + 0x18u);
-                        if ((f18 & 0x0040u) == 0u)
-                            ++activeCnt;
-                        if (b == 0u && p + 0xFCu <= kRamSize)
+                        uint32_t p = readU32(rdram, bBase + b * 28u + 8u) & 0x1FFFFFFFu;
+                        uint32_t activeCnt = 0u;
+                        for (uint32_t guard = 0u; p && p + 0x28u <= kRamSize && guard < 512u; ++guard)
                         {
-                            const int32_t rcnt = readS32(rdram, p + 0xF4u);
-                            const uint32_t rarr = readU32(rdram, p + 0xF8u) & 0x1FFFFFFFu;
-                            if (rcnt > 0 && rcnt < 64 && rarr && rarr + uint32_t(rcnt) * 0x60u <= kRamSize)
+                            const uint16_t f18 = readU16(rdram, p + 0x18u);
+                            if ((f18 & 0x0040u) == 0u)
+                                ++activeCnt;
+                            if (b == 0u && p + 0xFCu <= kRamSize)
                             {
-                                s.live.cull.roomFadeEntries += uint32_t(rcnt);
-                                for (int32_t i = 0; i < rcnt; ++i)
+                                const int32_t rcnt = readS32(rdram, p + 0xF4u);
+                                const uint32_t rarr = readU32(rdram, p + 0xF8u) & 0x1FFFFFFFu;
+                                if (rcnt > 0 && rcnt < 64 && rarr && rarr + uint32_t(rcnt) * 0x60u <= kRamSize)
                                 {
-                                    const float a = readF32(rdram, rarr + uint32_t(i) * 0x60u + 0x50u);
-                                    if (a < s.live.cull.minRoomFadeAlpha)
-                                        s.live.cull.minRoomFadeAlpha = a;
-                                    if (a <= 0.0f) ++s.live.cull.roomFadeSkipped;
-                                    else if (a < 0.999f) ++s.live.cull.roomFadePartial;
+                                    s.live.cull.roomFadeEntries += uint32_t(rcnt);
+                                    for (int32_t i = 0; i < rcnt; ++i)
+                                    {
+                                        const float a = readF32(rdram, rarr + uint32_t(i) * 0x60u + 0x50u);
+                                        if (a < s.live.cull.minRoomFadeAlpha)
+                                            s.live.cull.minRoomFadeAlpha = a;
+                                        if (a <= 0.0f) ++s.live.cull.roomFadeSkipped;
+                                        else if (a < 0.999f) ++s.live.cull.roomFadePartial;
+                                    }
                                 }
                             }
+                            p = readU32(rdram, p + 0x24u) & 0x1FFFFFFFu;
                         }
-                        p = readU32(rdram, p + 0x24u) & 0x1FFFFFFFu;
+                        s.live.bucketActiveCounts[b] = activeCnt;
+                        s.live.sceneObjectsActive += activeCnt;
                     }
-                    s.live.bucketActiveCounts[b] = activeCnt;
-                    s.live.sceneObjectsActive += activeCnt;
                 }
+            }
+
+            // 3. StageEnv @ 0x4C7890 (JP -0x100): fog, skybox cubemap bank, sky clear RGBA, 3 AABBs
+            // Note: StageEnv+0x50 (worldColorMul) and +0x60 (charaColorMul) are already baked by PS2 into
+            // VU1 vertex colors (FUN_002776c0/00279ab0/0027c400); do not re-apply.
+            const uint32_t envBase = kStageEnvAddr & 0x1FFFFFFFu;
+            if (envBase + 0xA8u <= kRamSize)
+            {
+                StageEnvSnapshot &se = s.live.stageEnv;
+                se.skyTexBankId = readS32(rdram, envBase + 0x74u);
+                se.fogNear = readF32(rdram, envBase + 0x7Cu);
+                se.fogFar = readF32(rdram, envBase + 0x80u);
+                readBytes(rdram, envBase + 0x84u, se.fogRGB, 3u);
+                readBytes(rdram, envBase + 0x88u, se.skyClearRGBA, 4u);
+                se.fogEnableBits = readU32(rdram, kFogEnableAddr);
+                const uint32_t aabbBase = kStageAabbAddr & 0x1FFFFFFFu;
+                if (aabbBase + 3u * 32u <= kRamSize)
+                {
+                    for (uint32_t ai = 0u; ai < 3u; ++ai)
+                    {
+                        float raw[8] = {};
+                        readBytes(rdram, aabbBase + ai * 32u, raw, sizeof(raw));
+                        se.stageAabb[ai][0] = raw[0];
+                        se.stageAabb[ai][1] = raw[1];
+                        se.stageAabb[ai][2] = raw[2];
+                        se.stageAabb[ai][3] = raw[4];
+                        se.stageAabb[ai][4] = raw[5];
+                        se.stageAabb[ai][5] = raw[6];
+                    }
+                }
+                se.valid = true;
+            }
+
+            // 3b. Weather state (FUN_002779d0 @ 0x4C7930..34 + RainMgr @ *(0x4513A0) + LightningMgr @ *(0x4513AC), JP -0x100)
+            {
+                const int32_t wOverride = readS32(rdram, kWeatherOverrideAddr);
+                const int32_t wStage = readS32(rdram, kWeatherStageAddr);
+                const uint32_t rainMgrPtr = readU32(rdram, kWeatherRainMgrPtrAddr) & 0x1FFFFFFFu;
+                bool hasRainMgr = false;
+                int16_t rainActiveFlag = 0;
+                float rainFade = 0.0f;
+                if (rainMgrPtr && rainMgrPtr + engine_gfx::ps2_weather::kRainMgrMinSize <= kRamSize)
+                {
+                    hasRainMgr = true;
+                    rainActiveFlag = readS16(rdram, rainMgrPtr + engine_gfx::ps2_weather::kRainMgrActiveOff);
+                    rainFade = readF32(rdram, rainMgrPtr + engine_gfx::ps2_weather::kRainMgrFadeOff);
+                }
+                const uint32_t lightMgrPtr = readU32(rdram, kWeatherLightningMgrPtrAddr) & 0x1FFFFFFFu;
+                bool hasLightMgr = false;
+                int16_t lightActiveFlag = 0;
+                float lightFlashEnv = 0.0f;
+                float lightFlashScale = 1.0f;
+                if (lightMgrPtr && lightMgrPtr + engine_gfx::ps2_weather::kLightMgrMinSize <= kRamSize)
+                {
+                    hasLightMgr = true;
+                    lightActiveFlag = readS16(rdram, lightMgrPtr + engine_gfx::ps2_weather::kLightMgrActiveOff);
+                    lightFlashEnv = readF32(rdram, lightMgrPtr + engine_gfx::ps2_weather::kLightMgrFlashEnvOff);
+                    lightFlashScale = readF32(rdram, lightMgrPtr + engine_gfx::ps2_weather::kLightMgrFlashScaleOff);
+                }
+                const auto classified = engine_gfx::ps2_weather::classify(
+                    wOverride, wStage, hasRainMgr, rainActiveFlag, rainFade,
+                    hasLightMgr, lightActiveFlag, lightFlashEnv, lightFlashScale);
+                s.live.weather.valid = true;
+                s.live.weather.weatherId = classified.weatherId;
+                s.live.weather.rainIntensity = classified.rainIntensity;
+                s.live.weather.lightningFlash = classified.lightningFlash;
+            }
+
+            // 4. Actor Pool @ *(uint32_t*)0x451240 (JP -0x100, 328 * 0xAC0): collect ally (faction 0..1)
+            // modelInst pointers for PtGbufferCS kSemActorAlly AND extract playable hero world position
+            // (canonical player = *(u32*)(*(u32*)0x4957F4 + 0x2A40) at +0x520, fallback ActorPool faction 0 -> 1).
+            s.live.allyModelInsts.clear();
+            s.live.heroPosValid = false;
+            s.live.heroPos[0] = s.live.heroPos[1] = s.live.heroPos[2] = 0.0f;
+
+            auto tryReadActorPos = [&](uint32_t actorPhys, float outPos[3]) -> bool {
+                if (actorPhys < 0x100000u || actorPhys + 0xAC0u > kRamSize)
+                    return false;
+                if (readU16(rdram, actorPhys + 0xAB0u) == 0u)
+                    return false;
+                float tmp[3] = {};
+                if (!readBytes(rdram, actorPhys + 0x520u, tmp, sizeof(tmp)))
+                    return false;
+                if (!std::isfinite(tmp[0]) || !std::isfinite(tmp[1]) || !std::isfinite(tmp[2]) ||
+                    std::fabs(tmp[0]) > 1e6f || std::fabs(tmp[1]) > 1e6f || std::fabs(tmp[2]) > 1e6f)
+                    return false;
+                outPos[0] = tmp[0];
+                outPos[1] = tmp[1];
+                outPos[2] = tmp[2];
+                return true;
+            };
+
+            const uint32_t gsPhys = readU32(rdram, kGameSysPtrAddr) & 0x1FFFFFFFu;
+            if (gsPhys >= 0x100000u && gsPhys + 0x2A50u <= kRamSize)
+            {
+                const uint32_t playerPhys = readU32(rdram, gsPhys + 0x2A40u) & 0x1FFFFFFFu;
+                if (tryReadActorPos(playerPhys, s.live.heroPos))
+                    s.live.heroPosValid = true;
+            }
+
+            float fallbackAllyPos[3] = {};
+            bool hasFallbackAllyPos = false;
+            const uint32_t actorBase = readU32(rdram, kActorPoolPtrAddr) & 0x1FFFFFFFu;
+            if (actorBase && actorBase + 328u * 0xAC0u <= kRamSize)
+            {
+                for (uint32_t ai = 0u; ai < 328u; ++ai)
+                {
+                    const uint32_t a = actorBase + ai * 0xAC0u;
+                    if (readU16(rdram, a + 0xAB0u) == 0u)
+                        continue;
+                    const int16_t faction = readS16(rdram, a + 0x08u);
+                    if (faction != 0 && faction != 1)
+                        continue;
+                    const uint32_t mInst = readU32(rdram, a + 0x20u) & 0x1FFFFFFFu;
+                    if (mInst)
+                        s.live.allyModelInsts.push_back(mInst);
+                    if (!s.live.heroPosValid)
+                    {
+                        if (faction == 0 && tryReadActorPos(a, s.live.heroPos))
+                            s.live.heroPosValid = true;
+                        else if (!hasFallbackAllyPos && tryReadActorPos(a, fallbackAllyPos))
+                            hasFallbackAllyPos = true;
+                    }
+                }
+            }
+            if (!s.live.heroPosValid && hasFallbackAllyPos)
+            {
+                std::memcpy(s.live.heroPos, fallbackAllyPos, sizeof(s.live.heroPos));
+                s.live.heroPosValid = true;
             }
         }
 
@@ -480,10 +673,11 @@ namespace sfexa_engine_hooks
                 "eye=(%.1f,%.1f,%.1f) fov=%.2f asp=%.3f cut=%u(0x%X) nfCams=%u(last=0x%06X)\n"
                 "  phasesMask=0x%04X transitions=%u models=%zu(skinned=%u bb=%u roomFade=%u) bones=%zu "
                 "mats=%zu(em=%u uv=%u env=%u) texBinds=%u overlays3D=%zu\n"
-                "  lights: dynTotal=%zu(sun=%u pt=%u) amb=(%.2f,%.2f,%.2f) L0col=(%.2f,%.2f,%.2f) lmMode=%d\n"
+                "  lights: dynTotal=%zu(sun=%u pt=%u) amb=(%.2f,%.2f,%.2f) L0col=(%.2f,%.2f,%.2f)\n"
                 "  cull[191150/1914B0/191740/27AB50]: tested=%u/%u/%u/%u culled=%u/%u/%u/%u rescued=%u/%u/%u/%u "
                 "roomFade(ent=%u skip=%u part=%u minA=%.3f min2DFw=%.3f)\n"
-                "  buckets(active=%u): B0=%u B10=%u B12=%u B13=%u B14=%u B15=%u\n",
+                "  buckets(active=%u): B0=%u B5=%u B6=%u B10=%u B11=%u B12=%u B13=%u B14=%u B15=%u allies=%zu\n"
+                "  stageEnv(valid=%u): skyBank=%d fog=(%.0f..%.0f rgb=%u,%u,%u en=0x%X) skyClear=(%u,%u,%u,%u) weather(id=%d rain=%.2f flash=%.2f)\n",
                 (unsigned long long)f.frameIndex, sfexa_region::kSerial,
                 f.camera.mapId, f.camera.areaId, f.camera.gameMode,
                 f.camera.camAddr, f.camera.caller, f.camera.valid ? 1u : 0u,
@@ -498,15 +692,21 @@ namespace sfexa_engine_hooks
                 f.lights.dynLights.size(), dirDyn, ptDyn,
                 f.lights.ambient[0], f.lights.ambient[1], f.lights.ambient[2],
                 f.lights.dirColor[0][0], f.lights.dirColor[0][1], f.lights.dirColor[0][2],
-                f.lights.lmSlot2Mode,
                 f.cull.tested[0], f.cull.tested[1], f.cull.tested[2], f.cull.tested[3],
                 f.cull.culled[0], f.cull.culled[1], f.cull.culled[2], f.cull.culled[3],
                 f.cull.rescued[0], f.cull.rescued[1], f.cull.rescued[2], f.cull.rescued[3],
                 f.cull.roomFadeEntries, f.cull.roomFadeSkipped, f.cull.roomFadePartial,
                 f.cull.minRoomFadeAlpha, f.cull.minVu1MulAlpha,
                 f.sceneObjectsActive,
-                f.bucketActiveCounts[0], f.bucketActiveCounts[10], f.bucketActiveCounts[12],
-                f.bucketActiveCounts[13], f.bucketActiveCounts[14], f.bucketActiveCounts[15]);
+                f.bucketActiveCounts[0], f.bucketActiveCounts[5], f.bucketActiveCounts[6],
+                f.bucketActiveCounts[10], f.bucketActiveCounts[11], f.bucketActiveCounts[12],
+                f.bucketActiveCounts[13], f.bucketActiveCounts[14], f.bucketActiveCounts[15],
+                f.allyModelInsts.size(),
+                f.stageEnv.valid ? 1u : 0u, f.stageEnv.skyTexBankId,
+                f.stageEnv.fogNear, f.stageEnv.fogFar,
+                f.stageEnv.fogRGB[0], f.stageEnv.fogRGB[1], f.stageEnv.fogRGB[2], f.stageEnv.fogEnableBits,
+                f.stageEnv.skyClearRGBA[0], f.stageEnv.skyClearRGBA[1], f.stageEnv.skyClearRGBA[2], f.stageEnv.skyClearRGBA[3],
+                f.weather.weatherId, f.weather.rainIntensity, f.weather.lightningFlash);
 
             if (f.frameIndex == 2u)
             {
@@ -527,7 +727,7 @@ namespace sfexa_engine_hooks
                     std::fprintf(stderr,
                                  "  [mod#%zu] inst=0x%06X class=%s phase=%s skin=%u bones=%u bb=%u fade=%.2f mulA=%.3f pos=(%.1f,%.1f,%.1f) node='%s'\n",
                                  i, md.modelInst, sceneObjectClassName(md.objectClass), renderPhaseName(md.phase),
-                                 md.isSkinned, md.boneCount, md.billboardMode, md.roomFadeAlpha, md.vu1ColorMul[3],
+                                 md.isSkinned, md.boneCount, md.billboardMode, md.roomFadeAlpha, md.vu1MulAlpha,
                                  md.worldMat[12], md.worldMat[13], md.worldMat[14], md.nodeName);
                 }
                 const size_t nOv = std::min<size_t>(f.overlays3D.size(), 3u);
@@ -597,7 +797,9 @@ namespace sfexa_engine_hooks
         PS2Runtime::RecompiledFunction s_origFieldWorldPass{};    // 0x1BDA50
         PS2Runtime::RecompiledFunction s_origCharaDrawShadows{};  // 0x1C5220
         PS2Runtime::RecompiledFunction s_origCharaDrawAll{};      // 0x1C5280
+        PS2Runtime::RecompiledFunction s_origWorldExtraOpaque{};  // 0x2B3B60
         PS2Runtime::RecompiledFunction s_origOutlineDrawPass{};   // 0x28A690
+        PS2Runtime::RecompiledFunction s_origVfxQueue{};          // 0x1A8AF0
         PS2Runtime::RecompiledFunction s_origPostFxApply{};       // 0x1E0B40
         PS2Runtime::RecompiledFunction s_origHud2DStart{};        // 0x1E0D90
         PS2Runtime::RecompiledFunction s_origFieldHudDraw{};      // 0x2A7630
@@ -626,13 +828,14 @@ namespace sfexa_engine_hooks
         {
             s.inFieldFrame = false;
             s.rdramSnapshotDone = false;
+            s.lightPhase = RenderPhase::FrameStart;
+            s.lightInFieldFrame = false;
             s.activeObjClass = SceneObjectClass::Unknown;
             s.activeBucketId = 0xFFu;
             s.activeSceneObj = 0u;
             s.activeModelInst = 0u;
             s.activeNodePtr = 0u;
             s.activeNodeFlags = 0u;
-            s.activeNodeLayer = 0u;
             s.activeBillboardMode = 0u;
             s.activeIsWorldLayered = false;
             s.activeIsRoomFade = false;
@@ -640,8 +843,7 @@ namespace sfexa_engine_hooks
             s.activeWorldMatValid = false;
             s.activeBoneOffset = 0u;
             s.activeBoneCount = 0u;
-            s.activeVu1Add[0] = s.activeVu1Add[1] = s.activeVu1Add[2] = s.activeVu1Add[3] = 0.0f;
-            s.activeVu1Mul[0] = s.activeVu1Mul[1] = s.activeVu1Mul[2] = s.activeVu1Mul[3] = 1.0f;
+            s.activeVu1MulAlpha = 1.0f;
             s.activeModelIndex = kInvalidIndex;
             s.activeMaterialIndex = kInvalidIndex;
             s.live.resetForNewFrame(nextFrameIndex);
@@ -666,6 +868,12 @@ namespace sfexa_engine_hooks
                 s.completed = s.live;
                 logFrameDiagnostics(s.completed);
                 resetFrameState(s, s.frameCounter + 1u);
+            }
+            else
+            {
+                RuntimeState &s = state();
+                s.lightPhase = RenderPhase::FrameStart;
+                s.lightInFieldFrame = false;
             }
             s_origDisplayCopy(rdram, ctx, runtime);
         }
@@ -692,8 +900,25 @@ namespace sfexa_engine_hooks
             const uint32_t camAddr = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
             const uint32_t caller = GPR_U32(ctx, 31);
             s_origCamBuildMatrices(rdram, ctx, runtime);
+            if (ctx->pc != caller)
+                return;
 
-            if (!captureActive() || !camAddr || camAddr + 0x1ECu > kRamSize)
+            if (!captureActive())
+            {
+                RuntimeState &s = state();
+                if (caller == 0x001D9CECu)
+                {
+                    s.lightInFieldFrame = true;
+                    s.lightPhase = RenderPhase::WorldStart;
+                }
+                else if (!s.lightInFieldFrame || s.lightPhase == RenderPhase::Hud2D)
+                {
+                    // Non-field 3D camera (including Equipment/Shop 3D preview drawn after 0x1E0D90 on the transition frame).
+                    s.lightPhase = RenderPhase::NonField3D;
+                }
+                return;
+            }
+            if (!camAddr || camAddr + 0x1ECu > kRamSize)
                 return;
 
             RuntimeState &s = state();
@@ -703,13 +928,14 @@ namespace sfexa_engine_hooks
             if (isMainField)
             {
                 s.inFieldFrame = true;
+                s.lightInFieldFrame = true;
                 setPhase(RenderPhase::WorldStart);
             }
             else
             {
                 ++s.live.nonFieldCamCallCount;
                 s.live.lastNonFieldCamCaller = caller;
-                if (!s.inFieldFrame)
+                if (!s.inFieldFrame || s.live.currentPhase == RenderPhase::Hud2D)
                     setPhase(RenderPhase::NonField3D);
             }
 
@@ -796,6 +1022,8 @@ namespace sfexa_engine_hooks
             const bool hasIn = readBytes(rdram, inWorldAddr, anchor.worldPos, 12u);
 
             s_origCamProject3DTo2D(rdram, ctx, runtime);
+            if (ctx->pc != caller)
+                return;
 
             if (hasIn && readBytes(rdram, outAddr, anchor.screenPos, 16u))
             {
@@ -812,44 +1040,157 @@ namespace sfexa_engine_hooks
                 s_origFieldWorldPass(rdram, ctx, runtime);
                 return;
             }
+            const uint32_t pass = GPR_U32(ctx, 4);
+            const RenderPhase ph = (pass == 0u) ? RenderPhase::WorldOpaque
+                                 : (pass == 1u) ? RenderPhase::WorldTranslucent
+                                 : (pass == 3u) ? RenderPhase::VfxAndOverlay3D
+                                                : state().lightPhase;
             if (captureActive())
-            {
-                const uint32_t pass = GPR_U32(ctx, 4);
-                if (pass == 0u) setPhase(RenderPhase::WorldOpaque);
-                else if (pass == 1u) setPhase(RenderPhase::WorldTranslucent);
-                else if (pass == 3u) setPhase(RenderPhase::VfxAndOverlay3D);
-            }
+                setPhase(ph);
+            else
+                setLightPhase(ph);
             s_origFieldWorldPass(rdram, ctx, runtime);
         }
 
+        // Unwind-safe return-pad trampoline & scope stack for hooks with post-call epilogues (A1-P1-07, A2-P1-02, A2-P2-01).
+        struct SavedModelScope
+        {
+            uint32_t modelInst = 0u;
+            uint32_t nodePtr = 0u;
+            uint16_t nodeFlags = 0u;
+            uint8_t billboardMode = 0u;
+            bool isWorldLayered = false;
+            bool worldMatValid = false;
+            float worldMat[16] = {};
+            uint32_t boneOffset = 0u;
+            uint16_t boneCount = 0u;
+
+            static SavedModelScope pushAndReset(RuntimeState &s, uint32_t nextInst, uint32_t nextNode, bool nextWorldLayered)
+            {
+                SavedModelScope prev{};
+                prev.modelInst = s.activeModelInst;
+                prev.nodePtr = s.activeNodePtr;
+                prev.nodeFlags = s.activeNodeFlags;
+                prev.billboardMode = s.activeBillboardMode;
+                prev.isWorldLayered = s.activeIsWorldLayered;
+                prev.worldMatValid = s.activeWorldMatValid;
+                std::memcpy(prev.worldMat, s.activeWorldMat, sizeof(prev.worldMat));
+                prev.boneOffset = s.activeBoneOffset;
+                prev.boneCount = s.activeBoneCount;
+
+                s.activeModelInst = nextInst;
+                s.activeNodePtr = nextNode;
+                s.activeNodeFlags = 0u;
+                s.activeBillboardMode = 0u;
+                s.activeIsWorldLayered = nextWorldLayered;
+                s.activeWorldMatValid = false;
+                s.activeBoneOffset = 0u;
+                s.activeBoneCount = 0u;
+                return prev;
+            }
+
+            void restore(RuntimeState &s) const
+            {
+                s.activeModelInst = modelInst;
+                s.activeNodePtr = nodePtr;
+                s.activeNodeFlags = nodeFlags;
+                s.activeBillboardMode = billboardMode;
+                s.activeIsWorldLayered = isWorldLayered;
+                s.activeWorldMatValid = worldMatValid;
+                std::memcpy(s.activeWorldMat, worldMat, sizeof(s.activeWorldMat));
+                s.activeBoneOffset = boneOffset;
+                s.activeBoneCount = boneCount;
+            }
+        };
+
+        enum class HooksEpKind : uint8_t
+        {
+            Hud2D = 0,
+            FrustumCull = 1,
+            ObjClassScope = 2,
+            BucketScope = 3,
+            RoomFadeScope = 4,
+            ModelScope = 5,
+            ModelIdxScope = 6,
+        };
+
+        struct HooksFrame
+        {
+            uint32_t ra = 0u;
+            uint32_t aabbAddr = 0u;
+            uint32_t mvpAddr = 0u;
+            uint32_t caller = 0u;
+            float nearPlane = 0.0f;
+            float farPlane = 0.0f;
+            uint8_t kind = 0u;
+            uint8_t flags = 0u; // FrustumCull: bit0 doExpand, bit1 doCap; ObjClass/Bucket: prevObjClass; RoomFade: bit0 prevRf
+        };
+
+        constexpr uint32_t kHooksReturnPad = sfexa_region::addr(0x1B6D3Cu);
+        std::vector<HooksFrame> s_hooksFrames;
+        std::vector<SavedModelScope> s_savedModelScopes;
+
+        void callHooksFramed(PS2Runtime::RecompiledFunction orig, HooksFrame frame, uint8_t *rdram,
+                             R5900Context *ctx, PS2Runtime *runtime);
+
         void hookCharaDrawShadows(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (ctx->pc != kAddrCharaDrawShadows || !captureActive())
+            if (ctx->pc != kAddrCharaDrawShadows)
             {
                 s_origCharaDrawShadows(rdram, ctx, runtime);
                 return;
             }
+            if (!captureActive())
+            {
+                setLightPhase(RenderPhase::CharaShadows);
+                s_origCharaDrawShadows(rdram, ctx, runtime);
+                return;
+            }
             RuntimeState &s = state();
-            const SceneObjectClass prevCls = s.activeObjClass;
+            setPhase(RenderPhase::CharaShadows);
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::ObjClassScope);
+            f.flags = static_cast<uint8_t>(s.activeObjClass);
             s.activeObjClass = SceneObjectClass::CharacterShadow;
-            s_origCharaDrawShadows(rdram, ctx, runtime);
-            s.activeObjClass = prevCls;
+            callHooksFramed(s_origCharaDrawShadows, f, rdram, ctx, runtime);
         }
 
         void hookCharaDrawAll(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (ctx->pc != kAddrCharaDrawAll || !captureActive())
+            if (ctx->pc != kAddrCharaDrawAll)
             {
                 s_origCharaDrawAll(rdram, ctx, runtime);
                 return;
             }
-            RuntimeState &s = state();
             const uint32_t flags = GPR_U32(ctx, 4);
-            setPhase((flags & 0x200u) != 0u ? RenderPhase::VfxAndOverlay3D : RenderPhase::CharaOpaque);
-            const SceneObjectClass prevCls = s.activeObjClass;
+            const RenderPhase ph = (flags & 0x200u) != 0u ? RenderPhase::VfxAndOverlay3D : RenderPhase::CharaOpaque;
+            if (!captureActive())
+            {
+                setLightPhase(ph);
+                s_origCharaDrawAll(rdram, ctx, runtime);
+                return;
+            }
+            RuntimeState &s = state();
+            setPhase(ph);
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::ObjClassScope);
+            f.flags = static_cast<uint8_t>(s.activeObjClass);
             s.activeObjClass = SceneObjectClass::Character;
-            s_origCharaDrawAll(rdram, ctx, runtime);
-            s.activeObjClass = prevCls;
+            callHooksFramed(s_origCharaDrawAll, f, rdram, ctx, runtime);
+        }
+
+        void hookWorldExtraOpaque(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (ctx->pc != kAddrWorldExtraOpaque)
+            {
+                s_origWorldExtraOpaque(rdram, ctx, runtime);
+                return;
+            }
+            if (captureActive())
+                setPhase(RenderPhase::WorldExtraOpaque);
+            else
+                setLightPhase(RenderPhase::WorldExtraOpaque);
+            s_origWorldExtraOpaque(rdram, ctx, runtime);
         }
 
         void hookOutlineDrawPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -861,7 +1202,23 @@ namespace sfexa_engine_hooks
             }
             if (captureActive())
                 setPhase(RenderPhase::ToonOutlines);
+            else
+                setLightPhase(RenderPhase::ToonOutlines);
             s_origOutlineDrawPass(rdram, ctx, runtime);
+        }
+
+        void hookVfxQueue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (ctx->pc != kAddrVfxQueue)
+            {
+                s_origVfxQueue(rdram, ctx, runtime);
+                return;
+            }
+            if (captureActive())
+                setPhase(RenderPhase::VfxAndOverlay3D);
+            else
+                setLightPhase(RenderPhase::VfxAndOverlay3D);
+            s_origVfxQueue(rdram, ctx, runtime);
         }
 
         void hookPostFxApply(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -877,7 +1234,126 @@ namespace sfexa_engine_hooks
                 state().activeModelIndex = kInvalidIndex;
                 state().activeMaterialIndex = kInvalidIndex;
             }
+            else
+            {
+                setLightPhase(RenderPhase::PostFX);
+            }
             s_origPostFxApply(rdram, ctx, runtime);
+        }
+
+        void finishHooksFrame(uint8_t *rdram, R5900Context *ctx)
+        {
+            const HooksFrame f = s_hooksFrames.back();
+            s_hooksFrames.pop_back();
+            const auto kind = static_cast<HooksEpKind>(f.kind);
+            if (kind == HooksEpKind::Hud2D)
+            {
+                if (captureActive())
+                {
+                    setPhase(RenderPhase::Hud2D);
+                    state().activeModelIndex = kInvalidIndex;
+                    state().activeMaterialIndex = kInvalidIndex;
+                }
+                else
+                {
+                    setLightPhase(RenderPhase::Hud2D);
+                }
+            }
+            else if (kind == HooksEpKind::FrustumCull)
+            {
+                const bool doExpand = (f.flags & 1u) != 0u;
+                const bool doCap = (f.flags & 2u) != 0u;
+                uint32_t bucket = 4u;
+                if (f.caller == kCullCallerNodeSingle) bucket = 0u;
+                else if (f.caller == kCullCallerModelInst) bucket = 1u;
+                else if (f.caller == kCullCallerWorldLayer) bucket = 2u;
+                else if (f.caller == kCullCallerWorldChunk) bucket = 3u;
+
+                const uint32_t culled = GPR_U32(ctx, 2);
+                if (doCap)
+                {
+                    ++state().live.cull.tested[bucket];
+                    if (culled != 0u)
+                        ++state().live.cull.culled[bucket];
+                }
+
+                if (doExpand && culled != 0u && bucket < 4u)
+                {
+                    const float sidePad = ps2_host_menu::sideExpansion()
+                                              ? std::max(0.35f, ps2_host_menu::sideColumns() / 256.0f)
+                                              : 0.0f;
+                    const bool rtOn = sfexa_pt_scene::enabled();
+                    const bool isLargeNode = rtOn && (bucket == 0u);
+                    const float padX = isLargeNode ? std::max(1.80f, 1.40f + sidePad)
+                                                   : (rtOn ? std::max(0.85f, 0.55f + sidePad) : (0.50f + sidePad));
+                    const float padY = isLargeNode ? 1.35f : (rtOn ? 0.65f : 0.35f);
+                    const float padYTop = (rtOn && bucket >= 1u) ? 1.50f : padY;
+                    const float behindPad = isLargeNode ? 2800.0f : (rtOn ? 1800.0f : 0.0f);
+                    const float refWx = isLargeNode ? 2400.0f : 1500.0f;
+                    const float refWy = isLargeNode ? 2400.0f : 1600.0f;
+                    if (passesExpandedFrustum(rdram, f.aabbAddr, f.mvpAddr, f.nearPlane, f.farPlane,
+                                              padX, padY, padYTop, behindPad, refWx, refWy))
+                    {
+                        SET_GPR_U64(ctx, 2, 0u); // 0 = VISIBLE
+                        if (doCap)
+                            ++state().live.cull.rescued[bucket];
+                    }
+                }
+            }
+            else if (kind == HooksEpKind::ObjClassScope)
+            {
+                state().activeObjClass = static_cast<SceneObjectClass>(f.flags);
+            }
+            else if (kind == HooksEpKind::BucketScope)
+            {
+                RuntimeState &s = state();
+                s.activeObjClass = static_cast<SceneObjectClass>(f.flags);
+                s.activeBucketId = static_cast<uint8_t>(f.aabbAddr);
+                s.activeSceneObj = f.mvpAddr;
+            }
+            else if (kind == HooksEpKind::RoomFadeScope)
+            {
+                RuntimeState &s = state();
+                s.activeIsRoomFade = (f.flags & 1u) != 0u;
+                s.activeRoomFadeAlpha = f.nearPlane;
+                s.activeVu1MulAlpha = f.farPlane;
+            }
+            else if (kind == HooksEpKind::ModelScope)
+            {
+                if (!s_savedModelScopes.empty())
+                {
+                    s_savedModelScopes.back().restore(state());
+                    s_savedModelScopes.pop_back();
+                }
+            }
+            else if (kind == HooksEpKind::ModelIdxScope)
+            {
+                state().activeModelIndex = f.aabbAddr;
+            }
+            ctx->pc = f.ra;
+        }
+
+        void hooksReturnPad(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (s_hooksFrames.empty())
+            {
+                std::fprintf(stderr, "[sfexa:hooks] return pad without active frame\n");
+                runtime->requestStop();
+                return;
+            }
+            finishHooksFrame(rdram, ctx);
+        }
+
+        void callHooksFramed(PS2Runtime::RecompiledFunction orig, HooksFrame frame, uint8_t *rdram,
+                             R5900Context *ctx, PS2Runtime *runtime)
+        {
+            frame.ra = GPR_U32(ctx, 31);
+            s_hooksFrames.push_back(frame);
+            const size_t depth = s_hooksFrames.size();
+            SET_GPR_U32(ctx, 31, kHooksReturnPad);
+            orig(rdram, ctx, runtime);
+            if (ctx->pc == kHooksReturnPad && s_hooksFrames.size() == depth)
+                finishHooksFrame(rdram, ctx);
         }
 
         void hookHud2DStart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -887,13 +1363,21 @@ namespace sfexa_engine_hooks
                 s_origHud2DStart(rdram, ctx, runtime);
                 return;
             }
+            // Disassembly-verified (FUN_001e0d90 -> jal FUN_0028b760): 0x1E0D90 runs Stage Hardware Bloom,
+            // so keep PostFX active during 0x1E0D90 and enter Hud2D ONLY once 0x1E0D90 returns (via kHooksReturnPad).
             if (captureActive())
             {
-                setPhase(RenderPhase::Hud2D);
+                setPhase(RenderPhase::PostFX);
                 state().activeModelIndex = kInvalidIndex;
                 state().activeMaterialIndex = kInvalidIndex;
             }
-            s_origHud2DStart(rdram, ctx, runtime);
+            else
+            {
+                setLightPhase(RenderPhase::PostFX);
+            }
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::Hud2D);
+            callHooksFramed(s_origHud2DStart, f, rdram, ctx, runtime);
         }
 
         // Gameplay HUD toggle (PS2X_HIDE_HUD / F2): skips fixed field HUD, enemy HP gauges,
@@ -929,19 +1413,18 @@ namespace sfexa_engine_hooks
                     bucketId = readU32(rdram, vt + 0x14u);
             }
 
-            const SceneObjectClass prevCls = s.activeObjClass;
-            const uint8_t prevBid = s.activeBucketId;
-            const uint32_t prevObj = s.activeSceneObj;
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::BucketScope);
+            f.flags = static_cast<uint8_t>(s.activeObjClass);
+            f.aabbAddr = s.activeBucketId;
+            f.mvpAddr = s.activeSceneObj;
             if (bucketId < 17u)
             {
                 s.activeBucketId = uint8_t(bucketId);
                 s.activeObjClass = classifyBucket(bucketId);
                 s.activeSceneObj = firstObj;
             }
-            s_origSceneDrawBucket(rdram, ctx, runtime);
-            s.activeObjClass = prevCls;
-            s.activeBucketId = prevBid;
-            s.activeSceneObj = prevObj;
+            callHooksFramed(s_origSceneDrawBucket, f, rdram, ctx, runtime);
         }
 
         // 0x199AF0(const AABB *a0, const float *mvp a1, float near f12, float far f13) -> v0 (0 = visible, 1 = culled)
@@ -960,57 +1443,18 @@ namespace sfexa_engine_hooks
                 return;
             }
 
-            const uint32_t aabbAddr = GPR_U32(ctx, 4);
-            const uint32_t mvpAddr = GPR_U32(ctx, 5);
-            const uint32_t caller = GPR_U32(ctx, 31);
-            const float nearPlane = ctx->f[12];
-            const float farPlane = ctx->f[13];
-
-            s_origFrustumCull(rdram, ctx, runtime);
-
-            uint32_t bucket = 4u;
-            if (caller == kCullCallerNodeSingle) bucket = 0u;
-            else if (caller == kCullCallerModelInst) bucket = 1u;
-            else if (caller == kCullCallerWorldLayer) bucket = 2u;
-            else if (caller == kCullCallerWorldChunk) bucket = 3u;
-
-            const uint32_t culled = GPR_U32(ctx, 2);
-            if (doCap)
-            {
-                ++state().live.cull.tested[bucket];
-                if (culled != 0u)
-                    ++state().live.cull.culled[bucket];
-            }
-
-            if (doExpand && culled != 0u && bucket < 4u)
-            {
-                const float sidePad = ps2_host_menu::sideExpansion()
-                                          ? std::max(0.35f, ps2_host_menu::sideColumns() / 256.0f)
-                                          : 0.0f;
-                const bool rtOn = sfexa_pt_scene::enabled();
-                // Bucket 0 (kCullCallerNodeSingle) holds large landmark roofs/buildings (often room-fade, excluded from
-                // static shadowCache so they fade cleanly indoors): keep them within the full 25 m RT shadow radius so
-                // their shadows never pop when walking laterally or south across the village.
-                const bool isLargeNode = rtOn && (bucket == 0u);
-                const float padX = isLargeNode ? std::max(1.80f, 1.40f + sidePad)
-                                               : (rtOn ? std::max(0.85f, 0.55f + sidePad) : (0.50f + sidePad));
-                const float padY = isLargeNode ? 1.35f : (rtOn ? 0.65f : 0.35f);
-                // Asymmetric upper frustum expansion for buckets 1..3 under Geo RT so upper walls/arches/balconies
-                // above the screen top stay live in polished-floor reflections.
-                const float padYTop = (rtOn && bucket >= 1u) ? 1.50f : padY;
-                const float behindPad = isLargeNode ? 2800.0f : (rtOn ? 1800.0f : 0.0f);
-                const float refWx = isLargeNode ? 2400.0f : 1500.0f;
-                const float refWy = isLargeNode ? 2400.0f : 1600.0f;
-                if (passesExpandedFrustum(rdram, aabbAddr, mvpAddr, nearPlane, farPlane, padX, padY, padYTop, behindPad, refWx, refWy))
-                {
-                    SET_GPR_U64(ctx, 2, 0u); // 0 = VISIBLE
-                    if (doCap)
-                        ++state().live.cull.rescued[bucket];
-                }
-            }
+            HooksFrame f{};
+            f.aabbAddr = GPR_U32(ctx, 4);
+            f.mvpAddr = GPR_U32(ctx, 5);
+            f.caller = GPR_U32(ctx, 31);
+            f.nearPlane = ctx->f[12];
+            f.farPlane = ctx->f[13];
+            f.kind = static_cast<uint8_t>(HooksEpKind::FrustumCull);
+            f.flags = (doExpand ? 1u : 0u) | (doCap ? 2u : 0u);
+            callHooksFramed(s_origFrustumCull, f, rdram, ctx, runtime);
         }
 
-        // 0x27A400(WorldChunkObj *a0, int pass a1): marks room-fade draw context & preserves VU1 color state
+        // 0x27A400(WorldChunkObj *a0, int pass a1): marks room-fade draw context & preserves VU1 alpha state
         void hookRoomFadeDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             if (ctx->pc != kAddrRoomFadeDraw || !captureActive())
@@ -1019,20 +1463,16 @@ namespace sfexa_engine_hooks
                 return;
             }
             RuntimeState &s = state();
-            const bool prevRf = s.activeIsRoomFade;
-            const float prevAlpha = s.activeRoomFadeAlpha;
-            float prevAdd[4], prevMul[4];
-            std::memcpy(prevAdd, s.activeVu1Add, sizeof(prevAdd));
-            std::memcpy(prevMul, s.activeVu1Mul, sizeof(prevMul));
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::RoomFadeScope);
+            f.flags = s.activeIsRoomFade ? 1u : 0u;
+            f.nearPlane = s.activeRoomFadeAlpha;
+            f.farPlane = s.activeVu1MulAlpha;
             s.activeIsRoomFade = true;
-            s_origRoomFadeDraw(rdram, ctx, runtime);
-            s.activeIsRoomFade = prevRf;
-            s.activeRoomFadeAlpha = prevAlpha;
-            std::memcpy(s.activeVu1Add, prevAdd, sizeof(prevAdd));
-            std::memcpy(s.activeVu1Mul, prevMul, sizeof(prevMul));
+            callHooksFramed(s_origRoomFadeDraw, f, rdram, ctx, runtime);
         }
 
-        // 0x1A79B0(float *addColor a0, float *mulColor a1) -> VU1 0x2DC / 0x2DF (.w = per-draw / room-fade alpha)
+        // 0x1A79B0(float *addColor a0, float *mulColor a1) -> VU1 0x2DF.w per-draw / room-fade alpha
         void hookSetVu1ColorMulAdd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             if (ctx->pc != kAddrSetVu1ColorMulAdd)
@@ -1043,13 +1483,14 @@ namespace sfexa_engine_hooks
             if (captureActive())
             {
                 RuntimeState &s = state();
-                readBytes(rdram, GPR_U32(ctx, 4), s.activeVu1Add, 16u);
-                if (readBytes(rdram, GPR_U32(ctx, 5), s.activeVu1Mul, 16u))
+                float mulA = 1.0f;
+                if (readBytes(rdram, GPR_U32(ctx, 5) + 12u, &mulA, 4u))
                 {
+                    s.activeVu1MulAlpha = mulA;
                     if (s.activeIsRoomFade)
-                        s.activeRoomFadeAlpha = s.activeVu1Mul[3];
-                    if (s.activeVu1Mul[3] >= 0.0f && s.activeVu1Mul[3] < s.live.cull.minVu1MulAlpha)
-                        s.live.cull.minVu1MulAlpha = s.activeVu1Mul[3];
+                        s.activeRoomFadeAlpha = mulA;
+                    if (mulA >= 0.0f && mulA < s.live.cull.minVu1MulAlpha)
+                        s.live.cull.minVu1MulAlpha = mulA;
                 }
             }
             s_origSetVu1ColorMulAdd(rdram, ctx, runtime);
@@ -1066,21 +1507,22 @@ namespace sfexa_engine_hooks
             RuntimeState &s = state();
             const uint32_t nodePtr = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
             const uint32_t outMatAddr = GPR_U32(ctx, 5);
+            const uint32_t ra = GPR_U32(ctx, 31);
             s.activeNodePtr = nodePtr;
             s.activeBillboardMode = 0u;
             s.activeNodeFlags = 0u;
-            s.activeNodeLayer = 0u;
             s.activeWorldMatValid = false;
             if (nodePtr && nodePtr + 0x4Cu <= kRamSize)
             {
                 s.activeNodeFlags = readU16(rdram, nodePtr + 0x48u);
-                s.activeNodeLayer = readU8(rdram, nodePtr + 0x4Bu);
                 const uint32_t n40 = readU32(rdram, nodePtr + 0x40u) & 0x1FFFFFFFu;
-                const uint32_t desc = n40 ? (readU32(rdram, n40 + 0x1Cu) & 0x1FFFFFFFu) : 0u;
-                if (desc && desc < kRamSize)
+                const uint32_t desc = (n40 && n40 + 0x20u <= kRamSize) ? (readU32(rdram, n40 + 0x1Cu) & 0x1FFFFFFFu) : 0u;
+                if (desc && desc + 0x10u <= kRamSize)
                     s.activeBillboardMode = readU8(rdram, desc);
             }
             s_origModelBillboard(rdram, ctx, runtime);
+            if (ctx->pc != ra)
+                return;
             if (readBytes(rdram, outMatAddr, s.activeWorldMat, 64u))
                 s.activeWorldMatValid = true;
         }
@@ -1111,7 +1553,10 @@ namespace sfexa_engine_hooks
                 return;
             }
             const uint32_t modelInst = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
+            const uint32_t ra = GPR_U32(ctx, 31);
             s_origModelSkinnedBones(rdram, ctx, runtime);
+            if (ctx->pc != ra)
+                return;
 
             RuntimeState &s = state();
             s.activeBoneCount = 0u;
@@ -1167,7 +1612,6 @@ namespace sfexa_engine_hooks
             r.boneOffset = isSkinned ? s.activeBoneOffset : 0u;
             r.boneCount = isSkinned ? s.activeBoneCount : 0u;
             r.nodeFlags = isSkinned ? 0u : s.activeNodeFlags;
-            r.nodeLayer = isSkinned ? 0u : s.activeNodeLayer;
             r.billboardMode = isSkinned ? 0u : s.activeBillboardMode;
             r.phase = s.live.currentPhase;
             r.objectClass = s.activeObjClass;
@@ -1175,13 +1619,31 @@ namespace sfexa_engine_hooks
             r.isSkinned = isSkinned ? 1u : 0u;
             r.isRoomFade = s.activeIsRoomFade ? 1u : 0u;
             r.roomFadeAlpha = s.activeIsRoomFade ? s.activeRoomFadeAlpha : 1.0f;
-            std::memcpy(r.vu1ColorAdd, s.activeVu1Add, 16u);
-            std::memcpy(r.vu1ColorMul, s.activeVu1Mul, 16u);
+            r.vu1MulAlpha = s.activeVu1MulAlpha;
+            if (r.modelInst && !s.live.allyModelInsts.empty())
+            {
+                for (uint32_t allyInst : s.live.allyModelInsts)
+                {
+                    if (allyInst == r.modelInst)
+                    {
+                        r.isActorAlly = 1u;
+                        break;
+                    }
+                }
+            }
             if (r.nodePtr)
             {
                 const uint32_t nodeDesc = readU32(rdram, r.nodePtr + 0x40u);
                 if (nodeDesc)
                     readCString(rdram, nodeDesc, r.nodeName, sizeof(r.nodeName));
+                // Verified via FUN_00191cc0/0019de80/00191150/001914b0/00191740:
+                // *(nodePtr + 0x44) points to the PXGB0001 node table entry whose +0x00..+0x17
+                // stores the exact raw cp932 mesh name (fallback to nodePtr+0x40 if +0x44 is null).
+                const uint32_t pxgbEntry = readU32(rdram, r.nodePtr + 0x44u);
+                if (pxgbEntry)
+                    r.pxgbNameHash = readAndHashRawCp932Name(rdram, pxgbEntry);
+                if (r.pxgbNameHash == 0ull && nodeDesc)
+                    r.pxgbNameHash = readAndHashRawCp932Name(rdram, nodeDesc);
             }
             if (r.nodeName[0] == '\0' && r.modelInst)
             {
@@ -1193,60 +1655,6 @@ namespace sfexa_engine_hooks
             return uint32_t(s.live.models.size() - 1u);
         }
 
-        struct SavedModelScope
-        {
-            uint32_t modelInst;
-            uint32_t nodePtr;
-            uint16_t nodeFlags;
-            uint8_t nodeLayer;
-            uint8_t billboardMode;
-            bool isWorldLayered;
-            bool worldMatValid;
-            float worldMat[16];
-            uint32_t boneOffset;
-            uint16_t boneCount;
-
-            static SavedModelScope pushAndReset(RuntimeState &s, uint32_t nextInst, uint32_t nextNode, bool nextWorldLayered)
-            {
-                SavedModelScope prev{};
-                prev.modelInst = s.activeModelInst;
-                prev.nodePtr = s.activeNodePtr;
-                prev.nodeFlags = s.activeNodeFlags;
-                prev.nodeLayer = s.activeNodeLayer;
-                prev.billboardMode = s.activeBillboardMode;
-                prev.isWorldLayered = s.activeIsWorldLayered;
-                prev.worldMatValid = s.activeWorldMatValid;
-                std::memcpy(prev.worldMat, s.activeWorldMat, sizeof(prev.worldMat));
-                prev.boneOffset = s.activeBoneOffset;
-                prev.boneCount = s.activeBoneCount;
-
-                s.activeModelInst = nextInst;
-                s.activeNodePtr = nextNode;
-                s.activeNodeFlags = 0u;
-                s.activeNodeLayer = 0u;
-                s.activeBillboardMode = 0u;
-                s.activeIsWorldLayered = nextWorldLayered;
-                s.activeWorldMatValid = false;
-                s.activeBoneOffset = 0u;
-                s.activeBoneCount = 0u;
-                return prev;
-            }
-
-            void restore(RuntimeState &s) const
-            {
-                s.activeModelInst = modelInst;
-                s.activeNodePtr = nodePtr;
-                s.activeNodeFlags = nodeFlags;
-                s.activeNodeLayer = nodeLayer;
-                s.activeBillboardMode = billboardMode;
-                s.activeIsWorldLayered = isWorldLayered;
-                s.activeWorldMatValid = worldMatValid;
-                std::memcpy(s.activeWorldMat, worldMat, sizeof(s.activeWorldMat));
-                s.activeBoneOffset = boneOffset;
-                s.activeBoneCount = boneCount;
-            }
-        };
-
         void hookModelDrawSingle(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             if (ctx->pc != kAddrModelDrawSingle || !captureActive())
@@ -1257,56 +1665,45 @@ namespace sfexa_engine_hooks
             RuntimeState &s = state();
             const uint32_t inst = GPR_U32(ctx, 4) & 0x1FFFFFFFu;
             const uint32_t node = GPR_U32(ctx, 5) & 0x1FFFFFFFu;
-            const SavedModelScope prev = SavedModelScope::pushAndReset(s, inst, node, s.activeIsWorldLayered);
+            s_savedModelScopes.push_back(SavedModelScope::pushAndReset(s, inst, node, s.activeIsWorldLayered));
             if (node && node + 0x4Cu <= kRamSize)
-            {
                 s.activeNodeFlags = readU16(rdram, node + 0x48u);
-                s.activeNodeLayer = readU8(rdram, node + 0x4Bu);
-            }
-            s_origModelDrawSingle(rdram, ctx, runtime);
-            prev.restore(s);
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::ModelScope);
+            callHooksFramed(s_origModelDrawSingle, f, rdram, ctx, runtime);
         }
 
         void hookModelDrawRigid(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (ctx->pc != kAddrModelDrawRigid)
-            {
-                s_origModelDrawRigid(rdram, ctx, runtime);
-                return;
-            }
-            if (!captureActive())
+            if (ctx->pc != kAddrModelDrawRigid || !captureActive())
             {
                 s_origModelDrawRigid(rdram, ctx, runtime);
                 return;
             }
             RuntimeState &s = state();
-            const uint32_t prevModelIdx = s.activeModelIndex;
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::ModelIdxScope);
+            f.aabbAddr = s.activeModelIndex;
             s.activeModelIndex = recordModelSubmit(rdram, false);
             s.activeWorldMatValid = false;
             s.activeBillboardMode = 0u;
             s.activeNodeFlags = 0u;
-            s.activeNodeLayer = 0u;
-            s_origModelDrawRigid(rdram, ctx, runtime);
-            s.activeModelIndex = prevModelIdx;
+            callHooksFramed(s_origModelDrawRigid, f, rdram, ctx, runtime);
         }
 
         void hookModelDrawSkinned(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (ctx->pc != kAddrModelDrawSkinned)
-            {
-                s_origModelDrawSkinned(rdram, ctx, runtime);
-                return;
-            }
-            if (!captureActive())
+            if (ctx->pc != kAddrModelDrawSkinned || !captureActive())
             {
                 s_origModelDrawSkinned(rdram, ctx, runtime);
                 return;
             }
             RuntimeState &s = state();
-            const uint32_t prevModelIdx = s.activeModelIndex;
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::ModelIdxScope);
+            f.aabbAddr = s.activeModelIndex;
             s.activeModelIndex = recordModelSubmit(rdram, true);
-            s_origModelDrawSkinned(rdram, ctx, runtime);
-            s.activeModelIndex = prevModelIdx;
+            callHooksFramed(s_origModelDrawSkinned, f, rdram, ctx, runtime);
         }
 
         void hookModelDrawInst(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1317,10 +1714,10 @@ namespace sfexa_engine_hooks
                 return;
             }
             RuntimeState &s = state();
-            const SavedModelScope prev =
-                SavedModelScope::pushAndReset(s, GPR_U32(ctx, 4) & 0x1FFFFFFFu, 0u, false);
-            s_origModelDrawInst(rdram, ctx, runtime);
-            prev.restore(s);
+            s_savedModelScopes.push_back(SavedModelScope::pushAndReset(s, GPR_U32(ctx, 4) & 0x1FFFFFFFu, 0u, false));
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::ModelScope);
+            callHooksFramed(s_origModelDrawInst, f, rdram, ctx, runtime);
         }
 
         void hookModelDrawWorld(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1331,10 +1728,10 @@ namespace sfexa_engine_hooks
                 return;
             }
             RuntimeState &s = state();
-            const SavedModelScope prev =
-                SavedModelScope::pushAndReset(s, GPR_U32(ctx, 4) & 0x1FFFFFFFu, 0u, true);
-            s_origModelDrawWorld(rdram, ctx, runtime);
-            prev.restore(s);
+            s_savedModelScopes.push_back(SavedModelScope::pushAndReset(s, GPR_U32(ctx, 4) & 0x1FFFFFFFu, 0u, true));
+            HooksFrame f{};
+            f.kind = static_cast<uint8_t>(HooksEpKind::ModelScope);
+            callHooksFramed(s_origModelDrawWorld, f, rdram, ctx, runtime);
         }
 
         // 0x1A50E0(int16_t matIdx a0, uint16_t subFlags a1, uint32_t shaderHint a2, uint32_t flags a3)
@@ -1346,8 +1743,8 @@ namespace sfexa_engine_hooks
                 return;
             }
             const int16_t matIdx = int16_t(GPR_U32(ctx, 4) & 0xFFFFu);
-            const uint16_t subFlags = uint16_t(GPR_U32(ctx, 5) & 0xFFFFu);
             const uint32_t matBank = readU32(rdram, kMatBankPtrAddr) & 0x1FFFFFFFu;
+            const uint32_t ra = GPR_U32(ctx, 31);
 
             RuntimeState &s = state();
             s.lastTexBankId = 0xFFFFFFFFu;
@@ -1356,6 +1753,8 @@ namespace sfexa_engine_hooks
             s.activeMaterialIndex = kInvalidIndex;
 
             s_origMatApply(rdram, ctx, runtime);
+            if (ctx->pc != ra)
+                return;
 
             if (!matBank || matBank + 16u > kRamSize || matIdx < 0 || s.live.materials.size() >= 4096u)
                 return;
@@ -1372,7 +1771,6 @@ namespace sfexa_engine_hooks
             r.matPtr = matPtr;
             r.matBankPtr = matBank;
             r.matIdx = matIdx;
-            r.subFlags = subFlags;
             readCString(rdram, matPtr, r.name, sizeof(r.name));
             r.matFlags = readU32(rdram, matPtr + 0x1Cu);
             const uint32_t layerPtr = readU32(rdram, matPtr + 0x20u) & 0x1FFFFFFFu;
@@ -1381,10 +1779,14 @@ namespace sfexa_engine_hooks
             if (layerPtr && layerPtr + 0x60u <= kRamSize)
             {
                 readBytes(rdram, layerPtr + 0x20u, r.emissiveRgb, 12u);
-                r.specPower = readF32(rdram, layerPtr + 0x5Cu);
                 const uint32_t texInfo = readU32(rdram, layerPtr + 0x40u) & 0x1FFFFFFFu;
                 if (texInfo && texInfo + 0x0Cu <= kRamSize)
-                    r.hasUvScroll = (readU32(rdram, texInfo + 0x08u) != 0u) ? 1u : 0u;
+                {
+                    const uint16_t tiFlags = readU16(rdram, texInfo + 0x02u);
+                    r.texGenMode = uint8_t((tiFlags >> 4u) & 0xFu);
+                    const uint32_t uvAnimPtr = readU32(rdram, texInfo + 0x08u) & 0x1FFFFFFFu;
+                    r.hasUvScroll = (uvAnimPtr != 0u) ? 1u : 0u;
+                }
             }
             r.texBankId = s.lastTexBankId;
             r.texIdx = s.lastTexIdx;
@@ -1403,7 +1805,10 @@ namespace sfexa_engine_hooks
             }
             const uint32_t bankId = GPR_U32(ctx, 4);
             const uint32_t texIdx = GPR_U32(ctx, 5);
+            const uint32_t ra = GPR_U32(ctx, 31);
             s_origTexBindBankIdx(rdram, ctx, runtime);
+            if (ctx->pc != ra)
+                return;
             RuntimeState &s = state();
             s.lastTexBankId = bankId;
             s.lastTexIdx = texIdx;
@@ -1426,9 +1831,11 @@ namespace sfexa_engine_hooks
             s.live.boneMatrices.reserve(2048u);
             s.live.materials.reserve(512u);
             s.live.overlays3D.reserve(128u);
+            s.live.allyModelInsts.reserve(16u);
             s.live.lights.dynLights.reserve(128u);
 
             // Frame boundary, camera/cut, explicit render phases (globals read directly from RDRAM)
+            runtime.registerFunction(kHooksReturnPad, &hooksReturnPad);
             installHook(runtime, kAddrDisplayCopy, s_origDisplayCopy, &hookDisplayCopy);
             installHook(runtime, kAddrCamReset, s_origCamReset, &hookCamReset);
             installHook(runtime, kAddrCamBuildMatrices, s_origCamBuildMatrices, &hookCamBuildMatrices);
@@ -1436,7 +1843,9 @@ namespace sfexa_engine_hooks
             installHook(runtime, kAddrFieldWorldPass, s_origFieldWorldPass, &hookFieldWorldPass);
             installHook(runtime, kAddrCharaDrawShadows, s_origCharaDrawShadows, &hookCharaDrawShadows);
             installHook(runtime, kAddrCharaDrawAll, s_origCharaDrawAll, &hookCharaDrawAll);
+            installHook(runtime, kAddrWorldExtraOpaque, s_origWorldExtraOpaque, &hookWorldExtraOpaque);
             installHook(runtime, kAddrOutlineDrawPass, s_origOutlineDrawPass, &hookOutlineDrawPass);
+            installHook(runtime, kAddrVfxQueue, s_origVfxQueue, &hookVfxQueue);
             installHook(runtime, kAddrPostFxApply, s_origPostFxApply, &hookPostFxApply);
             installHook(runtime, kAddrHud2DStart, s_origHud2DStart, &hookHud2DStart);
 
@@ -1492,6 +1901,118 @@ namespace sfexa_engine_hooks
         return s.completed;
     }
     bool isCaptureActive() { return captureActive(); }
+
+    void resetOnStateLoad()
+    {
+        RuntimeState &s = state();
+        ++s.frameCounter;
+        s.live.resetForNewFrame(s.frameCounter);
+        s.completed.resetForNewFrame(s.frameCounter);
+        s.inFieldFrame = false;
+        s.rdramSnapshotDone = false;
+        s.lightPhase = RenderPhase::FrameStart;
+        s.lightInFieldFrame = false;
+
+        s.activeObjClass = SceneObjectClass::Unknown;
+        s.activeBucketId = 0xFFu;
+        s.activeSceneObj = 0u;
+        s.activeModelInst = 0u;
+        s.activeNodePtr = 0u;
+        s.activeNodeFlags = 0u;
+        s.activeBillboardMode = 0u;
+        s.activeIsWorldLayered = false;
+        s.activeIsRoomFade = false;
+        s.activeRoomFadeAlpha = 1.0f;
+        std::memset(s.activeWorldMat, 0, sizeof(s.activeWorldMat));
+        s.activeWorldMatValid = false;
+        s.activeBoneOffset = 0u;
+        s.activeBoneCount = 0u;
+        s.activeVu1MulAlpha = 1.0f;
+        s.lastTexBankId = 0xFFFFFFFFu;
+        s.lastTexIdx = 0xFFFFFFFFu;
+        s.lastTexEntry = 0u;
+        s.activeModelIndex = kInvalidIndex;
+        s.activeMaterialIndex = kInvalidIndex;
+
+        s.lastCamAddr = 0u;
+        s.lastCamSnapshot = CameraSnapshot{};
+        s.hasLastCam = false;
+
+        s.pendingCamReset = true;
+        s.hasPrevCam = false;
+        s.prevMapId = -1;
+        s.prevAreaId = -1;
+        s.prevCamMode = 0u;
+        s.prevCamCaller = 0u;
+        s.prevEye[0] = s.prevEye[1] = s.prevEye[2] = 0.0f;
+        s.prevTarget[0] = s.prevTarget[1] = s.prevTarget[2] = 0.0f;
+        s.prevFovDeg = 0.0f;
+        s_hooksFrames.clear();
+        s_savedModelScopes.clear();
+        sfexa_pt_scene::resetOnStateLoad();
+    }
+
+    void trampStateIo(ps2x::StateIo &s)
+    {
+        uint32_t version = 2u;
+        s.io(version);
+        if (s.failed())
+            return;
+        if (version != 1u && version != 2u)
+        {
+            s.fail();
+            return;
+        }
+        uint32_t count = static_cast<uint32_t>(s_hooksFrames.size());
+        s.io(count);
+        if (s.failed())
+            return;
+        if (count > 128u)
+        {
+            s.fail();
+            return;
+        }
+        if (s.loading())
+            s_hooksFrames.resize(count);
+        for (uint32_t i = 0u; i < count && !s.failed(); ++i)
+        {
+            auto &f = s_hooksFrames[i];
+            s.io(f.ra), s.io(f.aabbAddr), s.io(f.mvpAddr), s.io(f.caller);
+            s.io(f.nearPlane), s.io(f.farPlane), s.io(f.kind), s.io(f.flags);
+        }
+        if (version >= 2u && !s.failed())
+        {
+            uint32_t scCount = static_cast<uint32_t>(s_savedModelScopes.size());
+            s.io(scCount);
+            if (s.failed())
+                return;
+            if (scCount > 64u)
+            {
+                s.fail();
+                return;
+            }
+            if (s.loading())
+                s_savedModelScopes.resize(scCount);
+            for (uint32_t i = 0u; i < scCount && !s.failed(); ++i)
+            {
+                auto &sc = s_savedModelScopes[i];
+                uint8_t wl = sc.isWorldLayered ? 1u : 0u;
+                uint8_t wm = sc.worldMatValid ? 1u : 0u;
+                s.io(sc.modelInst), s.io(sc.nodePtr), s.io(sc.nodeFlags), s.io(sc.billboardMode);
+                s.io(wl), s.io(wm);
+                for (float &v : sc.worldMat)
+                    s.io(v);
+                s.io(sc.boneOffset), s.io(sc.boneCount);
+                if (s.loading() && !s.failed())
+                {
+                    sc.isWorldLayered = wl != 0u;
+                    sc.worldMatValid = wm != 0u;
+                }
+            }
+        }
+    }
+
+    RenderPhase currentLightPhase() { return state().lightPhase; }
     RenderPhase currentRenderPhase() { return state().live.currentPhase; }
     SceneObjectClass currentObjectClass() { return state().activeObjClass; }
     uint8_t currentBucketId() { return state().activeBucketId; }

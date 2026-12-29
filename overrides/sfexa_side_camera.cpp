@@ -29,6 +29,7 @@ void readCurrentMapArea(const uint8_t *rdram, int32_t &mapId, int32_t &areaId) {
     if (mapAddr + 4u <= 0x02000000u && areaAddr + 4u <= 0x02000000u) {
         std::memcpy(&mapId, rdram + mapAddr, sizeof(mapId));
         std::memcpy(&areaId, rdram + areaAddr, sizeof(areaId));
+        sfexa_region::resolveFallbackGeoHallMapArea(rdram, mapId, areaId);
     }
 }
 
@@ -102,6 +103,10 @@ void reapplyFogIfChanged(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *ru
 
 // 0x12E7C0(fogNear, fogFar, fogMin, fogMax): computes VU1 distance-fog constants from clip depth.
 void fogSetup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+    if (ctx->pc != sfexa_region::addr(0x12E7C0u)) {
+        fogSetupOriginal(rdram, ctx, runtime);
+        return;
+    }
     s_rawFogNear = ctx->f[12];
     s_rawFogFar = ctx->f[13];
     s_rawFogMin = ctx->f[14];
@@ -124,7 +129,7 @@ void fogSetup(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
 bool enabled(const char *name) { const char *value=std::getenv(name);return value && value[0]=='1'; }
 bool diagSideLog() { static const bool on = []{ const char *v=std::getenv("PS2X_DIAG_LOG"); return v && v[0] && v[0]!='0'; }(); return on; }
 void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
-    const bool is1ABE00 = (ctx->pc == 0x1ABE00u);
+    const bool is1ABE00 = (ctx->pc == sfexa_region::addr(0x1ABE00u));
     const uint32_t camAddr = is1ABE00 ? GPR_U32(ctx, 4) : 0u;
     const uint32_t camCaller = is1ABE00 ? GPR_U32(ctx, 31) : 0u;
     if(is1ABE00) {
@@ -140,7 +145,7 @@ void camera(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
         }
     }
     original(rdram,ctx,runtime);
-    if(is1ABE00 && sfexa_pt_scene::captureNeeded()) {
+    if(is1ABE00 && ctx->pc == camCaller && sfexa_pt_scene::captureNeeded()) {
         sfexa_pt_scene::captureMainCamera(rdram, camAddr, camCaller);
     }
 }
@@ -164,11 +169,15 @@ float widenedSide(const uint8_t *rdram,uint32_t camera) {
     return (w>512.f && w<=1600.f)?(w-512.f)*0.5f:0.f;
 }
 void project(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if (ctx->pc != sfexa_region::addr(0x1ABF00u)) {
+        projectOriginal(rdram, ctx, runtime);
+        return;
+    }
     const uint32_t out=GPR_U32(ctx,4)&0x1FFFFFFFu, caller=GPR_U32(ctx,31);
     const float side=widenedSide(rdram,GPR_U32(ctx,6));
     s_damagePatched=false;
     projectOriginal(rdram,ctx,runtime);
-    if(side<=0.f || out+4u>0x02000000u)return;
+    if(ctx->pc!=caller || side<=0.f || out+4u>0x02000000u)return;
     const float x=SfexaSideCamera::readFloat(rdram,out)-side;
     SfexaSideCamera::writeFloat(rdram,out,x);
     // 0x1E6050 (damage numbers) rejects x <= 0 or x >= 512 right after 0x1ABF00, then calls 0x1DD9E0 before reading
@@ -186,7 +195,7 @@ void project(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     if(count<64){seen[count++]=caller;std::fprintf(stderr,"[sfexa:side-camera] screen point of the widened camera for %08x: x back to 4:3 (-%.0f)%c",caller,side,10);}
 }
 void digitSize(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
-    if(s_damagePatched && GPR_U32(ctx,31)==0x1E6278u && s_damageOut+4u<=0x02000000u) {
+    if(ctx->pc==sfexa_region::addr(0x1DD9E0u) && s_damagePatched && GPR_U32(ctx,31)==0x1E6278u && s_damageOut+4u<=0x02000000u) {
         SfexaSideCamera::writeFloat(rdram,s_damageOut,s_damageRealX);
         s_damagePatched=false;
     }
@@ -196,6 +205,10 @@ PS2Runtime::RecompiledFunction mapTileOriginal{};
 // 0x2BCD50 tiles the R2 large-map background with 4x4 128px quads (x = 0, 128, 256, 384) via 0x275930.
 // In wide/ultrawide modes, add enough 128px columns on the left and right to cover -side..512+side seamlessly.
 void mapTile(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(ctx->pc!=sfexa_region::addr(0x275930u)) {
+        mapTileOriginal(rdram,ctx,runtime);
+        return;
+    }
     const uint32_t caller=GPR_U32(ctx,31);
     const uint32_t desc=GPR_U32(ctx,4)&0x1FFFFFFFu;
     const float side=ps2_host_menu::sideColumns();
@@ -228,6 +241,8 @@ PS2Runtime::RecompiledFunction mapRectVisibleOriginal{};
 // draws (0x2BEFF0, 0x2BF270, 0x2BF5D0, 0x2C04F0, 0x2C0790). Original checks [-w..512] x [-h..416]; widen X to
 // [-w - side .. 512 + side] when side expansion is active so icons/portraits never pop at the 4:3 edge.
 void mapRectVisible(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(ctx->pc!=sfexa_region::addr(0x276460u))
+        return mapRectVisibleOriginal(rdram,ctx,runtime);
     const float side=ps2_host_menu::sideColumns();
     if(!ps2_host_menu::sideExpansion() || side<=0.f)
         return mapRectVisibleOriginal(rdram,ctx,runtime);
@@ -241,6 +256,8 @@ PS2Runtime::RecompiledFunction mapPulseRingOriginal{};
 // triangle-strip quads. Original culls each quad against [0..512] x [0..416]; widen X to [-side .. 512 + side]
 // when side expansion is active, preserving exact geometry, colors, and the 0x2C0480 screen-producer RA tag.
 void mapPulseRing(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(ctx->pc!=sfexa_region::addr(0x2BFF90u))
+        return mapPulseRingOriginal(rdram,ctx,runtime);
     const float side=ps2_host_menu::sideColumns();
     if(!ps2_host_menu::sideExpansion() || side<=0.f)
         return mapPulseRingOriginal(rdram,ctx,runtime);
@@ -358,9 +375,10 @@ PS2Runtime::RecompiledFunction visibleOriginal{};
 // 0x28FB20 (leaf): a0 = projected point (x, y, z), f12 = radius. 0 visible; 1 behind, 2 above 74, 3 below 416,
 // 4 left of the screen, 5 right of it.
 void visible(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
-    if(!ps2_host_menu::sideExpansion())return visibleOriginal(rdram,ctx,runtime);
+    if(ctx->pc!=sfexa_region::addr(0x28FB20u) || !ps2_host_menu::sideExpansion())return visibleOriginal(rdram,ctx,runtime);
     const float side=ps2_host_menu::sideColumns();
     const uint32_t p=GPR_U32(ctx,4)&0x1FFFFFFFu;
+    if(!p||p+12u>0x02000000u)return visibleOriginal(rdram,ctx,runtime);
     const float x=SfexaSideCamera::readFloat(rdram,p),y=SfexaSideCamera::readFloat(rdram,p+4),z=SfexaSideCamera::readFloat(rdram,p+8);
     const float r=ctx->f[12];
     uint32_t code=0;
@@ -377,11 +395,16 @@ PS2Runtime::RecompiledFunction onScreenOriginal{};
 // Callers 0x286E50 / 0x2C5AC0 / 0x2C91E0 draw an object only when it is. The projected point is left in the
 // function's frame (sp - 0x40 + 0x30 at entry); with wide/ultrawide the x bounds take the widened view.
 void onScreen(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(ctx->pc!=sfexa_region::addr(0x286D60u)) {
+        onScreenOriginal(rdram,ctx,runtime);
+        return;
+    }
+    const uint32_t caller=GPR_U32(ctx,31);
     const uint32_t point=(GPR_U32(ctx,29)-0x40u+0x30u)&0x1FFFFFFFu;
     const float r=ctx->f[12];
     onScreenOriginal(rdram,ctx,runtime);
     const bool rtOn=sfexa_pt_scene::enabled();
-    if((!ps2_host_menu::sideExpansion() && !rtOn) || point+12u>0x02000000u)return;
+    if(ctx->pc!=caller || (!ps2_host_menu::sideExpansion() && !rtOn) || point+12u>0x02000000u)return;
     const float side=ps2_host_menu::sideExpansion()?ps2_host_menu::sideColumns():0.f;
     // When Hybrid RT is active, keep off-screen shadow casters (mills, towers, crates, trees, enemies) alive in a
     // wide overscan guard band around all 4 viewport edges so directional shadows never pop on any aspect ratio.
@@ -396,6 +419,10 @@ PS2Runtime::RecompiledFunction drawRadiusOriginal{};
 // Used by 0x1C5380 (character fade-in/out), 0x1C52E0, and 0x286E50 (world object fade-in/out).
 // Scaling camera->+0x1E0 temporarily extends character and prop draw distance without affecting AI or aggro.
 void withinDrawRadius(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(ctx->pc!=sfexa_region::addr(0x1DAE30u)) {
+        drawRadiusOriginal(rdram,ctx,runtime);
+        return;
+    }
     const float scale=ps2_host_menu::drawDistanceScale();
     if(scale<=1.f) {
         drawRadiusOriginal(rdram,ctx,runtime);
@@ -405,13 +432,23 @@ void withinDrawRadius(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
     const uint32_t cam=(camPtrAddr+4u<=0x02000000u)?(FAST_READ32(camPtrAddr)&0x1FFFFFFFu):0u;
     const bool canScale=cam!=0u && cam+0x1E4u<=0x02000000u;
     const float origRadius=canScale?SfexaSideCamera::readFloat(rdram,cam+0x1E0u):0.f;
+    struct CamRadiusGuard {
+        uint8_t *ram;
+        uint32_t addr;
+        float orig;
+        bool active;
+        ~CamRadiusGuard() { if(active) SfexaSideCamera::writeFloat(ram,addr,orig); }
+    } guard{rdram,cam+0x1E0u,origRadius,canScale};
     if(canScale)SfexaSideCamera::writeFloat(rdram,cam+0x1E0u,origRadius*scale);
     drawRadiusOriginal(rdram,ctx,runtime);
-    if(canScale)SfexaSideCamera::writeFloat(rdram,cam+0x1E0u,origRadius);
 }
 PS2Runtime::RecompiledFunction charaVisOriginal{};
 // 0x294F70(state, playerPos, charaPos, maxDist): per-area character draw distance + LOS check called by 0x1C5380.
 void charaVisibilityDist(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(ctx->pc!=sfexa_region::addr(0x294F70u)) {
+        charaVisOriginal(rdram,ctx,runtime);
+        return;
+    }
     const float scale=ps2_host_menu::drawDistanceScale();
     if(scale>1.f)ctx->f[12]*=scale;
     charaVisOriginal(rdram,ctx,runtime);
@@ -420,10 +457,14 @@ PS2Runtime::RecompiledFunction distSqOriginal{};
 // 0x1AB9F0(a, b): returns squared Euclidean distance. Scale the distance check for the remaining render-only
 // visibility cutoffs (0x1C5380/0x1C52E0 2250u chara cap, 0x27F110 2400u prop/shadow cap, 0x27EAB0 per-prop cap).
 void renderDistSq(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(ctx->pc!=sfexa_region::addr(0x1AB9F0u)) {
+        distSqOriginal(rdram,ctx,runtime);
+        return;
+    }
     const uint32_t caller=GPR_U32(ctx,31);
     distSqOriginal(rdram,ctx,runtime);
     const float scale=ps2_host_menu::drawDistanceScale();
-    if(scale<=1.f)return;
+    if(ctx->pc!=caller || scale<=1.f)return;
     if(caller==0x1C54B0u || caller==0x1C5324u || caller==0x27F164u || caller==0x27EB1Cu) {
         ctx->f[0]/=(scale*scale);
     }
@@ -434,11 +475,15 @@ PS2Runtime::RecompiledFunction groundYOriginal{};
 // vertical component of that 50-unit pull drops to ~1-3 units and the quad sinks under the terrain mesh until
 // the player walks closer. Keep a minimum vertical clearance without lifting close characters' shadows.
 void blobShadowGroundY(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
+    if(ctx->pc!=sfexa_region::addr(0x288B60u)) {
+        groundYOriginal(rdram,ctx,runtime);
+        return;
+    }
     const uint32_t caller=GPR_U32(ctx,31);
     const float x=ctx->f[12], z=ctx->f[14];
     groundYOriginal(rdram,ctx,runtime);
     const float scale=ps2_host_menu::drawDistanceScale();
-    if(scale<=1.f || caller!=0x1C70F0u || ctx->f[0]<-29000.f)return;
+    if(ctx->pc!=caller || scale<=1.f || caller!=0x1C70F0u || ctx->f[0]<-29000.f)return;
     const uint32_t camPtrAddr=ADD32(GPR_U32(ctx,28),0xFFFF92D4u)&0x1FFFFFFFu;
     const uint32_t cam=(camPtrAddr+4u<=0x02000000u)?(FAST_READ32(camPtrAddr)&0x1FFFFFFFu):0u;
     if(!cam || cam+12u>0x02000000u)return;
@@ -457,16 +502,16 @@ void blobShadowGroundY(uint8_t *rdram,R5900Context *ctx,PS2Runtime *runtime) {
 }
 void apply(PS2Runtime &runtime) {
     runtime.addStateSection("side-camera", &sideCameraStateIo);
-    fogSetupOriginal=runtime.lookupFunction(0x12E7C0u);
-    if(fogSetupOriginal)runtime.registerFunction(0x12E7C0u,fogSetup);
-    drawRadiusOriginal=runtime.lookupFunction(0x1DAE30u);
-    if(drawRadiusOriginal)runtime.registerFunction(0x1DAE30u,withinDrawRadius);
-    charaVisOriginal=runtime.lookupFunction(0x294F70u);
-    if(charaVisOriginal)runtime.registerFunction(0x294F70u,charaVisibilityDist);
-    distSqOriginal=runtime.lookupFunction(0x1AB9F0u);
-    if(distSqOriginal)runtime.registerFunction(0x1AB9F0u,renderDistSq);
-    groundYOriginal=runtime.lookupFunction(0x288B60u);
-    if(groundYOriginal)runtime.registerFunction(0x288B60u,blobShadowGroundY);
+    fogSetupOriginal=runtime.lookupFunction(sfexa_region::addr(0x12E7C0u));
+    if(fogSetupOriginal)runtime.registerFunction(sfexa_region::addr(0x12E7C0u),fogSetup);
+    drawRadiusOriginal=runtime.lookupFunction(sfexa_region::addr(0x1DAE30u));
+    if(drawRadiusOriginal)runtime.registerFunction(sfexa_region::addr(0x1DAE30u),withinDrawRadius);
+    charaVisOriginal=runtime.lookupFunction(sfexa_region::addr(0x294F70u));
+    if(charaVisOriginal)runtime.registerFunction(sfexa_region::addr(0x294F70u),charaVisibilityDist);
+    distSqOriginal=runtime.lookupFunction(sfexa_region::addr(0x1AB9F0u));
+    if(distSqOriginal)runtime.registerFunction(sfexa_region::addr(0x1AB9F0u),renderDistSq);
+    groundYOriginal=runtime.lookupFunction(sfexa_region::addr(0x288B60u));
+    if(groundYOriginal)runtime.registerFunction(sfexa_region::addr(0x288B60u),blobShadowGroundY);
     // Installed on every start: the host settings menu switches 16:9 while the game runs (engine renderer only;
     // paraLLEl-GS keeps the aspect it started with), and the hook expands the camera only while it is on.
     if(enabled("PS2X_WIDESCREEN")) {
@@ -474,22 +519,22 @@ void apply(PS2Runtime &runtime) {
             std::fprintf(stderr,"[sfexa:side-camera] legacy widescreen conflicts with side expansion\n");
         return;
     }
-    original=runtime.lookupFunction(0x1ABE00u);
-    if(original)runtime.registerFunction(0x1ABE00u,camera);
-    projectOriginal=runtime.lookupFunction(0x1ABF00u);
-    if(projectOriginal)runtime.registerFunction(0x1ABF00u,project);
-    digitSizeOriginal=runtime.lookupFunction(0x1DD9E0u);
-    if(digitSizeOriginal)runtime.registerFunction(0x1DD9E0u,digitSize);
-    mapTileOriginal=runtime.lookupFunction(0x275930u);
-    if(mapTileOriginal)runtime.registerFunction(0x275930u,mapTile);
-    mapRectVisibleOriginal=runtime.lookupFunction(0x276460u);
-    if(mapRectVisibleOriginal)runtime.registerFunction(0x276460u,mapRectVisible);
-    mapPulseRingOriginal=runtime.lookupFunction(0x2BFF90u);
-    if(mapPulseRingOriginal)runtime.registerFunction(0x2BFF90u,mapPulseRing);
-    visibleOriginal=runtime.lookupFunction(0x28FB20u);
-    if(visibleOriginal)runtime.registerFunction(0x28FB20u,visible);
-    onScreenOriginal=runtime.lookupFunction(0x286D60u);
-    if(onScreenOriginal)runtime.registerFunction(0x286D60u,onScreen);
+    original=runtime.lookupFunction(sfexa_region::addr(0x1ABE00u));
+    if(original)runtime.registerFunction(sfexa_region::addr(0x1ABE00u),camera);
+    projectOriginal=runtime.lookupFunction(sfexa_region::addr(0x1ABF00u));
+    if(projectOriginal)runtime.registerFunction(sfexa_region::addr(0x1ABF00u),project);
+    digitSizeOriginal=runtime.lookupFunction(sfexa_region::addr(0x1DD9E0u));
+    if(digitSizeOriginal)runtime.registerFunction(sfexa_region::addr(0x1DD9E0u),digitSize);
+    mapTileOriginal=runtime.lookupFunction(sfexa_region::addr(0x275930u));
+    if(mapTileOriginal)runtime.registerFunction(sfexa_region::addr(0x275930u),mapTile);
+    mapRectVisibleOriginal=runtime.lookupFunction(sfexa_region::addr(0x276460u));
+    if(mapRectVisibleOriginal)runtime.registerFunction(sfexa_region::addr(0x276460u),mapRectVisible);
+    mapPulseRingOriginal=runtime.lookupFunction(sfexa_region::addr(0x2BFF90u));
+    if(mapPulseRingOriginal)runtime.registerFunction(sfexa_region::addr(0x2BFF90u),mapPulseRing);
+    visibleOriginal=runtime.lookupFunction(sfexa_region::addr(0x28FB20u));
+    if(visibleOriginal)runtime.registerFunction(sfexa_region::addr(0x28FB20u),visible);
+    onScreenOriginal=runtime.lookupFunction(sfexa_region::addr(0x286D60u));
+    if(onScreenOriginal)runtime.registerFunction(sfexa_region::addr(0x286D60u),onScreen);
 }
 }
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA main camera side expansion", sfexa_region::kElfName, 0x100008u, 0u, &SfexaSideCameraOverride::apply)

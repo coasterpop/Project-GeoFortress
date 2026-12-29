@@ -15,17 +15,19 @@ namespace sfexa_engine_hooks
     enum class RenderPhase : uint8_t
     {
         FrameStart = 0,
-        WorldStart,
-        WorldOpaque,
-        CharaOpaque,
-        WorldTranslucent,
-        ToonOutlines,
-        VfxAndOverlay3D,
-        PostFX,
-        Hud2D,
-        NonField3D,
-        DisplayCopy,
-        Count
+        WorldStart = 1,
+        WorldOpaque = 2,
+        CharaShadows = 3,
+        CharaOpaque = 4,
+        WorldExtraOpaque = 5,
+        WorldTranslucent = 6,
+        ToonOutlines = 7,
+        VfxAndOverlay3D = 8,
+        PostFX = 9,
+        Hud2D = 10,
+        NonField3D = 11,
+        DisplayCopy = 12,
+        Count = 13
     };
 
     inline const char *renderPhaseName(RenderPhase p)
@@ -35,7 +37,9 @@ namespace sfexa_engine_hooks
         case RenderPhase::FrameStart: return "FrameStart";
         case RenderPhase::WorldStart: return "WorldStart";
         case RenderPhase::WorldOpaque: return "WorldOpaque";
+        case RenderPhase::CharaShadows: return "CharaShadows";
         case RenderPhase::CharaOpaque: return "CharaOpaque";
+        case RenderPhase::WorldExtraOpaque: return "WorldExtraOpaque";
         case RenderPhase::WorldTranslucent: return "WorldTranslucent";
         case RenderPhase::ToonOutlines: return "ToonOutlines";
         case RenderPhase::VfxAndOverlay3D: return "VfxAndOverlay3D";
@@ -47,19 +51,28 @@ namespace sfexa_engine_hooks
         }
     }
 
+    // Verified ELF 0x4376C0 17-bucket classification:
+    //   B0 LAYER -> WorldTerrain
+    //   B5 OBJECT/SPRING/TBOX/DOOR/SWITCH/SAVE/G-BALL, B6 STATUE, B7 SYMBOL, B9 SHRINE, B10 GUIDEPOST -> SceneProp
+    //   B11 PARTICLE -> Vfx (stage particle anchors)
+    //   B12 MYTHRIL -> DynMapProp
+    //   B13 ITEM -> OutlinedInteractable
+    //   B14 GATE -> Gate
+    //   B15 LIGHT -> DynLightEval
+    //   B1..B4, B8, B16 -> OtherBucket
     enum class SceneObjectClass : uint8_t
     {
         Unknown = 0,
-        WorldTerrain = 1,          // Bucket 0  (vt 0x436FD0 / JP 0x436C50)
-        SceneProp = 2,             // Bucket 10 (vt 0x437300 / JP 0x436F80)
-        DynMapProp = 3,            // Bucket 12 (vt 0x437520 / JP 0x4371A0)
-        OutlinedInteractable = 4,  // Bucket 13 (vt 0x437220 / JP 0x436EA0)
-        SkyWaterEnv = 5,           // Bucket 14 (vt 0x4372B0 / JP 0x436F30)
-        DynLightEval = 6,          // Bucket 15 (vt 0x436FA0 / JP 0x436C20)
+        WorldTerrain = 1,          // Bucket 0  (LAYER)
+        SceneProp = 2,             // Buckets 5, 6, 7, 9, 10 (OBJECT/DOOR/TBOX/STATUE/SYMBOL/SHRINE/GUIDEPOST)
+        DynMapProp = 3,            // Bucket 12 (MYTHRIL)
+        OutlinedInteractable = 4,  // Bucket 13 (ITEM)
+        Gate = 5,                  // Bucket 14 (GATE)
+        DynLightEval = 6,          // Bucket 15 (LIGHT)
         Character = 7,             // 0x1C5280
         CharacterShadow = 8,       // 0x1C5220
-        Vfx = 9,                   // 0x1A8AF0 / 0x28BCA0
-        OtherBucket = 10,
+        Vfx = 9,                   // 0x1A8AF0 / 0x28BCA0 & Bucket 11 (PARTICLE)
+        OtherBucket = 10,          // Buckets 1..4, 8, 16
     };
 
     inline const char *sceneObjectClassName(SceneObjectClass c)
@@ -70,7 +83,7 @@ namespace sfexa_engine_hooks
         case SceneObjectClass::SceneProp: return "SceneProp";
         case SceneObjectClass::DynMapProp: return "DynMapProp";
         case SceneObjectClass::OutlinedInteractable: return "OutlinedInteractable";
-        case SceneObjectClass::SkyWaterEnv: return "SkyWaterEnv";
+        case SceneObjectClass::Gate: return "Gate";
         case SceneObjectClass::DynLightEval: return "DynLightEval";
         case SceneObjectClass::Character: return "Character";
         case SceneObjectClass::CharacterShadow: return "CharacterShadow";
@@ -126,11 +139,11 @@ namespace sfexa_engine_hooks
         uint32_t modelInst = 0u;
         uint32_t nodePtr = 0u;
         uint32_t sceneObjAddr = 0u;
+        uint64_t pxgbNameHash = 0ull; // 64-bit FNV-1a over raw cp932 PXGB node name (nodePtr+0x44, P8/H6)
         float worldMat[16] = {};
         uint32_t boneOffset = 0u; // index into FrameMetadata::boneMatrices (in 16-float matrices)
         uint16_t boneCount = 0u;
         uint16_t nodeFlags = 0u;
-        uint8_t nodeLayer = 0u;
         uint8_t billboardMode = 0u; // 0 = rigid, 1 = spherical, 2 = cylindrical Y
         RenderPhase phase = RenderPhase::FrameStart;
         SceneObjectClass objectClass = SceneObjectClass::Unknown;
@@ -138,9 +151,9 @@ namespace sfexa_engine_hooks
         uint8_t isSkinned = 0u;
         uint8_t isRoomFade = 0u;
         uint8_t hasWorldMat = 0u;
+        uint8_t isActorAlly = 0u; // ActorPool faction 0..1 (consumed by PtGbufferCS kSemActorAlly)
         float roomFadeAlpha = 1.0f;
-        float vu1ColorAdd[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        float vu1ColorMul[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        float vu1MulAlpha = 1.0f; // VU1 0x2DF.w per-draw multiplicative alpha
         char nodeName[32] = {};
     };
 
@@ -149,16 +162,35 @@ namespace sfexa_engine_hooks
         uint32_t matPtr = 0u;
         uint32_t matBankPtr = 0u;
         int16_t matIdx = -1;
-        uint16_t subFlags = 0u;
-        uint32_t matFlags = 0u; // mat+0x1C: 0x0001 doubleSided, 0x0002 emissive, 0x0010/0x0020 blend, 0x0100 spec, 0x1000 shader+8
+        uint32_t matFlags = 0u; // mat+0x1C: 0x0001 doubleSided, 0x0002 emissive, 0x0004 whiteBase, 0x0010/0x0020 blend, 0x0100 spec, 0x1000 shader+8
         float emissiveRgb[3] = {};
-        float specPower = 0.0f;
         uint32_t texBankId = 0xFFFFFFFFu;
         uint32_t texIdx = 0xFFFFFFFFu;
         uint32_t texEntryAddr = 0u;
         uint8_t hasUvScroll = 0u;
         uint8_t hasEnvMap = 0u;
+        uint8_t texGenMode = 0u; // (texInfo+0x02 >> 4) & 0xF
         char name[28] = {};
+    };
+
+    struct StageEnvSnapshot
+    {
+        bool valid = false;
+        int32_t skyTexBankId = -1;                         // 0x4C7890 + 0x74 (-1 = indoor, >=0 = cubemap)
+        float fogNear = 0.0f;                              // 0x4C7890 + 0x7C
+        float fogFar = 0.0f;                               // 0x4C7890 + 0x80 (<=0 = fog off)
+        uint8_t fogRGB[3] = {};                            // 0x4C7890 + 0x84..86
+        uint8_t skyClearRGBA[4] = {};                      // 0x4C7890 + 0x88..8B
+        uint32_t fogEnableBits = 0u;                       // 0x493628
+        float stageAabb[3][6] = {};                        // 0x4C7940 / 0x4C7960 / 0x4C7980 (minXYZ, maxXYZ)
+    };
+
+    struct WeatherSnapshot
+    {
+        bool valid = false;
+        int32_t weatherId = 0;         // FUN_002779d0: 0x4C7930 override else 0x4C7934 stage (3=Rain, 4=Thunder, 5=Blizzard, 6=Snow)
+        float rainIntensity = 0.0f;    // [0..1] from *(0x4513A0)+0x848; strictly 0.0 on dry/snow/blizzard
+        float lightningFlash = 0.0f;   // [0..1] from *(0x4513AC)+0x08 * +0x0C; strictly 0.0 unless weatherId==4
     };
 
     struct DynLightRecord
@@ -177,9 +209,6 @@ namespace sfexa_engine_hooks
         float dirColor[3][4] = {};   // 0x461370 (JP 0x461270)
         float ambient[4] = {};       // 0x4613A0 (JP 0x4612A0)
         float dirVecNeg[3][4] = {};  // 0x4613B0 (JP 0x4612B0)
-        float lmSlot2Dir[4] = {};    // 0x481980 + 0x00
-        float lmSlot2Color[4] = {};  // 0x481980 + 0x10
-        int32_t lmSlot2Mode = 0;     // 0x481980 + 0x20
         bool valid = false;
         std::vector<DynLightRecord> dynLights; // active slots from 0x4C79B0 (stride 0x28, 128 slots)
     };
@@ -211,6 +240,8 @@ namespace sfexa_engine_hooks
         uint64_t frameIndex = 0u;
         CameraSnapshot camera;
         LightSnapshot lights;
+        StageEnvSnapshot stageEnv;
+        WeatherSnapshot weather;
         CullStats cull;
         RenderPhase currentPhase = RenderPhase::FrameStart;
         uint32_t phaseSeenMask = 0u;
@@ -224,6 +255,9 @@ namespace sfexa_engine_hooks
         std::vector<std::array<float, 16>> boneMatrices;
         std::vector<MaterialRecord> materials;
         std::vector<Overlay3DAnchor> overlays3D;
+        std::vector<uint32_t> allyModelInsts; // active ActorPool faction 0..1 modelInst pointers (PT kActorAlly)
+        float heroPos[3] = {};                // active playable hero feet/root world position (US/JP Actor+0x520)
+        bool heroPosValid = false;
 
         void resetForNewFrame(uint64_t nextIndex)
         {
@@ -231,6 +265,8 @@ namespace sfexa_engine_hooks
             camera = CameraSnapshot{};
             lights.valid = false;
             lights.dynLights.clear();
+            stageEnv = StageEnvSnapshot{};
+            weather = WeatherSnapshot{};
             cull = CullStats{};
             currentPhase = RenderPhase::FrameStart;
             phaseSeenMask = 1u << uint32_t(RenderPhase::FrameStart);
@@ -245,6 +281,9 @@ namespace sfexa_engine_hooks
             boneMatrices.clear();
             materials.clear();
             overlays3D.clear();
+            allyModelInsts.clear();
+            heroPos[0] = heroPos[1] = heroPos[2] = 0.0f;
+            heroPosValid = false;
         }
     };
 
@@ -265,7 +304,12 @@ namespace sfexa_engine_hooks
     const FrameMetadata &activeMetadataFrame();
     bool isCaptureActive();
 
+    // Resets cached camera, map/area cut history, and live/completed frame metadata on savestate load.
+    void resetOnStateLoad();
+
     // Active render phase, scene object class, and O(1) current model/material indices for draw-time queries.
+    // currentLightPhase() is ALWAYS updated unconditionally (~10 integer writes/frame, 0.00 ms Classic overhead).
+    RenderPhase currentLightPhase();
     RenderPhase currentRenderPhase();
     SceneObjectClass currentObjectClass();
     uint8_t currentBucketId();

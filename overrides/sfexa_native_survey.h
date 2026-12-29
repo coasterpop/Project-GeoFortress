@@ -408,16 +408,6 @@ namespace sfexa_survey
 
     inline void init()
     {
-        if (const char *path = std::getenv("PS2X_NATIVE_SURVEY"); path && *path)
-        {
-            g_survey = new Survey;
-            g_survey->path = path;
-            std::fprintf(stderr, "[native:survey] on, file %s\n", path);
-        }
-        if (const char *trap = std::getenv("PS2X_NATIVE_HWTRAP"); trap && trap[0] == '1')
-        {
-            g_sfexaHwObserver = &hwObserver;
-            std::fprintf(stderr, "[native:hwtrap] on\n");
-        }
+        // Removed dead dev PS2X_NATIVE_SURVEY and PS2X_NATIVE_HWTRAP flags (A1-P2-15).
     }
 }
