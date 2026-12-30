@@ -101,6 +101,10 @@ try {
         ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),
         ('/out:' + (Join-Path $PSScriptRoot 'GeoFortress.exe')),
         (Join-Path $PSScriptRoot 'LauncherI18n.cs'),
+        (Join-Path $PSScriptRoot 'NativeMethods.cs'),
+        (Join-Path $PSScriptRoot 'ControlsConfig.cs'),
+        (Join-Path $PSScriptRoot 'LauncherConfig.cs'),
+        (Join-Path $PSScriptRoot 'GameSessionRunner.cs'),
         (Join-Path $PSScriptRoot 'Launcher.cs'),
         (Join-Path $PSScriptRoot 'DiscInstaller.cs'),
         (Join-Path $PSScriptRoot 'Ps2SaveImporter.cs')

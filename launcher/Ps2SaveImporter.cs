@@ -68,34 +68,95 @@ public static class Ps2SaveImporter
         string slotPrefix = Path.GetFileName(targetMcDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrWhiteSpace(slotPrefix)) slotPrefix = "mc0";
 
+        // Pre-validate every save and file name plus overwrite policy before modifying mc0/mc1.
+        foreach (var kv in saves)
+        {
+            ValidateSafeName(kv.Key);
+            string destDir = Path.Combine(targetMcDirectory, kv.Key);
+            if (Directory.Exists(destDir) && !allowOverwrite)
+                throw new IOException("Save already exists: " + kv.Key);
+            foreach (var fileKv in kv.Value)
+                ValidateSafeName(fileKv.Key);
+        }
+
         foreach (var kv in saves)
         {
             string saveName = kv.Key;
-            ValidateSafeName(saveName);
             string destDir = Path.Combine(targetMcDirectory, saveName);
-            if (Directory.Exists(destDir))
+            string stageDir = Path.Combine(targetMcDirectory, ".import_stage_" + Guid.NewGuid().ToString("N"));
+            string displacedDir = null;
+            string backupSaveDir = null;
+            bool committed = false;
+            try
             {
-                if (!allowOverwrite)
-                    throw new IOException("Save already exists: " + saveName);
-                if (backupRoot == null)
-                {
-                    string parent = Path.GetDirectoryName(targetMcDirectory);
-                    if (string.IsNullOrEmpty(parent)) parent = targetMcDirectory;
-                    backupRoot = Path.Combine(parent, slotPrefix + "_backup_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
-                    Directory.CreateDirectory(backupRoot);
-                    result.BackupDirectory = backupRoot;
-                }
-                CopyDirectoryRecursive(destDir, Path.Combine(backupRoot, saveName));
-                result.BackedUpSaves.Add(saveName);
-            }
+                Directory.CreateDirectory(stageDir);
+                foreach (var fileKv in kv.Value)
+                    File.WriteAllBytes(Path.Combine(stageDir, fileKv.Key), fileKv.Value);
 
-            Directory.CreateDirectory(destDir);
-            foreach (var fileKv in kv.Value)
-            {
-                ValidateSafeName(fileKv.Key);
-                File.WriteAllBytes(Path.Combine(destDir, fileKv.Key), fileKv.Value);
+                if (Directory.Exists(destDir))
+                {
+                    if (backupRoot == null)
+                    {
+                        string parent = Path.GetDirectoryName(targetMcDirectory);
+                        if (string.IsNullOrEmpty(parent)) parent = targetMcDirectory;
+                        backupRoot = Path.Combine(parent, slotPrefix + "_backup_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                        Directory.CreateDirectory(backupRoot);
+                        result.BackupDirectory = backupRoot;
+                    }
+                    backupSaveDir = Path.Combine(backupRoot, saveName);
+                    CopyDirectoryRecursive(destDir, backupSaveDir);
+                    result.BackedUpSaves.Add(saveName);
+
+                    // Move existing save aside on the same volume instead of deleting before commit so we can roll back atomically.
+                    displacedDir = Path.Combine(targetMcDirectory, ".import_old_" + Guid.NewGuid().ToString("N"));
+                    Directory.Move(destDir, displacedDir);
+                }
+
+                Directory.Move(stageDir, destDir);
+                stageDir = null;
+                committed = true;
+                result.ImportedSaves.Add(saveName);
+
+                if (displacedDir != null && Directory.Exists(displacedDir))
+                {
+                    try { Directory.Delete(displacedDir, true); } catch { }
+                    displacedDir = null;
+                }
             }
-            result.ImportedSaves.Add(saveName);
+            catch
+            {
+                // Roll back displaced existing save if final move into destDir failed.
+                if (!committed && !Directory.Exists(destDir))
+                {
+                    bool restored = false;
+                    if (displacedDir != null && Directory.Exists(displacedDir))
+                    {
+                        try
+                        {
+                            Directory.Move(displacedDir, destDir);
+                            displacedDir = null;
+                            restored = true;
+                        }
+                        catch { }
+                    }
+                    if (!restored && backupSaveDir != null && Directory.Exists(backupSaveDir))
+                    {
+                        try { CopyDirectoryRecursive(backupSaveDir, destDir); } catch { }
+                    }
+                }
+                throw;
+            }
+            finally
+            {
+                if (stageDir != null && Directory.Exists(stageDir))
+                {
+                    try { Directory.Delete(stageDir, true); } catch { }
+                }
+                if (committed && displacedDir != null && Directory.Exists(displacedDir))
+                {
+                    try { Directory.Delete(displacedDir, true); } catch { }
+                }
+            }
         }
 
         result.ImportedSaves.Sort(StringComparer.OrdinalIgnoreCase);
@@ -114,13 +175,26 @@ public static class Ps2SaveImporter
         return false;
     }
 
+    private static readonly HashSet<string> ReservedWinNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     private static void ValidateSafeName(string name)
     {
         if (string.IsNullOrWhiteSpace(name) ||
             name == "." || name == ".." ||
+            name.EndsWith(".") || name.EndsWith(" ") ||
             name.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 ||
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new InvalidDataException("Invalid save entry name: " + name);
+        string baseName = name;
+        int dot = baseName.IndexOf('.');
+        if (dot >= 0) baseName = baseName.Substring(0, dot);
+        if (ReservedWinNames.Contains(baseName))
+            throw new InvalidDataException("Reserved save entry name: " + name);
     }
 
     private static string ReadAsciiZ(byte[] buffer, int offset, int maxLen)
@@ -179,13 +253,27 @@ public static class Ps2SaveImporter
 
     private static Dictionary<string, Dictionary<string, byte[]>> ReadSavesFromDirectory(string rootDir)
     {
+        const long maxFileBytes = 8L * 1024L * 1024L;
+        const long maxTotalBytes = 16L * 1024L * 1024L;
+        long totalBytes = 0;
         var result = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
         foreach (string dir in FindSaveDirectories(rootDir))
         {
+            var di = new DirectoryInfo(dir);
+            if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Refusing symlink/reparse save directory: " + di.Name);
             string saveName = Path.GetFileName(dir);
             var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             foreach (string file in Directory.GetFiles(dir))
+            {
+                var fi = new FileInfo(file);
+                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Refusing symlink/reparse save file: " + fi.Name);
+                if (fi.Length > maxFileBytes || totalBytes + fi.Length > maxTotalBytes)
+                    throw new InvalidDataException("Save file exceeds maximum PS2 save size limit: " + fi.Name);
+                totalBytes += fi.Length;
                 files[Path.GetFileName(file)] = File.ReadAllBytes(file);
+            }
             if (files.Count > 0)
                 result[saveName] = files;
         }
@@ -219,6 +307,8 @@ public static class Ps2SaveImporter
             throw new InvalidDataException("This .psu save is for '" + saveName + "', not Shining Force EXA (USA SLUS-21567 / Japan SLPM-66646).");
 
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        const long maxTotalBytes = 16L * 1024L * 1024L;
+        long totalBytes = 0;
         int pos = 512;
         for (uint i = 0; i < entryCount; i++)
         {
@@ -234,8 +324,9 @@ public static class Ps2SaveImporter
             if ((mode & DfFile) == 0)
                 continue;
 
-            if (size > 8u * 1024u * 1024u)
+            if (size > 8u * 1024u * 1024u || totalBytes + (long)size > maxTotalBytes)
                 throw new InvalidDataException("Entry '" + name + "' in .psu exceeds maximum PS2 save file size.");
+            totalBytes += (long)size;
             long padded = (((long)size + 1023L) / 1024L) * 1024L;
             if (pos + (long)size > data.Length)
                 throw new InvalidDataException("Unexpected end of .psu file while reading '" + name + "'.");
@@ -272,44 +363,53 @@ public static class Ps2SaveImporter
         public McfsReader(string path)
         {
             _stream = File.OpenRead(path);
-            if (_stream.Length < 512)
-                throw new InvalidDataException("File is too small to be a PS2 memory card image.");
+            try
+            {
+                if (_stream.Length < 512)
+                    throw new InvalidDataException("File is too small to be a PS2 memory card image.");
 
-            byte[] sb = new byte[512];
-            if (_stream.Read(sb, 0, 512) != 512)
-                throw new InvalidDataException("Could not read PS2 memory card superblock.");
+                byte[] sb = new byte[512];
+                if (_stream.Read(sb, 0, 512) != 512)
+                    throw new InvalidDataException("Could not read PS2 memory card superblock.");
 
-            string magic = Encoding.ASCII.GetString(sb, 0, McMagic.Length);
-            if (magic != McMagic)
-                throw new InvalidDataException("Not a valid PS2 memory card image (.ps2 / .mcd).");
+                string magic = Encoding.ASCII.GetString(sb, 0, McMagic.Length);
+                if (magic != McMagic)
+                    throw new InvalidDataException("Not a valid PS2 memory card image (.ps2 / .mcd).");
 
-            _pageLen = ReadU16(sb, 0x28);
-            _pagesPerCluster = ReadU16(sb, 0x2A);
-            _clustersPerCard = ReadU32(sb, 0x30);
-            _allocOffset = ReadU32(sb, 0x34);
-            _rootDirCluster = ReadU32(sb, 0x3C);
-            byte cardFlags = sb[0x152];
+                _pageLen = ReadU16(sb, 0x28);
+                _pagesPerCluster = ReadU16(sb, 0x2A);
+                _clustersPerCard = ReadU32(sb, 0x30);
+                _allocOffset = ReadU32(sb, 0x34);
+                _rootDirCluster = ReadU32(sb, 0x3C);
+                byte cardFlags = sb[0x152];
 
-            if (_pageLen < 256 || _pageLen > 4096 || _pagesPerCluster < 1 || _pagesPerCluster > 16)
-                throw new InvalidDataException("Unsupported PS2 memory card geometry.");
+                if (_pageLen < 256 || _pageLen > 4096 || _pagesPerCluster < 1 || _pagesPerCluster > 16 ||
+                    _clustersPerCard == 0 || _clustersPerCard > 262144u)
+                    throw new InvalidDataException("Unsupported PS2 memory card geometry.");
 
-            _clusterSize = _pageLen * _pagesPerCluster;
-            _fatEntriesPerCluster = _clusterSize / 4;
+                _clusterSize = _pageLen * _pagesPerCluster;
+                _fatEntriesPerCluster = _clusterSize / 4;
 
-            for (int i = 0; i < 32; i++)
-                _ifcList[i] = ReadU32(sb, 0x50 + i * 4);
+                for (int i = 0; i < 32; i++)
+                    _ifcList[i] = ReadU32(sb, 0x50 + i * 4);
 
-            int eccBytes = (_pageLen / 128) * 4;
-            long totalPages = (long)_clustersPerCard * _pagesPerCluster;
-            long expectedNoEcc = totalPages * _pageLen;
-            long expectedWithEcc = totalPages * (_pageLen + eccBytes);
+                int eccBytes = (_pageLen / 128) * 4;
+                long totalPages = (long)_clustersPerCard * _pagesPerCluster;
+                long expectedNoEcc = totalPages * _pageLen;
+                long expectedWithEcc = totalPages * (_pageLen + eccBytes);
 
-            if (_stream.Length == expectedWithEcc)
-                _rawPageLen = _pageLen + eccBytes;
-            else if (_stream.Length == expectedNoEcc)
-                _rawPageLen = _pageLen;
-            else
-                _rawPageLen = (cardFlags & 0x01) != 0 ? _pageLen + eccBytes : _pageLen;
+                if (_stream.Length == expectedWithEcc)
+                    _rawPageLen = _pageLen + eccBytes;
+                else if (_stream.Length == expectedNoEcc)
+                    _rawPageLen = _pageLen;
+                else
+                    _rawPageLen = (cardFlags & 0x01) != 0 ? _pageLen + eccBytes : _pageLen;
+            }
+            catch
+            {
+                _stream.Dispose();
+                throw;
+            }
         }
 
         public void Dispose() { _stream.Dispose(); }
@@ -376,6 +476,8 @@ public static class Ps2SaveImporter
                     break;
                 current = fatEntry & 0x7FFFFFFFu;
             }
+            if (written < byteLength)
+                throw new InvalidDataException("Truncated FAT chain in PS2 memory card image (expected " + byteLength + " bytes, read " + written + ").");
             return output;
         }
 
@@ -419,6 +521,8 @@ public static class Ps2SaveImporter
 
         public Dictionary<string, Dictionary<string, byte[]>> ExtractExaSaves()
         {
+            const long maxTotalBytes = 16L * 1024L * 1024L;
+            long totalBytes = 0;
             var result = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
             var rootEntries = ReadDirectory(_rootDirCluster, 0);
             foreach (var dir in rootEntries)
@@ -434,8 +538,9 @@ public static class Ps2SaveImporter
                 {
                     if ((f.Mode & DfFile) == 0 || f.Name == "." || f.Name == "..")
                         continue;
-                    if (f.Length > 8 * 1024 * 1024)
-                        throw new InvalidDataException("Save file '" + f.Name + "' exceeds 8 MB.");
+                    if (f.Length > 8 * 1024 * 1024 || totalBytes + (long)f.Length > maxTotalBytes)
+                        throw new InvalidDataException("Save file '" + f.Name + "' exceeds maximum PS2 save size limit.");
+                    totalBytes += (long)f.Length;
                     files[f.Name] = ReadChain(f.Cluster, f.Length);
                 }
                 if (files.Count > 0)

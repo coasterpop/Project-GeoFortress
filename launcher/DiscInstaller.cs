@@ -60,7 +60,6 @@ public static class ExaLauncherStatus
 
 public static class ExaDiscInstaller
 {
-    public static int ProgressBase = 0;
     private sealed class Entry { public string Path; public long Offset, Size; }
     private sealed class FolderEntry { public string RelativePath, FullPath; public long Size; }
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
@@ -72,16 +71,24 @@ public static class ExaDiscInstaller
         public long LogicalLength;
     }
 
-    private static int _lastProgressPct = -1;
-    private static string _lastProgressState = null;
+    private sealed class InstallProgressState
+    {
+        private readonly int _base;
+        private int _lastPct = -1;
+        private string _lastState = null;
 
-    private static void Progress(string file, string state, string message, int percent) {
-        percent = ProgressBase + percent * (100 - ProgressBase) / 100;
-        if (state == "installing" && _lastProgressState == "installing" && percent == _lastProgressPct)
-            return;
-        _lastProgressState = state;
-        _lastProgressPct = percent;
-        ExaLauncherStatus.WriteInstall(file, state, message, percent);
+        public InstallProgressState(int progressBase) {
+            _base = Math.Max(0, Math.Min(99, progressBase));
+        }
+
+        public void Report(string file, string state, string message, int percent) {
+            percent = _base + percent * (100 - _base) / 100;
+            if (state == "installing" && _lastState == "installing" && percent == _lastPct)
+                return;
+            _lastState = state;
+            _lastPct = percent;
+            ExaLauncherStatus.WriteInstall(file, state, message, percent);
+        }
     }
 
     private static void EnsureFreeDiskSpace(string destination, long requiredBytes) {
@@ -146,7 +153,7 @@ public static class ExaDiscInstaller
         return data;
     }
 
-    private static void CopyLogicalToFile(FileStream stream, SectorLayout layout, long offset, long size, string output, string progressFile, string entryPath, ref long copied, long total, CancellationToken cancel) {
+    private static void CopyLogicalToFile(FileStream stream, SectorLayout layout, long offset, long size, string output, string progressFile, string entryPath, ref long copied, long total, InstallProgressState progress, CancellationToken cancel) {
         using (var target = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
             if (layout.Stride == 2048 && layout.DataOffset == 0) {
                 var buffer = new byte[1024 * 1024];
@@ -159,7 +166,7 @@ public static class ExaDiscInstaller
                     target.Write(buffer, 0, length);
                     left -= length;
                     copied += length;
-                    Progress(progressFile, "installing", "Installing " + entryPath, (int)(copied * 99 / Math.Max(1, total)));
+                    progress.Report(progressFile, "installing", "Installing " + entryPath, (int)(copied * 99 / Math.Max(1, total)));
                 }
             } else {
                 // Read raw sectors in 128-sector bursts for fast extraction from 2352/2448-byte BIN images.
@@ -193,7 +200,7 @@ public static class ExaDiscInstaller
                     }
                     target.Write(outBuf, 0, outLen);
                     copied += outLen;
-                    Progress(progressFile, "installing", "Installing " + entryPath, (int)(copied * 99 / Math.Max(1, total)));
+                    progress.Report(progressFile, "installing", "Installing " + entryPath, (int)(copied * 99 / Math.Max(1, total)));
                 }
             }
         }
@@ -286,7 +293,8 @@ public static class ExaDiscInstaller
         return null;
     }
 
-    public static void Install(string discFile, string destination, string progressFile, CancellationToken cancel = default(CancellationToken)) {
+    public static void Install(string discFile, string destination, string progressFile, CancellationToken cancel = default(CancellationToken), int progressBase = 0) {
+        var progress = new InstallProgressState(progressBase);
         destination = Path.GetFullPath(destination);
         if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Game data already exists. The installer never overwrites an installation.");
         string parent = Path.GetDirectoryName(destination);
@@ -295,7 +303,7 @@ public static class ExaDiscInstaller
         string staging = Path.Combine(parent, ".install-" + Guid.NewGuid().ToString("N"));
         try {
             cancel.ThrowIfCancellationRequested();
-            Progress(progressFile, "installing", "Checking disc image...", 0);
+            progress.Report(progressFile, "installing", "Checking disc image...", 0);
             using (var stream = new FileStream(discFile, FileMode.Open, FileAccess.Read, FileShare.Read)) {
                 SectorLayout layout = DetectLayout(stream);
                 byte[] descriptor = null;
@@ -331,17 +339,17 @@ public static class ExaDiscInstaller
                     string output = Path.GetFullPath(Path.Combine(staging, entry.Path.Replace('/', Path.DirectorySeparatorChar)));
                     if (!output.StartsWith(staging + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsafe extraction path.");
                     Directory.CreateDirectory(Path.GetDirectoryName(output));
-                    CopyLogicalToFile(stream, layout, entry.Offset, entry.Size, output, progressFile, entry.Path, ref copied, total, cancel);
+                    CopyLogicalToFile(stream, layout, entry.Offset, entry.Size, output, progressFile, entry.Path, ref copied, total, progress, cancel);
                 }
                 cancel.ThrowIfCancellationRequested();
                 File.WriteAllText(Path.Combine(staging, "install.json"), Json.Serialize(new { schema = 1, game = matchedRegion.Serial, region = matchedRegion.Region, elf = matchedRegion.ElfName, elfSha256 = elfHash, files = files.Select(f => new { path = f.Path, size = f.Size }).ToArray() }));
             }
             cancel.ThrowIfCancellationRequested();
             Directory.Move(staging, destination);
-            Progress(progressFile, "finished", "Game installed. Select Play to start.", 100);
+            progress.Report(progressFile, "finished", "Game installed. Select Play to start.", 100);
         } catch (Exception error) {
             if (Directory.Exists(staging)) { try { Directory.Delete(staging, true); } catch { } }
-            Progress(progressFile, "error", error.Message, 0);
+            progress.Report(progressFile, "error", error.Message, 0);
             throw;
         }
     }
@@ -365,7 +373,8 @@ public static class ExaDiscInstaller
         }
     }
 
-    public static void InstallFolder(string sourceFolder, string destination, string progressFile, CancellationToken cancel = default(CancellationToken)) {
+    public static void InstallFolder(string sourceFolder, string destination, string progressFile, CancellationToken cancel = default(CancellationToken), int progressBase = 0) {
+        var progress = new InstallProgressState(progressBase);
         sourceFolder = Path.GetFullPath(sourceFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         destination = Path.GetFullPath(destination);
         if (!Directory.Exists(sourceFolder)) throw new DirectoryNotFoundException("Selected game folder does not exist.");
@@ -379,7 +388,7 @@ public static class ExaDiscInstaller
         string staging = Path.Combine(parent, ".install-" + Guid.NewGuid().ToString("N"));
         try {
             cancel.ThrowIfCancellationRequested();
-            Progress(progressFile, "installing", "Checking extracted game folder...", 0);
+            progress.Report(progressFile, "installing", "Checking extracted game folder...", 0);
             var files = new List<FolderEntry>();
             EnumerateFolder(sourceFolder, sourceFolder, "", files, new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0);
             RegionSpec matchedRegion = null;
@@ -414,17 +423,17 @@ public static class ExaDiscInstaller
                         cancel.ThrowIfCancellationRequested();
                         dst.Write(buffer, 0, n);
                         copied += n;
-                        Progress(progressFile, "installing", "Copying " + entry.RelativePath, (int)(copied * 99 / Math.Max(1, total)));
+                        progress.Report(progressFile, "installing", "Copying " + entry.RelativePath, (int)(copied * 99 / Math.Max(1, total)));
                     }
                 }
             }
             cancel.ThrowIfCancellationRequested();
             File.WriteAllText(Path.Combine(staging, "install.json"), Json.Serialize(new { schema = 1, game = matchedRegion.Serial, region = matchedRegion.Region, elf = matchedRegion.ElfName, elfSha256 = elfHash, files = files.Select(f => new { path = f.RelativePath, size = f.Size }).ToArray() }));
             Directory.Move(staging, destination);
-            Progress(progressFile, "finished", "Game installed. Select Play to start.", 100);
+            progress.Report(progressFile, "finished", "Game installed. Select Play to start.", 100);
         } catch (Exception error) {
             if (Directory.Exists(staging)) { try { Directory.Delete(staging, true); } catch { } }
-            Progress(progressFile, "error", error.Message, 0);
+            progress.Report(progressFile, "error", error.Message, 0);
             throw;
         }
     }
