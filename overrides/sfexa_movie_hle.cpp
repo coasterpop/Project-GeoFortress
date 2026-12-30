@@ -98,7 +98,15 @@ namespace SfexaMovieHle
         SET_GPR_U32(ctx, 31, kReturnPad);
         ctx->pc = entry;
         while (ctx->pc != kReturnPad && !runtime->isStopRequested())
-            runtime->lookupFunction(ctx->pc)(rdram, ctx, runtime);
+        {
+            auto fn = runtime->lookupFunction(ctx->pc);
+            if (!fn)
+            {
+                std::fprintf(stderr, "[movie:hle] missing guest callback target 0x%08x\n", ctx->pc);
+                break;
+            }
+            fn(rdram, ctx, runtime);
+        }
     }
 
     void dumpPicture(const char *path, uint8_t *rdram, uint32_t frameCount, uint32_t out, uint32_t mbcount, bool rgb,
@@ -393,6 +401,11 @@ namespace SfexaMovieHle
     void guestPictureCall(PS2Runtime::RecompiledFunction orig, uint32_t entry, bool rgb, uint8_t *rdram,
                           R5900Context *ctx, PS2Runtime *runtime)
     {
+        if (ctx->pc != entry)
+        {
+            orig(rdram, ctx, runtime);
+            return;
+        }
         const uint32_t ra = GPR_U32(ctx, 31);
         const uint32_t mp = GPR_U32(ctx, 4), out = GPR_U32(ctx, 5), mbcount = GPR_U32(ctx, 6);
         static struct
@@ -549,14 +562,20 @@ namespace SfexaMovieHle
             ++flushes;
             uint8_t *out = nullptr;
             int outSize = 0;
-            av_parser_parse2(parser, codec, &out, &outSize, nullptr, 0, AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
-            if (outSize > 0)
-                decode(out, outSize);
+            if (parser)
+            {
+                av_parser_parse2(parser, codec, &out, &outSize, nullptr, 0, AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+                if (outSize > 0)
+                    decode(out, outSize);
+            }
             avcodec_send_packet(codec, nullptr);
             receiveFrames();
             avcodec_flush_buffers(codec);
-            av_parser_close(parser);
+            if (parser)
+                av_parser_close(parser);
             parser = av_parser_init(AV_CODEC_ID_MPEG2VIDEO);
+            if (!parser)
+                ended = true;
             seqEnd = false;
             window = 0xFFFFFFFFu;
         }
@@ -568,7 +587,7 @@ namespace SfexaMovieHle
             if (parser)
                 av_parser_close(parser);
             parser = av_parser_init(AV_CODEC_ID_MPEG2VIDEO);
-            ended = false;
+            ended = (parser == nullptr);
             seqEnd = false;
             window = 0xFFFFFFFFu;
             outputCount = 0u;
@@ -673,11 +692,16 @@ namespace SfexaMovieHle
 
     void writePicture(const AVFrame *f, uint8_t *rdram, uint32_t out, uint32_t mbcount, bool rgb)
     {
+        if (!f || !rdram || f->width <= 0 || f->height <= 0 || mbcount == 0u)
+            return;
         // libmpeg's order: macroblock columns, top to bottom, left to right.
         const uint32_t mbh = static_cast<uint32_t>((f->height + 15) / 16);
+        if (mbh == 0u)
+            return;
         const uint32_t mbSize = rgb ? 1024u : 384u;
         uint32_t phys = out & 0x0FFFFFFFu & PS2_RAM_MASK;
-        if (phys + mbcount * mbSize > PS2_RAM_SIZE)
+        if (static_cast<uint64_t>(phys) + static_cast<uint64_t>(mbcount) * static_cast<uint64_t>(mbSize) >
+            static_cast<uint64_t>(PS2_RAM_SIZE))
             return;
         uint8_t raw8[384];
         for (uint32_t i = 0; i < mbcount; ++i, phys += mbSize)
@@ -845,7 +869,10 @@ namespace SfexaMovieHle
         uint32_t version = 1u;
         s.io(version);
         if (s.failed() || version != 1u)
+        {
+            s.fail();
             return;
+        }
         {
             std::lock_guard<std::mutex> lock(s_feedMutex);
             s.io(s_feed.vibuf);
@@ -857,6 +884,8 @@ namespace SfexaMovieHle
         }
         uint32_t count = s.saving() ? static_cast<uint32_t>(s_decoders.size()) : 0u;
         s.io(count);
+        if (s.failed())
+            return;
         if (s.saving())
         {
             for (auto &[mp, d] : s_decoders)
@@ -877,6 +906,12 @@ namespace SfexaMovieHle
         }
         else if (s.loading())
         {
+            constexpr uint32_t kMaxMovieDecoders = 16u;
+            if (count > kMaxMovieDecoders)
+            {
+                s.fail();
+                return;
+            }
             s_decoders.clear();
             for (uint32_t idx = 0u; idx < count && !s.failed(); ++idx)
             {
@@ -893,7 +928,9 @@ namespace SfexaMovieHle
                 s.io(d->window);
                 s.io(d->seqEnd);
                 s.io(d->outputCount);
-                if (!s.failed() && d->open())
+                if (s.failed())
+                    break;
+                if (d->open())
                     s_decoders[mp] = std::move(d);
             }
         }
@@ -902,21 +939,11 @@ namespace SfexaMovieHle
 
     void apply(PS2Runtime &runtime)
     {
-        if (const char *dir = std::getenv("PS2X_MOVIE_DUMP"); dir && dir[0])
-            s_dumpDir = dir;
         const char *value = std::getenv("PS2X_MOVIE_HLE");
         const bool hle = PS2X_HAS_FFMPEG && !(value && value[0] == '0');
         if (!hle)
         {
-            if (!s_dumpDir.empty())
-            {
-                s_guestGetPicture = runtime.lookupFunction(kMpegGetPicture);
-                s_guestGetPictureRaw8 = runtime.lookupFunction(kMpegGetPictureRaw8);
-                runtime.registerFunction(kMpegGetPicture, ipuGetPicture);
-                runtime.registerFunction(kMpegGetPictureRaw8, ipuGetPictureRaw8);
-            }
-            std::fprintf(stderr, "[sfexa] movies: libmpeg on the IPU (PS2X_MOVIE_HLE=0)%s\n",
-                         s_dumpDir.empty() ? "" : ", pictures dumped");
+            std::fprintf(stderr, "[sfexa] movies: libmpeg on the IPU (PS2X_MOVIE_HLE=0)\n");
             return;
         }
 #if PS2X_HAS_FFMPEG

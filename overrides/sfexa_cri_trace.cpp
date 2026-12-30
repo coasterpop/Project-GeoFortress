@@ -17,12 +17,19 @@ PS2Runtime::RecompiledFunction decodeStepOriginal{};
 // +0x14 channels, +0x18 source, +0x1c blocks, +0x20 left output, +0x24 right output, +0x10 decoded.
 void decodeStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    if (ctx->pc != sfexa_region::addr(0x145438u))
+    {
+        decodeStepOriginal(rdram, ctx, runtime);
+        return;
+    }
     const uint32_t h = GPR_U32(ctx, 4) & 0x1FFFFFFu;
     const uint32_t stateBefore = READ32(h + 0xcu);
     const uint32_t src = READ32(h + 0x18u), blocks = READ32(h + 0x1cu);
     const uint32_t left = READ32(h + 0x20u), right = READ32(h + 0x24u);
     const uint32_t ra = GPR_U32(ctx, 31);
     decodeStepOriginal(rdram, ctx, runtime);
+    if (ctx->pc != ra)
+        return;
     const uint32_t stateAfter = READ32(h + 0xcu);
     if (stateBefore != stateAfter)
         ps2x::iop::trace::line("eedec h=%x st=%x>%x ch=%x src=%x blocks=%x L=%x R=%x done=%x ra=%x", h, stateBefore,
@@ -65,6 +72,11 @@ uint32_t fnv(uint8_t *rdram, uint32_t addr, uint32_t n)
 template <int N> void sjWrap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
     SjEntry &e = sjEntries[N];
+    if (ctx->pc != sfexa_region::addr(e.addr))
+    {
+        e.original(rdram, ctx, runtime);
+        return;
+    }
     const uint32_t sj = GPR_U32(ctx, 4) & 0x1FFFFFFu, id = GPR_U32(ctx, 5), ra = GPR_U32(ctx, 31);
     const uint32_t req = e.call == Get ? GPR_U32(ctx, 6) : 0u;
     const uint32_t ck = (e.call == Get ? GPR_U32(ctx, 7) : GPR_U32(ctx, 6)) & 0x1FFFFFFu;
@@ -73,6 +85,8 @@ template <int N> void sjWrap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runt
     for (int i = 0; i < 16; ++i)
         before[i] = rd32(rdram, sj + 4u * i);
     e.original(rdram, ctx, runtime);
+    if (ctx->pc != ra)
+        return;
     const uint32_t ckPtr = e.call == Get ? rd32(rdram, ck) : inPtr, ckLen = e.call == Get ? rd32(rdram, ck + 4u) : inLen;
     char words[16 * 20] = {};
     size_t at = 0;
@@ -101,9 +115,17 @@ template <int N> void sjWrap(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runt
 PS2Runtime::RecompiledFunction senderOriginal{};
 void sender(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    if (ctx->pc != sfexa_region::addr(0x148ea0u))
+    {
+        senderOriginal(rdram, ctx, runtime);
+        return;
+    }
     const uint32_t h = GPR_U32(ctx, 4) & 0x1FFFFFFu;
+    const uint32_t ra = GPR_U32(ctx, 31);
     const uint32_t s0 = rd32(rdram, h);
     senderOriginal(rdram, ctx, runtime);
+    if (ctx->pc != ra)
+        return;
     const uint32_t s1 = rd32(rdram, h);
     ps2x::iop::trace::line("sndr h=%x st=%x>%x src=%x dst=%x dvt=%x unit=%x ck=%x+%x,%x+%x dma=%x 3c=%x", h, s0, s1,
                            rd32(rdram, h + 4u), rd32(rdram, h + 8u), rd32(rdram, rd32(rdram, h + 8u)), rd32(rdram, h + 0x38u),

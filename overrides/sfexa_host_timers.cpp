@@ -333,13 +333,19 @@ void stateIo(ps2x::StateIo &s)
     if (s.loading())
     {
         s_alarms.clear();
-        for (uint64_t i = 0; i < count; ++i)
+        if (s.failed() || count > 1024u)
+        {
+            s.fail();
+            return;
+        }
+        for (uint64_t i = 0; i < count && !s.failed(); ++i)
         {
             uint32_t id = 0;
             Alarm alarm;
             s.io(id);
             alarm.stateIo(s);
-            s_alarms[id] = alarm;
+            if (!s.failed())
+                s_alarms[id] = alarm;
         }
     }
     else

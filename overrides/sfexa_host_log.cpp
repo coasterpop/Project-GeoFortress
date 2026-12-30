@@ -103,14 +103,13 @@ namespace
 
     LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
     LONG WINAPI onUnhandled(EXCEPTION_POINTERS *info);
+    BOOL WINAPI onConsoleCtrl(DWORD ctrlType);
 
     struct Init
     {
         Init()
         {
-            const char *e = std::getenv("PS2X_SYNC_LOG");
-            if (e && *e == '1')
-                return;
+            SetConsoleCtrlHandler(onConsoleCtrl, TRUE);
             const bool out = redirect(1, stdout, STD_OUTPUT_HANDLE, g_streams[0]);
             const bool err = redirect(2, stderr, STD_ERROR_HANDLE, g_streams[1]);
             g_on = out || err;
@@ -261,12 +260,29 @@ namespace
 
     void watchdog()
     {
-        Sleep(20000);
+        Sleep(8000);
         std::fprintf(stderr, "[exit:hang] still running %lld ms after the window closed; thread stacks follow%c",
                      (long long)(nowMs() - g_shutdownStartMs.load()), 10);
         dumpThreads();
         sfexaHostLogDrain();
         TerminateProcess(GetCurrentProcess(), 3);
+    }
+
+    BOOL WINAPI onConsoleCtrl(DWORD ctrlType)
+    {
+        switch (ctrlType)
+        {
+        case CTRL_C_EVENT:
+        case CTRL_BREAK_EVENT:
+        case CTRL_CLOSE_EVENT:
+        case CTRL_LOGOFF_EVENT:
+        case CTRL_SHUTDOWN_EVENT:
+            sfexaHostLogDrain();
+            TerminateProcess(GetCurrentProcess(), 0);
+            return TRUE;
+        default:
+            return FALSE;
+        }
     }
 }
 
@@ -370,9 +386,6 @@ namespace
     {
         Init()
         {
-            const char *e = std::getenv("PS2X_SYNC_LOG");
-            if (e && *e == '1')
-                return;
             const bool out = redirect(STDOUT_FILENO, stdout, g_streams[0]);
             const bool err = redirect(STDERR_FILENO, stderr, g_streams[1]);
             g_on = out || err;
@@ -382,7 +395,7 @@ namespace
 
     void watchdog()
     {
-        std::this_thread::sleep_for(std::chrono::seconds(20));
+        std::this_thread::sleep_for(std::chrono::seconds(8));
         std::fprintf(stderr, "[exit:hang] still running %lld ms after the window closed\n",
                      (long long)(nowMs() - g_shutdownStartMs.load()));
         std::fflush(stderr);

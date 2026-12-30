@@ -128,13 +128,13 @@ namespace SfexaPadHle
             std::fprintf(stderr, "[sfexa] pad: IRX path (PS2X_PAD_HLE=0)\n");
             return;
         }
-        runtime.registerFunction(0x11AB80u, dbcInit);
-        runtime.registerFunction(0x11BD78u, pad2Init);
-        runtime.registerFunction(0x11BE20u, pad2CreateSocket);
-        runtime.registerFunction(0x11C128u, pad2GetState);
-        runtime.registerFunction(0x11BF80u, pad2Read);
-        runtime.registerFunction(0x11C630u, vibGetProfile);
-        runtime.registerFunction(0x11C6B0u, vibSetActParam);
+        runtime.registerFunction(sfexa_region::addr(0x11AB80u), dbcInit);
+        runtime.registerFunction(sfexa_region::addr(0x11BD78u), pad2Init);
+        runtime.registerFunction(sfexa_region::addr(0x11BE20u), pad2CreateSocket);
+        runtime.registerFunction(sfexa_region::addr(0x11C128u), pad2GetState);
+        runtime.registerFunction(sfexa_region::addr(0x11BF80u), pad2Read);
+        runtime.registerFunction(sfexa_region::addr(0x11C630u), vibGetProfile);
+        runtime.registerFunction(sfexa_region::addr(0x11C6B0u), vibSetActParam);
         runtime.setHostServedIopModules({"sio2man", "sio2d", "Dbc_Manager", "ds1o_d", "mcman", "mcserv"});
         std::fprintf(stderr, "[sfexa] pad: host pad library + rumble, pad and memory card IRX not loaded\n");
     }

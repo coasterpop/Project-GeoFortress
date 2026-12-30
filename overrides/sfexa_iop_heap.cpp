@@ -11,13 +11,11 @@
 
 namespace SfexaIopHeap {
 void release(uint8_t*, R5900Context* ctx, PS2Runtime* runtime) {
+    if (ctx->pc != 0x10A9D0u)
+        return;
     const bool freed = runtime->freeIopMemory(GPR_U32(ctx,4));
-    static const bool trace = std::getenv("PS2X_SPU_VOICE_TRACE") != nullptr;
-    static unsigned count = 0;
-    if (trace && (++count <= 32 || !freed))
-        std::fprintf(stderr,"[sfexa:iop-heap-free] address=%08x freed=%u count=%u\n",
-                     GPR_U32(ctx,4),freed ? 1u : 0u,count);
     SET_GPR_S32(ctx,2,freed ? 0 : -1);
+    ctx->pc = GPR_U32(ctx,31);
 }
 void install(PS2Runtime& runtime) {
     runtime.registerFunction(0x10A9D0u,release);

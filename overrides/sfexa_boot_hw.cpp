@@ -219,24 +219,30 @@ PS2Runtime::RecompiledFunction s_titleInit = nullptr;
 PS2Runtime::RecompiledFunction s_titleSetSubstate = nullptr;
 bool s_skipMovieOnce = false;
 
+constexpr uint32_t kBootReturnPad = sfexa_region::addr(0x1A95DCu);
+struct PendingTitleInit
+{
+    uint32_t ra = 0u;
+    int mode = 0;
+    bool active = false;
+};
+PendingTitleInit s_pendingTitleInit{};
+
+void resetOnStateLoad()
+{
+    s_pendingTitleInit = {};
+    s_skipMovieOnce = false;
+}
+
 inline void st16(uint8_t *rdram, uint32_t address, uint16_t v) { std::memcpy(rdram + (address & 0x1FFFFFFu), &v, 2); }
 
-void titleInitHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+void finishTitleInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *)
 {
-    const int mode = ps2_host_menu::skipIntroMode().load(std::memory_order_relaxed);
-    const uint32_t arg0 = GPR_U32(ctx, 4);
-    const bool coldBoot = (arg0 == 1u);
-    s_skipMovieOnce = false;
-    if (coldBoot && mode == 3)
-    {
-        // Native "jump straight to title screen" flag built into TitleManager::init.
-        SET_GPR_U32(ctx, 4, 2u);
-        std::fprintf(stderr, "[boot] skip-intro=all: jumping straight to title screen\n");
-    }
-    s_titleInit(rdram, ctx, runtime);
-    if (!coldBoot)
+    if (!s_pendingTitleInit.active)
         return;
-    if (mode == 1)
+    const PendingTitleInit p = s_pendingTitleInit;
+    s_pendingTitleInit = {};
+    if (p.mode == 1)
     {
         // Skip boot logos (substates 0..2 US / 0..1 JP), jump directly to opening movie (3 US / 2 JP).
         const uint32_t obj = ld32(rdram, gp(ctx) - 0x6B40u);
@@ -252,14 +258,55 @@ void titleInitHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
             std::fprintf(stderr, "[boot] skip-intro=logos: jumping straight to opening movie\n");
         }
     }
-    else if (mode == 2)
+    else if (p.mode == 2)
     {
         s_skipMovieOnce = true;
     }
+    SET_GPR_U32(ctx, 31, p.ra);
+    ctx->pc = p.ra;
+}
+
+void titleInitHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    constexpr uint32_t titleInitAddr = sfexa_region::addr(0x2C2CD0u);
+    if (ctx->pc != titleInitAddr)
+    {
+        s_titleInit(rdram, ctx, runtime);
+        return;
+    }
+    const int mode = ps2_host_menu::skipIntroMode().load(std::memory_order_relaxed);
+    const uint32_t arg0 = GPR_U32(ctx, 4);
+    const bool coldBoot = (arg0 == 1u);
+    s_skipMovieOnce = false;
+    if (coldBoot && mode == 3)
+    {
+        // Native "jump straight to title screen" flag built into TitleManager::init.
+        SET_GPR_U32(ctx, 4, 2u);
+        std::fprintf(stderr, "[boot] skip-intro=all: jumping straight to title screen\n");
+        s_titleInit(rdram, ctx, runtime);
+        return;
+    }
+    if (!coldBoot || (mode != 1 && mode != 2))
+    {
+        s_titleInit(rdram, ctx, runtime);
+        return;
+    }
+    // Route epilogue through kBootReturnPad so skip-intro modes 1/2 survive PS2X_EE_FIBERS=0 yields.
+    s_pendingTitleInit = {GPR_U32(ctx, 31), mode, true};
+    SET_GPR_U32(ctx, 31, kBootReturnPad);
+    s_titleInit(rdram, ctx, runtime);
+    if (ctx->pc == kBootReturnPad && s_pendingTitleInit.active)
+        finishTitleInit(rdram, ctx, runtime);
 }
 
 void titleSetSubstateHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
 {
+    constexpr uint32_t titleSetSubstateAddr = sfexa_region::addr(0x2C12B0u);
+    if (ctx->pc != titleSetSubstateAddr)
+    {
+        s_titleSetSubstate(rdram, ctx, runtime);
+        return;
+    }
     if (s_skipMovieOnce)
     {
         const uint32_t next = GPR_U32(ctx, 5);
@@ -284,18 +331,19 @@ void titleSetSubstateHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime
 
 void apply(PS2Runtime &runtime)
 {
-    runtime.registerFunction(0x1003B0u, dmaReset);
-    runtime.registerFunction(0x1A1E30u, vu0Reset);
-    runtime.registerFunction(0x12E920u, graphicsInit);
+    runtime.registerFunction(sfexa_region::addr(0x1003B0u), dmaReset);
+    runtime.registerFunction(sfexa_region::addr(0x1A1E30u), vu0Reset);
+    runtime.registerFunction(sfexa_region::addr(0x12E920u), graphicsInit);
     runtime.registerFunction(kFailResume, graphicsInit);
     for (const Step &s : kSteps)
         runtime.registerFunction(s.callPc + 8u, graphicsInit);
-    const uint32_t titleInitAddr = sfexa_region::kIsJP ? 0x2C2B40u : 0x2C2CD0u;
-    constexpr uint32_t titleSetSubstateAddr = 0x2C12B0u; // identical in US and JP (delta = 0)
+    constexpr uint32_t titleInitAddr = sfexa_region::addr(0x2C2CD0u);
+    constexpr uint32_t titleSetSubstateAddr = sfexa_region::addr(0x2C12B0u);
     s_titleInit = runtime.lookupFunction(titleInitAddr);
     s_titleSetSubstate = runtime.lookupFunction(titleSetSubstateAddr);
     if (s_titleInit && s_titleSetSubstate)
     {
+        runtime.registerFunction(kBootReturnPad, finishTitleInit);
         runtime.registerFunction(titleInitAddr, titleInitHook);
         runtime.registerFunction(titleSetSubstateAddr, titleSetSubstateHook);
     }
