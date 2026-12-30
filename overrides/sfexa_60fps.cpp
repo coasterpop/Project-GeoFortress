@@ -23,11 +23,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <array>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -65,6 +67,7 @@ namespace
     uint32_t s_update = 0;    // updates since the interval was set
     bool s_tick = true;       // this update closes a requested interval
     int s_gatedDepth = 0;     // > 0 inside a gated (frame-counting) function
+    int s_inMaterialAnim = 0; // > 0 inside 0x1A5560 MaterialAnimationSet
 
     // The host settings menu switches 60 fps while the game runs (ps2_host_menu::want60fps). Every hook is installed
     // at start and recorded here; switch60 (end of a game frame) puts either the hooks or the functions they
@@ -358,6 +361,13 @@ namespace
         DoubleResult, // limit in game ticks for a counter that advances per update
         HalfMove,  // position change of a mover that walks a tick's distance on every update
         OrbAngles, // four procedural glow angles, restored after drawing
+        MaterialAnim, // leaves s_inMaterialAnim depth when 0x1A5560 returns
+        CharaMotion,  // defers +0x7A8 clip-end between ticks when 0x1C0E80 returns
+        ModelPose,    // records skeletal pose frame step when 0x196EE0 returns
+        RayEngine,    // records dark-ray ring snapshot when 0x2FBDD0 returns
+        RingUpdate,   // halves interaction-ring ease and pulse when 0x294AA0 returns
+        SubAngle16,   // subtracts half-step from a 16-bit pulse angle on return
+        SubTick,      // clears sub-tick draw window when a gated draw returns
     };
 
     struct Frame
@@ -386,6 +396,12 @@ namespace
             return 0u;
         return sfexa_region::addr(0x493700u) + ((handle >> 8) & 0xFFu) * 0x180u + 0x13Cu;
     }
+
+    void charaMotionFinish60(uint8_t *rdram, R5900Context *ctx, const Frame &f);
+    void modelPoseFinish60(uint8_t *rdram, const Frame &f);
+    void rayEngineFinish60(uint8_t *rdram, const Frame &f);
+    void ringUpdateFinish60(uint8_t *rdram, const Frame &f);
+    void subTickFinish60();
 
     void undoFrame(uint8_t *rdram, const Frame &f)
     {
@@ -488,6 +504,27 @@ namespace
             if (FAST_READ16(f.addr[0]) == static_cast<uint16_t>(f.bits[0] + 1u))
                 FAST_WRITE16(f.addr[0], static_cast<uint16_t>(f.bits[0]));
             break;
+        case Fix::MaterialAnim:
+            if (s_inMaterialAnim > 0)
+                --s_inMaterialAnim;
+            break;
+        case Fix::CharaMotion:
+            break;
+        case Fix::ModelPose:
+            modelPoseFinish60(rdram, f);
+            break;
+        case Fix::RayEngine:
+            rayEngineFinish60(rdram, f);
+            break;
+        case Fix::RingUpdate:
+            ringUpdateFinish60(rdram, f);
+            break;
+        case Fix::SubAngle16:
+            FAST_WRITE16(f.addr[0], static_cast<uint16_t>(FAST_READ16(f.addr[0]) - static_cast<uint16_t>(f.bits[0])));
+            break;
+        case Fix::SubTick:
+            subTickFinish60();
+            break;
         }
     }
 
@@ -500,6 +537,8 @@ namespace
             SET_GPR_U32(ctx, 2, 0u);
         else if (f.fix == Fix::DoubleResult)
             SET_GPR_U32(ctx, 2, GPR_U32(ctx, 2) * 2u);
+        else if (f.fix == Fix::CharaMotion)
+            charaMotionFinish60(rdram, ctx, f);
         ctx->pc = f.ra;
     }
 
@@ -605,14 +644,11 @@ namespace
     // ticks is reported on the next tick, while the action is unchanged.
     PS2Runtime::RecompiledFunction s_charaMotion = nullptr;
     std::unordered_map<uint32_t, uint32_t> s_motionEnds; // character -> action whose clip ended between ticks
-    void charaMotion60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    void charaMotionFinish60(uint8_t *rdram, R5900Context *ctx, const Frame &f)
     {
-        const uint32_t chara = GPR_U32(ctx, 4);
-        const uint32_t action = FAST_READ32(chara + 0x440u);
-        s_charaMotion(rdram, ctx, runtime);
-        if (s_requested != 2u)
-            return;
-        if (!s_tick)
+        const uint32_t chara = f.addr[0];
+        const uint32_t action = f.bits[0];
+        if (!f.tick)
         {
             if (static_cast<int16_t>(FAST_READ16(chara + 0x7A8u)) != 0)
             {
@@ -631,6 +667,20 @@ namespace
             SET_GPR_U32(ctx, 2, 1u);
         }
         s_motionEnds.erase(end);
+    }
+    void charaMotion60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (s_requested != 2u)
+        {
+            s_charaMotion(rdram, ctx, runtime);
+            return;
+        }
+        const uint32_t chara = GPR_U32(ctx, 4);
+        Frame frame{};
+        frame.fix = Fix::CharaMotion;
+        frame.addr[0] = chara;
+        frame.bits[0] = FAST_READ32(chara + 0x440u);
+        callFramed(s_charaMotion, frame, rdram, ctx, runtime);
     }
 
     // 0x1963F0 MotionBlendAdvance(motion): blend (+0x20) += rate (+0x24), finishes the blend at 1.
@@ -659,7 +709,7 @@ namespace
         0x1FACE0u,
         0x1FB1E0u,
         0x1FEB60u, // history ring of chara+0x520 values, one entry per update
-        0x2B3940u, // character effect manager 0x4D4280: state update, phase +4, step +2; drawn elsewhere
+        0x2B3940u, // spell targeter 0x4D4280: per-frame tick from 0x1B86A0 (direct setup calls from 0x2B3A80/0x1C1D60 bypass gate)
         0x2A7590u, // field HUD update (draw 0x2A7630 runs every update); its state half steps between ticks (hudHalfStep)
         0x2788F0u, // interaction target 0x4C79A0: scans the object grid 0x4D17D0, which gated objects fill on ticks only
     };
@@ -695,38 +745,16 @@ namespace
         0x3171C0u, 0x317760u, 0x318020u, 0x318980u, 0x319000u, 0x3366B0u, 0x337330u, 0x338CD0u,
         0x339220u, 0x349DF0u, 0x34AF30u, 0x34BF30u, 0x34C570u, 0x34C970u, 0x34CE40u, 0x34D4B0u,
         0x34DA20u, 0x34EB70u, 0x355F70u,
+        // Frame-counting spell & effect descriptors outside the initial scan ranges (0x3DA9E0, 0x3DAB50,
+        // 0x432540..0x4325C0, 0x43B8D0, 0x43B990; verified US+JP, none calls GetFrameStep 0x1A2650).
+        0x1F1000u, 0x1F5640u, 0x266690u, 0x2678B0u, 0x2683A0u, 0x269180u, 0x269D30u, 0x2DFA20u,
+        0x2E0700u,
     };
-    constexpr int kMaxGated = 200;
+    constexpr int kMaxGated = 220;
     PS2Runtime::RecompiledFunction s_gatedOrig[kMaxGated] = {};
     uint32_t s_gatedAddress[kMaxGated] = {};
     int s_outerGate = -1;  // gated function now running at depth 1
     int s_replayGate = -1; // gated function whose next skipped update replays the yes / no window
-
-    // Debug: PS2X_60FPS_MOVIE=path writes every movie frame taken by 0x1B1C70 (slot: +0x10 height, +0x14 width, +0xE4
-    // RGBA pixels), every 4th pixel of every 4th row, after a header {update, width, height, pixels}.
-    PS2Runtime::RecompiledFunction s_movieUpload = nullptr;
-    void movieUploadProbe(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-    {
-        static FILE *out = std::fopen(std::getenv("PS2X_60FPS_MOVIE"), "wb");
-        const uint32_t slot = GPR_U32(ctx, 4);
-        const uint32_t height = FAST_READ32(slot + 0x10u);
-        const uint32_t width = FAST_READ32(slot + 0x14u);
-        const uint32_t pixels = FAST_READ32(slot + 0xE4u) & 0x1FFFFFFu;
-        if (out && pixels && width <= 1024u && height <= 1024u)
-        {
-            const uint32_t header[4] = {s_update, width, height, pixels};
-            std::fwrite(header, sizeof(header), 1, out);
-            std::vector<uint32_t> row(width / 4u);
-            for (uint32_t y = 0; y < height; y += 4u)
-            {
-                for (uint32_t x = 0; x < width / 4u; ++x)
-                    row[x] = FAST_READ32(pixels + (y * width + x * 4u) * 4u);
-                std::fwrite(row.data(), sizeof(uint32_t), row.size(), out);
-            }
-            std::fflush(out);
-        }
-        s_movieUpload(rdram, ctx, runtime);
-    }
 
     // 0x273B30 draws the yes / no window (save prompt). It only reads its state, but the script command 0x273A10 calls
     // it from gated code, so the window was missing between ticks. Replayed where the skipped script would have drawn it.
@@ -912,6 +940,7 @@ namespace
         const uint32_t descriptor = FAST_READ32(object + 0x24u);
         const bool known = descriptor == sfexa_region::addr(0x4333D0u) ||
                            (descriptor >= sfexa_region::addr(0x3D9000u) && descriptor < sfexa_region::addr(0x3DB000u)) ||
+                           (descriptor >= sfexa_region::addr(0x432540u) && descriptor <= sfexa_region::addr(0x4325C0u)) ||
                            (descriptor >= sfexa_region::addr(0x436000u) && descriptor < sfexa_region::addr(0x442000u));
         if (!known || FAST_READ32(descriptor + 8u) != update)
             return 0u;
@@ -1049,8 +1078,6 @@ namespace
     void subTickReadDeny()
     {
         std::string text;
-        if (const char *e = std::getenv("PS2X_60FPS_SUBTICK_DENY"))
-            text = e;
         if (const char *ctl = std::getenv("PS2X_CONTROL"))
             if (FILE *f = std::fopen((std::string(ctl) + "/subtick_deny.txt").c_str(), "rb"))
             {
@@ -1229,9 +1256,22 @@ namespace
     constexpr int kMaxSubTickDraws = 256;
     PS2Runtime::RecompiledFunction s_subTickDrawOrig[kMaxSubTickDraws] = {};
 
+    void subTickFinish60()
+    {
+        g_subTickOn = false;
+        s_subTickEntry = nullptr;
+        std::memset(g_subTickGpr, 0, sizeof(g_subTickGpr));
+        std::memset(g_subTickFpr, 0, sizeof(g_subTickFpr));
+    }
+
     template <int I>
     void subTickDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        if (!s_enabled || ctx->pc != s_subTickDrawAddress[I])
+        {
+            s_subTickDrawOrig[I](rdram, ctx, runtime);
+            return;
+        }
         const ObjectHalf *entry = nullptr;
         if (s_subTickOn && !s_tick && s_requested == 2u && !s_subTickEntry)
         {
@@ -1258,11 +1298,7 @@ namespace
         g_subTickOn = true;
         ++s_subTickStats.windows;
         s_subTickDraw = s_subTickDrawAddress[I];
-        s_subTickDrawOrig[I](rdram, ctx, runtime);
-        g_subTickOn = false;
-        s_subTickEntry = nullptr;
-        std::memset(g_subTickGpr, 0, sizeof(g_subTickGpr));
-        std::memset(g_subTickFpr, 0, sizeof(g_subTickFpr));
+        callFramed(s_subTickDrawOrig[I], Frame{0u, Fix::SubTick}, rdram, ctx, runtime);
     }
 
     template <int... I>
@@ -1487,21 +1523,32 @@ namespace
         return true;
     }
 
+    void modelPoseFinish60(uint8_t *rdram, const Frame &f)
+    {
+        const uint32_t model = f.addr[0];
+        const float before = f.value[0];
+        const float step = readFloat(rdram, model + 0x18u) - before;
+        PoseFrame &frame = s_poseFrames[model];
+        frame.update = s_update;
+        frame.before = before;
+        frame.step = step > 0.0f && step <= 4.0f ? step : 0.0f; // a wrap of the clip is not motion
+    }
+
     void modelPose60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t model = GPR_U32(ctx, 4);
         const bool record = s_rootHalfOn && !s_rootReplay && s_requested == 2u && s_tick && s_gatedDepth > 0 &&
                             (GPR_U32(ctx, 5) & 3u) == 3u && model >= 0x100000u && model < 0x2000000u && rootGateAllowed(rdram);
-        const float before = record ? readFloat(rdram, model + 0x18u) : 0.0f;
-        s_modelPose(rdram, ctx, runtime);
-        if (record)
+        if (!record)
         {
-            const float step = readFloat(rdram, model + 0x18u) - before;
-            PoseFrame &frame = s_poseFrames[model];
-            frame.update = s_update;
-            frame.before = before;
-            frame.step = step > 0.0f && step <= 4.0f ? step : 0.0f; // a wrap of the clip is not motion
+            s_modelPose(rdram, ctx, runtime);
+            return;
         }
+        Frame frame{};
+        frame.fix = Fix::ModelPose;
+        frame.addr[0] = model;
+        frame.value[0] = readFloat(rdram, model + 0x18u);
+        callFramed(s_modelPose, frame, rdram, ctx, runtime);
     }
 
     void rootHalfPlace(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1560,7 +1607,8 @@ namespace
 
     void rootModelDraw60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        rootHalfPlace(rdram, ctx, runtime);
+        if (s_enabled)
+            rootHalfPlace(rdram, ctx, runtime);
         s_rootModelDraw(rdram, ctx, runtime);
     }
 
@@ -1776,22 +1824,21 @@ namespace
     uint32_t s_rayCopies = 0u;
     PS2Runtime::RecompiledFunction s_rayEngineOrig = nullptr, s_rayPillarOrig = nullptr, s_rayStreakOrig = nullptr;
 
-    void rayEngine60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    struct RayPending
     {
-        const uint32_t ray = GPR_U32(ctx, 4);
-        if (!s_rayHalfOn || s_requested != 2u || s_gatedDepth == 0 || !s_tick || ray < 0x100000u || ray >= 0x1FFF000u)
-        {
-            s_rayEngineOrig(rdram, ctx, runtime);
+        int16_t pillarLife[kRaySlots] = {};
+        int32_t streakLife[kRaySlots] = {};
+    };
+    std::unordered_map<uint32_t, RayPending> s_rayPending;
+
+    void rayEngineFinish60(uint8_t *rdram, const Frame &f)
+    {
+        const uint32_t ray = f.addr[0];
+        const auto pendingIt = s_rayPending.find(ray);
+        if (pendingIt == s_rayPending.end())
             return;
-        }
-        int16_t pillarLife[kRaySlots];
-        int32_t streakLife[kRaySlots];
-        for (int i = 0; i < kRaySlots; ++i)
-        {
-            pillarLife[i] = static_cast<int16_t>(FAST_READ16(ray + kRayPillars + i * kRayPillarSize + 0x2Cu));
-            streakLife[i] = static_cast<int32_t>(FAST_READ32(ray + kRayStreaks + i * kRayStreakSize + 0x4Cu));
-        }
-        s_rayEngineOrig(rdram, ctx, runtime);
+        const RayPending pending = pendingIt->second;
+        s_rayPending.erase(pendingIt);
         RayState &state = s_rays[ray];
         if (s_update - state.update != 2u)
         {
@@ -1803,13 +1850,33 @@ namespace
         state.update = s_update;
         for (int i = 0; i < kRaySlots; ++i)
         {
-            if (static_cast<int16_t>(FAST_READ16(ray + kRayPillars + i * kRayPillarSize + 0x2Cu)) == 15 && pillarLife[i] != 15)
+            if (static_cast<int16_t>(FAST_READ16(ray + kRayPillars + i * kRayPillarSize + 0x2Cu)) == 15 && pending.pillarLife[i] != 15)
                 state.pillarSeq[i] = state.seq;
-            if (static_cast<int32_t>(FAST_READ32(ray + kRayStreaks + i * kRayStreakSize + 0x4Cu)) == 15 && streakLife[i] != 15)
+            if (static_cast<int32_t>(FAST_READ32(ray + kRayStreaks + i * kRayStreakSize + 0x4Cu)) == 15 && pending.streakLife[i] != 15)
                 state.streakSeq[i] = state.seq;
         }
         std::memcpy(state.pillars.data(), rdram + ((ray + kRayPillars) & 0x1FFFFFFu), state.pillars.size());
         std::memcpy(state.streaks.data(), rdram + ((ray + kRayStreaks) & 0x1FFFFFFu), state.streaks.size());
+    }
+
+    void rayEngine60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t ray = GPR_U32(ctx, 4);
+        if (!s_rayHalfOn || s_requested != 2u || s_gatedDepth == 0 || !s_tick || ray < 0x100000u || ray >= 0x1FFF000u)
+        {
+            s_rayEngineOrig(rdram, ctx, runtime);
+            return;
+        }
+        RayPending &pending = s_rayPending[ray];
+        for (int i = 0; i < kRaySlots; ++i)
+        {
+            pending.pillarLife[i] = static_cast<int16_t>(FAST_READ16(ray + kRayPillars + i * kRayPillarSize + 0x2Cu));
+            pending.streakLife[i] = static_cast<int32_t>(FAST_READ32(ray + kRayStreaks + i * kRayStreakSize + 0x4Cu));
+        }
+        Frame frame{};
+        frame.fix = Fix::RayEngine;
+        frame.addr[0] = ray;
+        callFramed(s_rayEngineOrig, frame, rdram, ctx, runtime);
     }
 
     template <bool Pillar>
@@ -2151,7 +2218,11 @@ namespace
     template <int I>
     void gated(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        if (s_gatedDepth > 0)
+        // 0x2B3940 updates the spell targeter 0x4D4280: gate only the per-frame field-loop call (0x1B86A0,
+        // ra=0x1B86A8, identical on US & JP). Direct setup calls from 0x2B3A80 (0x2B3B3C) and 0x1C1D60 (0x1C1E90)
+        // must run even on non-tick frames, or single-frame weapon charge spells (0x1CAD80 -> 0x2B3A80 -> 0x2B4BA0)
+        // observe 0 targets and spawn no projectiles on every odd 60 fps update.
+        if (s_gatedDepth > 0 || (s_gatedAddress[I] == 0x2B3940u && GPR_U32(ctx, 31) != 0x1B86A8u))
         {
             s_gatedOrig[I](rdram, ctx, runtime);
             return;
@@ -2522,10 +2593,13 @@ namespace
         }
         const float alpha = readFloat(rdram, chara + 0x814u);
         const float scale = deathFade(static_cast<float>(t) + 0.5f) / deathFade(static_cast<float>(t));
+        Frame frame{};
+        frame.fix = Fix::Restore;
+        frame.addr[0] = chara + 0x814u;
+        frame.bits[0] = FAST_READ32(chara + 0x814u);
         writeFloat(rdram, chara + 0x814u, alpha * scale);
         ++s_deathHalfDraws;
-        s_charaDraw(rdram, ctx, runtime);
-        writeFloat(rdram, chara + 0x814u, alpha);
+        callFramed(s_charaDraw, frame, rdram, ctx, runtime);
     }
 
     // 0x274AF0 ParticlePoolUpdate(pool): for each live element (+0xE & 1; stride pool+0x8C, count +0x90, base +0x88):
@@ -2893,28 +2967,9 @@ namespace
             s_cameraMoved = moved;
             s_cameraValid = true;
         }
-        // Debug: PS2X_60FPS_CAMLOG=<file> writes the values every view is built from, one line per call: guest frame,
-        // tick, update, position, target, fov, whether the midpoint is shown. Uneven steps here move the whole picture.
-        static FILE *camLog = [] {
-            const char *v = std::getenv("PS2X_60FPS_CAMLOG");
-            FILE *f = v && v[0] && v[0] != '0' ? std::fopen(v, "w") : nullptr;
-            if (f)
-                std::fprintf(f, "frame tick update x y z tx ty tz fov half requested truex truey truez truetx truety truetz movedbefore mode ra truefov%c", 10);
-            return f;
-        }();
-        if (camLog && camera)
-        {
-            std::fprintf(camLog, "%u %d %u %.4f %.4f %.4f %.4f %.4f %.4f %d %d %u%c", sfexa_hitch::g_frames.load(std::memory_order_relaxed),
-                         s_tick ? 1 : 0, s_update, readFloat(rdram, camera + 0x0u), readFloat(rdram, camera + 0x4u),
-                         readFloat(rdram, camera + 0x8u), readFloat(rdram, camera + 0x10u), readFloat(rdram, camera + 0x14u),
-                         readFloat(rdram, camera + 0x18u), int(static_cast<int16_t>(FAST_READ16(camera + 0xA2u))),
-                         s_cameraHalf != 0u ? 1 : 0, s_requested, 32);
-            std::fprintf(camLog, "%.4f %.4f %.4f %.4f %.4f %.4f %d %x %x %d%c", camTrue[0], camTrue[1], camTrue[2], camTrue[3],
-                         camTrue[4], camTrue[5], camMovedBefore ? 1 : 0, mode, camRa, int(fov), 10);
-            static uint32_t camLines = 0;
-            if (++camLines % 120u == 0u)
-                std::fflush(camLog);
-        }
+        (void)camTrue;
+        (void)camMovedBefore;
+        (void)camRa;
         if (s_requested == 2u && s_tick && camera)
             recordZonesView(rdram, camera);
         s_cameraView(rdram, ctx, runtime);
@@ -3174,10 +3229,56 @@ namespace
         return jump > 0.5f && std::fabs(jump - std::round(jump)) < 0.001f;
     }
 
+    // Detects linear PXMB material-animation UV flipbook segments whose per-frame step is an exact
+    // integer multiple of 1/N (N in {2, 4, 8, 16}) starting on a 1/N cell boundary (e.g. 8-cell grass
+    // spritesheets stepping by 1/8 per 30 Hz tick). Continuous water/lava scrolls have step << 0.06.
+    bool isDiscreteUvFlipbookSegment(uint8_t *rdram, uint32_t curve, int32_t previous, int32_t next,
+                                     int32_t from, int32_t to)
+    {
+        if (to - from < 2)
+            return false;
+        if ((FAST_READ8(ADD32(curve, 2u)) & 0xFu) != 0u)
+            return false;
+        const uint32_t values = FAST_READ32(ADD32(curve, 0x10u));
+        if (values == 0u)
+            return false;
+        const float scale = readFloat(rdram, ADD32(curve, 4u));
+        const float bias = readFloat(rdram, ADD32(curve, 8u));
+        const float va = static_cast<float>(FAST_READ16(values + static_cast<uint32_t>(previous) * 2u)) * scale + bias;
+        const float vb = static_cast<float>(FAST_READ16(values + static_cast<uint32_t>(next) * 2u)) * scale + bias;
+        const float stepPerFrame = std::fabs(vb - va) / static_cast<float>(to - from);
+        // Threshold 0.06 (just below 1/16 = 0.0625) cleanly separates flipbooks from smooth UV scrolls.
+        if (stepPerFrame < 0.06f)
+            return false;
+        constexpr float kTol = 2e-3f; // quantization margin for 16-bit curve scale+bias encoding
+        constexpr int kCellCounts[4] = {2, 4, 8, 16};
+        for (int n : kCellCounts)
+        {
+            const float fn = static_cast<float>(n);
+            const float stepCells = stepPerFrame * fn;
+            const float stepRound = std::round(stepCells);
+            if (stepRound >= 1.0f && std::fabs(stepCells - stepRound) < kTol)
+            {
+                const float vaCells = va * fn;
+                if (std::fabs(vaCells - std::round(vaCells)) < kTol)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     PS2Runtime::RecompiledFunction s_curveSegment = nullptr;
     void curveSegment60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        if (ctx->pc != sfexa_region::addr(0x192FA0u))
+        {
+            s_curveSegment(rdram, ctx, runtime);
+            return;
+        }
+        const uint32_t ra = GPR_U32(ctx, 31);
         s_curveSegment(rdram, ctx, runtime);
+        if (ctx->pc != ra)
+            return;
         const uint32_t firstOut = GPR_U32(ctx, 5);
         const uint32_t nextOut = GPR_U32(ctx, 6);
         const int32_t previous = static_cast<int32_t>(FAST_READ32(firstOut));
@@ -3206,7 +3307,16 @@ namespace
             return;
         }
         if (previous > 0 && key(previous - 1) + 1 == from && curveWraps(rdram, curve, previous - 1))
+        {
             ctx->f[0] = (ctx->f[12] - static_cast<float>(from - 1)) / static_cast<float>(to - from + 1);
+        }
+        else if (s_requested == 2u && s_inMaterialAnim > 0 &&
+                 ctx->f[0] > 0.0f && ctx->f[0] < 1.0f &&
+                 isDiscreteUvFlipbookSegment(rdram, curve, previous, next, from, to))
+        {
+            const float snapped = (std::floor(ctx->f[12]) - static_cast<float>(from)) / static_cast<float>(to - from);
+            ctx->f[0] = std::clamp(snapped, 0.0f, 1.0f);
+        }
     }
 
     // 0x294AA0 InteractionRingUpdate (state 0x4D2A70, drawn by 0x294D00): eases eight values (+0 position, +C fade, +10..+1C
@@ -3214,7 +3324,7 @@ namespace
     // target (0x4C79A0, 0x4C79A4) is written by 0x294410 on ticks only and holds between them, so the game's code runs on
     // each update: the ease is cut to the rate that gives 0.32 over two updates (1 - sqrt(0.68)) and the pulse to half.
     PS2Runtime::RecompiledFunction s_ringUpdate = nullptr;
-    void ringUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    void ringUpdateFinish60(uint8_t *rdram, const Frame &f)
     {
         constexpr uint32_t kRing = sfexa_region::addr(0x4D2A70u);
         constexpr uint32_t kRingFade = kRing + 0xCu;
@@ -3223,15 +3333,10 @@ namespace
         constexpr int kRingValues = 8;
         constexpr float kHalfEase = 0.548059f;
         constexpr uint16_t kHalfPulse = 0x38Eu;
-        if (s_requested != 2u)
-        {
-            s_ringUpdate(rdram, ctx, runtime);
-            return;
-        }
-        uint32_t before[kRingValues];
-        for (int i = 0; i < kRingValues; ++i)
-            before[i] = FAST_READ32(kRing + static_cast<uint32_t>(i) * 4u);
-        s_ringUpdate(rdram, ctx, runtime);
+        const uint32_t before[kRingValues] = {
+            f.addr[0], f.addr[1], f.bits[0], f.bits[1],
+            f.extra[0], f.extra[1], f.extra[2], f.extra[3],
+        };
         for (int i = 0; i < kRingValues; ++i)
         {
             const uint32_t address = kRing + static_cast<uint32_t>(i) * 4u;
@@ -3247,6 +3352,27 @@ namespace
         }
         FAST_WRITE32(kRingFadeCopy, FAST_READ32(kRingFade));
         FAST_WRITE16(kRingAngle, static_cast<uint16_t>(FAST_READ16(kRingAngle) - kHalfPulse));
+    }
+
+    void ringUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        constexpr uint32_t kRing = sfexa_region::addr(0x4D2A70u);
+        if (s_requested != 2u)
+        {
+            s_ringUpdate(rdram, ctx, runtime);
+            return;
+        }
+        Frame frame{};
+        frame.fix = Fix::RingUpdate;
+        frame.addr[0] = FAST_READ32(kRing + 0x00u);
+        frame.addr[1] = FAST_READ32(kRing + 0x04u);
+        frame.bits[0] = FAST_READ32(kRing + 0x08u);
+        frame.bits[1] = FAST_READ32(kRing + 0x0Cu);
+        frame.extra[0] = FAST_READ32(kRing + 0x10u);
+        frame.extra[1] = FAST_READ32(kRing + 0x14u);
+        frame.extra[2] = FAST_READ32(kRing + 0x18u);
+        frame.extra[3] = FAST_READ32(kRing + 0x1Cu);
+        callFramed(s_ringUpdate, frame, rdram, ctx, runtime);
     }
 
     // Pulse angles added per update by screens that run at every update. Half of the step is taken back: the map screen
@@ -3267,9 +3393,16 @@ namespace
     template <int I>
     void pulseUpdate60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        s_pulseUpdate[I](rdram, ctx, runtime);
-        if (s_requested == 2u)
-            FAST_WRITE16(kPulseUpdates[I].angle, static_cast<uint16_t>(FAST_READ16(kPulseUpdates[I].angle) - kPulseUpdates[I].half));
+        if (s_requested != 2u)
+        {
+            s_pulseUpdate[I](rdram, ctx, runtime);
+            return;
+        }
+        Frame frame{};
+        frame.fix = Fix::SubAngle16;
+        frame.addr[0] = kPulseUpdates[I].angle;
+        frame.bits[0] = kPulseUpdates[I].half;
+        callFramed(s_pulseUpdate[I], frame, rdram, ctx, runtime);
     }
 
     template <int... I>
@@ -3323,7 +3456,17 @@ namespace
                     ctx->f[12] = ahead;
             }
         }
-        s_materialAnim(rdram, ctx, runtime);
+        if (s_requested == 2u)
+        {
+            ++s_inMaterialAnim;
+            Frame frame{};
+            frame.fix = Fix::MaterialAnim;
+            callFramed(s_materialAnim, frame, rdram, ctx, runtime);
+        }
+        else
+        {
+            s_materialAnim(rdram, ctx, runtime);
+        }
     }
 
     // 0x1DFB90 FadeUpdate(): manager gp-0x6D08. Per update: step counter +0x10 += 1 up to +0x14 (each step
@@ -3451,276 +3594,11 @@ namespace
             std::remove(req.c_str());
     }
 
-    // Debug: PS2X_60FPS_UILOG=path writes a line per update in which the main camera (gp-0x6D2C) or a window (list
-    // gp-0x6CC8) changed: tick, scene state, camera mode, position, target, lerp time; window flags, counter +8, x, y.
-    void uiLog(uint8_t *rdram)
-    {
-        static const char *path = std::getenv("PS2X_60FPS_UILOG");
-        if (!path)
-            return;
-        static std::FILE *out = std::fopen(path, "w");
-        if (!out)
-            return;
-        static uint32_t lastCamera[7] = {};
-        static std::unordered_map<uint32_t, uint32_t> lastWindow;
-        static uint32_t lines = 0u;
-        const uint32_t scene = FAST_READ32(sfexa_region::addr(0x451234u));
-        const uint32_t camera = FAST_READ32(sfexa_region::addr(0x451244u));
-        const uint32_t state = scene ? FAST_READ32(scene + 0x14u) : 0u;
-        char text[2048];
-        int used = 0;
-        bool changed = false;
-        if (camera)
-        {
-            constexpr uint32_t fields[7] = {0x0u, 0x4u, 0x8u, 0x10u, 0x14u, 0x18u, 0x130u};
-            for (int i = 0; i < 7; ++i)
-            {
-                const uint32_t value = FAST_READ32(camera + fields[i]);
-                changed = changed || value != lastCamera[i];
-                lastCamera[i] = value;
-            }
-            used += std::snprintf(text + used, sizeof(text) - used, "u %u t %d s %u m %u cam %.2f %.2f %.2f tgt %.2f %.2f %.2f l %.3f",
-                                  s_update, s_tick ? 1 : 0, state, FAST_READ32(camera + 0x140u), readFloat(rdram, camera),
-                                  readFloat(rdram, camera + 4u), readFloat(rdram, camera + 8u), readFloat(rdram, camera + 0x10u),
-                                  readFloat(rdram, camera + 0x14u), readFloat(rdram, camera + 0x18u),
-                                  readFloat(rdram, camera + 0x130u));
-        }
-        const uint32_t list = FAST_READ32(sfexa_region::addr(0x4512A8u));
-        const int32_t count = static_cast<int32_t>(FAST_READ32(sfexa_region::addr(0x4512ACu)));
-        for (int32_t i = 0; list && i < count && i < 64 && used < 1900; ++i)
-        {
-            const uint32_t window = FAST_READ32(list + static_cast<uint32_t>(i) * 4u);
-            if (!window)
-                continue;
-            const uint32_t x = FAST_READ32(window + 0xA0u), y = FAST_READ32(window + 0xA4u);
-            const uint32_t step = FAST_READ32(window + 8u);
-            const uint32_t mixed = x ^ (y * 31u) ^ (step * 131u);
-            uint32_t &last = lastWindow[window];
-            if (mixed == last)
-                continue;
-            last = mixed;
-            changed = true;
-            used += std::snprintf(text + used, sizeof(text) - used, " w %x f %x c %u %.1f %.1f", window, FAST_READ32(window), step,
-                                  readFloat(rdram, window + 0xA0u), readFloat(rdram, window + 0xA4u));
-        }
-        if (!changed)
-            return;
-        std::fprintf(out, "%s\n", text);
-        if (++lines % 30u == 0u)
-            std::fflush(out);
-    }
-
-    // Debug: PS2X_60FPS_COUNTERS=path finds frame counters while the game plays. Every 120 updates at interval 2 it copies
-    // the heap on 6 updates in a row; a worker classifies each word. "tick": a number that changed on every tick and never
-    // between, so it moves at 30 Hz. "update": an integer stepping by 1 on every update, so it may run at double speed.
-    // Hits are grouped by the class pointer found at +0 or +0x24 of the enclosing 16-byte aligned block, else by page, with
-    // the scene state and a sample; the file is rewritten as hits arrive.
-    constexpr uint32_t kCounterStart = 0x400000u;
-    constexpr uint32_t kCounterEnd = 0x2000000u;
-    constexpr uint32_t kCounterWords = (kCounterEnd - kCounterStart) / 4u;
-    constexpr int kCounterBurst = 6;
-
-    struct CounterHit
-    {
-        uint32_t hits = 0u;
-        uint32_t address = 0u;
-        uint32_t state = 0u;
-        uint32_t first = 0u, last = 0u;
-    };
-    std::vector<uint32_t> s_counterDump[kCounterBurst];
-    bool s_counterTick[kCounterBurst] = {};
-    std::atomic<bool> s_counterBusy{false};
-    std::map<std::tuple<int, uint32_t, uint32_t>, CounterHit> s_counterHits; // kind, class or 0, offset or page
-
-    bool counterNumber(uint32_t word)
-    {
-        if (word >= 0x100000u && word < 0x2000000u)
-            return false;
-        float value;
-        std::memcpy(&value, &word, 4u);
-        const float size = std::fabs(value);
-        return word < 0x100000u || (size >= 1e-4f && size < 1e6f);
-    }
-
-    void counterClassify(const char *path, uint32_t state, uint32_t burst)
-    {
-        const uint32_t *d[kCounterBurst];
-        for (int i = 0; i < kCounterBurst; ++i)
-            d[i] = s_counterDump[i].data();
-        const uint32_t *last = d[kCounterBurst - 1];
-        const auto owner = [&](uint32_t index, uint32_t &offset) {
-            const uint32_t address = kCounterStart + index * 4u;
-            for (uint32_t back = 0u; back < 0x2000u; back += 0x10u)
-            {
-                const uint32_t block = (address & ~0xFu) - back;
-                if (block < kCounterStart)
-                    break;
-                const uint32_t i = (block - kCounterStart) / 4u;
-                for (const uint32_t at : {0u, 9u})
-                {
-                    const uint32_t word = last[i + at];
-                    if (word >= 0x3C0000u && word < 0x450000u && (word & 3u) == 0u)
-                    {
-                        offset = address - block;
-                        return word;
-                    }
-                }
-            }
-            offset = address < 0x4E0000u ? address : address & ~0xFFFu;
-            return 0u;
-        };
-        for (uint32_t w = 0u; w < kCounterWords; ++w)
-        {
-            const uint32_t first = d[0][w];
-            if (first == last[w] && d[1][w] == first && d[2][w] == first)
-                continue;
-            bool onTicks = true, everyTick = true, everyUpdate = true, unit = true;
-            for (int i = 1; i < kCounterBurst; ++i)
-            {
-                const bool changed = d[i][w] != d[i - 1][w];
-                const int32_t step = static_cast<int32_t>(d[i][w] - d[i - 1][w]);
-                onTicks = onTicks && (s_counterTick[i] || !changed);
-                everyTick = everyTick && (!s_counterTick[i] || changed);
-                everyUpdate = everyUpdate && changed;
-                unit = unit && (step == 1 || step == -1);
-            }
-            const bool number = counterNumber(first) && counterNumber(last[w]);
-            const int kind = number && onTicks && everyTick ? 0 : everyUpdate && unit && first < 0x100000u ? 1 : -1;
-            if (kind < 0)
-                continue;
-            uint32_t offset = 0u;
-            const uint32_t classPtr = owner(w, offset);
-            CounterHit &hit = s_counterHits[{kind, classPtr, offset}];
-            ++hit.hits;
-            hit.address = kCounterStart + w * 4u;
-            hit.state = state;
-            hit.first = first;
-            hit.last = last[w];
-        }
-        std::FILE *out = std::fopen(path, "w");
-        if (out)
-        {
-            std::fprintf(out, "bursts %u\n", burst);
-            for (const auto &[key, hit] : s_counterHits)
-                std::fprintf(out, "%s class 0x%x off 0x%x hits %u state %u at 0x%x %08x -> %08x\n",
-                             std::get<0>(key) == 0 ? "tick" : "update", std::get<1>(key), std::get<2>(key), hit.hits, hit.state,
-                             hit.address, hit.first, hit.last);
-            std::fclose(out);
-        }
-    }
-
-    void counterSample(uint8_t *rdram)
-    {
-        static const char *path = std::getenv("PS2X_60FPS_COUNTERS");
-        static int taken = 0;
-        static uint32_t next = 0u, bursts = 0u;
-        if (!path)
-            return;
-        if (s_requested != 2u)
-        {
-            taken = 0;
-            return;
-        }
-        static uint32_t updates = 0u;
-        ++updates;
-        if (taken == 0 && (updates < next || s_counterBusy.load()))
-            return;
-        std::vector<uint32_t> &dump = s_counterDump[taken];
-        dump.resize(kCounterWords);
-        std::memcpy(dump.data(), rdram + kCounterStart, kCounterEnd - kCounterStart);
-        s_counterTick[taken] = s_tick;
-        if (++taken < kCounterBurst)
-            return;
-        taken = 0;
-        next = updates + 120u;
-        s_counterBusy = true;
-        const uint32_t scene = FAST_READ32(sfexa_region::addr(0x451234u));
-        const uint32_t state = scene ? FAST_READ32(scene + 0x14u) : 0u;
-        std::thread([state, burst = ++bursts] {
-            counterClassify(path, state, burst);
-            s_counterBusy = false;
-        }).detach();
-    }
-
-    // Debug: PS2X_CHARA_SPEED=path logs host ms, x, y, z of the first character at every frame end, at 30 and at 60 fps.
-    void speedLog(uint8_t *rdram)
-    {
-        static const char *path = std::getenv("PS2X_CHARA_SPEED");
-        if (!path)
-            return;
-        static FILE *out = std::fopen(path, "w");
-        if (!out)
-            return;
-        static const auto start = std::chrono::steady_clock::now();
-        const uint32_t p = FAST_READ32(sfexa_region::addr(0x457F70u) - 0x6D30u) + 0x520u;
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        const uint32_t attack = FAST_READ32(sfexa_region::addr(0x4957F4u)) + 0x3F38u; // block of 0x1CCCD0
-        std::fprintf(out, "%.2f %.3f %.3f %.3f %u %d %d %d %x %x %x %d%c", ms, readFloat(rdram, p), readFloat(rdram, p + 4u),
-                     readFloat(rdram, p + 8u), FAST_READ32(p - 0x520u + 0x440u),
-                     static_cast<int16_t>(FAST_READ16(p - 0x520u + 0x5B4u)), static_cast<int32_t>(FAST_READ32(attack + 0x2Cu)),
-                     static_cast<int32_t>(FAST_READ32(attack + 0x34u)), FAST_READ32(sfexa_region::addr(0x49383Cu)), FAST_READ32(sfexa_region::addr(0x493840u)),
-                     FAST_READ32(sfexa_region::addr(0x495A50u)), static_cast<int32_t>(FAST_READ32(attack + 0x30u)), 10);
-        static uint32_t lines = 0u;
-        if ((++lines % 60u) == 0u)
-            std::fflush(out);
-    }
-
-    // Debug: PS2X_SCRIPT_TRACE=path logs every script native (table 0x42D480, pairs of handlers): host ms, handler, VM
-    // context, its pc, top of its stack before the call, v0 and top after, action and motion frame of the first character.
-    constexpr uint32_t kNativeTable = sfexa_region::addr(0x42D480u);
-    constexpr int kNativeCount = 441 * 2;
-    std::array<PS2Runtime::RecompiledFunction, kNativeCount> s_nativeOrig{};
-    std::array<uint32_t, kNativeCount> s_nativeAddress{};
+    void uiLog(uint8_t *) {}
+    void counterSample(uint8_t *) {}
+    void speedLog(uint8_t *) {}
     FILE *s_nativeOut = nullptr;
-
-    template <int I>
-    void nativeTrace(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
-    {
-        const uint32_t vm = FAST_READ32(sfexa_region::addr(0x457F70u) - 0x6CD8u);
-        const uint32_t pc = FAST_READ32(vm + 4u);
-        const uint32_t sp = FAST_READ32(vm + 0x14u);
-        const uint32_t top[2] = {FAST_READ32(sp - 4u), FAST_READ32(sp - 8u)};
-        s_nativeOrig[I](rdram, ctx, runtime);
-        static const auto start = std::chrono::steady_clock::now();
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        const uint32_t chara = FAST_READ32(sfexa_region::addr(0x457F70u) - 0x6D30u);
-        const uint32_t motion = FAST_READ32(chara + 0x20u);
-        std::fprintf(s_nativeOut, "%.2f %x vm=%x pc=%x in=%x,%x v0=%x out=%x a=%u f=%.2f%c", ms, s_nativeAddress[I], vm, pc,
-                     top[0], top[1], GPR_U32(ctx, 2), FAST_READ32(FAST_READ32(vm + 0x14u) - 4u), FAST_READ32(chara + 0x440u),
-                     motion ? readFloat(rdram, motion + 0x18u) : 0.0f, 10);
-    }
-
-    template <int... I>
-    constexpr std::array<PS2Runtime::RecompiledFunction, sizeof...(I)> nativeTable(std::integer_sequence<int, I...>)
-    {
-        return {&nativeTrace<I>...};
-    }
-    constexpr auto kNativeTrampolines = nativeTable(std::make_integer_sequence<int, kNativeCount>{});
-
-    void nativeTraceInstall(uint8_t *rdram, PS2Runtime *runtime)
-    {
-        static bool done = false;
-        if (done)
-            return;
-        done = true;
-        const char *path = std::getenv("PS2X_SCRIPT_TRACE");
-        if (!path || !(s_nativeOut = std::fopen(path, "w")))
-            return;
-        std::setvbuf(s_nativeOut, nullptr, _IOFBF, 1u << 16);
-        int used = 0;
-        for (int i = 0; i < kNativeCount; ++i)
-        {
-            const uint32_t address = FAST_READ32(kNativeTable + static_cast<uint32_t>(i) * 4u);
-            bool seen = false;
-            for (int j = 0; j < used; ++j)
-                seen = seen || s_nativeAddress[j] == address;
-            if (seen)
-                continue;
-            s_nativeAddress[used] = address;
-            s_nativeOrig[used] = runtime->lookupFunction(address);
-            runtime->registerFunction(address, kNativeTrampolines[used++]);
-        }
-    }
+    void nativeTraceInstall(uint8_t *, PS2Runtime *) {}
 
     constexpr uint32_t kGuardStart = 0x100000u;
     constexpr uint32_t kGuardSize = 0x2A0000u;
@@ -3761,7 +3639,16 @@ namespace
     }
 
 #if defined(_WIN32)
-    // Debug: reports a fatal host fault, then lets it end the process.
+    extern "C"
+    {
+        __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long FramesToSkip, unsigned long FramesToCapture,
+                                                                                void **BackTrace, unsigned long *BackTraceHash);
+        __declspec(dllimport) int __stdcall GetModuleHandleExA(unsigned long dwFlags, const char *lpModuleName, void **phModule);
+        __declspec(dllimport) unsigned long __stdcall GetModuleFileNameA(void *hModule, char *lpFilename, unsigned long nSize);
+        __declspec(dllimport) unsigned long __stdcall GetCurrentThreadId();
+    }
+
+    // Debug: reports a fatal host fault with module+RVA stack backtrace, then lets it end the process.
     long __stdcall faultHandler(void *pointers)
     {
         uint8_t *record = static_cast<uint8_t *>(static_cast<void **>(pointers)[0]);
@@ -3771,8 +3658,33 @@ namespace
         static int faults = 0;
         if (code >= 0xC0000000u && code < 0xE0000000u && ++faults <= 8)
         {
-            std::fprintf(stderr, "[host:fault] code %x target %p rip +0x%llx frame %u\n", code, *reinterpret_cast<void **>(record + 0x28u),
-                         static_cast<unsigned long long>(*reinterpret_cast<uint64_t *>(context + 0xF8u) - reinterpret_cast<uint64_t>(&__ImageBase)), s_update);
+            const uint64_t rip = *reinterpret_cast<uint64_t *>(context + 0xF8u);
+            std::fprintf(stderr, "[host:fault] code %x target %p rip +0x%llx tid %lu frame %u\n", code, *reinterpret_cast<void **>(record + 0x28u),
+                         static_cast<unsigned long long>(rip - reinterpret_cast<uint64_t>(&__ImageBase)),
+                         static_cast<unsigned long>(GetCurrentThreadId()), s_update);
+            void *frames[24]{};
+            const unsigned short nFrames = RtlCaptureStackBackTrace(0u, 24u, frames, nullptr);
+            auto logAddr = [](const char *tag, unsigned idx, uint64_t addr) {
+                void *mod = nullptr;
+                char modPath[512]{};
+                const char *modName = "unknown";
+                uint64_t rva = addr;
+                // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS (0x4) | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT (0x2)
+                if (GetModuleHandleExA(0x6u, reinterpret_cast<const char *>(addr), &mod) && mod)
+                {
+                    rva = addr - reinterpret_cast<uint64_t>(mod);
+                    if (GetModuleFileNameA(mod, modPath, sizeof(modPath)) > 0u)
+                    {
+                        const char *slash = std::strrchr(modPath, '\\');
+                        modName = slash ? slash + 1 : modPath;
+                    }
+                }
+                std::fprintf(stderr, "[host:bt] %s%u: %s+0x%llx\n", tag, idx, modName, static_cast<unsigned long long>(rva));
+            };
+            logAddr("rip", 0u, rip);
+            for (unsigned short i = 0u; i < nFrames; ++i)
+                logAddr("#", i, reinterpret_cast<uint64_t>(frames[i]));
+            std::fflush(stderr);
             if (code != 0xC00000FDu)
                 trapReport("fault", s_guardRdram);
         }
@@ -3812,27 +3724,71 @@ namespace
 
     volatile uint32_t s_frameCount = 0u;
 
-    // Debug: field frames stopped for 10 s. Reports once per stop.
-    void hangWatch(uint8_t *rdram)
+    // Debug watchdog (A1-P2-10): strictly opt-in via PS2X_60FPS_WATCHDOG=1 (off in release by default).
+    // Joinable RAII lifecycle so teardown never touches freed RDRAM, and suppressed while F1 menu pauses guest.
+    bool watchdogOptIn()
     {
-        uint32_t last = 0u;
-        int still = 0;
-        for (;;)
-        {
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-            const uint32_t now = s_frameCount;
-            still = now == last ? still + 1 : 0;
-            last = now;
-            if (still == 10 && s_requested == 2u)
-            {
-                std::fprintf(stderr, "[trap:hang] frame %u\n", now);
-                trapReport("hang", rdram);
-            }
-        }
+        static const bool enabled = [] {
+            const char *v = std::getenv("PS2X_60FPS_WATCHDOG");
+            return v && v[0] == '1';
+        }();
+        return enabled;
     }
+
+    struct WatchdogThread
+    {
+        std::mutex mtx;
+        std::condition_variable cv;
+        bool stop = false;
+        std::thread worker;
+
+        void start(uint8_t *rdram)
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (worker.joinable())
+                return;
+            stop = false;
+            worker = std::thread([this, rdram] {
+                uint32_t last = 0u;
+                int still = 0;
+                std::unique_lock<std::mutex> wlk(mtx);
+                while (!cv.wait_for(wlk, std::chrono::seconds(1), [this] { return stop; }))
+                {
+                    if (ps2_host_menu::gamePausedByMenu())
+                    {
+                        still = 0;
+                        last = s_frameCount;
+                        continue;
+                    }
+                    const uint32_t now = s_frameCount;
+                    still = now == last ? still + 1 : 0;
+                    last = now;
+                    if (still == 10 && s_requested == 2u)
+                    {
+                        std::fprintf(stderr, "[trap:hang] frame %u\n", now);
+                        trapReport("hang", rdram);
+                    }
+                }
+            });
+        }
+
+        ~WatchdogThread()
+        {
+            {
+                std::lock_guard<std::mutex> lk(mtx);
+                stop = true;
+            }
+            cv.notify_all();
+            if (worker.joinable())
+                worker.join();
+        }
+    };
+    WatchdogThread s_watchdog;
 
     void faultWatch(uint8_t *rdram, R5900Context *ctx)
     {
+        if (!watchdogOptIn())
+            return;
         s_guardCtx = ctx;
         if (s_guardRdram)
             return;
@@ -3841,7 +3797,7 @@ namespace
         using AddHandlerFn = void *(__stdcall *)(unsigned long, long(__stdcall *)(void *));
         reinterpret_cast<AddHandlerFn>(__imp_AddVectoredExceptionHandler)(1u, &faultHandler);
 #endif
-        std::thread(hangWatch, rdram).detach();
+        s_watchdog.start(rdram);
     }
     // Savestate section and its values at start (switch60 resets the half-step state with them).
     void stateIo60(ps2x::StateIo &s);
@@ -3852,10 +3808,48 @@ namespace
     // requested interval (the gated code has run as many ticks as at 30 fps) and outside any hooked call. The
     // half-step state starts from its values at start, the game's frame interval gets the value it asked for (off)
     // or 1 (on), and the function table gets the hooks or the game's functions.
+    bool s_reconcileIntervalAfterLoad = false;
+
     void switch60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const bool want = ps2_host_menu::want60fps().load(std::memory_order_relaxed);
-        if (want == s_enabled || s_hooks.empty() || !s_frames.empty() || s_gatedDepth != 0 || (s_enabled && !s_tick))
+        if (s_hooks.empty() || !s_frames.empty() || s_gatedDepth != 0)
+            return;
+        if (s_reconcileIntervalAfterLoad && want == s_enabled)
+        {
+            s_reconcileIntervalAfterLoad = false;
+            const uint32_t interval = ADD32(GPR_U32(ctx, 28), 0xFFFF8014u);
+            const uint32_t actual = FAST_READ32(interval);
+            if (!want && actual == 1u && s_requested > 1u)
+            {
+                const uint32_t restoreReq = s_requested;
+                {
+                    ps2x::StateIo s(s_defaults60.data(), s_defaults60.size());
+                    stateIo60(s);
+                }
+                s_reconcileIntervalAfterLoad = false;
+                s_requested = restoreReq;
+                s_update = 0;
+                s_tick = true;
+                FAST_WRITE32(interval, restoreReq);
+                std::fprintf(stderr, "[sfexa] reconciled 60->30 fps savestate interval (%u -> %u)\n", actual, restoreReq);
+            }
+            else if (want && actual > 1u)
+            {
+                {
+                    ps2x::StateIo s(s_defaults60.data(), s_defaults60.size());
+                    stateIo60(s);
+                }
+                s_reconcileIntervalAfterLoad = false;
+                s_requested = actual;
+                s_update = 0;
+                s_tick = true;
+                FAST_WRITE32(interval, 1u);
+                std::fprintf(stderr, "[sfexa] reconciled 30->60 fps savestate interval (%u -> 1)\n", actual);
+            }
+            return;
+        }
+        if (want == s_enabled || (s_enabled && !s_tick))
             return;
         const uint32_t interval = ADD32(GPR_U32(ctx, 28), 0xFFFF8014u);
         const uint32_t requested = want ? std::max(1u, FAST_READ32(interval)) : s_requested;
@@ -3863,6 +3857,7 @@ namespace
             ps2x::StateIo s(s_defaults60.data(), s_defaults60.size());
             stateIo60(s);
         }
+        s_reconcileIntervalAfterLoad = false;
         s_requested = requested;
         s_update = 0;
         s_tick = true;
@@ -4170,15 +4165,20 @@ namespace
     }
 
     // Scene loads. The scene state machine 0x1B6DF0 loads a location in state 0x17 (0x1B from the menu) and runs it
-    // in state 0x1C from the next update on. The location script (0x1B9B30, gated) sets the screen fade on its first
-    // run; when the first 0x1C update fell between ticks the new location was drawn once unfaded (one lit frame with
-    // "Now Loading" between black frames). The first update after a load is made a tick (PS2X_60FPS_LOADTICK=0 off).
-    // Trap (always on, transitions only): "[load]" lines for state changes and the updates after a load (tick, scene
-    // timer, script tint gp-0x6AE4, screen fade 0x495DF0, colour fade of the manager gp-0x6D08: colour, on, step);
-    // PS2X_60FPS_LOADDUMP=<dir> also saves EE RAM at the end of the first 16 updates after the first load.
+    // in state 0x1C from the next update on. The first update after a load is made a tick so the location script sets
+    // the screen fade before the first lit frame. Diagnostic [load] prints are gated behind PS2X_DIAG_LOG=1 (A1-P2-15).
     bool s_loadTickOn = true;
     uint32_t s_loadLastState = 0xFFFFFFFFu, s_loadRephases = 0u;
-    int s_loadWatch = 0, s_loadDumped = 0, s_loadDumpLeft = 0;
+    int s_loadWatch = 0;
+
+    bool loadDiagEnabled()
+    {
+        static const bool on = [] {
+            const char *v = std::getenv("PS2X_DIAG_LOG");
+            return v && v[0] != '\0' && v[0] != '0';
+        }();
+        return on;
+    }
 
     bool loadTrap(uint8_t *rdram, R5900Context *ctx, bool tick)
     {
@@ -4189,20 +4189,14 @@ namespace
         const uint32_t last = s_loadLastState;
         s_loadLastState = state;
         const bool loaded = (last == 0x17u || last == 0x1Bu) && state == 0x1Cu;
-        static const char *dumpDir = std::getenv("PS2X_60FPS_LOADDUMP");
+        if (!loadDiagEnabled())
+            return loaded;
         if (state != last && last != 0xFFFFFFFFu)
         {
             std::fprintf(stderr, "[load] state %u -> %u update %u tick %d interval %u%s%c", last, state, s_update,
                          tick ? 1 : 0, s_requested, loaded ? " (load done)" : "", 10);
             if (loaded)
-            {
                 s_loadWatch = 40;
-                if (dumpDir && s_loadDumped == 0)
-                {
-                    s_loadDumped = 1;
-                    s_loadDumpLeft = 16;
-                }
-            }
             else if (s_loadWatch < 4)
                 s_loadWatch = 4;
         }
@@ -4218,17 +4212,6 @@ namespace
                          manager ? FAST_READ32(manager) : 0u, manager ? FAST_READ32(manager + 0x18u) : 0u,
                          manager ? static_cast<int32_t>(FAST_READ32(manager + 0x10u)) : -1,
                          manager ? static_cast<int32_t>(FAST_READ32(manager + 0x14u)) : -1, s_fadeHalfSteps, 10);
-        }
-        if (s_loadDumpLeft > 0)
-        {
-            const std::string path = std::string(dumpDir) + "/load_" + std::to_string(16 - s_loadDumpLeft) + "_u" +
-                                     std::to_string(s_update) + (tick ? "_tick" : "_half") + ".bin";
-            if (FILE *out = std::fopen(path.c_str(), "wb"))
-            {
-                std::fwrite(rdram, 1, 32u * 1024u * 1024u, out);
-                std::fclose(out);
-            }
-            --s_loadDumpLeft;
         }
         return loaded;
     }
@@ -4282,7 +4265,8 @@ namespace
                 s_update += s_requested - s_update % s_requested;
                 s_tick = true;
                 ++s_loadRephases;
-                std::fprintf(stderr, "[load] first update after the load made a tick (%u)%c", s_loadRephases, 10);
+                if (loadDiagEnabled())
+                    std::fprintf(stderr, "[load] first update after the load made a tick (%u)%c", s_loadRephases, 10);
             }
             if (s_tick)
                 s_gatePools.clear();
@@ -4290,56 +4274,6 @@ namespace
         switch60(rdram, ctx, runtime);
         fdumpStep(rdram);
         s_frameEnd(rdram, ctx, runtime);
-        // Debug: PS2X_60FPS_TRACE=addr[r],addr[r],... (hex, r = float) prints those words once per game tick,
-        // keyed by the scene state timer (0x1B6D50), to compare 30 and 60 fps runs tick by tick.
-        static const char *trace = std::getenv("PS2X_60FPS_TRACE");
-        if (trace && tick)
-        {
-            const uint32_t scene = FAST_READ32(ADD32(GPR_U32(ctx, 28), 0xFFFF92C4u));
-            std::string line = "[60fps:trace] state=" + std::to_string(FAST_READ32(scene + 0x14u)) +
-                               " t=" + std::to_string(FAST_READ32(scene + 0x1Cu));
-            for (const char *p = trace; *p;)
-            {
-                char *end = nullptr;
-                const uint32_t address = static_cast<uint32_t>(std::strtoul(p, &end, 16));
-                if (end == p)
-                    break;
-                char value[32];
-                if (*end == 'r')
-                {
-                    std::snprintf(value, sizeof(value), " %.3f", readFloat(rdram, address));
-                    ++end;
-                }
-                else
-                    std::snprintf(value, sizeof(value), " %d", static_cast<int32_t>(FAST_READ32(address)));
-                line += value;
-                p = *end ? end + 1 : end;
-            }
-            std::fprintf(stderr, "%s\n", line.c_str());
-            // PS2X_60FPS_TRACE_RANGE=addr,bytes: also the words of that range that changed since the last tick.
-            static const char *range = std::getenv("PS2X_60FPS_TRACE_RANGE");
-            if (range)
-            {
-                static std::vector<uint32_t> last;
-                char *end = nullptr;
-                const uint32_t base = static_cast<uint32_t>(std::strtoul(range, &end, 16));
-                const uint32_t bytes = *end ? static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 16)) : 0u;
-                last.resize(bytes / 4u);
-                std::string changed = "[60fps:range] t=" + std::to_string(FAST_READ32(scene + 0x1Cu));
-                for (uint32_t i = 0; i < bytes / 4u; ++i)
-                {
-                    const uint32_t value = FAST_READ32(base + i * 4u);
-                    if (value != last[i])
-                    {
-                        char item[32];
-                        std::snprintf(item, sizeof(item), " %x=%x", i * 4u, value);
-                        changed += item;
-                        last[i] = value;
-                    }
-                }
-                std::fprintf(stderr, "%s\n", changed.c_str());
-            }
-        }
     }
 
     // Diagnostic only: entry probes survive scheduler unwinds because nothing is restored after a call.
@@ -4383,7 +4317,13 @@ namespace
         // Transient render cache: rebuild after load, keeping the existing save-section layout intact.
         if (s.loading())
         {
+            s_inMaterialAnim = 0;
+            g_subTickOn = false;
+            s_subTickEntry = nullptr;
+            std::memset(g_subTickGpr, 0, sizeof(g_subTickGpr));
+            std::memset(g_subTickFpr, 0, sizeof(g_subTickFpr));
             s_effectModelPoses.clear();
+            s_rayPending.clear();
             s_gateGridEntries.clear();
             s_hudHalf = {};
             s_zonesPrevSetUpdate = 0xFFFFFFFFu;
@@ -4396,6 +4336,12 @@ namespace
         s.io(s_gatedDepth);
         s.io(s_vsyncWaiters);
         s.io(s_frames);
+        if (s.loading())
+        {
+            for (const Frame &f : s_frames)
+                if (f.fix == Fix::MaterialAnim)
+                    ++s_inMaterialAnim;
+        }
         s.io(s_padEdges);
         s.io(s_padRepeats);
         s.io(s_motionEnds);
@@ -4430,7 +4376,10 @@ namespace
         s.io(s_zonesHeld);
         s.io(s_materialTimes);
         if (s.loading())
+        {
             s_worldMaterialTimes.clear();
+            s_reconcileIntervalAfterLoad = true;
+        }
     }
 
     void apply(PS2Runtime &runtime)
@@ -4447,48 +4396,33 @@ namespace
         // PS2X_60FPS at start (with the settings file), later the host settings menu: every hook is installed now,
         // and with 60 fps off the game's own functions go back into the table at once (switch60 swaps them later).
         const bool want = ps2_host_menu::want60fps().load(std::memory_order_relaxed);
-        s_frameEndFull = std::getenv("PS2X_CONTROL") || std::getenv("PS2X_60FPS_TRACE");
+        s_frameEndFull = std::getenv("PS2X_CONTROL") != nullptr;
         // The game's frame end without its timer meter (sfexa_host_timers.cpp, which also owns its resume points).
         s_frameEnd = &sfexaFrameEndNative;
-        runtime.registerFunction(0x1A2360u, &frameEnd);
+        runtime.registerFunction(sfexa_region::addr(0x1A2360u), &frameEnd);
         runtime.registerFunction(kReturnPad, &returnPad);
-        install(runtime, 0x1A2660u, &setFrameInterval60);
-        if (const char *load = std::getenv("PS2X_60FPS_LOADTICK"); load && load[0] == '0')
-            s_loadTickOn = false;
-        if (const char *tint = std::getenv("PS2X_60FPS_TINTHALF"); tint && tint[0] == '0')
-            s_tintHalfOn = false;
+        install(runtime, sfexa_region::addr(0x1A2660u), &setFrameInterval60);
         if ((s_screenTint = runtime.lookupFunction(sfexa_region::addr(0x334E80u))))
             install(runtime, sfexa_region::addr(0x334E80u), &screenTint60);
-        install(runtime, 0x1A2650u, &getFrameStep60);
-        if (const char *late = std::getenv("PS2X_60FPS_LATE_SWAP"))
-            s_lateSwap = late[0] != '0';
-        if ((s_adxWaitVsync = runtime.lookupFunction(0x13B7C8u)))
-            install(runtime, 0x13B7C8u, &adxWaitVsync60);
-        if ((s_gsSyncV = runtime.lookupFunction(0x101548u)))
-            install(runtime, 0x101548u, &gsSyncV60);
-        s_waitVBlank = runtime.lookupFunction(0x1A23A0u);
+        install(runtime, sfexa_region::addr(0x1A2650u), &getFrameStep60);
+        if ((s_adxWaitVsync = runtime.lookupFunction(sfexa_region::addr(0x13B7C8u))))
+            install(runtime, sfexa_region::addr(0x13B7C8u), &adxWaitVsync60);
+        if ((s_gsSyncV = runtime.lookupFunction(sfexa_region::addr(0x101548u))))
+            install(runtime, sfexa_region::addr(0x101548u), &gsSyncV60);
+        s_waitVBlank = runtime.lookupFunction(sfexa_region::addr(0x1A23A0u));
         if (s_waitVBlank)
-            install(runtime, 0x1A23A0u, &waitVBlank60);
-        s_motionAdvance = runtime.lookupFunction(0x196E40u);
-        install(runtime, 0x196E40u, &motionAdvance60);
-        s_charaMotion = runtime.lookupFunction(0x1C0E80u);
-        install(runtime, 0x1C0E80u, &charaMotion60);
-        s_blendAdvance = runtime.lookupFunction(0x1963F0u);
-        install(runtime, 0x1963F0u, &blendAdvance60);
-        // sfexa debug: PS2X_60FPS_NOGATE=addr,addr (hex) leaves built-in gated functions running every update.
-        const char *noGate = std::getenv("PS2X_60FPS_NOGATE");
+            install(runtime, sfexa_region::addr(0x1A23A0u), &waitVBlank60);
+        s_motionAdvance = runtime.lookupFunction(sfexa_region::addr(0x196E40u));
+        install(runtime, sfexa_region::addr(0x196E40u), &motionAdvance60);
+        s_charaMotion = runtime.lookupFunction(sfexa_region::addr(0x1C0E80u));
+        install(runtime, sfexa_region::addr(0x1C0E80u), &charaMotion60);
+        s_blendAdvance = runtime.lookupFunction(sfexa_region::addr(0x1963F0u));
+        install(runtime, sfexa_region::addr(0x1963F0u), &blendAdvance60);
         for (const uint32_t address : kGated)
-        {
-            char hex[16];
-            std::snprintf(hex, sizeof(hex), "%x", address);
-            if (!noGate || !std::strstr(noGate, hex))
-                gateFunction(runtime, address);
-        }
+            gateFunction(runtime, sfexa_region::addr(address));
         for (const uint32_t address : kGatedEffects)
             gateFunction(runtime, sfexa_region::addr(address));
         // Sub-tick windows on the draws of gated classes (overrides/sfexa_sub_tick_draws.h, tools/sub_tick_functions.py).
-        if (const char *e = std::getenv("PS2X_60FPS_SUBTICK"))
-            s_subTickOn = std::atoi(e) != 0;
         subTickReadDeny();
         {
             int used = 0;
@@ -4503,174 +4437,135 @@ namespace
                 }
                 s_subTickDrawOrig[used] = orig;
                 s_subTickDrawAddress[used] = address;
-                install(runtime, address, kSubTickDrawTrampolines[used++]);
+                // Keep 0x1E6050 permanently in the chain (gated on s_enabled inside subTickDraw) so toggling 60/30 fps
+                // never clobbers or bypasses sfexa_native_list::damageNumbersHook / sfexa_engine_hooks (A1-P1-11).
+                if (usAddress == 0x1E6050u)
+                    runtime.registerFunction(address, kSubTickDrawTrampolines[used++]);
+                else
+                    install(runtime, address, kSubTickDrawTrampolines[used++]);
             }
         }
-        s_charaPhysics = runtime.lookupFunction(0x1C6040u);
-        install(runtime, 0x1C6040u, &charaPhysics60);
-        s_wrapTime = runtime.lookupFunction(0x286A80u);
-        install(runtime, 0x286A80u, &wrapTime60);
-        s_curveSegment = runtime.lookupFunction(0x192FA0u);
-        install(runtime, 0x192FA0u, &curveSegment60);
-        s_ringUpdate = runtime.lookupFunction(0x294AA0u);
-        install(runtime, 0x294AA0u, &ringUpdate60);
+        s_charaPhysics = runtime.lookupFunction(sfexa_region::addr(0x1C6040u));
+        install(runtime, sfexa_region::addr(0x1C6040u), &charaPhysics60);
+        s_wrapTime = runtime.lookupFunction(sfexa_region::addr(0x286A80u));
+        install(runtime, sfexa_region::addr(0x286A80u), &wrapTime60);
+        s_curveSegment = runtime.lookupFunction(sfexa_region::addr(0x192FA0u));
+        install(runtime, sfexa_region::addr(0x192FA0u), &curveSegment60);
+        s_ringUpdate = runtime.lookupFunction(sfexa_region::addr(0x294AA0u));
+        install(runtime, sfexa_region::addr(0x294AA0u), &ringUpdate60);
         for (int i = 0; i < kPulseCount; ++i)
         {
-            s_pulseUpdate[i] = runtime.lookupFunction(kPulseUpdates[i].update);
-            install(runtime, kPulseUpdates[i].update, kPulseTrampolines[i]);
+            const uint32_t addr = sfexa_region::addr(kPulseUpdates[i].update);
+            s_pulseUpdate[i] = runtime.lookupFunction(addr);
+            install(runtime, addr, kPulseTrampolines[i]);
         }
-        s_materialAnim = runtime.lookupFunction(0x1A5560u);
-        install(runtime, 0x1A5560u, &materialAnim60);
-        s_cameraZones = runtime.lookupFunction(0x295CF0u);
-        install(runtime, 0x295CF0u, &cameraZones60);
-        s_cameraZonesSet = runtime.lookupFunction(0x295AC0u);
-        install(runtime, 0x295AC0u, &cameraZonesSet60);
-        s_tickOnly[0] = runtime.lookupFunction(kTickOnly[0]);
-        install(runtime, kTickOnly[0], &tickOnly<0>);
-        s_tickOnly[1] = runtime.lookupFunction(kTickOnly[1]);
-        install(runtime, kTickOnly[1], &tickOnly<1>);
-        s_tickOnly[2] = runtime.lookupFunction(kTickOnly[2]);
-        install(runtime, kTickOnly[2], &tickOnly<2>);
-        s_fadeUpdate = runtime.lookupFunction(0x1DFB90u);
-        s_fadeColour = runtime.lookupFunction(0x1E01F0u);
-        if (const char *fade = std::getenv("PS2X_60FPS_FADEHALF"); fade && fade[0] == '0')
-            s_fadeHalfOn = false;
-        install(runtime, 0x1DFB90u, &fadeUpdate60);
-        s_attackMove = runtime.lookupFunction(0x1F7060u);
-        install(runtime, 0x1F7060u, &attackMove60);
-        s_particlePool = runtime.lookupFunction(0x274AF0u);
-        install(runtime, 0x274AF0u, &particlePool60);
-        s_softBodyMatrices = runtime.lookupFunction(0x289E20u);
-        s_modelPose = runtime.lookupFunction(0x196EE0u);
-        install(runtime, 0x196EE0u, &modelPose60);
-        s_orbDraw = runtime.lookupFunction(0x281DE0u);
-        install(runtime, 0x281DE0u, &orbDraw60);
-        s_warpActive = runtime.lookupFunction(0x2832F0u);
-        s_warpMatrices = runtime.lookupFunction(0x2827C0u);
-        s_modelLocals = runtime.lookupFunction(0x190B00u);
-        s_modelWorld = runtime.lookupFunction(0x190B90u);
+        s_materialAnim = runtime.lookupFunction(sfexa_region::addr(0x1A5560u));
+        install(runtime, sfexa_region::addr(0x1A5560u), &materialAnim60);
+        s_cameraZones = runtime.lookupFunction(sfexa_region::addr(0x295CF0u));
+        install(runtime, sfexa_region::addr(0x295CF0u), &cameraZones60);
+        s_cameraZonesSet = runtime.lookupFunction(sfexa_region::addr(0x295AC0u));
+        install(runtime, sfexa_region::addr(0x295AC0u), &cameraZonesSet60);
+        s_tickOnly[0] = runtime.lookupFunction(sfexa_region::addr(kTickOnly[0]));
+        install(runtime, sfexa_region::addr(kTickOnly[0]), &tickOnly<0>);
+        s_tickOnly[1] = runtime.lookupFunction(sfexa_region::addr(kTickOnly[1]));
+        install(runtime, sfexa_region::addr(kTickOnly[1]), &tickOnly<1>);
+        s_tickOnly[2] = runtime.lookupFunction(sfexa_region::addr(kTickOnly[2]));
+        install(runtime, sfexa_region::addr(kTickOnly[2]), &tickOnly<2>);
+        s_fadeUpdate = runtime.lookupFunction(sfexa_region::addr(0x1DFB90u));
+        s_fadeColour = runtime.lookupFunction(sfexa_region::addr(0x1E01F0u));
+        install(runtime, sfexa_region::addr(0x1DFB90u), &fadeUpdate60);
+        s_attackMove = runtime.lookupFunction(sfexa_region::addr(0x1F7060u));
+        install(runtime, sfexa_region::addr(0x1F7060u), &attackMove60);
+        s_particlePool = runtime.lookupFunction(sfexa_region::addr(0x274AF0u));
+        install(runtime, sfexa_region::addr(0x274AF0u), &particlePool60);
+        s_softBodyMatrices = runtime.lookupFunction(sfexa_region::addr(0x289E20u));
+        s_modelPose = runtime.lookupFunction(sfexa_region::addr(0x196EE0u));
+        install(runtime, sfexa_region::addr(0x196EE0u), &modelPose60);
+        s_orbDraw = runtime.lookupFunction(sfexa_region::addr(0x281DE0u));
+        install(runtime, sfexa_region::addr(0x281DE0u), &orbDraw60);
+        s_warpActive = runtime.lookupFunction(sfexa_region::addr(0x2832F0u));
+        s_warpMatrices = runtime.lookupFunction(sfexa_region::addr(0x2827C0u));
+        s_modelLocals = runtime.lookupFunction(sfexa_region::addr(0x190B00u));
+        s_modelWorld = runtime.lookupFunction(sfexa_region::addr(0x190B90u));
         s_effectModelUpdate = runtime.lookupFunction(sfexa_region::addr(0x2C3610u));
         install(runtime, sfexa_region::addr(0x2C3610u), &effectModelUpdate60);
         s_effectModelDraw = runtime.lookupFunction(sfexa_region::addr(0x2C3660u));
         install(runtime, sfexa_region::addr(0x2C3660u), &effectModelDraw60);
-        s_effectModelMatrix = runtime.lookupFunction(0x190C70u);
-        install(runtime, 0x190C70u, &effectModelMatrix60);
-        if (const char *root = std::getenv("PS2X_60FPS_ROOTHALF"); root && root[0] == '0')
-            s_rootHalfOn = false;
-        s_rootModelDraw = runtime.lookupFunction(0x1914B0u);
-        install(runtime, 0x1914B0u, &rootModelDraw60);
-        if (const char *death = std::getenv("PS2X_60FPS_DEATHHALF"); death && death[0] == '0')
-            s_deathHalfOn = false;
-        s_charaDraw = runtime.lookupFunction(0x1C48E0u);
-        install(runtime, 0x1C48E0u, &charaDraw60);
-        if (const char *ice = std::getenv("PS2X_60FPS_ICEHALF"); ice && ice[0] == '0')
-            s_iceHalfOn = false;
-        s_iceUpdateOrig = runtime.lookupFunction(kIceUpdate);
-        install(runtime, kIceUpdate, &iceUpdate60);
-        s_iceDrawOrig = runtime.lookupFunction(kIceDraw);
-        install(runtime, kIceDraw, &iceDraw60);
-        s_iceAlphaOrig = runtime.lookupFunction(kIceAlpha);
-        install(runtime, kIceAlpha, &iceAlpha60);
-        s_iceSegmentOrig = runtime.lookupFunction(kIceSegment);
-        install(runtime, kIceSegment, &iceSegment60);
-        if (const char *trail = std::getenv("PS2X_60FPS_TRAILHALF"); trail && trail[0] == '0')
-            s_trailHalfOn = false;
-        s_trailUpdateOrig = runtime.lookupFunction(kTrailUpdate);
-        install(runtime, kTrailUpdate, &trailUpdate60);
-        s_trailStripOrig = runtime.lookupFunction(kTrailStrip);
-        install(runtime, kTrailStrip, &trailStrip60);
-        if (const char *ray = std::getenv("PS2X_60FPS_RAYHALF"); ray && ray[0] == '0')
-            s_rayHalfOn = false;
+        s_effectModelMatrix = runtime.lookupFunction(sfexa_region::addr(0x190C70u));
+        install(runtime, sfexa_region::addr(0x190C70u), &effectModelMatrix60);
+        s_rootModelDraw = runtime.lookupFunction(sfexa_region::addr(0x1914B0u));
+        // Keep 0x1914B0 permanently in the chain (gated on s_enabled inside rootModelDraw60) so toggling 60/30 fps
+        // never clobbers or bypasses sfexa_engine_hooks::hookModelDrawInst (A1-P1-11).
+        if (s_rootModelDraw)
+            runtime.registerFunction(sfexa_region::addr(0x1914B0u), &rootModelDraw60);
+        s_charaDraw = runtime.lookupFunction(sfexa_region::addr(0x1C48E0u));
+        install(runtime, sfexa_region::addr(0x1C48E0u), &charaDraw60);
+        s_iceUpdateOrig = runtime.lookupFunction(sfexa_region::addr(kIceUpdate));
+        install(runtime, sfexa_region::addr(kIceUpdate), &iceUpdate60);
+        s_iceDrawOrig = runtime.lookupFunction(sfexa_region::addr(kIceDraw));
+        install(runtime, sfexa_region::addr(kIceDraw), &iceDraw60);
+        s_iceAlphaOrig = runtime.lookupFunction(sfexa_region::addr(kIceAlpha));
+        install(runtime, sfexa_region::addr(kIceAlpha), &iceAlpha60);
+        s_iceSegmentOrig = runtime.lookupFunction(sfexa_region::addr(kIceSegment));
+        install(runtime, sfexa_region::addr(kIceSegment), &iceSegment60);
+        s_trailUpdateOrig = runtime.lookupFunction(sfexa_region::addr(kTrailUpdate));
+        install(runtime, sfexa_region::addr(kTrailUpdate), &trailUpdate60);
+        s_trailStripOrig = runtime.lookupFunction(sfexa_region::addr(kTrailStrip));
+        install(runtime, sfexa_region::addr(kTrailStrip), &trailStrip60);
         s_rayEngineOrig = runtime.lookupFunction(kRayEngine);
         install(runtime, kRayEngine, &rayEngine60);
         s_rayPillarOrig = runtime.lookupFunction(kRayPillarDraw);
         install(runtime, kRayPillarDraw, &rayElement60<true>);
         s_rayStreakOrig = runtime.lookupFunction(kRayStreakDraw);
         install(runtime, kRayStreakDraw, &rayElement60<false>);
-        s_particleDraw = runtime.lookupFunction(0x274D90u);
-        install(runtime, 0x274D90u, &particleDraw60);
-        s_particleSpawn = runtime.lookupFunction(0x274A90u);
-        install(runtime, 0x274A90u, &particleSpawn60);
+        s_particleDraw = runtime.lookupFunction(sfexa_region::addr(0x274D90u));
+        install(runtime, sfexa_region::addr(0x274D90u), &particleDraw60);
+        s_particleSpawn = runtime.lookupFunction(sfexa_region::addr(0x274A90u));
+        install(runtime, sfexa_region::addr(0x274A90u), &particleSpawn60);
         s_particleList = runtime.lookupFunction(sfexa_region::addr(0x2C4150u));
         install(runtime, sfexa_region::addr(0x2C4150u), &particleList60);
-        s_listMenuDraw = runtime.lookupFunction(0x222590u);
+        s_listMenuDraw = runtime.lookupFunction(sfexa_region::addr(0x222590u));
         if (s_listMenuDraw)
-            runtime.registerFunction(0x222590u, &listMenuDraw60);
-        s_windowsUpdate = runtime.lookupFunction(0x220EC0u);
-        install(runtime, 0x220EC0u, &windowsUpdate60);
-        s_cameraView = runtime.lookupFunction(0x1DB1B0u);
-        install(runtime, 0x1DB1B0u, &cameraView60);
-        if (std::getenv("PS2X_60FPS_MOVIE"))
-        {
-            s_movieUpload = runtime.lookupFunction(0x1B1C70u);
-            install(runtime, 0x1B1C70u, &movieUploadProbe);
-        }
-        s_yesNoDraw = runtime.lookupFunction(0x273B30u);
-        install(runtime, 0x273B30u, &yesNoDraw60);
-        s_gridAdd = runtime.lookupFunction(0x28C3A0u);
-        install(runtime, 0x28C3A0u, &gridAdd60);
-        s_padReplay = runtime.lookupFunction(0x1AD070u);
-        install(runtime, 0x1AD070u, &padReplay60);
-        s_chargeTime = runtime.lookupFunction(0x1D9B00u);
-        install(runtime, 0x1D9B00u, &chargeTime60);
-        s_charaWalk = runtime.lookupFunction(0x1F8280u);
-        install(runtime, 0x1F8280u, &charaWalk60);
-        s_vectorAdd = runtime.lookupFunction(0x1AB810u);
-        install(runtime, 0x1AB810u, &vectorAdd60);
+            runtime.registerFunction(sfexa_region::addr(0x222590u), &listMenuDraw60);
+        s_windowsUpdate = runtime.lookupFunction(sfexa_region::addr(0x220EC0u));
+        install(runtime, sfexa_region::addr(0x220EC0u), &windowsUpdate60);
+        s_cameraView = runtime.lookupFunction(sfexa_region::addr(0x1DB1B0u));
+        install(runtime, sfexa_region::addr(0x1DB1B0u), &cameraView60);
+        s_yesNoDraw = runtime.lookupFunction(sfexa_region::addr(0x273B30u));
+        install(runtime, sfexa_region::addr(0x273B30u), &yesNoDraw60);
+        s_gridAdd = runtime.lookupFunction(sfexa_region::addr(0x28C3A0u));
+        install(runtime, sfexa_region::addr(0x28C3A0u), &gridAdd60);
+        s_padReplay = runtime.lookupFunction(sfexa_region::addr(0x1AD070u));
+        install(runtime, sfexa_region::addr(0x1AD070u), &padReplay60);
+        s_chargeTime = runtime.lookupFunction(sfexa_region::addr(0x1D9B00u));
+        install(runtime, sfexa_region::addr(0x1D9B00u), &chargeTime60);
+        s_charaWalk = runtime.lookupFunction(sfexa_region::addr(0x1F8280u));
+        install(runtime, sfexa_region::addr(0x1F8280u), &charaWalk60);
+        s_vectorAdd = runtime.lookupFunction(sfexa_region::addr(0x1AB810u));
+        install(runtime, sfexa_region::addr(0x1AB810u), &vectorAdd60);
         int heldUsed = 0;
         for (const Held &spec : kHeld)
         {
-            s_heldOrig[heldUsed] = runtime.lookupFunction(spec.address);
+            const uint32_t addr = sfexa_region::addr(spec.address);
+            s_heldOrig[heldUsed] = runtime.lookupFunction(addr);
             s_heldSpec[heldUsed] = spec;
-            install(runtime, spec.address, kHeldTrampolines[heldUsed++]);
+            install(runtime, addr, kHeldTrampolines[heldUsed++]);
         }
         int spawnerUsed = 0;
         for (const uint32_t address : kTickSpawners)
         {
-            s_tickSpawnerOrig[spawnerUsed] = runtime.lookupFunction(address);
-            install(runtime, address, kTickSpawnerTrampolines[spawnerUsed++]);
+            const uint32_t addr = sfexa_region::addr(address);
+            s_tickSpawnerOrig[spawnerUsed] = runtime.lookupFunction(addr);
+            install(runtime, addr, kTickSpawnerTrampolines[spawnerUsed++]);
         }
         int stepUsed = 0;
         for (const StepCounted &spec : kStepCounted)
         {
-            s_stepOrig[stepUsed] = runtime.lookupFunction(spec.address);
+            const uint32_t addr = sfexa_region::addr(spec.address);
+            s_stepOrig[stepUsed] = runtime.lookupFunction(addr);
             s_stepSpec[stepUsed] = spec;
-            install(runtime, spec.address, kStepTrampolines[stepUsed++]);
+            install(runtime, addr, kStepTrampolines[stepUsed++]);
         }
-        if (const char *fx = std::getenv("PS2X_60FPS_FX30"); fx && fx[0] == '1')
-        {
-            s_fxOn = true;
-            s_fxBatchBegin = runtime.lookupFunction(0x12EBE0u);
-            s_fxBatchEnd = runtime.lookupFunction(0x12EC00u);
-            s_fxModelDraw = runtime.lookupFunction(0x1914B0u);
-            install(runtime, 0x12EBE0u, &fxBatchBegin60);
-            install(runtime, 0x12EC00u, &fxBatchEnd60);
-            install(runtime, 0x1914B0u, &fxModelDraw60);
-            s_fxSetMatrix = runtime.lookupFunction(0x1A7F80u);
-            install(runtime, 0x1A7F80u, &fxSetMatrix60);
-            s_fxObjectCreate = runtime.lookupFunction(0x1A8860u);
-            install(runtime, 0x1A8860u, &fxObjectCreate60);
-            std::fprintf(stderr, "[fx30] on: batches 0x12EBE0, models 0x1914B0, report every 300 field updates\n");
-        }
-        if (std::getenv("PS2X_60FPS_OBJECTS"))
-        {
-            s_groupUpdate = runtime.lookupFunction(0x285C60u);
-            install(runtime, 0x285C60u, &groupUpdateProbe);
-        }
-        if (const char *probe = std::getenv("PS2X_60FPS_CALLERS"))
-        {
-            s_callersAddr = static_cast<uint32_t>(std::strtoul(probe, nullptr, 16));
-            s_callersOrig = runtime.lookupFunction(s_callersAddr);
-            install(runtime, s_callersAddr, &callersProbe);
-        }
-        if (const char *extra = std::getenv("PS2X_60FPS_GATE"))
-            for (char *end = nullptr; *extra; extra = *end ? end + 1 : end)
-            {
-                const uint32_t address = static_cast<uint32_t>(std::strtoul(extra, &end, 16));
-                if (end == extra)
-                    break;
-                gateFunction(runtime, address);
-            }
         {
             ps2x::StateIo s(s_defaults60);
             stateIo60(s);

@@ -11,11 +11,17 @@ namespace SfexaProgressiveTest {
 PS2Runtime::RecompiledFunction resetOriginal{}, buffersOriginal{}, displayOriginal{};
 
 void display480p(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+    const uint32_t entry = sfexa_region::addr(0x1A1F10u);
+    if (ctx->pc != entry) {
+        displayOriginal(rdram, ctx, runtime);
+        return;
+    }
+    const uint32_t ra = GPR_U32(ctx, 31);
     displayOriginal(rdram, ctx, runtime);
     // The title rebuilds DISPLAY directly on every flip, bypassing libgraph.
     // Wait for the real guest return (not a scheduler unwind), then convert
     // NTSC display clocks to DTV's two; preserve 512 source pixels and centering.
-    if (ctx->pc != GPR_U32(ctx, 31)) return;
+    if (ctx->pc != ra) return;
     auto &gs = runtime->memory().gs();
     for (uint64_t *value : {&gs.display1, &gs.display2}) {
         const uint64_t factor = ((*value >> 23) & 15u) + 1u;
@@ -32,7 +38,7 @@ void display480p(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
 }
 
 void reset480p(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
-    if (ctx->pc == 0x100A78u && GPR_U32(ctx, 4) == 0u) {
+    if (ctx->pc == sfexa_region::addr(0x100A78u) && GPR_U32(ctx, 4) == 0u) {
         SET_GPR_U32(ctx, 5, 0u);
         SET_GPR_U32(ctx, 6, 0x50u);
         SET_GPR_U32(ctx, 7, 1u);
@@ -43,7 +49,7 @@ void reset480p(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
 
 void buffers480p(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
     const uint32_t env = GPR_U32(ctx, 4);
-    const bool titleLayout = ctx->pc == 0x101CF8u && GPR_U32(ctx, 5) == 0u &&
+    const bool titleLayout = ctx->pc == sfexa_region::addr(0x101CF8u) && GPR_U32(ctx, 5) == 0u &&
         GPR_U32(ctx, 6) == 512u && GPR_U32(ctx, 7) == 416u &&
         env && env <= 32u * 1024u * 1024u - 0x330u;
     buffersOriginal(rdram, ctx, runtime);
@@ -67,14 +73,17 @@ void buffers480p(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
 
 void apply480p(PS2Runtime &runtime) {
     const char *enabled = std::getenv("PS2X_PROGRESSIVE_TEST");
-    if (!enabled || enabled[0] != '1') return;
-    resetOriginal = runtime.lookupFunction(0x100A78u);
-    buffersOriginal = runtime.lookupFunction(0x101CF8u);
-    displayOriginal = runtime.lookupFunction(0x1A1F10u);
+    if (enabled && enabled[0] == '0') return;
+    const uint32_t resetAddr = sfexa_region::addr(0x100A78u);
+    const uint32_t buffersAddr = sfexa_region::addr(0x101CF8u);
+    const uint32_t displayAddr = sfexa_region::addr(0x1A1F10u);
+    resetOriginal = runtime.lookupFunction(resetAddr);
+    buffersOriginal = runtime.lookupFunction(buffersAddr);
+    displayOriginal = runtime.lookupFunction(displayAddr);
     if (!resetOriginal || !buffersOriginal || !displayOriginal) return;
-    runtime.registerFunction(0x100A78u, reset480p);
-    runtime.registerFunction(0x101CF8u, buffers480p);
-    runtime.registerFunction(0x1A1F10u, display480p);
+    runtime.registerFunction(resetAddr, reset480p);
+    runtime.registerFunction(buffersAddr, buffers480p);
+    runtime.registerFunction(displayAddr, display480p);
 }
 }
 PS2_REGISTER_GAME_OVERRIDE("Shining Force EXA current-renderer progressive test", sfexa_region::kElfName, 0x100008u, 0u, &SfexaProgressiveTest::apply480p)
