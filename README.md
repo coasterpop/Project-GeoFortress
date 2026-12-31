@@ -17,7 +17,7 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 </p>
 
 <p>
-  <a href="#geo-rt-v22-showcase">Video</a> ·
+  <a href="#geo-rt-showcase">Video</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
   <a href="#quick-start">Quick Start</a> ·
@@ -50,13 +50,13 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 
 ---
 
-## Geo RT v2.2 Showcase
+## Geo RT Showcase
 
 <p align="center">
   <a href="https://youtu.be/U5VAZos8LMg">
-    <img src="https://img.youtube.com/vi/U5VAZos8LMg/maxresdefault.jpg" alt="Project Geo-Fortress — Geo RT Showcase on YouTube" width="840" />
+    <img src="https://img.youtube.com/vi/U5VAZos8LMg/maxresdefault.jpg" alt="Project Geo-Fortress — Geo RT v2.0 Showcase on YouTube" width="840" />
   </a><br />
-  <sub><b>Watch on YouTube:</b> <a href="https://youtu.be/U5VAZos8LMg">Project Geo-Fortress — Geo RT Showcase</a></sub>
+  <sub><b>Watch on YouTube:</b> <a href="https://youtu.be/U5VAZos8LMg">Project Geo-Fortress — Geo RT v2.0 Showcase</a></sub>
 </p>
 
 **Geo RT v2.2 (`0.9.2 Beta`)** — Optional 5-pass wavefront Vulkan Ray Query pipeline (`Normal` and `High` quality tiers) driven by a 236-stage lighting database and a 2,820-material PBR database. Features universal dynamic world and VFX orb lights with ReSTIR direct shadows, dark-dungeon warm RT hero lighting, Water V2 (5 optical water classes, shore foam and wet shoreline bands, animated flow advection, feathered dungeon puddles, and 3D translucent icebergs), BRDF V2 (multi-scatter GGX, skin subsurface scattering, ray-traced sky-sheltered rain wetness and ripples, and native PS2 bloom), foliage shadows and self-AO, High-tier 2-ray architectural contact RTAO and 4-pass ray-traced volumetrics, and the upgraded `SVGF+` cross-vendor denoiser alongside NVIDIA DLSS Ray Reconstruction.
