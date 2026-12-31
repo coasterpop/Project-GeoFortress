@@ -1,13 +1,16 @@
-Project Geo-Fortress (0.9.1.1 Beta)
+Project Geo-Fortress (0.9.2 Beta)
 Static Recompilation & Native Windows PC Port of Shining Force EXA (PS2, 2007)
 Repository: https://github.com/coasterpop/Project-GeoFortress
 
 CURRENT STATUS
 Playable on Windows 10/11 (64-bit) at native 60 FPS (with optional high-FPS
-3D interpolation, hardware Geo RT Normal/High, temporal upscaling, and
+3D interpolation, OpenSubdiv geometry tessellation, hardware Geo RT v2.2
+Normal/High with SVGF+ or NVIDIA DLSS Ray Reconstruction, Water V2 + wet
+shorelines, BRDF V2 + skin SSS + rain wetness, temporal upscaling, and
 anti-ringing Lanczos / FSR 1.0 EASU + Hybrid RCAS output scaling) using the
-native Vulkan 1.2+ Geo renderer or paraLLEl-GS. Both USA (NTSC-U / Undub) and
-Japan (NTSC-J) editions are supported side by side.
+unified core Vulkan 1.2+ Geo renderer (resolving AMD GPU black-screen and
+AMD RDNA2 Geo RT pipeline issues) or paraLLEl-GS. Both USA (NTSC-U / Undub)
+and Japan (NTSC-J) editions are supported side by side.
 
 REQUIREMENTS
 - Windows 10 or 11 (64-bit) on an AVX2-capable x64 CPU with a Vulkan 1.2+
@@ -46,15 +49,15 @@ clicks, a custom auto-hiding cursor, and Hold/Toggle walking — configurable in
 both GeoFortress.exe (Settings > Controls) and the in-game F1 Controls tab.
 
 - R1 + Select, Esc, or F1 : Open / close in-game settings menu
-                            (System, Display with Sharp / Smooth / Lanczos AR /
-                             FSR 1.0 EASU & RCAS sharpening, Graphics,
-                             RT & Upscaling with Normal/High RT quality,
-                             Audio & QoL with Pause in menu, Mute in background,
-                             F3 corner position & HD button prompts including
-                             Keyboard & Mouse, Controls for KB/M & Gamepad, and
-                             States manager with 9 preview slots, Overwrite?
-                             confirmation & Undo — 7 languages, embedded OFL
-                             fonts, and Light default / Dark / Auto themes)
+                            (System, General, Display with Sharp / Smooth /
+                             Lanczos AR / FSR 1.0 EASU & RCAS sharpening,
+                             Graphics with OpenSubdiv geometry tessellation,
+                             Ray Tracing with Normal/High RT quality and SVGF+
+                             or NVIDIA DLSS RR denoising, Audio, Controls for
+                             KB/M & Gamepad, and States manager with 9 preview
+                             slots, Overwrite? confirmation & Undo — 7
+                             languages, embedded OFL fonts, and Light default /
+                             Dark / Auto themes)
 - Alt + Enter             : Toggle windowed / borderless fullscreen
 - F2                      : Hide / show gameplay HUD (keeps dialogs & menus)
 - F3                      : Cycle performance overlay
@@ -71,10 +74,14 @@ LAUNCHER FEATURES
   import, plus one-click Save Backup (.zip) in Data & Saves.
 - Extended full-width LargeMap rendering across 16:9, 21:9, and 32:9.
 
-OPTIONAL RT & UPSCALER LIBRARIES
-- Open Settings > RT & Upscaling in GeoFortress.exe to download official
-  AMD FidelityFX FSR 3.1/4 and NVIDIA DLSS 4/4.5 + Ray Reconstruction +
-  Frame Generation libraries into runtime/upscalers/.
+OPTIONAL RT, TESSELLATION & UPSCALER LIBRARIES
+- Geometry tessellation (Settings > Graphics > Geometry tessellation):
+  Off (default), Characters, or All. Selecting All builds a one-time local L0
+  world cache from your installed disc automatically (~30 s; subsequent
+  launches start instantly).
+- Open Settings > Graphics / Ray Tracing in GeoFortress.exe to download
+  official AMD FidelityFX FSR 3.1/4 and NVIDIA DLSS 4/4.5 + Ray Reconstruction
+  + Frame Generation libraries into runtime/upscalers/.
 - DLSS Frame Generation requires NVIDIA RTX 40+ on Windows (2x on RTX 40,
   MFG 3x/4x on RTX 50+) with Hardware-Accelerated GPU Scheduling enabled.
 
@@ -114,6 +121,8 @@ for copyrighted game files or disc images are not supported.
 
 Project Geo-Fortress source code is licensed under GNU GPL-3.0 (LICENSE.txt),
 matching PS2Recomp (https://github.com/ran-j/PS2Recomp). Full third-party
-license texts (libchdr BSD-3-Clause + LZMA, OFL-1.1 fonts, SDL3, FFmpeg
-LGPL-2.1, zlib, brotli, libjxl, libwebp, Dear ImGui, paraLLEl-GS LGPL-3.0,
-Granite, raylib, zstd, SMAA, VMA, Volk) are included in the licenses/ folder.
+license texts (libchdr BSD-3-Clause + LZMA + miniz MIT, OpenSubdiv Apache-2.0,
+AMD FidelityFX SDK MIT, NVIDIA Streamline SDK headers MIT, OFL-1.1 fonts,
+SDL3, FFmpeg LGPL-2.1, zlib, brotli, libjxl, libwebp, Dear ImGui, paraLLEl-GS
+LGPL-3.0, Granite, raylib, zstd, SMAA, VMA, Volk) are included in the
+licenses/ folder.

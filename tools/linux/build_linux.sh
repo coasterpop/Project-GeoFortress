@@ -43,11 +43,10 @@ build_one() {
         exit 1
     fi
 
-    echo "[$tag] Syncing generated sources & overrides..."
+    echo "[$tag] Syncing generated sources..."
     mkdir -p "$runner_src" "$runner_inc"
     rm -f "$runner_src"/*.cpp "$runner_src"/*.h "$runner_inc"/ps2_recompiled_*.h
     cp "$gen_dir"/*.cpp "$runner_src"/
-    cp "$PROJ_DIR/overrides"/*.cpp "$PROJ_DIR/overrides"/*.h "$runner_src"/
     if ls "$gen_dir"/*.h >/dev/null 2>&1; then
         cp "$gen_dir"/*.h "$runner_inc"/
     fi
@@ -66,6 +65,7 @@ build_one() {
         -DSFEXA_REGION_JP="$jp_flag" \
         -DSFEXA_RUNNER_SRC_DIR="$runner_src" \
         -DSFEXA_RUNNER_INC_DIR="$runner_inc" \
+        -DSFEXA_OVERRIDES_DIR="$PROJ_DIR/overrides" \
         "${DXC_ARG[@]}"
 
     echo "[$tag] Building runner ($JOBS jobs)..."

@@ -1,19 +1,35 @@
-param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards, [switch]$DetailedStats, [switch]$Original43, [switch]$SideExpansion = $true, [switch]$Progressive = $true, [switch]$AudioTrace, [switch]$Unmuted, [switch]$VifProfile, [ValidateSet('1','lines','callers','owncallers')][string]$VifHostProfile='1', [string]$Runner = 'C:/sfexa/PS2Recomp/out/build-clang/ps2xRuntime/ps2EntryRunner.exe')
+param([switch]$LoadReference, [string]$Tag = 'blockers', [switch]$DialogTrace, [switch]$Profile, [switch]$VerifyVu, [switch]$KeepCards, [switch]$DetailedStats, [switch]$Original43, [switch]$SideExpansion = $true, [switch]$Progressive = $true, [switch]$AudioTrace, [switch]$Unmuted, [switch]$VifProfile, [ValidateSet('1','lines','callers','owncallers')][string]$VifHostProfile='1', [string]$Runner = 'C:/sfexa/PS2Recomp/out/build-clang/ps2xRuntime/ps2EntryRunner.exe', [switch]$AllowStaleRunner)
 $ErrorActionPreference = 'Stop'
+# Stale-runner guard: always resolve canonical path, verify against live build-clang, and print identity.
+$canonicalRunner = 'C:\sfexa\PS2Recomp\out\build-clang\ps2xRuntime\ps2EntryRunner.exe'
+if (!(Test-Path -LiteralPath $Runner)) {
+    throw "Runner not found: $Runner"
+}
+$resolvedRunner = (Resolve-Path -LiteralPath $Runner).Path
+if (!$AllowStaleRunner -and $env:SFEXA_ALLOW_STALE_RUNNER -ne '1' -and (Test-Path -LiteralPath $canonicalRunner)) {
+    $resolvedCanonical = (Resolve-Path -LiteralPath $canonicalRunner).Path
+    if ($resolvedRunner -ne $resolvedCanonical) {
+        $candItem = Get-Item -LiteralPath $resolvedRunner
+        $canonItem = Get-Item -LiteralPath $resolvedCanonical
+        if ($canonItem.LastWriteTimeUtc -gt $candItem.LastWriteTimeUtc) {
+            throw "Blocked stale runner '$resolvedRunner' ($($candItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))); live build '$resolvedCanonical' is newer ($($canonItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))). Pass -AllowStaleRunner or SFEXA_ALLOW_STALE_RUNNER=1 to override."
+        }
+    }
+}
+$runnerItem = Get-Item -LiteralPath $resolvedRunner
+$runnerSha8 = (Get-FileHash -LiteralPath $resolvedRunner -Algorithm SHA256).Hash.Substring(0, 8)
+Write-Output "[launch] runner=$resolvedRunner sha256=$runnerSha8 size=$($runnerItem.Length) built=$($runnerItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))"
+$Runner = $resolvedRunner
 # A second runner shares control files and invalidates captures.
 if (Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue) {
     throw 'ps2EntryRunner is already running; leave its window and captures intact.'
 }
 $env:PS2X_AUDIO_MUTE = if ($Unmuted) { '0' } else { '1' }
-# Capture the SPU2 mix before device muting and host queue drops.
+# Capture the SPU2 stats when requested.
 if ($AudioTrace) {
-    $audioCapture = Join-Path $PSScriptRoot "../../generated/audio_$Tag"
-    New-Item -ItemType Directory -Force $audioCapture | Out-Null
     $env:PS2X_SPU_STATS = '1'
-    $env:PS2X_AUDIO_DUMP = Join-Path (Resolve-Path $audioCapture).Path 'spu2.s16le'
-    $env:PS2X_SPU_VOICE_TRACE = Join-Path (Resolve-Path $audioCapture).Path 'voices'
 } else {
-    Remove-Item Env:PS2X_SPU_STATS,Env:PS2X_AUDIO_DUMP,Env:PS2X_SPU_VOICE_TRACE -ErrorAction SilentlyContinue
+    Remove-Item Env:PS2X_SPU_STATS -ErrorAction SilentlyContinue
 }
 # Owner-confirmed progressive default; original samplers and current side raster.
 $env:PS2X_480P='0'
@@ -29,10 +45,6 @@ if ($SideExpansion) { $env:PS2X_GIF_VIEWPORT_QWORD='0x2DA' }
 else { Remove-Item Env:PS2X_GIF_VIEWPORT_QWORD,Env:PS2X_SIDE_PACKET_TRACE -ErrorAction SilentlyContinue }
 $env:PS2X_WIDESCREEN='0'
 $env:PS2X_ORIGINAL_43=if ($SideExpansion) { '0' } else { '1' }
-# Detailed GS counters allocate strings/lock a map on millions of VIF/GIF events,
-# and scan VRAM every 120 presents. Keep them explicit even in sampling-profile runs.
-if ($DetailedStats) { $env:PS2X_GS_STATS = '1' }
-else { Remove-Item Env:PS2X_GS_STATS -ErrorAction SilentlyContinue }
 if (!$KeepCards -or !$env:PS2X_MC_ROOT) {
     # Use the existing owner-save working copy; never silently select the empty card.
     $referenceCards = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers_reference'
@@ -44,29 +56,17 @@ if (!$KeepCards -or !$env:PS2X_MC_ROOT) {
 }
 Remove-Item Env:PS2X_PAD_SCRIPT -ErrorAction SilentlyContinue
 Remove-Item Env:PS2X_RUN_TICK,Env:PS2X_BUFFER_HEAP_CAPTURE -ErrorAction SilentlyContinue
-if ($VerifyVu) {
-    $env:PS2X_VU1_VERIFY = '1'
-} elseif (!$env:PS2X_VU1_VERIFY) {
-    # Sample compiled slices in local and automatic cold starts.
-    $env:PS2X_VU1_VERIFY = '2048'
-}
 if ($Profile) {
     # Separate performance diagnosis from hardware-write-watch overhead.
     Remove-Item Env:PS2X_WATCH -ErrorAction SilentlyContinue
-    $env:PS2X_VIF_PROF = '1'
     $env:PS2X_HOST_PROF_VIF1 = $VifHostProfile
 }
-# Normal launches must not inherit intrusive VIF timers/sampling.
+# Normal launches must not inherit intrusive host profiling.
 if (!$Profile) {
-    'PS2X_VIF_PROF','PS2X_HOST_PROF_VIF1','PS2X_HOST_PROF','PS2X_HOST_PROF_GS' | ForEach-Object {
+    'PS2X_HOST_PROF_VIF1','PS2X_HOST_PROF','PS2X_HOST_PROF_GS' | ForEach-Object {
         Remove-Item "Env:$_" -ErrorAction SilentlyContinue
     }
 }
-# Always retain unknown images and update coverage for the next launch.
-if ($VifProfile) { $env:PS2X_VIF_PROF = '1' } # Timers only, after inherited sampling is cleared.
-$vuDump = Join-Path $PSScriptRoot '../../generated/vu1_profile'
-New-Item -ItemType Directory -Force $vuDump | Out-Null
-$env:PS2X_VU1_DUMP = (Resolve-Path $vuDump).Path
 if ($LoadReference) {
     $env:PS2X_MC_ROOT = 'C:/sfexa/Project-GeoFortress/generated/mc_blockers_reference'
     New-Item -ItemType Directory -Force $env:PS2X_MC_ROOT | Out-Null
@@ -79,6 +79,13 @@ if ($Profile) {
     $control = Join-Path $PSScriptRoot '../../generated/ctl_blockers'
     New-Item -ItemType Directory -Force $control | Out-Null
     Remove-Item -LiteralPath (Join-Path $control 'watch.req') -ErrorAction SilentlyContinue
+    $env:PS2X_CONTROL = (Resolve-Path $control).Path
+} elseif (!$env:PS2X_CONTROL) {
+    $control = Join-Path $PSScriptRoot '../../generated/ctl_manual'
+    New-Item -ItemType Directory -Force $control | Out-Null
+    foreach ($stale in @('teleport.req','state_load.req','state_save.req','shot.req','shot_ui.req','user_shot.req','pad.txt','quit.req','watch.req','ram.req','setting.req')) {
+        Remove-Item -LiteralPath (Join-Path $control $stale) -ErrorAction SilentlyContinue
+    }
     $env:PS2X_CONTROL = (Resolve-Path $control).Path
 }
 $runLogDir = if ($env:SFEXA_LAUNCHER_LOG_DIR) { $env:SFEXA_LAUNCHER_LOG_DIR } else { 'C:/sfexa' }

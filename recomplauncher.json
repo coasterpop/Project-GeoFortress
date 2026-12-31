@@ -84,15 +84,15 @@
         "PS2X_DRAW_DISTANCE": "1",
         "PS2X_DISTANCE_CULLING": "original",
         "PS2X_OUTLINES": "1",
+        "PS2X_TESSELLATION": "off",
         "PS2X_PT_MODE": "0",
         "PS2X_RT_QUALITY": "high",
-        "PS2X_PT_DENOISER": "reblur",
+        "PS2X_PT_DENOISER": "svgf",
         "PS2X_UPSCALER": "off",
         "PS2X_UPSCALER_QUALITY": "quality",
         "PS2X_DLSS_PRESET": "auto",
         "PS2X_DLSS_RR_PRESET": "auto",
         "PS2X_FRAME_GEN": "off",
-        "PS2X_UPSCALER_HUD": "0",
         "PS2X_60FPS": "1",
         "PS2X_TARGET_FPS": "60",
         "PS2X_DYNAMIC_FPS": "0",
@@ -109,6 +109,7 @@
         "PS2X_SKIP_INTRO": "off",
         "PS2X_INPUT_PRESET": "classic",
         "PS2X_MOUSE_AIM": "off",
+        "PS2X_MENU_POINT_CLICK": "0",
         "PS2X_CURSOR_AUTOHIDE": "1"
       }
     }
@@ -146,6 +147,110 @@
     "2": "Shining Force EXA disc files (SLUS_215.67 or SLPM_666.46) were not found or failed verification. Set up your disc copy again."
   },
   "settings": [
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "General",
+      "help": "Interface language for the in-game menu and launcher (Auto detects OS language).",
+      "choices": [
+        { "label": "Auto (System)", "set": { "PS2X_LANG": "auto" } },
+        { "label": "中文（简体）", "set": { "PS2X_LANG": "zh" } },
+        { "label": "English", "set": { "PS2X_LANG": "en" } },
+        { "label": "Français", "set": { "PS2X_LANG": "fr" } },
+        { "label": "日本語", "set": { "PS2X_LANG": "ja" } },
+        { "label": "Português", "set": { "PS2X_LANG": "pt" } },
+        { "label": "Русский", "set": { "PS2X_LANG": "ru" } },
+        { "label": "Español", "set": { "PS2X_LANG": "es" } }
+      ],
+      "defaults": { "PS2X_LANG": "auto" }
+    },
+    {
+      "id": "theme",
+      "label": "Theme",
+      "group": "General",
+      "help": "Interface theme for the launcher and all in-game overlays (Auto follows OS).",
+      "choices": [
+        { "label": "Auto (System)", "set": { "PS2X_THEME": "auto" } },
+        { "label": "Light", "set": { "PS2X_THEME": "light" } },
+        { "label": "Dark", "set": { "PS2X_THEME": "dark" } }
+      ],
+      "defaults": { "PS2X_THEME": "light" }
+    },
+    {
+      "id": "perf_overlay",
+      "label": "Performance overlay (F3)",
+      "group": "General",
+      "help": "On-screen FPS, frame time and hardware telemetry style (hotkey: F3).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_SHOW_FPS": "0" } },
+        { "label": "Compact", "set": { "PS2X_SHOW_FPS": "1" } },
+        { "label": "Top Bar (Handheld)", "set": { "PS2X_SHOW_FPS": "bar" } },
+        { "label": "Detailed", "set": { "PS2X_SHOW_FPS": "2" } }
+      ],
+      "defaults": { "PS2X_SHOW_FPS": "1" }
+    },
+    {
+      "id": "fps_pos",
+      "label": "Overlay position",
+      "group": "General",
+      "help": "Screen corner for the performance overlay (applies when Performance overlay is enabled).",
+      "choices": [
+        { "label": "Top right", "set": { "PS2X_FPS_POS": "top_right" } },
+        { "label": "Top left", "set": { "PS2X_FPS_POS": "top_left" } },
+        { "label": "Bottom left", "set": { "PS2X_FPS_POS": "bottom_left" } },
+        { "label": "Bottom right", "set": { "PS2X_FPS_POS": "bottom_right" } }
+      ],
+      "defaults": { "PS2X_FPS_POS": "top_right" }
+    },
+    {
+      "id": "pad_prompts",
+      "label": "Button prompts",
+      "group": "General",
+      "help": "Button icon style for in-game prompts (Geo renderer) and the F1 menu (Auto switches live between gamepad and KB/M).",
+      "choices": [
+        { "label": "Auto", "set": { "PS2X_PAD_PROMPTS": "auto" } },
+        { "label": "PlayStation (×/○)", "set": { "PS2X_PAD_PROMPTS": "ps" } },
+        { "label": "Xbox / Deck (A/B)", "set": { "PS2X_PAD_PROMPTS": "xbox" } },
+        { "label": "Keyboard & Mouse", "set": { "PS2X_PAD_PROMPTS": "kbm" } }
+      ],
+      "defaults": { "PS2X_PAD_PROMPTS": "auto" }
+    },
+    {
+      "id": "hide_hud",
+      "label": "Hide gameplay HUD (F2)",
+      "group": "General",
+      "help": "Hide gameplay HUD (HP/MP, minimap, enemy bars, damage numbers) while keeping dialogs and menus visible (hotkey: F2).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_HIDE_HUD": "0" } },
+        { "label": "On", "set": { "PS2X_HIDE_HUD": "1" } }
+      ],
+      "defaults": { "PS2X_HIDE_HUD": "0" }
+    },
+    {
+      "id": "pause_menu",
+      "label": "Pause in menu",
+      "group": "General",
+      "help": "Pause gameplay while the menu is open (Auto keeps General, Display, Graphics, Ray Tracing & Audio live).",
+      "choices": [
+        { "label": "Auto", "set": { "PS2X_PAUSE_MENU": "auto" } },
+        { "label": "On", "set": { "PS2X_PAUSE_MENU": "on" } },
+        { "label": "Off", "set": { "PS2X_PAUSE_MENU": "off" } }
+      ],
+      "defaults": { "PS2X_PAUSE_MENU": "auto" }
+    },
+    {
+      "id": "skip_intro",
+      "label": "Skip intro",
+      "group": "General",
+      "help": "Automatically skip boot logos, the opening movie, or both on startup.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_SKIP_INTRO": "off" } },
+        { "label": "Logos only", "set": { "PS2X_SKIP_INTRO": "logos" } },
+        { "label": "Intro movie only", "set": { "PS2X_SKIP_INTRO": "movie" } },
+        { "label": "Logos & intro movie", "set": { "PS2X_SKIP_INTRO": "all" } }
+      ],
+      "defaults": { "PS2X_SKIP_INTRO": "off" }
+    },
     {
       "id": "renderer",
       "label": "Renderer",
@@ -245,7 +350,7 @@
       "id": "vsync",
       "label": "VSync",
       "group": "Display",
-      "help": "FIFO sync, low-latency Mailbox (no tearing), or Off (timer / VRR).",
+      "help": "FIFO sync, low-latency Mailbox (no tearing), or Off (timer / VRR). With DLSS FG/MFG, Reflex paces generated frames automatically.",
       "choices": [
         { "label": "On", "set": { "PS2X_PRESENT_PACING": "vsync" } },
         { "label": "Mailbox (fast)", "set": { "PS2X_PRESENT_PACING": "mailbox" } },
@@ -286,6 +391,65 @@
       "when": { "PS2X_GS_BACKEND": "engine" }
     },
     {
+      "id": "upscaler",
+      "label": "Upscaler",
+      "group": "Graphics",
+      "help": "Temporal upscaling for Geo renderer and Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5. On Windows, download official FSR/DLSS DLLs via GeoFortress launcher (Settings > Graphics). On Linux, AMD FSR 3.1 is built-in; run ./GeoFortress.sh --download-upscalers for NVIDIA DLSS.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_UPSCALER": "off" } },
+        { "label": "AMD FSR 3.1/4", "set": { "PS2X_UPSCALER": "fsr" } },
+        { "label": "NVIDIA DLSS 3/4/4.5", "set": { "PS2X_UPSCALER": "dlss" } }
+      ],
+      "defaults": { "PS2X_UPSCALER": "off", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "upscaler_quality",
+      "label": "Upscaler quality",
+      "group": "Graphics",
+      "help": "Internal render scale for FSR / DLSS (from Native AA / DLAA down to Ultra Performance).",
+      "choices": [
+        { "label": "Native AA / DLAA", "set": { "PS2X_UPSCALER_QUALITY": "native" } },
+        { "label": "Quality", "set": { "PS2X_UPSCALER_QUALITY": "quality" } },
+        { "label": "Balanced", "set": { "PS2X_UPSCALER_QUALITY": "balanced" } },
+        { "label": "Performance", "set": { "PS2X_UPSCALER_QUALITY": "performance" } },
+        { "label": "Ultra Performance", "set": { "PS2X_UPSCALER_QUALITY": "ultra_performance" } }
+      ],
+      "defaults": { "PS2X_UPSCALER_QUALITY": "quality", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "dlss_preset",
+      "label": "DLSS SR preset",
+      "group": "Graphics",
+      "help": "Select DLSS 4/4.5 Transformer (K/L/M/J) or fast DLSS 3 CNN (E/F, recommended for RTX 20/30). When DLSS Ray Reconstruction is active, DLSS RR preset is used instead.",
+      "choices": [
+        { "label": "Auto (DLSS 4.5)", "set": { "PS2X_DLSS_PRESET": "auto" } },
+        { "label": "Preset K (DLSS 4)", "set": { "PS2X_DLSS_PRESET": "k" } },
+        { "label": "Preset L (DLSS 4.5 Perf)", "set": { "PS2X_DLSS_PRESET": "l" } },
+        { "label": "Preset M (DLSS 4.5 Gen2)", "set": { "PS2X_DLSS_PRESET": "m" } },
+        { "label": "Preset J (DLSS 4 Sharp)", "set": { "PS2X_DLSS_PRESET": "j" } },
+        { "label": "Preset E (DLSS 3 CNN)", "set": { "PS2X_DLSS_PRESET": "e" } },
+        { "label": "Preset F (DLSS 3 CNN DLAA/UP)", "set": { "PS2X_DLSS_PRESET": "f" } }
+      ],
+      "defaults": { "PS2X_DLSS_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "off" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "dlss" }
+    },
+    {
+      "id": "frame_gen",
+      "label": "Frame generation",
+      "group": "Graphics",
+      "help": "NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+ on Windows; live toggle). Frame rate is the output target: FG renders target / multiplier (minimum 60). Requires 60 FPS game mode.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_FRAME_GEN": "off" } },
+        { "label": "DLSS FG (2x)", "set": { "PS2X_FRAME_GEN": "dlss_fg" } },
+        { "label": "DLSS MFG (3x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_3x" } },
+        { "label": "DLSS MFG (4x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_4x" } }
+      ],
+      "defaults": { "PS2X_FRAME_GEN": "off", "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1" },
+      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1" }
+    },
+    {
       "id": "msaa",
       "label": "MSAA",
       "group": "Graphics",
@@ -309,8 +473,7 @@
         { "label": "FXAA", "set": { "PS2X_POST_AA": "fxaa" } },
         { "label": "SMAA", "set": { "PS2X_POST_AA": "smaa" } }
       ],
-      "defaults": { "PS2X_POST_AA": "off", "PS2X_UPSCALER": "off", "PS2X_FRAME_GEN": "off" },
-      "when": { "PS2X_UPSCALER": "off", "PS2X_FRAME_GEN": "off" }
+      "defaults": { "PS2X_POST_AA": "off" }
     },
     {
       "id": "aniso",
@@ -325,6 +488,57 @@
       ],
       "defaults": { "PS2X_GSN_ANISO": "1", "PS2X_GS_BACKEND": "engine" },
       "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "outlines",
+      "label": "Model outlines",
+      "group": "Graphics",
+      "help": "Controls the cel-shading outline pass on 3D character models.",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_OUTLINES": "0" } },
+        { "label": "Thin (HD)", "set": { "PS2X_OUTLINES": "thin" } },
+        { "label": "Original (PS2)", "set": { "PS2X_OUTLINES": "1" } }
+      ],
+      "defaults": { "PS2X_OUTLINES": "1" }
+    },
+    {
+      "id": "tessellation",
+      "label": "Geometry tessellation",
+      "group": "Graphics",
+      "help": "Smooth curved character or world geometry using OpenSubdiv (Geo renderer).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_TESSELLATION": "off" } },
+        { "label": "Characters", "set": { "PS2X_TESSELLATION": "characters" } },
+        { "label": "All", "set": { "PS2X_TESSELLATION": "all" } }
+      ],
+      "defaults": { "PS2X_TESSELLATION": "off", "PS2X_GS_BACKEND": "engine" },
+      "when": { "PS2X_GS_BACKEND": "engine" }
+    },
+    {
+      "id": "draw_distance",
+      "label": "Draw distance",
+      "group": "Graphics",
+      "help": "Extends character and object visibility distance without changing enemy AI or aggro range.",
+      "choices": [
+        { "label": "1x (Original PS2)", "set": { "PS2X_DRAW_DISTANCE": "1" } },
+        { "label": "1.5x", "set": { "PS2X_DRAW_DISTANCE": "1.5" } },
+        { "label": "2x", "set": { "PS2X_DRAW_DISTANCE": "2" } },
+        { "label": "3x", "set": { "PS2X_DRAW_DISTANCE": "3" } }
+      ],
+      "defaults": { "PS2X_DRAW_DISTANCE": "1" }
+    },
+    {
+      "id": "distance_culling",
+      "label": "Distance haze",
+      "group": "Graphics",
+      "help": "Adjusts how far and how strongly distant scenery fades into the background haze. Does not affect particle or spell effects.",
+      "choices": [
+        { "label": "Original (PS2)", "set": { "PS2X_DISTANCE_CULLING": "original" } },
+        { "label": "Match draw distance", "set": { "PS2X_DISTANCE_CULLING": "match" } },
+        { "label": "Light haze", "set": { "PS2X_DISTANCE_CULLING": "light" } },
+        { "label": "Off", "set": { "PS2X_DISTANCE_CULLING": "off" } }
+      ],
+      "defaults": { "PS2X_DISTANCE_CULLING": "original" }
     },
     {
       "id": "sprite_filter",
@@ -354,59 +568,22 @@
       "id": "anti_blur",
       "label": "PS2 anti-blur",
       "group": "Graphics",
-      "help": "Removes PS2 interlace and half-pixel anti-flicker softening.",
+      "help": "Removes PS2 interlace and half-pixel anti-flicker softening (paraLLEl-GS only).",
       "choices": [
         { "label": "On", "set": { "PS2X_ANTI_BLUR": "1" } },
         { "label": "Off", "set": { "PS2X_ANTI_BLUR": "0" } }
       ],
-      "defaults": { "PS2X_ANTI_BLUR": "1" }
-    },
-    {
-      "id": "draw_distance",
-      "label": "Draw distance",
-      "group": "Graphics",
-      "help": "Extends character and object visibility distance without changing enemy AI or aggro range.",
-      "choices": [
-        { "label": "1x (Original PS2)", "set": { "PS2X_DRAW_DISTANCE": "1" } },
-        { "label": "1.5x", "set": { "PS2X_DRAW_DISTANCE": "1.5" } },
-        { "label": "2x", "set": { "PS2X_DRAW_DISTANCE": "2" } },
-        { "label": "3x", "set": { "PS2X_DRAW_DISTANCE": "3" } }
-      ],
-      "defaults": { "PS2X_DRAW_DISTANCE": "1" }
-    },
-    {
-      "id": "distance_culling",
-      "label": "Distance culling",
-      "group": "Graphics",
-      "help": "Adjusts how far and how strongly distant scenery fades into the background haze. Does not affect particle or spell effects.",
-      "choices": [
-        { "label": "Original (PS2)", "set": { "PS2X_DISTANCE_CULLING": "original" } },
-        { "label": "Match draw distance", "set": { "PS2X_DISTANCE_CULLING": "match" } },
-        { "label": "Light haze", "set": { "PS2X_DISTANCE_CULLING": "light" } },
-        { "label": "Off", "set": { "PS2X_DISTANCE_CULLING": "off" } }
-      ],
-      "defaults": { "PS2X_DISTANCE_CULLING": "original" }
-    },
-    {
-      "id": "outlines",
-      "label": "Model outlines",
-      "group": "Graphics",
-      "help": "Controls the cel-shading outline pass on 3D character models.",
-      "choices": [
-        { "label": "Off", "set": { "PS2X_OUTLINES": "0" } },
-        { "label": "Thin (HD)", "set": { "PS2X_OUTLINES": "thin" } },
-        { "label": "Original (PS2)", "set": { "PS2X_OUTLINES": "1" } }
-      ],
-      "defaults": { "PS2X_OUTLINES": "1" }
+      "defaults": { "PS2X_ANTI_BLUR": "1", "PS2X_GS_BACKEND": "parallel" },
+      "when": { "PS2X_GS_BACKEND": "parallel" }
     },
     {
       "id": "ray_tracing",
-      "label": "Ray tracing",
-      "group": "RT & Upscaling",
+      "label": "Geo RT",
+      "group": "Ray Tracing",
       "help": "Real-time hardware ray-traced soft shadows, reflections, and GI (Geo renderer, requires RT GPU).",
       "choices": [
         { "label": "Off", "set": { "PS2X_PT_MODE": "0" } },
-        { "label": "Geo RT", "set": { "PS2X_PT_MODE": "2" } }
+        { "label": "On", "set": { "PS2X_PT_MODE": "2" } }
       ],
       "defaults": { "PS2X_PT_MODE": "0", "PS2X_GS_BACKEND": "engine" },
       "when": { "PS2X_GS_BACKEND": "engine" }
@@ -414,7 +591,7 @@
     {
       "id": "rt_quality",
       "label": "RT quality",
-      "group": "RT & Upscaling",
+      "group": "Ray Tracing",
       "help": "Normal: soft shadows, reflections, GI & refraction. High: adds deep RTAO, RT-lit reflections & volumetric lighting.",
       "choices": [
         { "label": "Normal", "set": { "PS2X_RT_QUALITY": "normal" } },
@@ -426,65 +603,19 @@
     {
       "id": "rt_denoiser",
       "label": "RT denoiser",
-      "group": "RT & Upscaling",
-      "help": "Cross-vendor ReBLUR (default), NVIDIA DLSS Ray Reconstruction (requires DLSS active), or fast SVGF.",
+      "group": "Ray Tracing",
+      "help": "RT denoiser: cross-vendor SVGF+ or NVIDIA DLSS Ray Reconstruction.",
       "choices": [
-        { "label": "ReBLUR (Cross-Vendor)", "set": { "PS2X_PT_DENOISER": "reblur" } },
-        { "label": "NVIDIA DLSS RR (4/4.5)", "set": { "PS2X_PT_DENOISER": "dlss_rr" } },
-        { "label": "SVGF (Fast)", "set": { "PS2X_PT_DENOISER": "svgf" } }
+        { "label": "SVGF+ (Cross-Vendor)", "set": { "PS2X_PT_DENOISER": "svgf" } },
+        { "label": "NVIDIA DLSS RR (4/4.5)", "set": { "PS2X_PT_DENOISER": "dlss_rr" } }
       ],
-      "defaults": { "PS2X_PT_DENOISER": "reblur", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0" },
+      "defaults": { "PS2X_PT_DENOISER": "svgf", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0" },
       "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2" }
-    },
-    {
-      "id": "upscaler",
-      "label": "Upscaler",
-      "group": "RT & Upscaling",
-      "help": "Temporal upscaling for Geo renderer and Geo RT: AMD FSR 3.1/4 or NVIDIA DLSS 3/4/4.5. On Windows, download official FSR/DLSS DLLs via GeoFortress launcher (Settings > RT & Upscaling). On Linux, AMD FSR 3.1 is built-in; run ./GeoFortress.sh --download-upscalers for NVIDIA DLSS.",
-      "choices": [
-        { "label": "Off", "set": { "PS2X_UPSCALER": "off" } },
-        { "label": "AMD FSR 3.1/4", "set": { "PS2X_UPSCALER": "fsr" } },
-        { "label": "NVIDIA DLSS 3/4/4.5", "set": { "PS2X_UPSCALER": "dlss" } }
-      ],
-      "defaults": { "PS2X_UPSCALER": "off", "PS2X_GS_BACKEND": "engine" },
-      "when": { "PS2X_GS_BACKEND": "engine" }
-    },
-    {
-      "id": "upscaler_quality",
-      "label": "Upscaler quality",
-      "group": "RT & Upscaling",
-      "help": "Internal render scale for FSR / DLSS (from Native AA / DLAA down to Ultra Performance).",
-      "choices": [
-        { "label": "Native AA / DLAA", "set": { "PS2X_UPSCALER_QUALITY": "native" } },
-        { "label": "Quality", "set": { "PS2X_UPSCALER_QUALITY": "quality" } },
-        { "label": "Balanced", "set": { "PS2X_UPSCALER_QUALITY": "balanced" } },
-        { "label": "Performance", "set": { "PS2X_UPSCALER_QUALITY": "performance" } },
-        { "label": "Ultra Performance", "set": { "PS2X_UPSCALER_QUALITY": "ultra_performance" } }
-      ],
-      "defaults": { "PS2X_UPSCALER_QUALITY": "quality", "PS2X_GS_BACKEND": "engine" },
-      "when": { "PS2X_GS_BACKEND": "engine" }
-    },
-    {
-      "id": "dlss_preset",
-      "label": "DLSS model preset",
-      "group": "RT & Upscaling",
-      "help": "Select DLSS 4/4.5 Transformer (K/L/M/J) or fast DLSS 3 CNN (E/F, recommended for RTX 20/30).",
-      "choices": [
-        { "label": "Auto (DLSS 4.5)", "set": { "PS2X_DLSS_PRESET": "auto" } },
-        { "label": "Preset K (DLSS 4)", "set": { "PS2X_DLSS_PRESET": "k" } },
-        { "label": "Preset L (DLSS 4.5 Perf)", "set": { "PS2X_DLSS_PRESET": "l" } },
-        { "label": "Preset M (DLSS 4.5 Gen2)", "set": { "PS2X_DLSS_PRESET": "m" } },
-        { "label": "Preset J (DLSS 4 Sharp)", "set": { "PS2X_DLSS_PRESET": "j" } },
-        { "label": "Preset E (DLSS 3 CNN)", "set": { "PS2X_DLSS_PRESET": "e" } },
-        { "label": "Preset F (DLSS 3 CNN DLAA/UP)", "set": { "PS2X_DLSS_PRESET": "f" } }
-      ],
-      "defaults": { "PS2X_DLSS_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "off" },
-      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_UPSCALER": "dlss" }
     },
     {
       "id": "dlss_rr_preset",
       "label": "DLSS RR preset",
-      "group": "RT & Upscaling",
+      "group": "Ray Tracing",
       "help": "Select DLSS Ray Reconstruction Transformer preset: D / E (DLSS 4.0) or F (DLSS 4.5, default).",
       "choices": [
         { "label": "Auto (DLSS 4.5 F)", "set": { "PS2X_DLSS_RR_PRESET": "auto" } },
@@ -492,27 +623,13 @@
         { "label": "Preset E (DLSS 4 RR)", "set": { "PS2X_DLSS_RR_PRESET": "e" } },
         { "label": "Preset F (DLSS 4.5 RR)", "set": { "PS2X_DLSS_RR_PRESET": "f" } }
       ],
-      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0", "PS2X_UPSCALER": "off", "PS2X_PT_DENOISER": "reblur" },
+      "defaults": { "PS2X_DLSS_RR_PRESET": "auto", "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "0", "PS2X_UPSCALER": "off", "PS2X_PT_DENOISER": "svgf" },
       "when": { "PS2X_GS_BACKEND": "engine", "PS2X_PT_MODE": "2", "PS2X_UPSCALER": "dlss", "PS2X_PT_DENOISER": "dlss_rr" }
-    },
-    {
-      "id": "frame_gen",
-      "label": "Frame generation",
-      "group": "RT & Upscaling",
-      "help": "NVIDIA DLSS Frame Generation (2x on RTX 40+, MFG 3x/4x on RTX 50+ on Windows; live toggle). Frame rate is the output target: FG renders target / multiplier (minimum 60). Requires 60 FPS game mode.",
-      "choices": [
-        { "label": "Off", "set": { "PS2X_FRAME_GEN": "off" } },
-        { "label": "DLSS FG (2x)", "set": { "PS2X_FRAME_GEN": "dlss_fg" } },
-        { "label": "DLSS MFG (3x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_3x" } },
-        { "label": "DLSS MFG (4x)", "set": { "PS2X_FRAME_GEN": "dlss_mfg_4x" } }
-      ],
-      "defaults": { "PS2X_FRAME_GEN": "off", "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1" },
-      "when": { "PS2X_GS_BACKEND": "engine", "PS2X_60FPS": "1" }
     },
     {
       "id": "audio_volume",
       "label": "Master volume",
-      "group": "Audio & QoL",
+      "group": "Audio",
       "help": "Overall game audio output volume (0% to 100%, 5% steps).",
       "choices": [
         { "label": "100%", "set": { "PS2X_AUDIO_VOLUME": "100" } },
@@ -542,7 +659,7 @@
     {
       "id": "audio_mute",
       "label": "Mute audio (M)",
-      "group": "Audio & QoL",
+      "group": "Audio",
       "help": "Enable or mute game audio (can also be toggled in-game with M).",
       "choices": [
         { "label": "Off", "set": { "PS2X_AUDIO_MUTE": "0" } },
@@ -553,7 +670,7 @@
     {
       "id": "mute_bg",
       "label": "Mute in background",
-      "group": "Audio & QoL",
+      "group": "Audio",
       "help": "Automatically mute game audio when the window loses focus.",
       "choices": [
         { "label": "On", "set": { "PS2X_MUTE_BG": "1" } },
@@ -562,21 +679,9 @@
       "defaults": { "PS2X_MUTE_BG": "1" }
     },
     {
-      "id": "pause_menu",
-      "label": "Pause in menu",
-      "group": "Audio & QoL",
-      "help": "Pause gameplay and audio while the menu is open (Auto keeps Display, Graphics & RT tabs live).",
-      "choices": [
-        { "label": "Auto", "set": { "PS2X_PAUSE_MENU": "auto" } },
-        { "label": "On", "set": { "PS2X_PAUSE_MENU": "on" } },
-        { "label": "Off", "set": { "PS2X_PAUSE_MENU": "off" } }
-      ],
-      "defaults": { "PS2X_PAUSE_MENU": "auto" }
-    },
-    {
       "id": "audio_interp",
       "label": "Audio interpolation",
-      "group": "Audio & QoL",
+      "group": "Audio",
       "help": "SPU2 voice resampling filter: authentic PS2 Gaussian, Cubic Hermite, or 8-tap Windowed Sinc.",
       "choices": [
         { "label": "Gaussian (PS2)", "set": { "PS2X_AUDIO_INTERP": "gaussian" } },
@@ -584,98 +689,6 @@
         { "label": "Sinc (8-tap)", "set": { "PS2X_AUDIO_INTERP": "sinc" } }
       ],
       "defaults": { "PS2X_AUDIO_INTERP": "sinc" }
-    },
-    {
-      "id": "language",
-      "label": "Language",
-      "group": "Audio & QoL",
-      "help": "Interface language for the in-game menu and launcher (Auto detects OS language).",
-      "choices": [
-        { "label": "Auto (System)", "set": { "PS2X_LANG": "auto" } },
-        { "label": "中文（简体）", "set": { "PS2X_LANG": "zh" } },
-        { "label": "English", "set": { "PS2X_LANG": "en" } },
-        { "label": "Français", "set": { "PS2X_LANG": "fr" } },
-        { "label": "日本語", "set": { "PS2X_LANG": "ja" } },
-        { "label": "Português", "set": { "PS2X_LANG": "pt" } },
-        { "label": "Русский", "set": { "PS2X_LANG": "ru" } },
-        { "label": "Español", "set": { "PS2X_LANG": "es" } }
-      ],
-      "defaults": { "PS2X_LANG": "auto" }
-    },
-    {
-      "id": "theme",
-      "label": "Theme",
-      "group": "Audio & QoL",
-      "help": "Interface theme for the launcher and all in-game overlays (Auto follows OS).",
-      "choices": [
-        { "label": "Auto (System)", "set": { "PS2X_THEME": "auto" } },
-        { "label": "Light", "set": { "PS2X_THEME": "light" } },
-        { "label": "Dark", "set": { "PS2X_THEME": "dark" } }
-      ],
-      "defaults": { "PS2X_THEME": "light" }
-    },
-    {
-      "id": "perf_overlay",
-      "label": "Performance overlay (F3)",
-      "group": "Audio & QoL",
-      "help": "On-screen FPS, frame time and hardware telemetry style (hotkey: F3).",
-      "choices": [
-        { "label": "Off", "set": { "PS2X_SHOW_FPS": "0" } },
-        { "label": "Compact", "set": { "PS2X_SHOW_FPS": "1" } },
-        { "label": "Top Bar (Handheld)", "set": { "PS2X_SHOW_FPS": "bar" } },
-        { "label": "Detailed", "set": { "PS2X_SHOW_FPS": "2" } }
-      ],
-      "defaults": { "PS2X_SHOW_FPS": "1" }
-    },
-    {
-      "id": "fps_pos",
-      "label": "Overlay position",
-      "group": "Audio & QoL",
-      "help": "Screen corner for the Compact and Detailed performance overlay.",
-      "choices": [
-        { "label": "Top right", "set": { "PS2X_FPS_POS": "top_right" } },
-        { "label": "Top left", "set": { "PS2X_FPS_POS": "top_left" } },
-        { "label": "Bottom left", "set": { "PS2X_FPS_POS": "bottom_left" } },
-        { "label": "Bottom right", "set": { "PS2X_FPS_POS": "bottom_right" } }
-      ],
-      "defaults": { "PS2X_FPS_POS": "top_right" }
-    },
-    {
-      "id": "pad_prompts",
-      "label": "Button prompts",
-      "group": "Audio & QoL",
-      "help": "Button icon style for in-game prompts (Geo renderer) and the F1 menu (Auto switches live between gamepad and KB/M).",
-      "choices": [
-        { "label": "Auto", "set": { "PS2X_PAD_PROMPTS": "auto" } },
-        { "label": "PlayStation (×/○)", "set": { "PS2X_PAD_PROMPTS": "ps" } },
-        { "label": "Xbox / Deck (A/B)", "set": { "PS2X_PAD_PROMPTS": "xbox" } },
-        { "label": "Keyboard & Mouse", "set": { "PS2X_PAD_PROMPTS": "kbm" } }
-      ],
-      "defaults": { "PS2X_PAD_PROMPTS": "auto" }
-    },
-    {
-      "id": "hide_hud",
-      "label": "Hide gameplay HUD (F2)",
-      "group": "Audio & QoL",
-      "help": "Hide gameplay HUD (HP/MP, minimap, enemy bars, damage numbers) while keeping dialogs and menus visible (hotkey: F2).",
-      "choices": [
-        { "label": "Off", "set": { "PS2X_HIDE_HUD": "0" } },
-        { "label": "On", "set": { "PS2X_HIDE_HUD": "1" } }
-      ],
-      "defaults": { "PS2X_HIDE_HUD": "0" }
-    },
-    {
-      "id": "skip_intro",
-      "label": "Skip intro",
-      "group": "Audio & QoL",
-      "help": "Automatically skip boot logos, the opening movie, or both on startup.",
-      "choices": [
-        { "label": "Off", "set": { "PS2X_SKIP_INTRO": "off" } },
-        { "label": "Logos only", "set": { "PS2X_SKIP_INTRO": "logos" } },
-        { "label": "Intro movie only", "set": { "PS2X_SKIP_INTRO": "movie" } },
-        { "label": "Logos & intro movie", "set": { "PS2X_SKIP_INTRO": "all" } }
-      ],
-      "defaults": { "PS2X_SKIP_INTRO": "off" }
     },
     {
       "id": "input_preset",
@@ -701,6 +714,17 @@
         { "label": "Aim Only", "set": { "PS2X_MOUSE_AIM": "aim_only" } }
       ],
       "defaults": { "PS2X_MOUSE_AIM": "off" }
+    },
+    {
+      "id": "menu_point_click",
+      "label": "Menu point-and-click (Experimental)",
+      "group": "Controls",
+      "help": "Hover and click menu choices directly on supported screens (Title, dialogs, Game Over).",
+      "choices": [
+        { "label": "Off", "set": { "PS2X_MENU_POINT_CLICK": "0" } },
+        { "label": "On", "set": { "PS2X_MENU_POINT_CLICK": "1" } }
+      ],
+      "defaults": { "PS2X_MENU_POINT_CLICK": "0" }
     },
     {
       "id": "cursor_autohide",
@@ -743,7 +767,7 @@
       "id": "cache",
       "label": "Shader cache",
       "help": "Cached Vulkan pipelines. Clear only if graphics look wrong after an update.",
-      "clear": "data/cache"
+      "clear": "data/cache/shaders"
     }
   ]
 }

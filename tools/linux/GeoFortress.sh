@@ -11,8 +11,18 @@
 #   ./GeoFortress.sh --check-gpu               (Print Vulkan GPU / driver compatibility report)
 set -euo pipefail
 
+CALLER_PWD="$PWD"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+
+resolve_caller_path() {
+    local p="$1"
+    if [[ -z "$p" || "$p" == /* ]]; then
+        printf '%s\n' "$p"
+    else
+        printf '%s/%s\n' "${CALLER_PWD%/}" "$p"
+    fi
+}
 
 # Ensure bundled shared libraries (if any) next to the script are found
 export LD_LIBRARY_PATH="$SCRIPT_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -147,6 +157,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+[[ -n "$GAME_ARG" ]] && GAME_ARG="$(resolve_caller_path "$GAME_ARG")"
+[[ -n "$POSITIONAL_ARG" ]] && POSITIONAL_ARG="$(resolve_caller_path "$POSITIONAL_ARG")"
+
 RECOMP_DATA="${RECOMPLAUNCHER_DATA:-}"
 UNDER_RECOMP="${RECOMPLAUNCHER:-0}"
 
@@ -203,64 +216,45 @@ if [[ "$MODE" == "download_upscalers" ]]; then
     has_nvidia=0
     if [[ -r /proc/driver/nvidia/version ]]; then
         has_nvidia=1
-    elif command -v lspci >/dev/null 2>&1 && lspci 2>/dev/null | grep -qi 'nvidia'; then
-        has_nvidia=1
+    elif command -v lspci >/dev/null 2>&1; then
+        lspci_out="$(lspci 2>/dev/null || true)"
+        if [[ "${lspci_out,,}" == *nvidia* ]]; then
+            has_nvidia=1
+        fi
     fi
     if [[ "$has_nvidia" -eq 0 ]]; then
         echo "Warning: No NVIDIA GPU / driver detected. NVIDIA DLSS requires an NVIDIA RTX GPU (AMD FSR 3.1 is already built into Linux binaries)." >&2
     fi
-    TAG="$(curl -fsSL -H 'User-Agent: Project-GeoFortress' 'https://api.github.com/repos/NVIDIA/DLSS/releases/latest' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
-    [[ -n "$TAG" ]] || TAG="v310.9.16"
+    TAG="$(curl -fsSL --connect-timeout 15 --max-time 60 --proto '=https' -H 'User-Agent: Project-GeoFortress' 'https://api.github.com/repos/NVIDIA/DLSS/releases/latest' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+    if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]]; then
+        TAG="v310.9.16"
+    fi
     VER="${TAG#v}"
     is_valid_elf() {
         [[ -s "$1" && "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]]
     }
     LIB_NAME="libnvidia-ngx-dlss.so.${VER}"
-    RR_NAME="libnvidia-ngx-dlssd.so.${VER}"
     NEED_SR=1
-    NEED_RR=1
     if [[ "$FORCE_DOWNLOAD" -eq 0 ]] && is_valid_elf "$UPS_DIR/$LIB_NAME"; then
         NEED_SR=0
         ln -sf "$LIB_NAME" "$UPS_DIR/libnvidia-ngx-dlss.so"
     fi
-    if [[ "$FORCE_DOWNLOAD" -eq 0 ]] && is_valid_elf "$UPS_DIR/$RR_NAME"; then
-        NEED_RR=0
-        ln -sf "$RR_NAME" "$UPS_DIR/libnvidia-ngx-dlssd.so"
-    fi
-    if [[ "$NEED_SR" -eq 0 && "$NEED_RR" -eq 0 ]]; then
-        echo "NVIDIA DLSS ${TAG} (SR + RR) is already installed in ${UPS_DIR} (pass --force to re-download)."
+    if [[ "$NEED_SR" -eq 0 ]]; then
+        echo "NVIDIA DLSS ${TAG} is already installed in ${UPS_DIR} (pass --force to re-download)."
         exit 0
     fi
-    if [[ "$NEED_SR" -eq 1 ]]; then
-        URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${LIB_NAME}"
-        echo "Downloading official NVIDIA DLSS ${TAG} (${LIB_NAME}) into ${UPS_DIR}..."
-        LIB_TMP="$UPS_DIR/${LIB_NAME}.tmp"
+    URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${LIB_NAME}"
+    echo "Downloading official NVIDIA DLSS ${TAG} (${LIB_NAME}) into ${UPS_DIR}..."
+    LIB_TMP="$UPS_DIR/${LIB_NAME}.tmp"
+    rm -f "$LIB_TMP"
+    if ! curl -fL --connect-timeout 15 --max-time 180 --proto '=https' --progress-bar "$URL" -o "$LIB_TMP" || ! is_valid_elf "$LIB_TMP"; then
         rm -f "$LIB_TMP"
-        if ! curl -fL --progress-bar "$URL" -o "$LIB_TMP" || ! is_valid_elf "$LIB_TMP"; then
-            rm -f "$LIB_TMP"
-            echo "Error: Failed to download valid ELF library ${LIB_NAME}." >&2
-            exit 1
-        fi
-        mv -f "$LIB_TMP" "$UPS_DIR/$LIB_NAME"
-        ln -sf "$LIB_NAME" "$UPS_DIR/libnvidia-ngx-dlss.so"
+        echo "Error: Failed to download valid ELF library ${LIB_NAME}." >&2
+        exit 1
     fi
-    if [[ "$NEED_RR" -eq 1 ]]; then
-        RR_URL="https://raw.githubusercontent.com/NVIDIA/DLSS/${TAG}/lib/Linux_x86_64/rel/${RR_NAME}"
-        RR_TMP="$UPS_DIR/${RR_NAME}.tmp"
-        rm -f "$RR_TMP"
-        echo "Downloading official NVIDIA DLSS Ray Reconstruction ${TAG} (${RR_NAME})..."
-        if curl -fL --progress-bar "$RR_URL" -o "$RR_TMP" && is_valid_elf "$RR_TMP"; then
-            mv -f "$RR_TMP" "$UPS_DIR/$RR_NAME"
-            ln -sf "$RR_NAME" "$UPS_DIR/libnvidia-ngx-dlssd.so"
-            echo "Done: $UPS_DIR/$LIB_NAME + $UPS_DIR/$RR_NAME"
-        else
-            rm -f "$RR_TMP"
-            echo "Warning: Failed to download valid DLSS Ray Reconstruction library (${RR_NAME}); DLSS Super Resolution is installed." >&2
-            echo "Done: $UPS_DIR/$LIB_NAME"
-        fi
-    else
-        echo "Done: $UPS_DIR/$LIB_NAME + $UPS_DIR/$RR_NAME"
-    fi
+    mv -f "$LIB_TMP" "$UPS_DIR/$LIB_NAME"
+    ln -sf "$LIB_NAME" "$UPS_DIR/libnvidia-ngx-dlss.so"
+    echo "Done: $UPS_DIR/$LIB_NAME"
     exit 0
 fi
 
@@ -372,7 +366,11 @@ extract_disc_image() {
     fi
     mkdir -p "$dest"
     if [[ "$MODE" != "prepare" ]]; then
-        echo "[GeoFortress] Extracting disc image: $img -> $dest"
+        if [[ "${SteamDeck:-0}" == "1" ]]; then
+            echo "[GeoFortress] Extracting $(basename -- "$img") (first-time setup, please wait)..."
+        else
+            echo "[GeoFortress] Extracting disc image: $img -> $dest"
+        fi
     fi
     if [[ "$UNDER_RECOMP" != "1" && "$MODE" == "standalone" && -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && "${SteamDeck:-0}" != "1" ]] && command -v zenity >/dev/null 2>&1; then
         local ext_rc=0
@@ -508,8 +506,11 @@ if [[ "$MODE" == "prepare" ]]; then
     if [[ -d "$SRC" ]]; then
         echo "progress 0.15 Copying extracted Shining Force EXA disc files..."
         SRC_REAL="$(cd -- "$SRC" && pwd -P)"
-        DATA_REAL="$(cd -- "$SCRIPT_DIR/data" && pwd -P)"
-        if [[ -z "$RECOMP_DATA" && "$SRC_REAL" == "$DATA_REAL" ]]; then
+        DATA_REAL=""
+        if [[ -z "$RECOMP_DATA" && -d "$SCRIPT_DIR/data" ]]; then
+            DATA_REAL="$(cd -- "$SCRIPT_DIR/data" && pwd -P)"
+        fi
+        if [[ -z "$RECOMP_DATA" && -n "$DATA_REAL" && "$SRC_REAL" == "$DATA_REAL" ]]; then
             # Avoid copying sibling installed region folders or disc images when --game=./data is passed directly.
             while IFS= read -r -d '' item; do
                 base="$(basename -- "$item")"
@@ -603,22 +604,16 @@ else
         fi
     fi
 
-    # Auto-extract any unextracted disc images (.chd, .iso, .cue, .bin, .img) placed inside ./data/ or next to GeoFortress.sh
+    # Auto-extract any unextracted disc images (.chd, .iso, .cue, .bin, .img) placed inside ./data/ or next to GeoFortress.sh.
+    # Supports adding a second region (e.g. dropping JP .chd next to an existing US install) while skipping already-extracted images (M-P3-11).
     if [[ -z "$ELF_PATH" ]]; then
         HAS_EXISTING_US=""
         HAS_EXISTING_JP=""
         [[ -d "$SCRIPT_DIR/data/game_us" ]] && HAS_EXISTING_US="$(find_elf_in_dir "$SCRIPT_DIR/data/game_us" || true)"
         [[ -d "$SCRIPT_DIR/data/game_jp" ]] && HAS_EXISTING_JP="$(find_elf_in_dir "$SCRIPT_DIR/data/game_jp" || true)"
-        HAS_EXISTING_ANY="$HAS_EXISTING_US$HAS_EXISTING_JP"
-        if [[ -z "$HAS_EXISTING_ANY" ]]; then
-            for cand_dir in "$SCRIPT_DIR/data" "$SCRIPT_DIR/data/game" "$SCRIPT_DIR"; do
-                [[ -d "$cand_dir" ]] || continue
-                tmp_elf="$(find_elf_in_dir "$cand_dir" || true)"
-                if [[ -n "$tmp_elf" ]]; then HAS_EXISTING_ANY="$tmp_elf"; break; fi
-            done
-        fi
 
-        if [[ -z "$HAS_EXISTING_ANY" ]]; then
+        if [[ -z "$HAS_EXISTING_US" || -z "$HAS_EXISTING_JP" ]]; then
+            EXTRACTED_STAMP="$SCRIPT_DIR/data/.extracted_images"
             shopt -s nullglob nocaseglob
             RAW_IMAGES=(
                 "$SCRIPT_DIR/data/"*.chd "$SCRIPT_DIR/data/"*.iso "$SCRIPT_DIR/data/"*.cue "$SCRIPT_DIR/data/"*.bin "$SCRIPT_DIR/data/"*.img
@@ -658,11 +653,19 @@ else
                         continue
                     fi
                 fi
+                cand_sig="${cand_base}|$(stat -c'%s|%Y' "$cand" 2>/dev/null || echo 0)"
+                if [[ -f "$EXTRACTED_STAMP" ]] && grep -Fqx -- "$cand_sig" "$EXTRACTED_STAMP" 2>/dev/null; then
+                    continue
+                fi
                 IMAGES+=("$cand")
             done
             if [[ ${#IMAGES[@]} -ge 1 ]]; then
+                mkdir -p "$SCRIPT_DIR/data"
                 for img_cand in "${IMAGES[@]}"; do
-                    extract_into_data_dir "$img_cand" "$SCRIPT_DIR/data" || true
+                    if extract_into_data_dir "$img_cand" "$SCRIPT_DIR/data"; then
+                        img_sig="$(basename -- "$img_cand")|$(stat -c'%s|%Y' "$img_cand" 2>/dev/null || echo 0)"
+                        printf '%s\n' "$img_sig" >> "$EXTRACTED_STAMP" 2>/dev/null || true
+                    fi
                 done
             fi
         fi
@@ -746,16 +749,20 @@ LOG_DIR="$SCRIPT_DIR/logs"
 if [[ -n "$RECOMP_DATA" ]]; then
     SAVES_DIR="$RECOMP_DATA/saves"
     CACHE_DIR="$RECOMP_DATA/cache"
+    SHADER_CACHE_DIR="$CACHE_DIR/shaders"
     LOG_DIR="$RECOMP_DATA/logs"
     EXT_INI="$RECOMP_DATA/ps2EntryRunner.settings.ini"
 
-    mkdir -p "$SAVES_DIR/mc0" "$SAVES_DIR/mc1" "$SAVES_DIR/states" "$RECOMP_DATA/screenshots" "$CACHE_DIR" "$LOG_DIR"
+    mkdir -p "$SAVES_DIR/mc0" "$SAVES_DIR/mc1" "$SAVES_DIR/states" "$RECOMP_DATA/screenshots" "$CACHE_DIR" "$SHADER_CACHE_DIR" "$LOG_DIR"
     export PS2X_MC_ROOT="$SAVES_DIR"
     export PS2X_STATE_DIR="$SAVES_DIR/states"
     export PS2X_SCREENSHOT_DIR="$RECOMP_DATA/screenshots"
-    export PS2X_GSN_PIPELINE_CACHE="$CACHE_DIR"
-    export PS2X_PGS_PIPELINE_CACHE="$CACHE_DIR/pipeline_cache.bin"
+    export PS2X_GSN_PIPELINE_CACHE="$SHADER_CACHE_DIR"
+    export PS2X_PGS_PIPELINE_CACHE="$SHADER_CACHE_DIR/pipeline_cache.bin"
     export PS2X_UPSCALER_DIR="$RECOMP_DATA/upscalers"
+    if [[ -d "$RECOMP_DATA/hd_packs" ]]; then
+        export PS2X_HD_PACK_DIR="${PS2X_HD_PACK_DIR:-$RECOMP_DATA/hd_packs}"
+    fi
 
     # Point the runner directly at RecompLauncher's writable settings INI so $SCRIPT_DIR can remain strictly read-only.
     if [[ ! -f "$EXT_INI" && -f "$RUNNER_INI" ]]; then
@@ -768,18 +775,15 @@ if [[ -n "$RECOMP_DATA" ]]; then
         cp -f "$RUNNER_CONTROLS" "$EXT_CONTROLS" || true
     fi
     export PS2X_SETTINGS_FILE="$EXT_INI"
-
-    RECOMP_MODE="${RECOMPLAUNCHER_MODE:-}"
-    if [[ "${RECOMP_MODE,,}" == "bigpicture" ]]; then
-        if [[ ! -f "$EXT_INI" ]] || ! grep -qi '^PS2X_WINDOW_MODE=' "$EXT_INI" 2>/dev/null; then
-            export PS2X_WINDOW_MODE="${PS2X_WINDOW_MODE:-borderless}"
-        fi
-    fi
 else
     # Standalone Linux / Steam Deck: keep user settings inside ./config/ so extracting
     # a newer release archive over an existing folder never wipes settings or controls.
     CONFIG_DIR="$SCRIPT_DIR/config"
-    mkdir -p "$CONFIG_DIR"
+    CACHE_DIR="$SCRIPT_DIR/cache"
+    SHADER_CACHE_DIR="$CACHE_DIR/shaders"
+    mkdir -p "$CONFIG_DIR" "$SHADER_CACHE_DIR"
+    export PS2X_GSN_PIPELINE_CACHE="${PS2X_GSN_PIPELINE_CACHE:-$SHADER_CACHE_DIR}"
+    export PS2X_PGS_PIPELINE_CACHE="${PS2X_PGS_PIPELINE_CACHE:-$SHADER_CACHE_DIR/pipeline_cache.bin}"
     EXT_INI="$CONFIG_DIR/ps2EntryRunner.settings.ini"
     EXT_CONTROLS="$CONFIG_DIR/ps2EntryRunner.controls.ini"
 
@@ -810,6 +814,14 @@ else
     export PS2X_SETTINGS_FILE="$EXT_INI"
 fi
 
+write_marker_atomic() {
+    local marker="$1"
+    local tmp="${marker}.tmp.$$"
+    if printf 'v0.9.0\n' > "$tmp" 2>/dev/null; then
+        mv -f "$tmp" "$marker" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+    fi
+}
+
 migrate_ini_v090() {
     local ini_file="$1"
     local marker_file="$2"
@@ -819,80 +831,93 @@ migrate_ini_v090() {
     local cfg_ver
     cfg_ver="$(grep -E '^PS2X_CONFIG_VERSION=' "$ini_file" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '[:space:]' || true)"
     if [[ ! "$cfg_ver" =~ ^[0-9]+$ ]] || (( cfg_ver < 2 )); then
-        local saved_lang bak_ini
-        saved_lang="$(grep -E '^PS2X_LANG=' "$ini_file" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' || true)"
-        case "$saved_lang" in
-            auto|en|ru|ja|es|fr|pt|zh) ;;
-            *) saved_lang="auto" ;;
-        esac
-        bak_ini="${ini_file%.ini}.v08.bak"
+        local bak_ini="${ini_file%.ini}.v08.bak"
         [[ ! -f "$bak_ini" ]] && cp -f "$ini_file" "$bak_ini" 2>/dev/null || true
-        cat > "${ini_file}.tmp" <<EOF
-# Default settings for Project Geo-Fortress (Linux / Steam Deck, migrated to v0.9.0).
-# PS2X_ASPECT, PS2X_GSN_SCALE, and PS2X_SHOW_FPS default via GeoFortress.sh
-# (16:10 / 2x / bar on Steam Deck, 16:9 / 1x / 1 on desktop).
-PS2X_60FPS=1
-PS2X_ANTI_BLUR=1
-PS2X_AUDIO_INTERP=sinc
-PS2X_AUDIO_MUTE=0
-PS2X_AUDIO_VOLUME=100
-PS2X_CONFIG_VERSION=2
-PS2X_CURSOR_AUTOHIDE=1
-PS2X_DISTANCE_CULLING=original
-PS2X_DLSS_PRESET=auto
-PS2X_DLSS_RR_PRESET=auto
-PS2X_DRAW_DISTANCE=1
-PS2X_DYNAMIC_FPS=0
-PS2X_FPS_POS=top_right
-PS2X_FRAME_GEN=off
-PS2X_GSN_ANISO=1
-PS2X_GSN_MSAA=1
-PS2X_GSN_SPRITE_FILTER=0
-PS2X_GS_BACKEND=engine
-PS2X_HIDE_HUD=0
-PS2X_INPUT_PRESET=classic
-PS2X_LANG=${saved_lang}
-PS2X_MOUSE_AIM=off
-PS2X_MUTE_BG=1
-PS2X_NATIVE_BLUR=1
-PS2X_OUTLINES=1
-PS2X_PAD_PROMPTS=auto
-PS2X_PAUSE_MENU=auto
-PS2X_POST_AA=off
-PS2X_PRESENT_FILTER=1
-PS2X_PRESENT_PACING=mailbox
-PS2X_PT_DENOISER=reblur
-PS2X_PT_MODE=0
-PS2X_RT_QUALITY=high
-PS2X_SHARPEN=0
-PS2X_SKIP_INTRO=off
-PS2X_TARGET_FPS=60
-PS2X_THEME=light
-PS2X_UPSCALER=off
-PS2X_UPSCALER_HUD=0
-PS2X_UPSCALER_QUALITY=quality
-PS2X_WINDOW_MODE=borderless
-EOF
-        mv -f "${ini_file}.tmp" "$ini_file"
+        # Non-destructive migration (A1-P1-13): preserve all valid modern PS2X_* keys,
+        # migrate obsolete backend/denoiser/lang values, strip removed/hidden keys, and stamp version=2.
+        awk '
+            function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+            BEGIN { saw_ver = 0 }
+            {
+                sub(/\r$/, "")
+                line = $0
+                t = trim(line)
+                if (t == "" || substr(t, 1, 1) == "#") {
+                    print line
+                    next
+                }
+                eq = index(line, "=")
+                if (eq <= 1) {
+                    print line
+                    next
+                }
+                k = trim(substr(line, 1, eq - 1))
+                v = trim(substr(line, eq + 1))
+                if (k == "PS2X_GSN_OUTPUT_SCALE" || k == "PS2X_GSN_XCLUT" || k == "PS2X_GSN_GPU_PRESENT" ||
+                    k == "PS2X_UPSCALER_HUD" || k == "PS2X_HD_WORLD_PACK" || k == "PS2X_HD_HUD_PACK" ||
+                    k == "PS2X_HD_VRAM_BUDGET_MB") {
+                    next
+                }
+                if (k == "PS2X_CONFIG_VERSION") {
+                    saw_ver = 1
+                    print "PS2X_CONFIG_VERSION=2"
+                    next
+                }
+                if (k == "PS2X_GS_BACKEND") {
+                    lv = tolower(v)
+                    if (lv == "native" || lv == "") v = "engine"
+                    print k "=" v
+                    next
+                }
+                if (k == "PS2X_PT_DENOISER") {
+                    lv = tolower(v)
+                    if (lv == "dlss_rr" || lv == "rr" || lv == "1") v = "dlss_rr"
+                    else v = "svgf"
+                    print k "=" v
+                    next
+                }
+                if (k == "PS2X_LANG") {
+                    lv = tolower(v)
+                    if (lv != "auto" && lv != "en" && lv != "ru" && lv != "ja" && lv != "es" && lv != "fr" && lv != "pt" && lv != "zh")
+                        v = "auto"
+                    else
+                        v = lv
+                    print k "=" v
+                    next
+                }
+                print k "=" v
+            }
+            END {
+                if (!saw_ver) print "PS2X_CONFIG_VERSION=2"
+            }
+        ' "$ini_file" > "${ini_file}.tmp.$$" && mv -f "${ini_file}.tmp.$$" "$ini_file" || rm -f "${ini_file}.tmp.$$"
     fi
-    printf 'v0.9.0\n' > "$marker_file" 2>/dev/null || true
+    write_marker_atomic "$marker_file"
 }
 
-# ── One-time v0.9.0 cache & settings migration (preserves saves, game data, upscalers & PS2X_LANG) ──
-if [[ "${PS2X_SKIP_CONFIG_MIGRATION:-0}" != "1" ]]; then
-    if [[ -n "$RECOMP_DATA" ]]; then
-        ACTIVE_CACHE_DIR="$CACHE_DIR"
-    else
-        ACTIVE_CACHE_DIR="$SCRIPT_DIR"
-    fi
+# ── One-time v0.9.0 cache & settings migration (preserves saves, game data, world caches, upscalers & user settings) ──
+clean_legacy_shader_cache_files() {
+    local d="$1"
+    [[ -d "$d" && -w "$d" ]] || return 0
+    rm -f -- \
+        "$d/sfexa_geo_pipeline.cache" \
+        "$d/sfexa_present_pipeline.cache" \
+        "$d/pipeline_cache.bin" \
+        "$d"/*.cache \
+        "$d"/gsn_pipeline_cache_*.bin \
+        2>/dev/null || true
+}
 
-    if [[ -w "$ACTIVE_CACHE_DIR" && ! -f "$ACTIVE_CACHE_DIR/.cache_schema_v090" ]]; then
-        if [[ -n "$RECOMP_DATA" ]]; then
-            rm -f -- "$ACTIVE_CACHE_DIR"/*.cache "$ACTIVE_CACHE_DIR"/*.bin 2>/dev/null || true
-        else
-            rm -f -- "$ACTIVE_CACHE_DIR/sfexa_geo_pipeline.cache" "$ACTIVE_CACHE_DIR/pipeline_cache.bin" 2>/dev/null || true
+if [[ "${PS2X_SKIP_CONFIG_MIGRATION:-0}" != "1" ]]; then
+    ACTIVE_SHADER_CACHE_DIR="$SHADER_CACHE_DIR"
+
+    if [[ -w "$ACTIVE_SHADER_CACHE_DIR" && ! -f "$ACTIVE_SHADER_CACHE_DIR/.cache_schema_v090" ]]; then
+        clean_legacy_shader_cache_files "$ACTIVE_SHADER_CACHE_DIR"
+        clean_legacy_shader_cache_files "$CACHE_DIR"
+        if [[ -z "$RECOMP_DATA" ]]; then
+            clean_legacy_shader_cache_files "$SCRIPT_DIR"
         fi
-        printf 'v0.9.0\n' > "$ACTIVE_CACHE_DIR/.cache_schema_v090" 2>/dev/null || true
+        write_marker_atomic "$ACTIVE_SHADER_CACHE_DIR/.cache_schema_v090"
     fi
 
     if [[ -n "$RECOMP_DATA" ]]; then
@@ -909,12 +934,16 @@ export PS2X_TARGET_FPS="${PS2X_TARGET_FPS:-60}"
 export PS2X_DYNAMIC_FPS="${PS2X_DYNAMIC_FPS:-0}"
 export PS2X_PT_MODE="${PS2X_PT_MODE:-0}"
 export PS2X_RT_QUALITY="${PS2X_RT_QUALITY:-high}"
-export PS2X_PT_DENOISER="${PS2X_PT_DENOISER:-reblur}"
+export PS2X_PT_DENOISER="${PS2X_PT_DENOISER:-svgf}"
+# Silently migrate legacy reblur/0/native/nrd/fast/2/unknown env values to svgf (SVGF+).
+case "$PS2X_PT_DENOISER" in
+    dlss_rr|DLSS_RR|rr|RR|1) PS2X_PT_DENOISER="dlss_rr" ;;
+    *)                       PS2X_PT_DENOISER="svgf" ;;
+esac
 export PS2X_UPSCALER="${PS2X_UPSCALER:-off}"
 export PS2X_UPSCALER_QUALITY="${PS2X_UPSCALER_QUALITY:-quality}"
 export PS2X_DLSS_PRESET="${PS2X_DLSS_PRESET:-auto}"
 export PS2X_DLSS_RR_PRESET="${PS2X_DLSS_RR_PRESET:-auto}"
-export PS2X_UPSCALER_HUD="${PS2X_UPSCALER_HUD:-0}"
 export PS2X_FRAME_GEN="${PS2X_FRAME_GEN:-off}"
 export PS2X_PRESENT_PACING="${PS2X_PRESENT_PACING:-mailbox}"
 export PS2X_PRESENT_FILTER="${PS2X_PRESENT_FILTER:-1}"
@@ -924,6 +953,10 @@ export PS2X_LANG="${PS2X_LANG:-auto}"
 export PS2X_THEME="${PS2X_THEME:-light}"
 export PS2X_PAD_PROMPTS="${PS2X_PAD_PROMPTS:-auto}"
 export PS2X_HIDE_HUD="${PS2X_HIDE_HUD:-0}"
+export PS2X_HD_WORLD_PACK="0"
+export PS2X_HD_HUD_PACK="0"
+export PS2X_HD_VRAM_BUDGET_MB="0"
+export PS2X_TESSELLATION="${PS2X_TESSELLATION:-off}"
 export PS2X_MUTE_BG="${PS2X_MUTE_BG:-1}"
 export PS2X_PAUSE_MENU="${PS2X_PAUSE_MENU:-auto}"
 export PS2X_FPS_POS="${PS2X_FPS_POS:-top_right}"
@@ -953,6 +986,357 @@ LOG_FILE="$LOG_DIR/run_$(date +%Y%m%d_%H%M%S).log"
 
 # Let GeoFortress.sh own exit-code-75 restarts so RecompLauncher settings stay synced across restarts/renderer switches.
 export SFEXA_LAUNCHER_HANDOFF=1
+
+# ── Stage B1-1b: One-time local L0 world tessellation cache (0 s / 0 B when tess != all) ──
+resolve_effective_tessellation() {
+    local eff="${PS2X_TESSELLATION:-off}"
+    local ov="${PS2X_OVERRIDE_KEYS:-}"
+    local env_wins=0
+    if [[ "$ov" == "*" ]]; then
+        env_wins=1
+    elif [[ -n "$ov" ]]; then
+        local -a ov_tokens=()
+        local tok
+        IFS=',; ' read -r -a ov_tokens <<< "$ov"
+        for tok in "${ov_tokens[@]}"; do
+            if [[ "${tok^^}" == "PS2X_TESSELLATION" ]]; then
+                env_wins=1
+                break
+            fi
+        done
+    fi
+    if [[ "$env_wins" -eq 0 && -n "${EXT_INI:-}" && -f "$EXT_INI" ]]; then
+        local ini_val
+        ini_val="$(grep -E '^[[:space:]]*PS2X_TESSELLATION[[:space:]]*=' "$EXT_INI" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r[:space:]' || true)"
+        if [[ -n "$ini_val" ]]; then
+            eff="$ini_val"
+        fi
+    fi
+    eff="${eff,,}"
+    case "$eff" in
+        2|all|world) printf 'all\n' ;;
+        1|chars|characters) printf 'characters\n' ;;
+        *) printf 'off\n' ;;
+    esac
+}
+
+find_world_bake_policy() {
+    local cands=()
+    [[ -n "${PS2X_WORLD_BAKE_POLICY:-}" ]] && cands+=("$PS2X_WORLD_BAKE_POLICY")
+    cands+=(
+        "$SCRIPT_DIR/b1_profile_policy.json"
+        "$SCRIPT_DIR/generated/b1_profile_policy.json"
+    )
+    [[ -n "$RECOMP_DATA" ]] && cands+=("$RECOMP_DATA/b1_profile_policy.json")
+    cands+=(
+        "$SCRIPT_DIR/../../tex_extract/b1_profile_policy.json"
+        "$SCRIPT_DIR/../../../tex_extract/b1_profile_policy.json"
+        "$SCRIPT_DIR/../../../../tex_extract/b1_profile_policy.json"
+    )
+    local c
+    for c in "${cands[@]}"; do
+        if [[ -f "$c" ]]; then
+            printf '%s\n' "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+resolve_effective_backend() {
+    local eff="${PS2X_GS_BACKEND:-engine}"
+    local ov="${PS2X_OVERRIDE_KEYS:-}"
+    local env_wins=0
+    if [[ "$ov" == "*" ]]; then
+        env_wins=1
+    elif [[ -n "$ov" ]]; then
+        local -a ov_tokens=()
+        local tok
+        IFS=',; ' read -r -a ov_tokens <<< "$ov"
+        for tok in "${ov_tokens[@]}"; do
+            if [[ "${tok^^}" == "PS2X_GS_BACKEND" ]]; then
+                env_wins=1
+                break
+            fi
+        done
+    fi
+    if [[ "$env_wins" -eq 0 && -n "${EXT_INI:-}" && -f "$EXT_INI" ]]; then
+        local ini_val
+        ini_val="$(grep -E '^[[:space:]]*PS2X_GS_BACKEND[[:space:]]*=' "$EXT_INI" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r[:space:]' || true)"
+        if [[ -n "$ini_val" ]]; then
+            eff="$ini_val"
+        fi
+    fi
+    printf '%s\n' "${eff,,}"
+}
+
+ensure_world_l0_cache() {
+    local eff_backend
+    eff_backend="$(resolve_effective_backend)"
+    if [[ "$eff_backend" == "parallel" ]]; then
+        return 0
+    fi
+    local eff_tess
+    eff_tess="$(resolve_effective_tessellation)"
+    if [[ "$eff_tess" != "all" ]]; then
+        return 0
+    fi
+    # On Steam Deck Gaming Mode outside RecompLauncher (--play), defer baking to ps2EntryRunner's
+    # built-in Vulkan/ImGui progress modal (maybeAutoBakeWorldCacheOnStartup) instead of invisible stdout.
+    if [[ "${SteamDeck:-0}" == "1" && "$UNDER_RECOMP" != "1" && "$MODE" != "play" ]]; then
+        return 0
+    fi
+
+    local disc_dir
+    disc_dir="$(dirname -- "$ELF_PATH")"
+    local l0_name="world_subdiv_l0_us.bin"
+    if [[ "${ELF_NAME^^}" == "SLPM_666.46" ]]; then
+        l0_name="world_subdiv_l0_jp.bin"
+    fi
+
+    local l0_out=""
+    if [[ -n "${PS2X_WORLD_L0_CACHE:-}" ]]; then
+        l0_out="$PS2X_WORLD_L0_CACHE"
+    elif [[ -n "$RECOMP_DATA" ]]; then
+        l0_out="$RECOMP_DATA/cache/$l0_name"
+    else
+        l0_out="$SCRIPT_DIR/cache/$l0_name"
+    fi
+    local road_uv_out="$(dirname -- "$l0_out")/world_road_uv.bin"
+
+    local policy_path=""
+    if ! policy_path="$(find_world_bake_policy)"; then
+        show_error "World tessellation policy file (b1_profile_policy.json) was not found."
+        exit 2
+    fi
+
+    if "$RUNNER" --check-world-cache --disc-dir "$disc_dir" --policy "$policy_path" --out "$l0_out" >/dev/null 2>&1; then
+        return 0
+    fi
+
+    mkdir -p "$(dirname -- "$l0_out")"
+    local bake_err_file
+    bake_err_file="$(mktemp "${TMPDIR:-/tmp}/sfexa_world_bake_err.XXXXXX")"
+    local bake_fifo_dir=""
+    local bake_fifo=""
+    local bake_pid=""
+    local kdialog_cmd=""
+    local -a kdialog_ref=()
+    cleanup_world_bake_artifacts() {
+        if [[ -n "$bake_pid" ]]; then
+            kill "$bake_pid" 2>/dev/null || true
+            wait "$bake_pid" 2>/dev/null || true
+            bake_pid=""
+        fi
+        if [[ -n "$kdialog_cmd" && ${#kdialog_ref[@]} -gt 0 ]]; then
+            "$kdialog_cmd" "${kdialog_ref[@]}" close >/dev/null 2>&1 || true
+            kdialog_ref=()
+        fi
+        rm -f "${l0_out}.tmp" "${road_uv_out}.tmp" "$bake_err_file"
+        [[ -n "$bake_fifo_dir" ]] && rm -rf "$bake_fifo_dir"
+        bake_fifo_dir=""
+        bake_fifo=""
+    }
+    make_bake_fifo() {
+        bake_fifo_dir="$(mktemp -d "${TMPDIR:-/tmp}/sfexa_world_bake_fifo.XXXXXX")"
+        bake_fifo="$bake_fifo_dir/fifo"
+        mkfifo "$bake_fifo"
+    }
+
+    # RecompLauncher --play hook: emit machine-readable progress lines to stdout (default user-safe threads!).
+    if [[ "$UNDER_RECOMP" == "1" || "$MODE" == "play" ]]; then
+        trap 'cleanup_world_bake_artifacts' EXIT INT TERM
+        echo "progress 0.00 Building world tessellation cache (0/241)"
+        local brc=0
+        set +e
+        "$RUNNER" --bake-world-cache --disc-dir "$disc_dir" --policy "$policy_path" --out "$l0_out" --road-uv-out "$road_uv_out" 2>"$bake_err_file" | LC_ALL=C awk '
+            /^\[bake\] [0-9]+\/[0-9]+/ {
+                split($2, a, "/")
+                done = a[1] + 0; tot = a[2] + 0
+                if (tot > 0) {
+                    frac = done / tot
+                    if (frac < 0) frac = 0
+                    if (frac > 1) frac = 1
+                    printf "progress %.2f Building world tessellation cache (%d/%d)\n", frac, done, tot
+                    fflush()
+                }
+            }
+        '
+        brc=${PIPESTATUS[0]}
+        set -e
+        trap - EXIT INT TERM
+        if [[ $brc -ne 0 ]]; then
+            cat "$bake_err_file" >&2 || true
+            cleanup_world_bake_artifacts
+            echo "Failed to build world tessellation cache (exit code $brc)." >&2
+            exit "$brc"
+        fi
+        rm -f "$bake_err_file"
+        return 0
+    fi
+
+    # GUI desktop with zenity: live progress bar with clean Cancel & signal handling.
+    if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && "${SteamDeck:-0}" != "1" ]] && command -v zenity >/dev/null 2>&1; then
+        trap 'cleanup_world_bake_artifacts' EXIT INT TERM
+        make_bake_fifo
+        "$RUNNER" --bake-world-cache --disc-dir "$disc_dir" --policy "$policy_path" --out "$l0_out" --road-uv-out "$road_uv_out" >"$bake_fifo" 2>"$bake_err_file" &
+        bake_pid=$!
+
+        local zen_rc=0
+        set +e
+        LC_ALL=C awk '
+            /^\[bake\] [0-9]+\/[0-9]+/ {
+                split($2, a, "/")
+                done = a[1] + 0; tot = a[2] + 0
+                if (tot > 0) {
+                    pct = int((done * 100) / tot)
+                    if (pct >= 100) pct = 99
+                    printf "%d\n# Building world tessellation cache... (%d / %d) — One-time setup from your game disc.\n", pct, done, tot
+                    fflush()
+                }
+            }
+            END {
+                print 100
+                fflush()
+            }
+        ' <"$bake_fifo" | zenity --progress --no-markup --auto-close \
+            --title="Project Geo-Fortress" \
+            --text="Building world tessellation cache... (0 / 241) — One-time setup from your game disc." \
+            --percentage=0 2>/dev/null
+        zen_rc=${PIPESTATUS[1]}
+        set -e
+
+        if [[ $zen_rc -ne 0 ]]; then
+            trap - EXIT INT TERM
+            cleanup_world_bake_artifacts
+            exit 0
+        fi
+        local brc=0
+        wait "$bake_pid" || brc=$?
+        bake_pid=""
+        trap - EXIT INT TERM
+        if [[ $brc -ne 0 ]]; then
+            local err_msg
+            err_msg="$(tail -n 8 "$bake_err_file" 2>/dev/null || true)"
+            cleanup_world_bake_artifacts
+            show_error "Failed to build world tessellation cache (code $brc).${err_msg:+$'\n\n'$err_msg}"
+            exit "$brc"
+        fi
+        cleanup_world_bake_artifacts
+        return 0
+    fi
+
+    # GUI desktop with kdialog (KDE / SteamOS desktop) when zenity is absent.
+    local qdbus_cmd=""
+    if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && "${SteamDeck:-0}" != "1" ]] && command -v kdialog >/dev/null 2>&1; then
+        if command -v qdbus6 >/dev/null 2>&1; then qdbus_cmd="qdbus6"
+        elif command -v qdbus >/dev/null 2>&1; then qdbus_cmd="qdbus"
+        fi
+    fi
+    if [[ -n "$qdbus_cmd" ]]; then
+        local dbus_ref=""
+        dbus_ref="$(kdialog --title "Project Geo-Fortress" --progressbar "Building world tessellation cache... (0 / 241)" 100 2>/dev/null || true)"
+        if [[ -n "$dbus_ref" ]]; then
+            kdialog_cmd="$qdbus_cmd"
+            read -r -a kdialog_ref <<< "$dbus_ref"
+            trap 'cleanup_world_bake_artifacts' EXIT INT TERM
+            "$kdialog_cmd" "${kdialog_ref[@]}" showCancelButton true >/dev/null 2>&1 || true
+            make_bake_fifo
+            "$RUNNER" --bake-world-cache --disc-dir "$disc_dir" --policy "$policy_path" --out "$l0_out" --road-uv-out "$road_uv_out" >"$bake_fifo" 2>"$bake_err_file" &
+            bake_pid=$!
+
+            local cancelled=0
+            local line=""
+            local read_rc=0
+            exec 3<"$bake_fifo"
+            while true; do
+                if [[ "$("$kdialog_cmd" "${kdialog_ref[@]}" wasCancelled 2>/dev/null || echo false)" == "true" ]]; then
+                    cancelled=1
+                    break
+                fi
+                read_rc=0
+                IFS= read -r -t 0.25 -u 3 line || read_rc=$?
+                if [[ $read_rc -eq 0 ]]; then
+                    if [[ "$line" =~ ^\[bake\][[:space:]]+([0-9]+)/([0-9]+) ]]; then
+                        local b_done=$(( 10#${BASH_REMATCH[1]} ))
+                        local b_tot=$(( 10#${BASH_REMATCH[2]} ))
+                        if (( b_tot > 0 )); then
+                            local b_pct=$(( (b_done * 100) / b_tot ))
+                            (( b_pct > 100 )) && b_pct=100
+                            "$kdialog_cmd" "${kdialog_ref[@]}" Set "" value "$b_pct" >/dev/null 2>&1 || true
+                            "$kdialog_cmd" "${kdialog_ref[@]}" setLabelText "Building world tessellation cache... ($b_done / $b_tot)" >/dev/null 2>&1 || true
+                        fi
+                    fi
+                elif (( read_rc > 128 )); then
+                    # Timeout tick: re-poll wasCancelled; stop if worker already exited and pipe drained.
+                    if ! kill -0 "$bake_pid" 2>/dev/null; then
+                        break
+                    fi
+                else
+                    # EOF on FIFO
+                    break
+                fi
+            done
+            exec 3<&-
+            "$kdialog_cmd" "${kdialog_ref[@]}" close >/dev/null 2>&1 || true
+            kdialog_ref=()
+            if [[ $cancelled -eq 1 ]]; then
+                trap - EXIT INT TERM
+                cleanup_world_bake_artifacts
+                exit 0
+            fi
+            local brc=0
+            wait "$bake_pid" || brc=$?
+            bake_pid=""
+            trap - EXIT INT TERM
+            if [[ $brc -ne 0 ]]; then
+                local err_msg
+                err_msg="$(tail -n 8 "$bake_err_file" 2>/dev/null || true)"
+                cleanup_world_bake_artifacts
+                show_error "Failed to build world tessellation cache (code $brc).${err_msg:+$'\n\n'$err_msg}"
+                exit "$brc"
+            fi
+            cleanup_world_bake_artifacts
+            return 0
+        fi
+    fi
+
+    # Terminal / Steam Deck / headless clean progress bar with Ctrl-C cleanup.
+    echo "[world-cache] Building one-time world tessellation cache from disc..."
+    trap 'cleanup_world_bake_artifacts; printf "\n[world-cache] Cancelled.\n"; exit 130' INT TERM
+    trap 'cleanup_world_bake_artifacts' EXIT
+    make_bake_fifo
+    "$RUNNER" --bake-world-cache --disc-dir "$disc_dir" --policy "$policy_path" --out "$l0_out" --road-uv-out "$road_uv_out" >"$bake_fifo" 2>"$bake_err_file" &
+    bake_pid=$!
+    local line
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^\[bake\][[:space:]]+([0-9]+)/([0-9]+) ]]; then
+            local b_done=$(( 10#${BASH_REMATCH[1]} ))
+            local b_tot=$(( 10#${BASH_REMATCH[2]} ))
+            if (( b_tot > 0 )); then
+                local b_pct=$(( (b_done * 100) / b_tot ))
+                (( b_pct > 100 )) && b_pct=100
+                printf '\r[world-cache] %3d%% (%d/%d)' "$b_pct" "$b_done" "$b_tot"
+            fi
+        fi
+    done <"$bake_fifo"
+    printf '\n'
+    local brc=0
+    wait "$bake_pid" || brc=$?
+    bake_pid=""
+    trap - EXIT INT TERM
+    if [[ $brc -ne 0 ]]; then
+        local err_msg
+        err_msg="$(tail -n 8 "$bake_err_file" 2>/dev/null || true)"
+        cleanup_world_bake_artifacts
+        show_error "Failed to build world tessellation cache (code $brc).${err_msg:+$'\n\n'$err_msg}"
+        exit "$brc"
+    fi
+    cleanup_world_bake_artifacts
+    return 0
+}
+
+ensure_world_l0_cache
 
 # Cap log file growth at 16 MB + 64-line tail ring buffer (matches Windows launcher) while echoing live stdout.
 bounded_log_tee() {

@@ -1,5 +1,5 @@
 ================================================================
-Project Geo-Fortress (v0.9.1.1 Beta) — Linux x64 & Steam Deck Manual
+Project Geo-Fortress (v0.9.2 Beta) — Linux x64 & Steam Deck Manual
 ================================================================
 
 1. SYSTEM REQUIREMENTS
@@ -7,7 +7,9 @@ Project Geo-Fortress (v0.9.1.1 Beta) — Linux x64 & Steam Deck Manual
 - OS:      64-bit Linux (x86-64 with SSE4.2+, glibc 2.35+)
            Compatible with SteamOS (Steam Deck), Ubuntu 22.04+, Debian 12+,
            LMDE 6+, Fedora, Arch, Bazzite, and similar distros.
-- GPU:     Vulkan 1.2+ capable GPU (AMD RADV, NVIDIA, Intel ANV / Mesa).
+- GPU:     Vulkan 1.2+ capable GPU (AMD RADV, NVIDIA, Intel ANV / Mesa;
+           unified core Vulkan 1.2+ pipeline resolving AMD GPU black-screen
+           and AMD RDNA2 Geo RT pipeline issues).
 - Audio:   PipeWire, PulseAudio, or ALSA (detected automatically).
 - Display: Native Wayland (including SteamOS Gamescope) or X11.
 - Game:    Your own legal copy of Shining Force EXA:
@@ -80,8 +82,8 @@ Open / Close Settings & Save States Overlay:
 - Keyboard:  F1 or Esc
 
 Menu Navigation:
-- L1 / R1 (LB / RB):     Switch tabs (System, Display, Graphics, RT & Upscaling,
-                         Audio & QoL, Controls, States)
+- L1 / R1 (LB / RB):     Switch tabs (System, General, Display, Graphics,
+                         Ray Tracing, Audio, Controls, States)
 - D-pad or Left Stick:   Move selection & change values
 - X / A:                 Apply / Confirm / Load or Save state
 - O / B:                 Close menu
@@ -115,13 +117,17 @@ In-Game Features:
 - 7 interface languages, embedded OFL fonts, Light (default) / Dark / Auto
   themes, Pause in menu (Auto / On / Off), Mute in background, selectable F3
   overlay corner, and HD button prompt overrides including Keyboard & Mouse
-  (Audio & QoL tab).
-- Native 60 FPS mode, high-FPS 3D interpolation, aspect ratios
-  (4:3, 16:10, 16:9, 21:9, 32:9) with extended full-width LargeMap view, output
-  scaling filters (Sharp, Smooth, Lanczos AR, FSR 1.0 EASU) + Hybrid RCAS
-  sharpening (0–100%), resolution scaling (1x to 10x), anisotropic filtering,
-  draw distance, model outlines, Geo RT (Normal / High quality), and temporal
-  upscaling.
+  (General & Audio tabs).
+- Native 60 FPS mode, high-FPS 3D interpolation, OpenSubdiv geometry
+  tessellation (Off, Characters, or All with one-time local L0 world cache
+  auto-bake from your disc), aspect ratios (4:3, 16:10, 16:9, 21:9, 32:9)
+  with extended full-width LargeMap view, output scaling filters (Sharp,
+  Smooth, Lanczos AR, FSR 1.0 EASU) + Hybrid RCAS sharpening (0–100%),
+  resolution scaling (1x to 10x), anisotropic filtering, draw distance, model
+  outlines, Geo RT (Normal / High quality with SVGF+ denoising, Water V2 + wet
+  shorelines, BRDF V2 + skin SSS + rain wetness, foliage shadows/AO, and
+  dark-dungeon hero light), and temporal upscaling (built-in AMD FSR 3.1.4 and
+  optional NVIDIA DLSS SR).
 
 
 5. SAVES, SETTINGS, UPGRADING & LOGS
@@ -159,9 +165,11 @@ In-Game Features:
 - Project Geo-Fortress is an independent, non-commercial fan project and is not
   affiliated with SEGA Corporation or Neverland Co., Ltd. No copyrighted game
   assets or BIOS files are included in this release.
-- Source code is licensed under GNU GPL-3.0 (`LICENSE`), matching PS2Recomp.
+- Source code is licensed under GNU GPL-3.0 (`LICENSE`), matching PS2Recomp;
+  corresponding patches and runtime overrides are included in `source/`.
 - Third-party license texts are included in `licenses/`, covering PS2Recomp
-  (GPL-3.0), libchdr (BSD-3-Clause + LZMA), AMD FidelityFX SDK (MIT),
-  SMAA (MIT), embedded SIL OFL 1.1 fonts (Cinzel, Plus Jakarta Sans,
-  JetBrains Mono), SDL3 (zlib), FFmpeg (LGPL-2.1), Dear ImGui (MIT),
-  paraLLEl-GS (LGPL-3.0) with Granite (MIT), raylib (zlib), zstd, VMA, and Volk.
+  (GPL-3.0), libchdr (BSD-3-Clause + LZMA + miniz MIT), OpenSubdiv
+  (Apache-2.0), AMD FidelityFX SDK (MIT), SMAA (MIT), embedded SIL OFL 1.1
+  fonts (Cinzel, Plus Jakarta Sans, JetBrains Mono), SDL3 (zlib), FFmpeg
+  (LGPL-2.1), Dear ImGui (MIT), paraLLEl-GS (LGPL-3.0) with Granite (MIT),
+  raylib (zlib), zstd, VMA, and Volk.
