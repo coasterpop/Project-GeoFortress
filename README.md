@@ -71,12 +71,12 @@ Static recompilation and native PC port of _Shining Force EXA_ (PS2, Neverland /
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/v0.9.2/tessellation-off.jpg" alt="OpenSubdiv Geometry Tessellation Off in Geo RT v2.2" width="100%" /><br />
-      <sub><b>Geometry Tessellation: Off</b> — Original PS2 cliff &amp; bridge geometry</sub>
+      <img src="docs/screenshots/v0.9.2/tessellation-off.jpg" alt="Tessellation Off" width="100%" /><br />
+      <sub><b>Tessellation: Off</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/v0.9.2/tessellation-on.jpg" alt="OpenSubdiv Geometry Tessellation On in Geo RT v2.2" width="100%" /><br />
-      <sub><b>Geometry Tessellation: All (OpenSubdiv)</b> — Smooth rounded cliffs &amp; seamless terrain UVs</sub>
+      <img src="docs/screenshots/v0.9.2/tessellation-on.jpg" alt="Tessellation On" width="100%" /><br />
+      <sub><b>Tessellation: On</b></sub>
     </td>
   </tr>
   <tr>
